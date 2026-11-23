@@ -29,23 +29,10 @@ const identitySchema = z.strictObject({
   allowedNames: z.array(z.string().max(128)).max(256),
 });
 
-const requestSchema = z.union([
-  z.strictObject({ op: z.literal('ping') }),
-  z.strictObject({ op: z.literal('status') }),
-  z.strictObject({ op: z.literal('list-keys') }),
-  z.strictObject({
-    op: z.literal('generate-key'),
-    purpose: z.literal('repo'),
-    kind: z.enum(['openpgp', 'apk-rsa']),
-    algorithm: z.enum(['rsa4096', 'ed25519']).optional(),
-    identity: identitySchema,
-  }),
-  z.strictObject({ op: z.literal('generate-key'), purpose: z.literal('audit') }),
-  z.strictObject({ op: z.literal('rotate-key'), keyId }),
-  z.strictObject({ op: z.literal('retire-key'), keyId }),
-  z.strictObject({ op: z.literal('log'), afterSeq: z.number().int().min(0), limit: z.number().int().min(1).max(1000) }),
-  // Demandes de signature (ADR-0009) : chaque type a ses contrôles côté signataire. `context` est le
-  // contexte déclaré, journalisé avec la signature.
+// Demandes de signature (ADR-0009) : chaque type a ses contrôles côté signataire. `context` est le
+// contexte déclaré, journalisé avec la signature. Union discriminée par `kind` : seul le schéma du type
+// demandé est évalué (le base64 d'un contenu APK n'est décodé qu'une fois).
+const signRequestSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     op: z.literal('sign'),
     keyId,
@@ -83,6 +70,24 @@ const requestSchema = z.union([
     content: base64,
     context: z.strictObject({ repo: name }),
   }),
+]);
+
+const requestSchema = z.union([
+  z.strictObject({ op: z.literal('ping') }),
+  z.strictObject({ op: z.literal('status') }),
+  z.strictObject({ op: z.literal('list-keys') }),
+  z.strictObject({
+    op: z.literal('generate-key'),
+    purpose: z.literal('repo'),
+    kind: z.enum(['openpgp', 'apk-rsa']),
+    algorithm: z.enum(['rsa4096', 'ed25519']).optional(),
+    identity: identitySchema,
+  }),
+  z.strictObject({ op: z.literal('generate-key'), purpose: z.literal('audit') }),
+  z.strictObject({ op: z.literal('rotate-key'), keyId }),
+  z.strictObject({ op: z.literal('retire-key'), keyId }),
+  z.strictObject({ op: z.literal('log'), afterSeq: z.number().int().min(0), limit: z.number().int().min(1).max(1000) }),
+  signRequestSchema,
 ]);
 export type SignerRequest = z.infer<typeof requestSchema>;
 export type GenerateKeyRequest = Extract<SignerRequest, { op: 'generate-key' }>;

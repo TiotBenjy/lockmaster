@@ -34,7 +34,9 @@ export class SignerSigning {
     this.#deps.rate.consume(key.id, now.getTime());
     const prepared = await prepareSignature(request, key, now, this.#deps.limits, signal);
     const result = await prepared.sign(this.#deps.keys.privateKey(key.id), now);
-    // Échéance passée pendant la signature : rien n'est rendu ni journalisé comme signé.
+    // Échéance constatée pendant la signature : rien n'est rendu ni journalisé comme signé. Le signal n'est
+    // vu qu'aux attentes : une analyse synchrone plus longue que l'échéance rend une signature, toujours
+    // journalisée avant d'être rendue (l'invariant qui compte).
     if (signal?.aborted) throw new LockmasterError('SIGNER_TIMEOUT', 'délai de requête dépassé');
     // Clé relue après l'attente : un retrait d'urgence pendant la signature l'emporte.
     this.#usableKey(key.id, this.#deps.clock.now());

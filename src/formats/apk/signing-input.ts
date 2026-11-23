@@ -1,20 +1,32 @@
 // Contenus présentés au signataire pour une signature RSA APK (ADR-0009, docs/03 §4.3). La signature
 // porte sur les octets compressés d'un membre gzip : le membre contrôle d'un .apk (apk-package) ou le
-// flux n°2 d'APKINDEX.tar.gz (apk-index). Chaque lecteur exige un seul membre gzip couvrant tout le
-// contenu, puis une structure exacte, pour que le signataire sache ce que sa signature autorisera.
+// flux n°2 d'APKINDEX.tar.gz (apk-index). apk-tools 2.14 lit tous les membres comme un seul flux tar
+// (src/io_gunzip.c, gzi_read) et un membre précédent non signé peut y décaler sa lecture : chaque lecteur
+// exige un seul membre gzip couvrant tout le contenu et un tar canonique (common/tar-canonical.ts), puis
+// rend les noms que la signature autoriserait, à comparer aux motifs liés à la clé.
 
 import { FormatError, throwIfAborted } from '../common/errors.js';
 import { readGzipMember } from '../common/gzip-member.js';
 import { BufferSource } from '../common/source.js';
 import { parseTar, type TarEntry } from '../common/tar.js';
+import { isCanonicalTar } from '../common/tar-canonical.js';
 import { hasForbiddenCharacter } from '../common/text.js';
 import type { ParseOptions } from '../package-format.js';
 import { readControlFiles } from './layout.js';
 import { readApkMetadata } from './metadata.js';
-import { parsePkgInfo } from './pkginfo.js';
+import { parseApkDependencies, parsePkgInfo } from './pkginfo.js';
+
+/** Noms qu'une signature autoriserait : le paquet lui-même, ses `provides` versionnés et ses `replaces`. */
+export interface ApkClaims {
+  /** Nom des paquets (P: ou pkgname), dans l'ordre. */
+  readonly packages: readonly string[];
+  /** Tous les noms à contrôler : paquets, provides versionnés hors espace de noms, replaces. */
+  readonly names: readonly string[];
+}
 
 /** Taille décompressée maximale du flux n°2 d'un APKINDEX (100 000 paquets tiennent largement). */
 export const MAX_APKINDEX_BYTES = 128 * 1024 * 1024;
+const MAX_APKINDEX_PACKAGES = 500_000;
 const MAX_DESCRIPTION_BYTES = 4096;
 /** Même règle que pkgname (metadata.ts). */
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
@@ -29,34 +41,54 @@ async function singleMember(bytes: Uint8Array, maxOutputBytes: number, options: 
   return member.data;
 }
 
-function tarEntries(data: Uint8Array, maxEntryBytes: number, requireEndMarker: boolean, options: ParseOptions) {
-  return parseTar(data, {
+function canonicalEntries(data: Uint8Array, maxEntryBytes: number, endMarker: boolean, options: ParseOptions) {
+  const entries = parseTar(data, {
     maxEntries: options.limits.maxArchiveEntries,
     maxEntryBytes,
     maxExtendedHeaderBytes: options.limits.maxFieldBytes,
-    requireEndMarker,
+    requireEndMarker: endMarker,
     signal: options.signal,
   });
-}
-
-/** apk-package : membre contrôle compressé (`.PKGINFO` et scripts seulement) ; rend `pkgname`. */
-export async function readApkControlMember(bytes: Uint8Array, options: ParseOptions): Promise<{ name: string }> {
-  throwIfAborted(options.signal);
-  const data = await singleMember(bytes, options.limits.maxControlBytes, options);
-  const files = readControlFiles(tarEntries(data, options.limits.maxControlBytes, false, options));
-  const pkginfo = files.get('.PKGINFO');
-  if (pkginfo === undefined) throw invalid('paquet APK : .PKGINFO absent');
-  return { name: readApkMetadata(parsePkgInfo(pkginfo, options.limits)).name };
+  if (!isCanonicalTar(data, entries, { endMarker })) throw invalid('contenu APK : tar hors de sa forme canonique');
+  return entries;
 }
 
 /**
- * apk-index : tar avec exactement `DESCRIPTION` puis `APKINDEX` (fichiers ordinaires) et ses blocs de
- * fin (`apk index`) ; rend le nom `P:` de chaque bloc de l'APKINDEX.
+ * Noms revendiqués par des `provides` et des `replaces` : un provides versionné hors espace de noms
+ * (`so:`, `cmd:`, `pc:`...) peut remplacer un vrai paquet à la résolution, un replaces écraser ses
+ * fichiers. Les provides sans version (virtuels) ne sont jamais choisis seuls.
  */
-export async function readApkIndexArchive(bytes: Uint8Array, options: ParseOptions): Promise<{ names: string[] }> {
+function relationNames(provides: readonly string[], replaces: readonly string[]): string[] {
+  const provided = parseApkDependencies(provides);
+  const replaced = parseApkDependencies(replaces);
+  if (provided.conflicts.length > 0 || replaced.conflicts.length > 0)
+    throw invalid('APK : provides ou replaces invalide');
+  return [
+    ...provided.depends.filter((relation) => relation.version !== undefined && !relation.name.includes(':')),
+    ...replaced.depends,
+  ].map((relation) => relation.name);
+}
+
+/** apk-package : membre contrôle compressé (`.PKGINFO` et scripts seulement, tar canonique sans fin). */
+export async function readApkControlMember(bytes: Uint8Array, options: ParseOptions): Promise<ApkClaims> {
+  throwIfAborted(options.signal);
+  const data = await singleMember(bytes, options.limits.maxControlBytes, options);
+  const files = readControlFiles(canonicalEntries(data, options.limits.maxControlBytes, false, options));
+  const pkginfo = files.get('.PKGINFO');
+  if (pkginfo === undefined) throw invalid('paquet APK : .PKGINFO absent');
+  const info = parsePkgInfo(pkginfo, options.limits);
+  const { name } = readApkMetadata(info);
+  return { packages: [name], names: [name, ...relationNames(info.all('provides'), info.all('replaces'))] };
+}
+
+/**
+ * apk-index : tar canonique avec exactement `DESCRIPTION` puis `APKINDEX` et ses blocs de fin
+ * (`apk index`, src/app_index.c) ; rend les noms de chaque bloc de l'APKINDEX.
+ */
+export async function readApkIndexArchive(bytes: Uint8Array, options: ParseOptions): Promise<ApkClaims> {
   throwIfAborted(options.signal);
   const data = await singleMember(bytes, MAX_APKINDEX_BYTES, options);
-  const entries = tarEntries(data, MAX_APKINDEX_BYTES, true, options);
+  const entries = canonicalEntries(data, MAX_APKINDEX_BYTES, true, options);
   const [description, index] = entries;
   if (entries.length !== 2 || !isFile(description, 'DESCRIPTION') || !isFile(index, 'APKINDEX')) {
     throw invalid('APKINDEX.tar.gz : exactement DESCRIPTION puis APKINDEX attendus');
@@ -64,7 +96,7 @@ export async function readApkIndexArchive(bytes: Uint8Array, options: ParseOptio
   if (description.data.length > MAX_DESCRIPTION_BYTES || hasForbiddenCharacter(decode(description.data))) {
     throw invalid('APKINDEX.tar.gz : DESCRIPTION invalide');
   }
-  return { names: indexNames(decode(index.data)) };
+  return indexClaims(decode(index.data));
 }
 
 function isFile(entry: TarEntry | undefined, path: string): entry is TarEntry {
@@ -79,18 +111,29 @@ function decode(bytes: Uint8Array): string {
   }
 }
 
-/** Blocs séparés par une ligne vide ; lignes `X:valeur`, chaque lettre au plus une fois, `P:` obligatoire. */
-function indexNames(text: string): string[] {
+/**
+ * Blocs séparés par une ligne vide ; lignes `X:valeur`, chaque lettre au plus une fois (apk garderait
+ * la dernière), `P:` obligatoire. `p:` et `r:` suivent la syntaxe de .PKGINFO, séparés par des blancs.
+ */
+function indexClaims(text: string): ApkClaims {
+  const packages: string[] = [];
   const names: string[] = [];
   let block = new Map<string, string>();
   const close = () => {
     if (block.size === 0) return;
     const name = block.get('P');
     if (name === undefined || !NAME.test(name)) throw invalid('APKINDEX : bloc sans nom de paquet valide');
-    names.push(name);
+    if (packages.length >= MAX_APKINDEX_PACKAGES)
+      throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'APKINDEX : trop de paquets');
+    packages.push(name);
+    names.push(name, ...relationNames([block.get('p') ?? ''], [block.get('r') ?? '']));
     block = new Map();
   };
-  for (const line of text.split('\n')) {
+  for (let start = 0; start < text.length; ) {
+    const newline = text.indexOf('\n', start);
+    const end = newline < 0 ? text.length : newline;
+    const line = text.slice(start, end);
+    start = end + 1;
     if (line === '') {
       close();
       continue;
@@ -102,5 +145,5 @@ function indexNames(text: string): string[] {
     block.set(letter, value);
   }
   close();
-  return names;
+  return { packages, names };
 }

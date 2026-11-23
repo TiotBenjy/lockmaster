@@ -6,6 +6,7 @@ import { apkKeyFingerprint, verifyApk } from '../../../src/crypto/apk-rsa.js';
 import { generateOpenPgpKey } from '../../../src/crypto/openpgp.js';
 import { createIdGenerator } from '../../../src/domain/id.js';
 import type { SignRequest } from '../../../src/domain/signer-protocol.js';
+import { writeCanonicalTar } from '../../../src/formats/common/tar-canonical.js';
 import { SignatureJournal } from '../../../src/signer/journal.js';
 import { SqliteKeyStore } from '../../../src/signer/keystore-sqlite.js';
 import { migrateSignerDatabase } from '../../../src/signer/migrations.js';
@@ -86,30 +87,24 @@ const apkKey = async (allowedNames = identity.allowedNames, repoName = identity.
     })
   ).key;
 
-const controlMember = (name: string) =>
-  gzipSync(
-    buildTar(
-      [
-        {
-          path: '.PKGINFO',
-          data: pkginfoText(
-            DEFAULT_PKGINFO.map(([key, value]) => [key, key === 'pkgname' ? name : value] as const),
-            'd'.repeat(64),
-          ),
-        },
-      ],
-      { endMarker: false },
-    ),
+const file = (path: string, data: string) => ({ path, mode: 0o644, data: Buffer.from(data) });
+
+/** Membre contrôle canonique ; `extra` : lignes ajoutées à .PKGINFO (provides, replaces...). */
+const controlMember = (name: string, extra: readonly (readonly [string, string])[] = []) => {
+  const lines = DEFAULT_PKGINFO.filter(([key]) => key !== 'replaces').map(
+    ([key, value]) => [key, key === 'pkgname' ? name : value] as const,
   );
+  return gzipSync(
+    writeCanonicalTar([file('.PKGINFO', pkginfoText([...lines, ...extra], 'd'.repeat(64)))], { endMarker: false }),
+  );
+};
 
 const indexBlock = (name: string) => `C:Q1${'a'.repeat(27)}=\nP:${name}\nV:1.0-r0\nA:x86_64\nS:10\nI:4\nT:demo\n\n`;
-const indexMember = (...names: string[]) =>
+const indexText = (text: string) =>
   gzipSync(
-    buildTar([
-      { path: 'DESCRIPTION', data: 'lockmaster alpine-3 stable' },
-      { path: 'APKINDEX', data: names.map(indexBlock).join('') },
-    ]),
+    writeCanonicalTar([file('DESCRIPTION', 'lockmaster alpine-3 stable'), file('APKINDEX', text)], { endMarker: true }),
   );
+const indexMember = (...names: string[]) => indexText(names.map(indexBlock).join(''));
 
 const INDEX_CONTEXT = { repo: 'alpine-3', channel: 'stable', generation: 7, arch: 'x86_64' };
 const indexRequest = (keyId: string, bytes: Uint8Array, context = INDEX_CONTEXT): SignRequest => ({
@@ -156,6 +151,12 @@ describe('sign : apk-index', () => {
 
   it.each([
     ['nom hors motifs', indexMember('hello', 'openssl'), 'SIGNER_CHECK_NAME'],
+    [
+      'p: versionné hors motifs',
+      indexText(indexBlock('hello').replace('T:demo\n', 'T:demo\np:openssl=99.0-r0\n')),
+      'SIGNER_CHECK_NAME',
+    ],
+    ['r: hors motifs', indexText(indexBlock('hello').replace('T:demo\n', 'T:demo\nr:openssl\n')), 'SIGNER_CHECK_NAME'],
     ['archive arbitraire', gzipSync(Buffer.from('signe ceci')), 'SIGNER_CHECK_FORMAT'],
     ['contenu qui n est pas du gzip', Buffer.from('signe ceci'), 'SIGNER_CHECK_FORMAT'],
     ['membre de contrôle de paquet', controlMember('hello'), 'SIGNER_CHECK_FORMAT'],
@@ -195,6 +196,15 @@ describe('sign : apk-package', () => {
   it.each([
     ['nom hors motifs', controlMember('openssl'), 'SIGNER_CHECK_NAME'],
     ['nom au-delà de 128 caractères', controlMember(`lockmaster-${'a'.repeat(120)}`), 'SIGNER_CHECK_NAME'],
+    ['provides versionné hors motifs', controlMember('hello', [['provides', 'openssl=99.0-r0']]), 'SIGNER_CHECK_NAME'],
+    ['replaces hors motifs', controlMember('hello', [['replaces', 'openssl']]), 'SIGNER_CHECK_NAME'],
+    [
+      'tar non canonique',
+      gzipSync(
+        buildTar([{ path: '.PKGINFO', data: pkginfoText(DEFAULT_PKGINFO, 'd'.repeat(64)) }], { endMarker: false }),
+      ),
+      'SIGNER_CHECK_FORMAT',
+    ],
     ['APKINDEX à la place du contrôle', indexMember('hello'), 'SIGNER_CHECK_FORMAT'],
     ['contenu arbitraire', Buffer.from('signe ceci'), 'SIGNER_CHECK_FORMAT'],
   ])('refuse avant de signer : %s', async (_label, bytes, code) => {

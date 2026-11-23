@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { apkKeyFingerprint, verifyApk } from '../../../src/crypto/apk-rsa.js';
 import { generateOpenPgpKey, verifyClearsigned, verifyDetached } from '../../../src/crypto/openpgp.js';
 import { encodeFrame } from '../../../src/domain/signer-protocol.js';
+import { writeCanonicalTar } from '../../../src/formats/common/tar-canonical.js';
 import { formatReleaseDate } from '../../../src/formats/deb/release.js';
 import { loadSignerConfig } from '../../../src/signer/config.js';
 import { SignatureJournal } from '../../../src/signer/journal.js';
@@ -13,7 +14,6 @@ import { startSigner } from '../../../src/signer/server.js';
 import { openSignerDatabase } from '../../../src/signer/store.js';
 import { createSignerClient } from '../../../src/signer-client/client.js';
 import { DEFAULT_PKGINFO, pkginfoText } from '../../fixtures/builders/apk.js';
-import { buildTar } from '../../fixtures/builders/tar.js';
 import { LogCapture } from '../../helpers/deps.js';
 import { rawExchange, signerCli, signerInstallation } from '../../helpers/signer.js';
 
@@ -263,16 +263,17 @@ describe('opérations du socket', () => {
     const { client } = await running();
     const apkIdentity = { ...identity, repoName: 'alpine-3', repoFormat: 'apk' as const };
     const key = (await client.generateKey({ purpose: 'repo', kind: 'apk-rsa', identity: apkIdentity })).key;
+    const file = (path: string, data: string) => ({ path, mode: 0o644, data: Buffer.from(data) });
     const index = gzipSync(
-      buildTar([
-        { path: 'DESCRIPTION', data: 'alpine-3' },
-        { path: 'APKINDEX', data: `C:Q1${'a'.repeat(27)}=\nP:hello\nV:1.0-r0\n\n` },
-      ]),
+      writeCanonicalTar(
+        [file('DESCRIPTION', 'alpine-3'), file('APKINDEX', `C:Q1${'a'.repeat(27)}=\nP:hello\nV:1.0-r0\n\n`)],
+        { endMarker: true },
+      ),
     );
     const context = { repo: 'alpine-3', channel: 'stable', generation: 2, arch: 'x86_64' };
     expect(verifyApk(key.publicKey, index, await client.signApkIndex(key.id, index, context))).toBe(true);
     const control = gzipSync(
-      buildTar([{ path: '.PKGINFO', data: pkginfoText(DEFAULT_PKGINFO, 'd'.repeat(64)) }], { endMarker: false }),
+      writeCanonicalTar([file('.PKGINFO', pkginfoText(DEFAULT_PKGINFO, 'd'.repeat(64)))], { endMarker: false }),
     );
     expect(verifyApk(key.publicKey, control, await client.signApkPackage(key.id, control, { repo: 'alpine-3' }))).toBe(
       true,

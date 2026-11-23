@@ -319,9 +319,16 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   `.SIGN.RSA256.<keyname>.rsa.pub` (signature RSA PKCS#1 v1.5 SHA-256 du flux gzip n°2) ;
   flux gzip n°2 = tar contenant `DESCRIPTION` et `APKINDEX`. Concaténer.
   Produire aussi `.SIGN.RSA.` (SHA-1) **seulement** si un client ancien l'exige (option, désactivée).
-- Paquets : apk vérifie aussi la signature des paquets avec les clés de `/etc/apk/keys`.
-  Modes `preserve` / `resign` comme pour RPM : `resign` remplace le membre signature d'un `.apk`
-  par une signature de la clé du dépôt (nouveau blob). Validé en e2e avec `apk add` sur Alpine
+- Le flux n°2 est un **tar canonique** (`src/formats/common/tar-canonical.ts`), le seul que le signataire
+  accepte (ADR-0009, précision du 2026-11-23). apk lit les deux flux comme un seul tar, et le flux n°1
+  n'est pas signé. Le tar canonique a donc des champs d'en-tête fixes, un bourrage nul, aucun en-tête
+  étendu, et le mot `ustar` n'y figure qu'aux en-têtes. Les noms `P:`, les `p:` versionnés hors espace
+  de noms et les `r:` doivent suivre les motifs de la clé.
+- Paquets : apk vérifie la signature d'un `.apk` installé depuis un fichier (`apk add ./x.apk`,
+  `apk verify`). Depuis un dépôt, il compare seulement le membre contrôle au `C:` de l'index signé (lecture
+  d'apk-tools 2.14, à confirmer en e2e). Modes `preserve` / `resign` comme pour RPM : `resign`
+  reconstruit le membre contrôle en tar canonique et le fait signer par la clé du dépôt (nouveau blob,
+  nouveau `C:`). Validé en e2e avec `apk add` sur Alpine
   3.20+ (apk-tools 2.x). apk-tools 3 (format v3/ADB) : hors périmètre v1, documenter.
 
 ### 4.4 Configuration client

@@ -115,13 +115,33 @@ Fichiers de référence : `packaging/systemd/`, `deploy/quadlet/`, `deploy/compo
   contrôles par type ne tenant pas dans l'objectif initial. Le code pur partagé avec l'application
   (`src/domain/signing-key.ts`, `src/domain/canonical-json.ts`, protocole) n'est pas compté.
 
-## Précision (2026-11-23) : contrôle des noms dans `apk-index`
+## Précision (2026-11-23) : contrôles des demandes APK
 
-Un index APK signé désigne chaque paquet par l'empreinte de son membre contrôle (`C:`). Si apk se
-contente de cette empreinte pour un paquet téléchargé depuis le dépôt (point à confirmer par l'e2e de
-M5), un index signé suffit à faire installer un paquet sans membre signature. Le contrôle `pkgname`
-d'`apk-package` serait alors contourné. Le signataire refuse donc aussi un `APKINDEX` dont un bloc a un
-`P:` hors des motifs liés à la clé (`SIGNER_CHECK_NAME`).
+Lecture d'apk-tools 2.14 (branche `2.14-stable`, à confirmer par l'e2e de M5) :
+- **Pas de signature de paquet à l'installation** : depuis un dépôt, apk ne vérifie pas la signature
+  du `.apk`. Il compare seulement son membre contrôle à l'empreinte `C:` de l'index signé
+  (`apk_db_unpack_pkg` : `APK_SIGN_VERIFY_IDENTITY`). Un index signé suffit donc à faire installer un
+  paquet.
+- **Flux tar continu** : apk lit tous les membres gzip comme un seul flux tar (`gzi_read`). Il saute
+  une seconde entrée `.SIGN.*` selon sa taille déclarée, exige la magie `ustar` (5 octets) à chaque
+  en-tête, mais ne vérifie pas la somme de contrôle (`apk_tar_parse`). Le membre de signature n'est pas
+  signé : une application compromise peut y placer une entrée qui déborde et décaler la lecture d'apk
+  dans le membre signé, jusqu'à un en-tête caché dans un bourrage, un champ non lu ou un script.
+
+Conséquences pour le signataire :
+- **Tar canonique** : il n'accepte qu'un tar canonique (`src/formats/common/tar-canonical.ts`), égal octet
+  à octet à celui qu'il reconstruit à partir des entrées lues : champs d'en-tête fixes, bourrage nul,
+  aucun en-tête étendu. La magie `ustar` n'y figure qu'à la place prévue de chaque en-tête : une lecture
+  décalée tombe sur un bloc sans magie (erreur d'apk) ou sur un bloc nul (fin d'archive). Un contenu qui
+  contient le mot `ustar` (une description « mustard », par exemple) est donc refusé. La publication
+  (M5) produit ces tar canoniques et reconstruit le membre contrôle d'un paquet re-signé.
+- **Noms revendiqués** : dans l'APKINDEX comme dans `.PKGINFO`, le nom du paquet (`P:`, `pkgname`), ses
+  `provides` versionnés hors espace de noms (`p:openssl=99`, mais pas `so:` ni `cmd:`) et ses
+  `replaces` (`r:`) doivent être conformes aux motifs liés à la clé (`SIGNER_CHECK_NAME`).
+- **Risque résiduel `install_if`** : il n'est pas contrôlé par le signataire, car ses noms désignent
+  d'autres paquets (`lang`, `busybox`) par construction. Il est traité par la revue obligatoire de SEC-02
+  dans le pipeline et par l'épinglage `@<dépôt>` côté client. Une application compromise peut donc faire
+  installer automatiquement un paquet aux motifs autorisés sur un client qui n'épingle pas le dépôt.
 
 Un motif est un glob dont seul `*` est spécial. Il est ancré aux deux bouts et sensible à la casse
 (`nameAllowed`, `src/domain/signing-key.ts`). Une liste vide ne permet de signer aucun paquet.
