@@ -1,7 +1,11 @@
+import { signApk } from '../crypto/apk-rsa.js';
 import { clearsign, detachSign } from '../crypto/openpgp.js';
 import { canonicalJson } from '../domain/canonical-json.js';
 import { LockmasterError } from '../domain/errors.js';
 import type { SignRequest } from '../domain/signer-protocol.js';
+import { nameAllowed } from '../domain/signing-key.js';
+import { readApkControlMember, readApkIndexArchive } from '../formats/apk/signing-input.js';
+import { DEFAULT_LIMITS } from '../formats/common/limits.js';
 import { type ParsedRelease, parseRelease } from '../formats/deb/release.js';
 import type { KeyRecord } from './keystore.js';
 
@@ -22,6 +26,8 @@ export interface CheckLimits {
 }
 
 const DAY_MS = 86_400_000;
+/** Longueur maximale d'un nom de paquet signé (au-delà, il ne tiendrait plus dans l'entrée du journal). */
+const MAX_JOURNALED_NAME = 128;
 
 const refuse = (code: string, reason: string) => new LockmasterError(code, reason);
 
@@ -94,16 +100,69 @@ function auditCheckpoint(
   };
 }
 
-export function prepareSignature(
+/** Nom de paquet signable : conforme aux motifs liés à la clé et assez court pour le journal. */
+function requireAllowedName(name: string, key: KeyRecord): void {
+  if (name.length > MAX_JOURNALED_NAME || !nameAllowed(name, key.identity?.allowedNames ?? [])) {
+    throw refuse('SIGNER_CHECK_NAME', 'nom de paquet hors des motifs liés à la clé');
+  }
+}
+
+/** Lecture stricte d'un contenu APK ; toute erreur de format devient SIGNER_CHECK_FORMAT. */
+async function readApk<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch {
+    throw refuse('SIGNER_CHECK_FORMAT', 'contenu APK mal formé ou de structure inattendue');
+  }
+}
+
+function rsaSignature(content: Uint8Array) {
+  return async (privateKey: string) => ({ signature: signApk(privateKey, content).toString('base64') });
+}
+
+/** apk-index : flux n°2 d'APKINDEX.tar.gz (DESCRIPTION puis APKINDEX), chaque P: conforme aux motifs. */
+async function apkIndex(
+  request: Extract<SignRequest, { kind: 'apk-index' }>,
+  key: KeyRecord,
+  signal: AbortSignal | undefined,
+): Promise<PreparedSignature> {
+  requireKey(key, 'repo', 'apk-rsa', 'apk');
+  if (request.context.repo !== key.identity?.repoName) throw refuse('SIGNER_CHECK_IDENTITY', 'dépôt étranger à la clé');
+  const content = Buffer.from(request.content, 'base64');
+  const { names } = await readApk(() => readApkIndexArchive(content, { limits: DEFAULT_LIMITS, signal }));
+  for (const name of names) requireAllowedName(name, key);
+  return { content, request: { ...request.context, packages: names.length }, sign: rsaSignature(content) };
+}
+
+/** apk-package : membre contrôle compressé d'un .apk, pkgname conforme aux motifs. */
+async function apkPackage(
+  request: Extract<SignRequest, { kind: 'apk-package' }>,
+  key: KeyRecord,
+  signal: AbortSignal | undefined,
+): Promise<PreparedSignature> {
+  requireKey(key, 'repo', 'apk-rsa', 'apk');
+  if (request.context.repo !== key.identity?.repoName) throw refuse('SIGNER_CHECK_IDENTITY', 'dépôt étranger à la clé');
+  const content = Buffer.from(request.content, 'base64');
+  const { name } = await readApk(() => readApkControlMember(content, { limits: DEFAULT_LIMITS, signal }));
+  requireAllowedName(name, key);
+  return { content, request: { repo: request.context.repo, name }, sign: rsaSignature(content) };
+}
+
+export async function prepareSignature(
   request: SignRequest,
   key: KeyRecord,
   now: Date,
   limits: CheckLimits,
-): PreparedSignature {
+  signal?: AbortSignal,
+): Promise<PreparedSignature> {
   switch (request.kind) {
     case 'apt-release':
       return aptRelease(request, key, now, limits);
     case 'audit-checkpoint':
       return auditCheckpoint(request, key);
+    case 'apk-index':
+      return apkIndex(request, key, signal);
+    case 'apk-package':
+      return apkPackage(request, key, signal);
   }
 }

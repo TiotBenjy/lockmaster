@@ -37,6 +37,38 @@ function identityValid(identity: KeyIdentity, kind: KeyKind): boolean {
   );
 }
 
+/**
+ * Vrai si `name` correspond à l'un des motifs (glob dont seul `*` est spécial, ancré, sensible à la
+ * casse). Parcours à deux indices avec retour au dernier `*` : temps borné par longueur x longueur,
+ * sans expression régulière construite depuis le motif.
+ */
+export function nameAllowed(name: string, patterns: readonly string[]): boolean {
+  return patterns.some((pattern) => globMatch(name, pattern));
+}
+
+function globMatch(name: string, pattern: string): boolean {
+  let n = 0;
+  let p = 0;
+  let star = -1;
+  let resume = 0;
+  while (n < name.length) {
+    if (p < pattern.length && pattern[p] === '*') {
+      star = p++;
+      resume = n;
+    } else if (p < pattern.length && pattern[p] === name[n]) {
+      p++;
+      n++;
+    } else if (star >= 0) {
+      p = star + 1;
+      n = ++resume;
+    } else {
+      return false;
+    }
+  }
+  while (p < pattern.length && pattern[p] === '*') p++;
+  return p === pattern.length;
+}
+
 export const invalidKey = () => new LockmasterError('KEY_INVALID', 'clé ou identité de clé invalide');
 
 /**

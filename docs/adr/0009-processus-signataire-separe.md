@@ -33,7 +33,7 @@ et l'application écrit cette base de toute façon). Il vérifie ce qu'on lui de
 | `apt-release` (renvoie `InRelease` + `Release.gpg`) | OpenPGP du dépôt | analyse RFC 822 stricte ; `Origin`/`Label` = identité liée à la clé ; `Date` ~maintenant (±5 min) ; `Valid-Until` <= Date + 30 j ; uniquement des lignes de sommes de contrôle bien formées |
 | `rpm-repomd` (renvoie `repomd.xml.asc`) | OpenPGP du dépôt | XML bien formé, élément racine `repomd`, `revision` ~maintenant, uniquement des entrées `data` |
 | `rpm-header` (signature d'en-tête de paquet, mode `resign`) | OpenPGP du dépôt | en-tête RPM analysé avec les mêmes limites que `docs/03` ; `NAME` conforme aux motifs de noms liés à la clé |
-| `apk-index` (renvoie la signature RSA de l'APKINDEX) | RSA APK du dépôt | flux gzip contenant un tar avec exactement `DESCRIPTION` et `APKINDEX` |
+| `apk-index` (renvoie la signature RSA de l'APKINDEX) | RSA APK du dépôt | flux gzip contenant un tar avec exactement `DESCRIPTION` et `APKINDEX` ; `P:` de chaque bloc conforme aux motifs liés à la clé (précision ci-dessous) |
 | `apk-package` (mode `resign`) | RSA APK du dépôt | membre de contrôle `.PKGINFO` analysé ; `pkgname` conforme aux motifs liés à la clé |
 | `audit-checkpoint` | clé d'audit | structure `{seq, hash, at}` uniquement |
 
@@ -114,3 +114,18 @@ Fichiers de référence : `packaging/systemd/`, `deploy/quadlet/`, `deploy/compo
 - **Taille** : objectif porté de 1 500 à 2 000 lignes pour `src/signer/`, la demande `sign` et ses six
   contrôles par type ne tenant pas dans l'objectif initial. Le code pur partagé avec l'application
   (`src/domain/signing-key.ts`, `src/domain/canonical-json.ts`, protocole) n'est pas compté.
+
+## Précision (2026-11-23) : contrôle des noms dans `apk-index`
+
+Un index APK signé désigne chaque paquet par l'empreinte de son membre contrôle (`C:`). Si apk se
+contente de cette empreinte pour un paquet téléchargé depuis le dépôt (point à confirmer par l'e2e de
+M5), un index signé suffit à faire installer un paquet sans membre signature. Le contrôle `pkgname`
+d'`apk-package` serait alors contourné. Le signataire refuse donc aussi un `APKINDEX` dont un bloc a un
+`P:` hors des motifs liés à la clé (`SIGNER_CHECK_NAME`).
+
+Un motif est un glob dont seul `*` est spécial. Il est ancré aux deux bouts et sensible à la casse
+(`nameAllowed`, `src/domain/signing-key.ts`). Une liste vide ne permet de signer aucun paquet.
+
+Les contenus APK passent en base64 canonique dans la demande (octets compressés du membre gzip signé).
+La réponse est `{signature}` en base64 : le contenu de `.SIGN.RSA256.<clé>`, que l'application place
+elle-même dans le membre signature.

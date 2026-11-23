@@ -16,6 +16,12 @@ const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
 const name = z.string().min(1).max(63);
 
 const keyId = z.string().regex(/^[0-9A-Za-z_-]{1,64}$/);
+/** Base64 canonique (réencodage identique), non vide ; la trame plafonne déjà le tout à 16 Mio. */
+const base64 = z
+  .string()
+  .min(4)
+  .max(15 * 1024 * 1024)
+  .refine((value) => Buffer.from(value, 'base64').toString('base64') === value);
 const identitySchema = z.strictObject({
   repoName: z.string().max(63),
   repoFormat: z.enum(['deb', 'rpm', 'apk']),
@@ -56,6 +62,26 @@ const requestSchema = z.union([
     keyId,
     kind: z.literal('audit-checkpoint'),
     checkpoint: z.strictObject({ seq: z.number().int().min(1), hash: sha256Hex, at: z.number().int().min(0) }),
+  }),
+  // RSA APK : octets compressés d'un membre gzip, en base64 (flux n°2 d'APKINDEX.tar.gz, membre contrôle).
+  z.strictObject({
+    op: z.literal('sign'),
+    keyId,
+    kind: z.literal('apk-index'),
+    content: base64,
+    context: z.strictObject({
+      repo: name,
+      channel: name,
+      generation: z.number().int().min(0),
+      arch: z.string().regex(/^[a-z0-9_]{1,32}$/),
+    }),
+  }),
+  z.strictObject({
+    op: z.literal('sign'),
+    keyId,
+    kind: z.literal('apk-package'),
+    content: base64,
+    context: z.strictObject({ repo: name }),
   }),
 ]);
 export type SignerRequest = z.infer<typeof requestSchema>;
@@ -110,6 +136,9 @@ export const checkpointSignatureSchema = z.strictObject({
   payload: z.string().max(1024),
   signature: z.string().max(64 * 1024),
 });
+
+/** apk-index, apk-package : signature RSA PKCS#1 v1.5 SHA-256 en base64 (contenu de `.SIGN.RSA256.<clé>`). */
+export const apkSignatureSchema = z.strictObject({ signature: z.string().max(2048) });
 
 export const logSchema = z.strictObject({
   entries: z.array(

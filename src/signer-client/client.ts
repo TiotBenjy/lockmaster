@@ -2,6 +2,7 @@ import { createConnection } from 'node:net';
 import { z } from 'zod';
 import { LockmasterError } from '../domain/errors.js';
 import {
+  apkSignatureSchema,
   aptReleaseSignatureSchema,
   checkpointSignatureSchema,
   encodeFrame,
@@ -38,11 +39,17 @@ export type AptReleaseSignature = z.infer<typeof aptReleaseSignatureSchema>;
 export type CheckpointSignature = z.infer<typeof checkpointSignatureSchema>;
 type AptReleaseContext = Extract<SignRequest, { kind: 'apt-release' }>['context'];
 type Checkpoint = Extract<SignRequest, { kind: 'audit-checkpoint' }>['checkpoint'];
+type ApkIndexContext = Extract<SignRequest, { kind: 'apk-index' }>['context'];
+type ApkPackageContext = Extract<SignRequest, { kind: 'apk-package' }>['context'];
 
 export interface SignerClient {
   /** Signe un Release (InRelease et Release.gpg) ; le signataire en contrôle le contenu (ADR-0009). */
   signAptRelease(keyId: string, content: string, context: AptReleaseContext): Promise<AptReleaseSignature>;
   signAuditCheckpoint(keyId: string, checkpoint: Checkpoint): Promise<CheckpointSignature>;
+  /** Signature RSA du flux gzip n°2 d'APKINDEX.tar.gz (contenu de `.SIGN.RSA256.<clé>`). */
+  signApkIndex(keyId: string, member: Uint8Array, context: ApkIndexContext): Promise<Buffer>;
+  /** Signature RSA du membre contrôle compressé d'un .apk (mode `resign`). */
+  signApkPackage(keyId: string, member: Uint8Array, context: ApkPackageContext): Promise<Buffer>;
   ping(): Promise<boolean>;
   status(): Promise<SignerStatus>;
   listKeys(): Promise<PublicSigningKey[]>;
@@ -129,5 +136,23 @@ export function createSignerClient(options: SignerClientOptions): SignerClient {
       call(options, { op: 'sign', keyId, kind: 'apt-release', content, context }, aptReleaseSignatureSchema),
     signAuditCheckpoint: (keyId, checkpoint) =>
       call(options, { op: 'sign', keyId, kind: 'audit-checkpoint', checkpoint }, checkpointSignatureSchema),
+    signApkIndex: async (keyId, member, context) => {
+      const content = Buffer.from(member).toString('base64');
+      const result = await call(
+        options,
+        { op: 'sign', keyId, kind: 'apk-index', content, context },
+        apkSignatureSchema,
+      );
+      return Buffer.from(result.signature, 'base64');
+    },
+    signApkPackage: async (keyId, member, context) => {
+      const content = Buffer.from(member).toString('base64');
+      const result = await call(
+        options,
+        { op: 'sign', keyId, kind: 'apk-package', content, context },
+        apkSignatureSchema,
+      );
+      return Buffer.from(result.signature, 'base64');
+    },
   };
 }

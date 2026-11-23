@@ -92,7 +92,17 @@ describe('requêtes et réponses', () => {
       context: { repo: 'debian-12', channel: 'stable', generation: 42 },
     },
     { op: 'sign', keyId: '01JKEY', kind: 'audit-checkpoint', checkpoint: { seq: 7, hash: 'a'.repeat(64), at: 1 } },
+    {
+      op: 'sign',
+      keyId: '01JKEY',
+      kind: 'apk-index',
+      content: 'H4sIAAAAAAAAAw==',
+      context: { repo: 'alpine-3', channel: 'stable', generation: 4, arch: 'x86_64' },
+    },
+    { op: 'sign', keyId: '01JKEY', kind: 'apk-package', content: 'H4sI', context: { repo: 'alpine-3' } },
   ];
+
+  const apk = { repo: 'alpine-3' };
 
   it.each(valid)('accepte $op tel quel', (request) => {
     expect(parseRequest(request)).toEqual(request);
@@ -122,6 +132,29 @@ describe('requêtes et réponses', () => {
     [
       'hachage de point de contrôle mal formé',
       { op: 'sign', keyId: 'k', kind: 'audit-checkpoint', checkpoint: { seq: 1, hash: 'abc', at: 0 } },
+    ],
+    ['APK en base64 non canonique', { op: 'sign', keyId: 'k', kind: 'apk-package', content: 'H4sJ=', context: apk }],
+    ['APK hors alphabet base64', { op: 'sign', keyId: 'k', kind: 'apk-package', content: 'H4s*', context: apk }],
+    ['APK vide', { op: 'sign', keyId: 'k', kind: 'apk-package', content: '', context: apk }],
+    [
+      'APKINDEX sans architecture',
+      {
+        op: 'sign',
+        keyId: 'k',
+        kind: 'apk-index',
+        content: 'H4sI',
+        context: { repo: 'r', channel: 'c', generation: 1 },
+      },
+    ],
+    [
+      'architecture mal formée',
+      {
+        op: 'sign',
+        keyId: 'k',
+        kind: 'apk-index',
+        content: 'H4sI',
+        context: { repo: 'r', channel: 'c', generation: 1, arch: '../x' },
+      },
     ],
   ])('refuse une demande de signature mal formée : %s', (_label, request) => {
     expect(codeOf(() => parseRequest(request))).toBe('SIGNER_REQUEST_INVALID');

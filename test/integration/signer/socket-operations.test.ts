@@ -1,7 +1,8 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { apkKeyFingerprint } from '../../../src/crypto/apk-rsa.js';
+import { apkKeyFingerprint, verifyApk } from '../../../src/crypto/apk-rsa.js';
 import { generateOpenPgpKey, verifyClearsigned, verifyDetached } from '../../../src/crypto/openpgp.js';
 import { encodeFrame } from '../../../src/domain/signer-protocol.js';
 import { formatReleaseDate } from '../../../src/formats/deb/release.js';
@@ -11,6 +12,8 @@ import type { KeyGenerators } from '../../../src/signer/operations.js';
 import { startSigner } from '../../../src/signer/server.js';
 import { openSignerDatabase } from '../../../src/signer/store.js';
 import { createSignerClient } from '../../../src/signer-client/client.js';
+import { DEFAULT_PKGINFO, pkginfoText } from '../../fixtures/builders/apk.js';
+import { buildTar } from '../../fixtures/builders/tar.js';
 import { LogCapture } from '../../helpers/deps.js';
 import { rawExchange, signerCli, signerInstallation } from '../../helpers/signer.js';
 
@@ -41,14 +44,14 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function running(options: { requestTimeout?: string; generators?: KeyGenerators } = {}) {
+async function running(options: { requestTimeout?: string; generators?: KeyGenerators; clock?: { now(): Date } } = {}) {
   const install = signerInstallation('', options.requestTimeout ?? '30s');
   cleanups.push(install.cleanup);
   expect((await signerCli(['init', '--config', install.config])).code).toBe(0);
   const logs = new LogCapture();
   const signer = await startSigner(loadSignerConfig({ path: install.config, env: {} }), {
     logDestination: logs,
-    clock: { now: () => NOW },
+    clock: options.clock ?? { now: () => NOW },
     generators: options.generators ?? generators,
   });
   cleanups.push(() => signer.stop());
@@ -254,5 +257,50 @@ describe('opérations du socket', () => {
     const checkpoint = await client.signAuditCheckpoint(audit.id, { seq: 1, hash: 'c'.repeat(64), at: NOW.getTime() });
     const payload = new TextEncoder().encode(checkpoint.payload);
     await expect(verifyDetached(audit.publicKey, payload, checkpoint.signature, NOW)).resolves.toBeUndefined();
+  });
+
+  it('signatures APK par le client : APKINDEX et membre contrôle, vérifiables avec la clé publique', async () => {
+    const { client } = await running();
+    const apkIdentity = { ...identity, repoName: 'alpine-3', repoFormat: 'apk' as const };
+    const key = (await client.generateKey({ purpose: 'repo', kind: 'apk-rsa', identity: apkIdentity })).key;
+    const index = gzipSync(
+      buildTar([
+        { path: 'DESCRIPTION', data: 'alpine-3' },
+        { path: 'APKINDEX', data: `C:Q1${'a'.repeat(27)}=\nP:hello\nV:1.0-r0\n\n` },
+      ]),
+    );
+    const context = { repo: 'alpine-3', channel: 'stable', generation: 2, arch: 'x86_64' };
+    expect(verifyApk(key.publicKey, index, await client.signApkIndex(key.id, index, context))).toBe(true);
+    const control = gzipSync(
+      buildTar([{ path: '.PKGINFO', data: pkginfoText(DEFAULT_PKGINFO, 'd'.repeat(64)) }], { endMarker: false }),
+    );
+    expect(verifyApk(key.publicKey, control, await client.signApkPackage(key.id, control, { repo: 'alpine-3' }))).toBe(
+      true,
+    );
+  });
+
+  it('échéance dépassée pendant une signature : SIGNER_TIMEOUT, refus journalisé, rien de signé', async () => {
+    // L'horloge bloque 1,2 s quand la demande la lit : le minuteur d'1 s se déclenche pendant la signature.
+    let stall = false;
+    const clock = {
+      now() {
+        if (stall) {
+          stall = false;
+          const until = Date.now() + 1_200;
+          while (Date.now() < until);
+        }
+        return NOW;
+      },
+    };
+    const { request, journal } = await running({ requestTimeout: '1s', clock });
+    const keyId = (await request({ op: 'generate-key', purpose: 'audit' })).response.result.key.id as string;
+    stall = true;
+    const checkpoint = { seq: 1, hash: 'c'.repeat(64), at: NOW.getTime() };
+    const refused = await request({ op: 'sign', keyId, kind: 'audit-checkpoint', checkpoint });
+    expect(refused.response).toMatchObject({ ok: false, error: { code: 'SIGNER_TIMEOUT' } });
+    expect(refused.raw).not.toContain('PGP SIGNATURE');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const entries = journal().filter((entry) => entry.kind === 'audit-checkpoint');
+    expect(entries).toEqual([expect.objectContaining({ keyId, outcome: 'refused', reason: 'SIGNER_TIMEOUT' })]);
   });
 });
