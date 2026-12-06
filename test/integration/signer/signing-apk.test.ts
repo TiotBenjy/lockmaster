@@ -15,7 +15,7 @@ import { RateLimiter } from '../../../src/signer/rate-limit.js';
 import { SignerSigning } from '../../../src/signer/signing.js';
 import { runTransaction } from '../../../src/system/sqlite-tx.js';
 import { FakeRandom } from '../../fakes/random.js';
-import { DEFAULT_PKGINFO, pkginfoText } from '../../fixtures/builders/apk.js';
+import { DEFAULT_PKGINFO, pkginfoText, signablePkginfoText } from '../../fixtures/builders/apk.js';
 import { buildTar } from '../../fixtures/builders/tar.js';
 
 // Demandes `sign` RSA APK (ADR-0009) : apk-index (flux gzip n°2 d'APKINDEX.tar.gz, chaque P: conforme
@@ -95,7 +95,9 @@ const controlMember = (name: string, extra: readonly (readonly [string, string])
     ([key, value]) => [key, key === 'pkgname' ? name : value] as const,
   );
   return gzipSync(
-    writeCanonicalTar([file('.PKGINFO', pkginfoText([...lines, ...extra], 'd'.repeat(64)))], { endMarker: false }),
+    writeCanonicalTar([file('.PKGINFO', signablePkginfoText([...lines, ...extra], 'd'.repeat(64)))], {
+      endMarker: false,
+    }),
   );
 };
 

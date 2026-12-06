@@ -5,7 +5,7 @@ import { readApkControlMember, readApkIndexArchive } from '../../../../src/forma
 import { FormatError } from '../../../../src/formats/common/errors.js';
 import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
 import { writeCanonicalTar } from '../../../../src/formats/common/tar-canonical.js';
-import { DEFAULT_PKGINFO, pkginfoText } from '../../../fixtures/builders/apk.js';
+import { DEFAULT_PKGINFO, pkginfoText, signablePkginfoText } from '../../../fixtures/builders/apk.js';
 import { buildTar } from '../../../fixtures/builders/tar.js';
 
 // Contenus présentés au signataire pour une signature RSA APK (ADR-0009, docs/03 §4.3) : le membre
@@ -35,7 +35,10 @@ const canon = (entries: readonly Entry[], endMarker: boolean) =>
     ),
   );
 const control = (entries: readonly Entry[]) => canon(entries, false);
-const pkginfo = (lines = DEFAULT_PKGINFO): Entry => ({ path: '.PKGINFO', data: pkginfoText(lines, DATAHASH) });
+const pkginfo = (lines = DEFAULT_PKGINFO): Entry => ({
+  path: '.PKGINFO',
+  data: signablePkginfoText(lines, DATAHASH),
+});
 
 describe('readApkControlMember', () => {
   it('rend le nom du paquet et les noms revendiqués (provides versionnés hors espace de noms, replaces)', async () => {
@@ -75,6 +78,42 @@ describe('readApkControlMember', () => {
     );
     const member = control([pkginfo(), { path: '.post-install', data: hidden, mode: 0o755 }]);
     expect(await codeOf(readApkControlMember(member, options))).toBe('FORMAT_INVALID');
+  });
+
+  // Un en-tête `.PKGINFO` à cheval sur la frontière du membre de signature fait lire à apk une tranche
+  // quelconque du membre signé comme .PKGINFO, où la dernière valeur d'une clé l'emporte : aucun autre
+  // fichier de contrôle ne doit contenir une ligne lisible comme une clé de .PKGINFO.
+  it.each([
+    ['pkgname', '#!/bin/sh\necho ok\npkgname = openssl\n'],
+    ['datahash en première ligne', `datahash = ${'e'.repeat(64)}\n#!/bin/sh\n`],
+    ['sans saut de ligne final', '#!/bin/sh\nreplaces = busybox'],
+  ])('refuse un script contenant une ligne de .PKGINFO : %s', async (_label, script) => {
+    const member = control([pkginfo(), { path: '.post-install', data: script, mode: 0o755 }]);
+    expect(await codeOf(readApkControlMember(member, options))).toBe('FORMAT_INVALID');
+  });
+
+  // apk lit aussi le dernier segment d'une tranche sans saut de ligne (apk_istream_get_delim) : une ligne
+  // revendiquée tronquée (`pkgname = nginx-acme` lu `pkgname = nginx`) doit faire tomber apk sur un bloc
+  // non nul sans magie, donc être suivie d'au moins 769 octets dans .PKGINFO.
+  it.each([
+    ['replaces en fin de .PKGINFO', pkginfoText(DEFAULT_PKGINFO, DATAHASH)],
+    [
+      'pkgname en dernière ligne',
+      `${pkginfoText(DEFAULT_PKGINFO.slice(1), DATAHASH)}# ${'-'.repeat(800)}\npkgname = hello\n`,
+    ],
+    [
+      'provides moins de 769 octets avant la fin',
+      `${pkginfoText(DEFAULT_PKGINFO, DATAHASH)}# ${'-'.repeat(800)}\nprovides = x=1\n# ${'-'.repeat(700)}\n`,
+    ],
+  ])('refuse une ligne revendiquée trop proche de la fin de .PKGINFO : %s', async (_label, text) => {
+    const member = control([{ path: '.PKGINFO', data: text }]);
+    expect(await codeOf(readApkControlMember(member, options))).toBe('FORMAT_INVALID');
+  });
+
+  it('accepte un script dont les lignes ne sont pas des clés de .PKGINFO', async () => {
+    const script = '#!/bin/sh\nx=1\n[ "$x" = 1 ] && echo ok\n  pkgname = indenté\n# pkgname = commentaire\n';
+    const member = control([pkginfo(), { path: '.post-install', data: script, mode: 0o755 }]);
+    expect((await readApkControlMember(member, options)).packages).toEqual(['hello']);
   });
 });
 

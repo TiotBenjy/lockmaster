@@ -13,7 +13,7 @@ import type { KeyGenerators } from '../../../src/signer/operations.js';
 import { startSigner } from '../../../src/signer/server.js';
 import { openSignerDatabase } from '../../../src/signer/store.js';
 import { createSignerClient } from '../../../src/signer-client/client.js';
-import { DEFAULT_PKGINFO, pkginfoText } from '../../fixtures/builders/apk.js';
+import { DEFAULT_PKGINFO, signablePkginfoText } from '../../fixtures/builders/apk.js';
 import { LogCapture } from '../../helpers/deps.js';
 import { rawExchange, signerCli, signerInstallation } from '../../helpers/signer.js';
 
@@ -273,7 +273,7 @@ describe('opérations du socket', () => {
     const context = { repo: 'alpine-3', channel: 'stable', generation: 2, arch: 'x86_64' };
     expect(verifyApk(key.publicKey, index, await client.signApkIndex(key.id, index, context))).toBe(true);
     const control = gzipSync(
-      writeCanonicalTar([file('.PKGINFO', pkginfoText(DEFAULT_PKGINFO, 'd'.repeat(64)))], { endMarker: false }),
+      writeCanonicalTar([file('.PKGINFO', signablePkginfoText(DEFAULT_PKGINFO, 'd'.repeat(64)))], { endMarker: false }),
     );
     expect(verifyApk(key.publicKey, control, await client.signApkPackage(key.id, control, { repo: 'alpine-3' }))).toBe(
       true,

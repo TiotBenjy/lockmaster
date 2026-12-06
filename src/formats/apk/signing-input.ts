@@ -31,6 +31,15 @@ const MAX_DESCRIPTION_BYTES = 4096;
 /** Même règle que pkgname (metadata.ts). */
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const INDEX_LINE = /^([A-Za-z]):(.*)$/;
+/**
+ * Ligne qu'apk lirait comme une clé de .PKGINFO (src/package.c, découpe sur « = »). Un en-tête
+ * `.PKGINFO` à cheval sur la frontière du membre de signature (non signé) fait lire à apk une tranche
+ * quelconque du membre signé comme .PKGINFO, où la dernière valeur d'une clé l'emporte : aucun autre
+ * fichier de contrôle ne doit en contenir.
+ */
+const PKGINFO_LINE = /(?:^|\n)[a-z][a-z0-9_]* = /;
+const CLAIMED_LINE = /^(?:pkgname|provides|replaces) = /;
+const MIN_BYTES_AFTER_CLAIM = 769;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', reason);
@@ -56,7 +65,8 @@ function canonicalEntries(data: Uint8Array, maxEntryBytes: number, endMarker: bo
 /**
  * Noms revendiqués par des `provides` et des `replaces` : un provides versionné hors espace de noms
  * (`so:`, `cmd:`, `pc:`...) peut remplacer un vrai paquet à la résolution, un replaces écraser ses
- * fichiers. Les provides sans version (virtuels) ne sont jamais choisis seuls.
+ * fichiers. Les provides à espace de noms et les provides sans version ne sont pas contrôlés : leurs
+ * noms désignent des bibliothèques ou des virtuels, pas des paquets (risque résiduel, ADR-0009).
  */
 function relationNames(provides: readonly string[], replaces: readonly string[]): string[] {
   const provided = parseApkDependencies(provides);
@@ -69,6 +79,25 @@ function relationNames(provides: readonly string[], replaces: readonly string[])
   ].map((relation) => relation.name);
 }
 
+/**
+ * La tranche relue par apk peut aussi s'arrêter au milieu d'une ligne, dont il lit alors le début
+ * (apk_istream_get_delim rend le dernier segment sans délimiteur) : `pkgname = nginx-acme` deviendrait
+ * `pkgname = nginx`. Après une ligne revendiquée, au moins 769 octets non nuls (512 + 257) restent dans
+ * .PKGINFO : la lecture d'apk, décalée de 1 à 167 octets par rapport à nos en-têtes, tombe alors sur un
+ * bloc non nul sans magie et échoue.
+ */
+function requireClaimsFarFromEnd(bytes: Uint8Array): void {
+  for (let start = 0; start < bytes.length; ) {
+    const newline = bytes.indexOf(0x0a, start);
+    const end = newline < 0 ? bytes.length : newline + 1;
+    const line = Buffer.from(bytes.subarray(start, end)).toString('latin1');
+    if (CLAIMED_LINE.test(line) && bytes.length - end < MIN_BYTES_AFTER_CLAIM) {
+      throw invalid('paquet APK : pkgname, provides ou replaces trop près de la fin de .PKGINFO');
+    }
+    start = end;
+  }
+}
+
 /** apk-package : membre contrôle compressé (`.PKGINFO` et scripts seulement, tar canonique sans fin). */
 export async function readApkControlMember(bytes: Uint8Array, options: ParseOptions): Promise<ApkClaims> {
   throwIfAborted(options.signal);
@@ -76,6 +105,12 @@ export async function readApkControlMember(bytes: Uint8Array, options: ParseOpti
   const files = readControlFiles(canonicalEntries(data, options.limits.maxControlBytes, false, options));
   const pkginfo = files.get('.PKGINFO');
   if (pkginfo === undefined) throw invalid('paquet APK : .PKGINFO absent');
+  for (const [path, content] of files) {
+    if (path !== '.PKGINFO' && PKGINFO_LINE.test(Buffer.from(content).toString('latin1'))) {
+      throw invalid('paquet APK : ligne de .PKGINFO dans un autre fichier de contrôle');
+    }
+  }
+  requireClaimsFarFromEnd(pkginfo);
   const info = parsePkgInfo(pkginfo, options.limits);
   const { name } = readApkMetadata(info);
   return { packages: [name], names: [name, ...relationNames(info.all('provides'), info.all('replaces'))] };
