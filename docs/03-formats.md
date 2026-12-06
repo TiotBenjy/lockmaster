@@ -322,8 +322,13 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
 - Le flux n°2 est un **tar canonique** (`src/formats/common/tar-canonical.ts`), le seul que le signataire
   accepte (ADR-0009, précision du 2026-11-23). apk lit les deux flux comme un seul tar, et le flux n°1
   n'est pas signé. Le tar canonique a donc des champs d'en-tête fixes, un bourrage nul, aucun en-tête
-  étendu, et le mot `ustar` n'y figure qu'aux en-têtes. Les noms `P:`, les `p:` versionnés hors espace
-  de noms et les `r:` doivent suivre les motifs de la clé.
+  étendu, et le mot `ustar` n'y figure qu'aux en-têtes. Les noms `P:` et les `p:` versionnés hors espace
+  de noms doivent suivre les motifs de la clé ; les `r:` aussi, sans garantie propre (apk ne les lit pas
+  dans un index de dépôt).
+- Membre de contrôle présenté à la signature (`apk-package`) : aucune ligne `clé = ` ni `X:` hors de
+  `.PKGINFO`, aucun octet nul dans `.PKGINFO`, au moins 769 octets après chaque ligne `pkgname`,
+  `provides` ou `replaces` (ADR-0009, précision APK). La publication (M5) reconstruit ce membre sans
+  recopier les octets envoyés, commentaires compris.
 - Paquets : apk vérifie la signature d'un `.apk` installé depuis un fichier (`apk add ./x.apk`,
   `apk verify`). Depuis un dépôt, il compare seulement le membre contrôle au `C:` de l'index signé (lecture
   d'apk-tools 2.14, à confirmer en e2e). Modes `preserve` / `resign` comme pour RPM : `resign`

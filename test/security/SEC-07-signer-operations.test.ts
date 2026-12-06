@@ -15,7 +15,7 @@ import { SqliteKeyStore } from '../../src/signer/keystore-sqlite.js';
 import type { KeyGenerators } from '../../src/signer/operations.js';
 import { startSigner } from '../../src/signer/server.js';
 import { openSignerDatabase } from '../../src/signer/store.js';
-import { DEFAULT_PKGINFO, signablePkginfoText } from '../fixtures/builders/apk.js';
+import { DEFAULT_PKGINFO, pkginfoText, signablePkginfoText } from '../fixtures/builders/apk.js';
 import { LogCapture } from '../helpers/deps.js';
 import { rawExchange, signerCli, signerInstallation } from '../helpers/signer.js';
 
@@ -297,6 +297,26 @@ describe('SEC-07 : demande de signature non conforme refusée et journalisée', 
     const content = member.toString('base64');
     const refused = await send({ op: 'sign', keyId, kind: 'apk-package', content, context: { repo: 'alpine-3' } });
     expect(refused.response).toMatchObject({ ok: false, error: { code: 'SIGNER_CHECK_FORMAT' } });
+    const entries = inspect((_keys, journal) => journal.list({ afterSeq: 0, limit: 10 }));
+    expect(entries.at(-1)).toMatchObject({ kind: 'apk-package', keyId, outcome: 'refused' });
+    expect(entries.filter((entry) => entry.outcome === 'signed')).toHaveLength(0);
+  });
+
+  it('apk-package : octets nuls après pkgname dans .PKGINFO (lecture tronquée par apk), refus journalisé', async () => {
+    const { send, inspect } = await signer();
+    const identity = { ...apkIdentity, allowedNames: ['lockmaster-*'] };
+    const keyId = (await send({ op: 'generate-key', purpose: 'repo', kind: 'apk-rsa', identity })).response.result.key
+      .id as string;
+    const lines = [
+      ...DEFAULT_PKGINFO.filter(([key]) => key !== 'pkgname' && key !== 'replaces'),
+      ['pkgname', 'lockmaster-agent-acme'] as const,
+    ];
+    const pkginfo = `${pkginfoText(lines, 'd'.repeat(64))}#${'\0'.repeat(900)}\n`;
+    const member = gzipSync(writeCanonicalTar([file('.PKGINFO', pkginfo)], { endMarker: false }));
+    const content = member.toString('base64');
+    const refused = await send({ op: 'sign', keyId, kind: 'apk-package', content, context: { repo: 'alpine-3' } });
+    expect(refused.response).toMatchObject({ ok: false, error: { code: 'SIGNER_CHECK_FORMAT' } });
+    expect(refused.raw).not.toContain('"signature"');
     const entries = inspect((_keys, journal) => journal.list({ afterSeq: 0, limit: 10 }));
     expect(entries.at(-1)).toMatchObject({ kind: 'apk-package', keyId, outcome: 'refused' });
     expect(entries.filter((entry) => entry.outcome === 'signed')).toHaveLength(0);

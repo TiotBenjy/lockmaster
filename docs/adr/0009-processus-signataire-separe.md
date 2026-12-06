@@ -135,13 +135,29 @@ Conséquences pour le signataire :
   décalée tombe sur un bloc sans magie (erreur d'apk) ou sur un bloc nul (fin d'archive). Un contenu qui
   contient le mot `ustar` (une description « mustard », par exemple) est donc refusé. La publication
   (M5) produit ces tar canoniques et reconstruit le membre contrôle d'un paquet re-signé.
-- **Noms revendiqués** : dans l'APKINDEX comme dans `.PKGINFO`, le nom du paquet (`P:`, `pkgname`), ses
-  `provides` versionnés hors espace de noms (`p:openssl=99`, mais pas `so:` ni `cmd:`) et ses
-  `replaces` (`r:`) doivent être conformes aux motifs liés à la clé (`SIGNER_CHECK_NAME`).
-- **Risque résiduel `install_if`** : il n'est pas contrôlé par le signataire, car ses noms désignent
-  d'autres paquets (`lang`, `busybox`) par construction. Il est traité par la revue obligatoire de SEC-02
-  dans le pipeline et par l'épinglage `@<dépôt>` côté client. Une application compromise peut donc faire
-  installer automatiquement un paquet aux motifs autorisés sur un client qui n'épingle pas le dépôt.
+- **Noms revendiqués** : dans l'APKINDEX comme dans `.PKGINFO`, le nom du paquet (`P:`, `pkgname`) et
+  ses `provides` versionnés hors espace de noms (`p:openssl=99`, mais pas `so:` ni `cmd:`) doivent être
+  conformes aux motifs liés à la clé (`SIGNER_CHECK_NAME`). Les `replaces` aussi, mais le contrôle ne
+  porte que pour `apk-package` : apk ne lit pas `r:` dans un index de dépôt et prend les `replaces` dans
+  le `.PKGINFO` du paquet à l'installation. Le contrôle de `r:` dans `apk-index` est gardé par cohérence,
+  sans garantie propre.
+- **Membre de contrôle relu par une lecture décalée** : un en-tête `.PKGINFO` ou `APKINDEX` à cheval sur
+  la frontière du membre de signature fait lire à apk une tranche quelconque du membre de contrôle signé,
+  où la dernière valeur d'une clé l'emporte. Le signataire refuse donc, pour `apk-package` : dans un
+  fichier de contrôle autre que `.PKGINFO`, une ligne lisible comme une clé de `.PKGINFO` (`clé = `) ou
+  comme une ligne d'APKINDEX (`X:`), les deux types partageant la clé du dépôt ; dans `.PKGINFO`, tout
+  octet nul (commentaires compris) et toute ligne `pkgname`, `provides` ou `replaces` suivie de moins de
+  769 octets. apk lit le dernier segment d'une tranche sans délimiteur (`pkgname = nginx-acme` lu
+  `pkgname = nginx`) : avec 769 octets non nuls à suivre, sa lecture décalée tombe sur un bloc non nul
+  sans magie et échoue, alors qu'un bloc nul serait lu comme une fin d'archive.
+- **Risque résiduel `install_if` et provides non contrôlés** : `install_if` n'est pas contrôlé par le
+  signataire, car ses noms désignent d'autres paquets (`lang`, `busybox`) par construction. Les provides à
+  espace de noms (`so:`, `cmd:`, `pc:`) et les provides sans version ne le sont pas non plus : leurs noms
+  désignent des bibliothèques ou des virtuels, et un provides versionné `so:libcrypto.so.3=99` peut faire
+  préférer un paquet aux motifs autorisés à la résolution. Ces cas sont traités par la revue obligatoire
+  de SEC-02 dans le pipeline et par l'épinglage `@<dépôt>` côté client. Une application compromise peut
+  donc faire installer un paquet aux motifs autorisés sur un client qui n'épingle pas le dépôt (e2e de
+  M5 : `p:so:libcrypto.so.3=99` sur un client non épinglé).
 
 Un motif est un glob dont seul `*` est spécial. Il est ancré aux deux bouts et sensible à la casse
 (`nameAllowed`, `src/domain/signing-key.ts`). Une liste vide ne permet de signer aucun paquet.

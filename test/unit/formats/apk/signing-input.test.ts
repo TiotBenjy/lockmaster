@@ -110,8 +110,35 @@ describe('readApkControlMember', () => {
     expect(await codeOf(readApkControlMember(member, options))).toBe('FORMAT_INVALID');
   });
 
+  // Les 769 octets doivent être non nuls : apk lit un bloc nul comme une fin d'archive, pas comme une
+  // erreur, et la tranche tronquée (`pkgname = nginx`) serait alors acceptée. Aucun octet nul n'est admis
+  // dans .PKGINFO, commentaires compris.
+  it.each([
+    [
+      'commentaire nul après la dernière ligne revendiquée',
+      `${pkginfoText(DEFAULT_PKGINFO, DATAHASH)}#${'\0'.repeat(900)}\n`,
+    ],
+    ['octet nul dans le commentaire final', `${signablePkginfoText(DEFAULT_PKGINFO, DATAHASH)}# a\0b\n`],
+  ])('refuse un octet nul dans .PKGINFO : %s', async (_label, text) => {
+    const member = control([{ path: '.PKGINFO', data: text }]);
+    expect(await codeOf(readApkControlMember(member, options))).toBe('FORMAT_INVALID');
+  });
+
+  // apk-package et apk-index partagent la clé du dépôt : un en-tête `APKINDEX` à cheval sur la frontière
+  // ferait lire le membre contrôle signé comme un APKINDEX. Aucun fichier de contrôle ne contient une ligne
+  // lisible comme une ligne d'APKINDEX (`X:valeur`).
+  it.each([
+    ['P:', '#!/bin/sh\necho ok\nP:openssl\n'],
+    ['première ligne', 'V:99\n#!/bin/sh\n'],
+    ['sans saut de ligne final', '#!/bin/sh\nC:Q1aaaa='],
+  ])("refuse un script contenant une ligne d'APKINDEX : %s", async (_label, script) => {
+    const member = control([pkginfo(), { path: '.post-install', data: script, mode: 0o755 }]);
+    expect(await codeOf(readApkControlMember(member, options))).toBe('FORMAT_INVALID');
+  });
+
   it('accepte un script dont les lignes ne sont pas des clés de .PKGINFO', async () => {
-    const script = '#!/bin/sh\nx=1\n[ "$x" = 1 ] && echo ok\n  pkgname = indenté\n# pkgname = commentaire\n';
+    const script =
+      '#!/bin/sh\nx=1\n[ "$x" = 1 ] && echo ok\n  pkgname = indenté\n# pkgname = commentaire\necho P:ok\n  V:1\n';
     const member = control([pkginfo(), { path: '.post-install', data: script, mode: 0o755 }]);
     expect((await readApkControlMember(member, options)).packages).toEqual(['hello']);
   });

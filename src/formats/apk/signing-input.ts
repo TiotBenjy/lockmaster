@@ -32,12 +32,13 @@ const MAX_DESCRIPTION_BYTES = 4096;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const INDEX_LINE = /^([A-Za-z]):(.*)$/;
 /**
- * Ligne qu'apk lirait comme une clé de .PKGINFO (src/package.c, découpe sur « = »). Un en-tête
- * `.PKGINFO` à cheval sur la frontière du membre de signature (non signé) fait lire à apk une tranche
- * quelconque du membre signé comme .PKGINFO, où la dernière valeur d'une clé l'emporte : aucun autre
- * fichier de contrôle ne doit en contenir.
+ * Lignes qu'apk lirait comme une clé de .PKGINFO (src/package.c, découpe sur « = ») ou comme une ligne
+ * d'APKINDEX (`X:valeur`, même clé RSA du dépôt pour apk-index). Un en-tête `.PKGINFO` ou `APKINDEX` à
+ * cheval sur la frontière du membre de signature (non signé) fait lire à apk une tranche quelconque du
+ * membre signé, où la dernière valeur d'une clé l'emporte : aucun fichier de contrôle autre que .PKGINFO
+ * ne doit en contenir.
  */
-const PKGINFO_LINE = /(?:^|\n)[a-z][a-z0-9_]* = /;
+const FOREIGN_LINE = /(?:^|\n)(?:[a-z][a-z0-9_]* = |[A-Za-z]:)/;
 const CLAIMED_LINE = /^(?:pkgname|provides|replaces) = /;
 const MIN_BYTES_AFTER_CLAIM = 769;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -82,11 +83,13 @@ function relationNames(provides: readonly string[], replaces: readonly string[])
 /**
  * La tranche relue par apk peut aussi s'arrêter au milieu d'une ligne, dont il lit alors le début
  * (apk_istream_get_delim rend le dernier segment sans délimiteur) : `pkgname = nginx-acme` deviendrait
- * `pkgname = nginx`. Après une ligne revendiquée, au moins 769 octets non nuls (512 + 257) restent dans
- * .PKGINFO : la lecture d'apk, décalée de 1 à 167 octets par rapport à nos en-têtes, tombe alors sur un
- * bloc non nul sans magie et échoue.
+ * `pkgname = nginx`. Après une ligne revendiquée, au moins 769 octets (512 + 257) restent dans .PKGINFO,
+ * qui ne contient aucun octet nul : la lecture d'apk, décalée de 1 à 167 octets par rapport à nos
+ * en-têtes, tombe alors sur un bloc non nul sans magie et échoue. Un bloc nul serait lu comme une fin
+ * d'archive, et la tranche tronquée acceptée : d'où le refus des octets nuls, commentaires compris.
  */
 function requireClaimsFarFromEnd(bytes: Uint8Array): void {
+  if (bytes.includes(0)) throw invalid('paquet APK : octet nul dans .PKGINFO');
   for (let start = 0; start < bytes.length; ) {
     const newline = bytes.indexOf(0x0a, start);
     const end = newline < 0 ? bytes.length : newline + 1;
@@ -106,8 +109,8 @@ export async function readApkControlMember(bytes: Uint8Array, options: ParseOpti
   const pkginfo = files.get('.PKGINFO');
   if (pkginfo === undefined) throw invalid('paquet APK : .PKGINFO absent');
   for (const [path, content] of files) {
-    if (path !== '.PKGINFO' && PKGINFO_LINE.test(Buffer.from(content).toString('latin1'))) {
-      throw invalid('paquet APK : ligne de .PKGINFO dans un autre fichier de contrôle');
+    if (path !== '.PKGINFO' && FOREIGN_LINE.test(Buffer.from(content).toString('latin1'))) {
+      throw invalid("paquet APK : ligne de .PKGINFO ou d'APKINDEX dans un autre fichier de contrôle");
     }
   }
   requireClaimsFarFromEnd(pkginfo);
