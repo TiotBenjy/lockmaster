@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { encodeFrame } from '../../../src/domain/signer-protocol.js';
@@ -195,7 +195,11 @@ describe('socket du signataire', () => {
   it("remplace un socket orphelin, mais refuse un fichier ordinaire à l'emplacement du socket", async () => {
     const install = await initialized();
     await orphanSocket(install.socket);
-    expect(statSync(install.socket).isSocket()).toBe(true);
+    // Type lu dans le dossier, pas par un stat du chemin réécrit plus bas (CWE-367, alerte CodeQL).
+    const entry = readdirSync(dirname(install.socket), { withFileTypes: true }).find(
+      (dirent) => dirent.name === basename(install.socket),
+    );
+    expect(entry?.isSocket()).toBe(true);
     const config = loadSignerConfig({ path: install.config, env: {} });
     const signer = await startSigner(config, { logDestination: new LogCapture() });
     expect(await createSignerClient({ socketPath: install.socket, timeoutMs: 2000 }).ping()).toBe(true);

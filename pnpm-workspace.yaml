@@ -19,8 +19,11 @@ minimumReleaseAgeStrict: true
 #  - <paquet>@<version> : <GHSA, ...> ; CVSS <score> | KEV ; retrait le <AAAA-MM-JJ>
 # et se retire à cette date (test/unit/packaging/release-age-exceptions.test.ts). Aucune en cours.
 
-# Versions corrigées imposées aux dépendances transitives (fastify -> ajv, @fastify/ajv-compiler,
-# fast-json-stringify) tant que leurs versions ne les exigent pas d'elles-mêmes.
+# Versions corrigées imposées aux dépendances transitives tant que leurs versions ne les exigent pas
+# d'elles-mêmes : fast-uri (fastify -> ajv, @fastify/ajv-compiler, fast-json-stringify), semver
+# (fastify, GHSA-rfgr-cjwv-66j6), vite (vitest -> @vitest/mocker, GHSA-p4f5-76q4-ffq7).
 overrides:
   fast-uri@^3: ^3.1.9
   fast-uri@^4: ^4.2.3
+  semver@^7: ^7.8.6
+  vite@^8: ^8.3.8
