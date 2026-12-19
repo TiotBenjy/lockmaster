@@ -95,6 +95,29 @@ describe("schéma de la base de l'application", () => {
     expect(() => humanDecision('alice')).not.toThrow();
   });
 
+  it('4 yeux : le demandeur ne décide pas de sa propre promotion', () => {
+    seedPackage('alice');
+    run("INSERT INTO channel (id, repo_id, name) VALUES ('c-testing', 'r', 'testing'), ('c-stable', 'r', 'stable')");
+    const request = (id: string, decidedBy: string | null) =>
+      run(
+        `INSERT INTO promotion_request (id, package_id, from_channel, to_channel, requested_by, requested_at, state, decided_by)
+         VALUES (?, 'p', 'c-testing', 'c-stable', 'alice', 0, ?, ?)`,
+        id,
+        decidedBy === null ? 'pending' : 'approved',
+        decidedBy,
+      );
+    expect(() => request('auto', 'alice')).toThrow(/CHECK/);
+    expect(() => request('relue', 'rev')).not.toThrow();
+    request('en-attente', null);
+    const decide = (actor: string) =>
+      run(
+        "UPDATE promotion_request SET state = 'approved', decided_by = ?, decided_at = 1 WHERE id = 'en-attente'",
+        actor,
+      );
+    expect(() => decide('alice')).toThrow(/CHECK/);
+    expect(decide('rev').changes).toBe(1);
+  });
+
   it('une décision humaine exige un acteur et une justification de 20 caractères', () => {
     seedPackage('alice');
     expect(() =>

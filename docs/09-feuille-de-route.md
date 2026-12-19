@@ -152,31 +152,53 @@ SELinux reporté en M10 (seconde dérogation).
 Exigences `docs/11` : SEC-21 (points de contrôle d'audit périodiques, clé d'audit dédiée, réglages réservés), SEC-06 (certificat de révocation généré avec chaque clé), SEC-05 (une clé par dépôt).
 
 Reporté de M0 (SEC-29) : la clé maîtresse de l'application est en `root:root` 0400 et transmise par
-`LoadCredential=` ; faire de même pour celle du signataire (`lockmaster-signer.service`) quand
-`lockmaster init` initialisera le signataire.
+`LoadCredential=` ; faire de même pour celle du signataire (`lockmaster-signer.service`), que son
+unité initialise (ADR-0018).
 
 - [ ] `db/` : connexion (pragmas), migrations embarquées, `0001_init.sql` (= `docs/05`), helper `tx`
       synchrone, repositories Kysely typés
 - [ ] `storage/` : blobs adressés par contenu (tmp + fsync + rename), `paths.ts` validé et testé
-- [ ] `crypto/` : `seal/unseal` AES-256-GCM avec AAD, scrypt, jetons, TOTP anti-rejeu, primitives
+- [x] `crypto/` : `seal/unseal` AES-256-GCM avec AAD, scrypt, jetons, TOTP anti-rejeu, primitives
       OpenPGP (clearsign + détachée) et RSA APK
 - [ ] **Service de signature** `src/signer/` (ADR-0009) : protocole (préfixe de longueur, zod, 16 MiB,
       30 s), opérations `ping/status/list-keys/generate-key/rotate-key/retire-key/sign/log` et rien
       d'autre, contrôles par type de demande, identité liée à chaque clé, limites de débit, base
       `signer.db` (clés chiffrées, journal chaîné append-only), écoute par activation systemd ou socket
-      créé (vérification 0660 + groupe), CLI `lockmaster signer ...` ; `src/signer-client/` côté application
+      créé (vérification 0660 + groupe), CLI `lockmaster signer ...` ; `src/signer-client/` côté application.
+      Les types de demande `rpm-repomd` et `rpm-header` sont reportés en M5 (ADR-0009, amendement du
+      2026-12-19) : en M2, `sign` couvre `apt-release`, `apk-index` et `audit-checkpoint`
 - [ ] Tests (`test/security/SEC-07*`) : demande non conforme (mauvais `Origin`, contenu arbitraire,
       `Valid-Until` excessif, nom hors motifs) refusée **et journalisée** ; aucune opération n'exporte de
       clé privée ; le code de l'application n'importe jamais `src/signer/` (test de dépendances)
 - [ ] `audit/` : `record(tx, ...)` chaîné, triggers append-only, `verify`, export JSONL, checkpoints signés
-- [ ] CLI `lockmaster init` (initialise le signataire sous son compte, puis l'application : clés maîtresses,
-      bases, une clé par dépôt via le signataire, premier admin **local** membre du groupe local
-      `admins-secours` lié au rôle `admin` global, ADR-0010) et `lockmaster audit verify`
+- [ ] CLI `lockmaster init` et `lockmaster audit verify`. Le signataire est initialisé par son unité
+      systemd (`ExecStartPre=lockmaster signer init`, clé maîtresse transmise par `LoadCredential=`,
+      socket activé avant `lockmaster init`, ADR-0018). `init` initialise ensuite l'application (clé
+      maîtresse, base), fait générer par le signataire **la seule clé d'audit** dédiée (SEC-21,
+      certificat de révocation affiché une fois) et crée le premier admin **local**, membre du groupe
+      local `admins-secours` lié au rôle `admin` global (ADR-0010) ; il échoue si le signataire est
+      injoignable et se relance sans dommage. À l'init, aucun dépôt n'existe : la clé de chaque dépôt
+      (SEC-05) est générée à `lockmaster repo create` (M3). L'inscription MFA de l'admin est imposée à
+      sa première connexion (M6, ADR-0010 §4 et §5)
+
+État au 2026-12-19 : la case `crypto/` est complète (`seal`/`unseal` AES-256-GCM avec AAD, scrypt
+N=2^17, jetons `lkm_`, TOTP anti-rejeu, OpenPGP en signature en clair et détachée avec certificat de
+révocation, RSA APK). Les autres cases restent ouvertes :
+- `db/` : réglages `recursive_triggers` et `trusted_schema`, repositories de l'audit et des clés ;
+- `storage/` : synchronisation (fsync) des dossiers créés ;
+- signataire et tests SEC-07 : clé maîtresse transmise par `LoadCredential=`, recherche d'une clé
+  privée dans les réponses de `sign`, test des imports réels de `src/` ;
+- `audit/` : tout le module reste à écrire ;
+- `init` : initialisation du signataire par son unité, clé d'audit, admin de secours, `audit verify`.
 
 ## M3 : Publication APT de bout en bout (sans scan)
 
 Exigences `docs/11` : SEC-05 (`Origin`/`Label` uniques, `Valid-Until` 7 j), SEC-25 (hash revérifié pendant l'envoi vers les cibles).
 
+- [ ] `lockmaster repo create` : la clé du dépôt est générée par le signataire (`generate-key`,
+      identité liée : nom, format, `origin_label`, motifs de noms), une par dépôt (SEC-05), certificat
+      de révocation affiché une seule fois (SEC-06) ; `lockmaster init` n'en crée aucune (décision du
+      porteur, 2026-12-19)
 - [ ] `publish/deb` : `Packages`(+gz), `Release`, `InRelease`, `Release.gpg`, by-hash, déterminisme ;
       strophes construites depuis une liste de champs autorisés (recherche insensible à la casse),
       jamais par recopie du contrôle (`docs/03` §2.1, revue du parseur deb)
@@ -257,6 +279,11 @@ décision 7). SEC-02 n'est pas fermée sans elle.
 ## M5 : RPM et APK
 
 Exigences `docs/11` : SEC-03 (clés hors bande, `gpgkey=file://`, empreinte affichée ; e2e : un serveur de dépôt qui sert une autre clé ne fait rien installer), SEC-02 (épinglage client : apt preferences, dnf `includepkgs`, apk dépôt étiqueté ; e2e : `openssl` 99.0 interne non installé par `apt upgrade`), SEC-25 (analyse de l'artefact re-signé).
+
+Reporté de M2 (décision du porteur, 2026-12-19) : les types de demande `rpm-repomd` et `rpm-header`
+du signataire (ADR-0009, amendement du 2026-12-19), avec leurs contrôles et leurs tests SEC-07
+(demande non conforme refusée et journalisée). Ils servent les deux premières cases ci-dessous et
+sont validés par `rpm -K` et `dnf` (`gpgcheck=1`, `repo_gpgcheck=1`).
 
 Reporté de M1 (revue du parseur rpm) : le parseur exige l'UTF-8 strict dans toutes les chaînes de
 l'en-tête (fail-closed) ; vérifier sur un corpus de vrais paquets Rocky 9 et 10 qu'aucun n'est refusé.

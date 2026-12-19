@@ -2,7 +2,8 @@
 
 - Statut : accepté (décision du porteur, 2026-10-24), résout SEC-07 de `docs/11`
 - Amende : ADR-0001 (deux processus : l'application et le signataire), ADR-0007 (livraison)
-- Amendé par : ADR-0017 (type de demande `apk-package` retiré, les paquets APK ne sont pas signés)
+- Amendé par : ADR-0017 (type de demande `apk-package` retiré, les paquets APK ne sont pas signés) ;
+  amendement du 2026-12-19 (demandes `rpm-repomd` et `rpm-header` reportées en M5)
 
 ## Contexte
 
@@ -162,3 +163,11 @@ Un motif est un glob dont seul `*` est spécial. Il est ancré aux deux bouts et
 Le contenu APK passe en base64 canonique dans la demande (octets compressés du flux gzip n°2 signé).
 La réponse est `{signature}` en base64 : le contenu de `.SIGN.RSA256.<clé>`, que l'application place
 elle-même dans le membre signature.
+
+## Amendement (décision du porteur, 2026-12-19) : demandes RPM reportées en M5
+
+Les types de demande `rpm-repomd` et `rpm-header` du tableau ci-dessus ne sont pas faits en M2. Ils
+arrivent avec la publication RPM (M5), où `rpm -K` et `dnf` (`gpgcheck=1`, `repo_gpgcheck=1`)
+permettent de valider les signatures produites par un vrai client. D'ici là, le signataire les refuse
+comme un type inconnu et journalise le refus (type `unknown`). Leurs contrôles restent ceux du tableau :
+la décision d'origine n'est pas modifiée, seul son calendrier l'est.

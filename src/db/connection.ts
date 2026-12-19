@@ -2,8 +2,8 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { LockmasterError } from '../domain/errors.js';
 
-// Connexion SQLite (ADR-0002). En M0, la base ne porte que son marqueur d'initialisation
-// (PRAGMA application_id) ; le schéma et les migrations arrivent en M2.
+// Connexion SQLite (ADR-0002) : pragmas posés à chaque ouverture, marqueur d'initialisation
+// (PRAGMA application_id). Le schéma est appliqué par migrations.ts.
 
 export type Db = Database.Database;
 
@@ -12,18 +12,27 @@ export const APPLICATION_ID = 0x4c4b4d31;
 
 export const databasePath = (dataDir: string) => join(dataDir, 'lockmaster.db');
 
+const BUSY_TIMEOUT_MS = 5000;
+
 export function openDatabase(path: string, options: { create: boolean }): Db {
-  let db: Db;
+  let db: Db | undefined;
   try {
-    db = new Database(path, { fileMustExist: !options.create });
+    db = new Database(path, { fileMustExist: !options.create, timeout: BUSY_TIMEOUT_MS });
+    // Délai d'attente posé avant le passage en WAL, qui prend un verrou exclusif.
+    db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
     db.pragma('journal_mode = WAL');
+    db.pragma('foreign_keys = ON');
+    db.pragma('synchronous = NORMAL');
+    // Le schéma ne peut appeler que des fonctions SQL sans effet de bord.
+    db.pragma('trusted_schema = OFF');
+    // Sans lui, INSERT OR REPLACE supprime une ligne sans déclencher les triggers BEFORE DELETE
+    // (audit en ajout seul contourné).
+    db.pragma('recursive_triggers = ON');
+    return db;
   } catch (error) {
+    db?.close();
     throw new LockmasterError('DB_UNAVAILABLE', `base ${path} inutilisable : ${(error as Error).message}`);
   }
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  db.pragma('synchronous = NORMAL');
-  return db;
 }
 
 export function isInitialized(db: Db): boolean {
