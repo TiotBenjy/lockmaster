@@ -36,6 +36,16 @@ export const APK_SCRIPTS = [
   '.trigger',
 ] as const;
 const CONTROL_FILES = new Set<string>(['.PKGINFO', ...APK_SCRIPTS]);
+// Premier en-tête strict du contrôle (requireStrictFirstHeader). Les en-têtes pax de GNU tar s'appellent
+// `%d/PaxHeaders.%p/%f` par défaut, `%d/PaxHeaders/%f` chez abuild (exthdr.name).
+const PAX_NAME = new RegExp(
+  `^(?:\\./)?PaxHeaders(?:\\.[0-9]+)?/(?:${[...CONTROL_FILES].map((name) => name.replaceAll('.', '\\.')).join('|')})$`,
+);
+const OCTAL_FIELD = /^[0-7 \0]*$/;
+const USER_NAME = /^[a-z0-9_-]*$/;
+const ZEROS = /^\0*$/;
+/** Magie POSIX (`ustar\0` + `00`) ou GNU (`ustar ` + ` \0`). */
+const MAGIC = new Set(['ustar\u000000', 'ustar  \0']);
 /** Types de signature reconnus par apk 2.14 ; le nom de clé devient un nom de fichier sous /etc/apk/keys. */
 const SIGNATURE = /^\.SIGN\.(RSA512|RSA256|RSA|DSA)\.([A-Za-z0-9][A-Za-z0-9._@+-]*)$/;
 /** apk ignore une signature plus grande (apk_sign_ctx_process_file). */
@@ -55,7 +65,7 @@ export async function readApkLayout(source: ByteSource, options: ParseOptions): 
     signatures = first.entries.map(readSignature);
     control = await readMember(source, first.member.length, options);
   }
-  requireNoShebangInFirstHeader(control.member.data);
+  requireStrictFirstHeader(control.member.data);
   const controlFiles = readControlFiles(control.entries);
   const pkginfo = controlFiles.get('.PKGINFO');
   if (pkginfo === undefined) throw invalid('.PKGINFO absent');
@@ -80,16 +90,45 @@ async function readMember(source: ByteSource, offset: number, options: ParseOpti
 }
 
 /**
- * Script forgé (ADR-0017) : le membre de signature n'est ni signé ni couvert par C:. Un en-tête à cheval
- * sur sa fin fait lire à apk un script dont le contenu commence entre les octets 1 et 249 du membre
- * contrôle, inchangé, donc après une vérification de C: réussie (apk-tools 2.14, src/package.c
- * apk_sign_ctx_mpart_cb ; src/database.c apk_db_run_pending_script). apk l'exécute par execve, sans repli
- * sur un shell (apk_db_run_script) : il ne part que s'il commence par `#!`. Les octets bruts du premier
- * bloc sont contrôlés, y compris ceux que notre lecteur ignore après l'octet nul d'un champ.
+ * Script forgé (ADR-0017, précision du 2026-12-19) : le membre de signature n'est ni signé ni couvert par
+ * C:. Un en-tête à cheval sur sa fin fait lire à apk, comme script, une tranche du membre contrôle qui
+ * commence dans son premier bloc (octets 1 à 250, jusqu'à 507 si ce bloc fournit lui-même la magie). Le
+ * membre étant inchangé, C: est vérifié avant l'exécution (apk-tools 2.14, src/package.c
+ * apk_sign_ctx_mpart_cb ; src/database.c apk_db_run_pending_script), par execve (apk_db_run_script) :
+ * `#!`, un en-tête ELF ou une magie binfmt suffisent. Aucun octet de ce bloc n'est donc libre, champs
+ * ignorés par notre lecteur tar compris : noms exacts, nombres octaux, noms d'utilisateur en minuscules,
+ * zéros partout ailleurs.
  */
-function requireNoShebangInFirstHeader(control: Uint8Array): void {
-  const firstBlock = Buffer.from(control.buffer, control.byteOffset, Math.min(control.byteLength, 512));
-  if (firstBlock.includes('#!', 0, 'latin1')) throw invalid('« #! » dans le premier en-tête du contrôle');
+function requireStrictFirstHeader(control: Uint8Array): void {
+  const header = Buffer.from(control.buffer, control.byteOffset, Math.min(control.byteLength, 512)).toString('latin1');
+  if (header.length < 512 || header.includes('#!') || !isStrictHeader(header)) {
+    throw invalid('premier en-tête du contrôle hors de sa forme stricte');
+  }
+}
+
+function isStrictHeader(header: string): boolean {
+  const name = fieldText(header, 0, 100);
+  const type = header[156];
+  const nameAllowed =
+    type === 'x' ? PAX_NAME.test(name ?? '') : (type === '0' || type === '\0') && CONTROL_FILES.has(name ?? '');
+  return (
+    nameAllowed &&
+    OCTAL_FIELD.test(header.slice(100, 156)) &&
+    OCTAL_FIELD.test(header.slice(329, 345)) &&
+    MAGIC.has(header.slice(257, 265)) &&
+    USER_NAME.test(fieldText(header, 265, 297) ?? '!') &&
+    USER_NAME.test(fieldText(header, 297, 329) ?? '!') &&
+    ZEROS.test(header.slice(157, 257)) &&
+    ZEROS.test(header.slice(345, 512))
+  );
+}
+
+/** Texte d'un champ jusqu'à son premier nul, à condition que le reste ne soit que des nuls. */
+function fieldText(header: string, start: number, end: number): string | undefined {
+  const field = header.slice(start, end);
+  const nul = field.indexOf('\0');
+  if (nul < 0) return field;
+  return ZEROS.test(field.slice(nul)) ? field.slice(0, nul) : undefined;
 }
 
 function readSignature(entry: TarEntry): ApkSignature {
