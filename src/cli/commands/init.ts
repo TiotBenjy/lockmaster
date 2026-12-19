@@ -1,5 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, type Stats } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { systemClock } from '../../app.js';
 import { isInsideReally } from '../../config/real-path.js';
 import type { Config } from '../../config/schema.js';
@@ -12,12 +11,15 @@ import type { Clock } from '../../domain/ports.js';
 import { writeNewFile } from '../../system/files.js';
 import { type SystemAccounts, systemAccounts } from '../accounts.js';
 import { type CommandContext, loadContextConfig } from '../context.js';
+import { checkRootOwnedAncestors, unsafeInRoot } from '../init/ancestors.js';
+import { ensureSignerMasterKey, SIGNER_MASTER_KEY_FILE } from '../init/signer-master-key.js';
 import { type Identity, type Privileges, processPrivileges } from '../privileges.js';
 
 // `lockmaster init` (version M0) : clé maîtresse de l'application et base initialisée. Idempotent :
-// ne remplace jamais une clé ni une base existante. Lancé en root (paquets) : clé root:root 0400,
-// que systemd transmet au service (LoadCredential=, SEC-29) ; la base est créée sous l'identité du
-// service (src/cli/privileges.ts), jamais en root.
+// ne remplace jamais une clé ni une base existante. Lancé en root (paquets) : clés maîtresses de
+// l'application et du signataire en root:root 0400, que systemd transmet à chaque service
+// (LoadCredential=, SEC-29, ADR-0018) ; la base est créée sous l'identité du service
+// (src/cli/privileges.ts), jamais en root.
 // Initialisation du signataire et création du premier administrateur : jalon M2.
 
 const SERVICE_ACCOUNT = 'lockmaster';
@@ -40,7 +42,7 @@ interface RootMode {
 }
 
 function unsafe(path: string, reason: string): LockmasterError {
-  return new LockmasterError('DATA_DIR_UNSAFE', `${path} : ${reason} ; refus de continuer en root`);
+  return unsafeInRoot('DATA_DIR_UNSAFE', path, reason);
 }
 
 function checkAdminPassword(path: string): void {
@@ -74,31 +76,9 @@ function ensureMasterKey(config: Config, root: RootMode | undefined): string {
   return root ? `clé maîtresse créée : ${path}\n${CREDENTIAL_HINT}` : `clé maîtresse créée : ${path}`;
 }
 
-/**
- * En root, chaque dossier parent de data_dir doit être sûr (à la manière d'OpenSSH) : vrai dossier,
- * appartenant à root, non modifiable par le groupe ni par « others » (sauf dossier à sticky bit).
- * Sinon le compte du service pourrait orienter la création faite par root.
- */
-function checkAncestors(dir: string, root: RootMode): void {
-  const rootUids = [0, root.privileges.superuser.uid];
-  for (let current = dirname(dir); ; current = dirname(current)) {
-    let stat: Stats;
-    try {
-      stat = lstatSync(current);
-    } catch {
-      throw unsafe(current, "dossier parent absent (aucun dossier intermédiaire n'est créé en root)");
-    }
-    if (!stat.isDirectory()) throw unsafe(current, 'dossier parent qui est un lien ou un fichier');
-    if (!rootUids.includes(stat.uid)) throw unsafe(current, `dossier parent appartenant à ${stat.uid} et non à root`);
-    if ((stat.mode & 0o022) !== 0 && (stat.mode & 0o1000) === 0) {
-      throw unsafe(current, 'dossier parent modifiable par le groupe ou par « others »');
-    }
-    if (current === dirname(current)) return;
-  }
-}
-
 function ensureDataDir(dir: string, root: RootMode | undefined): void {
-  if (root) checkAncestors(dir, root);
+  // En root, aucun dossier parent ne doit permettre au compte du service d'orienter la création.
+  if (root) checkRootOwnedAncestors(dir, root.privileges.superuser, 'DATA_DIR_UNSAFE');
   if (!existsSync(dir) && !isLink(dir)) {
     if (root) {
       // Dernier segment seulement, propriétaire posé sur le dossier ouvert sans suivre de lien.
@@ -163,6 +143,15 @@ export async function initCommand(
         }
       : undefined;
   const lines = [ensureMasterKey(config, root)];
+  if (root) {
+    const signerKey = ctx.options['signer-master-key'];
+    lines.push(
+      ensureSignerMasterKey(
+        typeof signerKey === 'string' ? signerKey : SIGNER_MASTER_KEY_FILE,
+        root.privileges.superuser,
+      ),
+    );
+  }
   ensureDataDir(config.server.data_dir, root);
   lines.push(...ensureDatabase(config, root, deps.clock ?? systemClock));
   if (typeof passwordFile === 'string') {

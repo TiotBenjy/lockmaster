@@ -65,7 +65,12 @@ async function setup(dataDirUnderRoot?: string) {
       stdout: { write: (t: string) => (out += t) },
       stderr: { write: (t: string) => (out += t) },
     },
-    options: { config: install.config, 'non-interactive': true },
+    // Clé du signataire dans l'installation de test, et non dans /etc (SEC-29-signer-master-key).
+    options: {
+      config: install.config,
+      'non-interactive': true,
+      'signer-master-key': join(install.root, 'etc', 'signer-master.key'),
+    },
   };
   return { ...install, ctx, output: () => out };
 }
