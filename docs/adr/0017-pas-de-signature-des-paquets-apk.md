@@ -1,6 +1,6 @@
 # ADR-0017 : Le signataire ne signe plus les paquets APK ; le membre contrôle est contrôlé à l'upload
 
-- Statut : proposé
+- Statut : accepté (décision du porteur, 2026-12-19)
 - Date : 2026-12-19
 - Modifie ADR-0009 (type de demande `apk-package` retiré du tableau des contrôles et de sa précision
   APK) et `docs/03` §4.3 (mode `resign` des paquets APK)
