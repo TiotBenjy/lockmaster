@@ -148,29 +148,19 @@ describe('validateAuditEvent', () => {
     details: {},
   };
 
-  it.each([
-    'system',
-    'cli:root',
-    'cli:lockmaster',
-    'token:01J0000000000000000000000B',
-    ACCOUNT,
-  ])("accepte l'acteur %s", (actor) => {
-    expect(validateAuditEvent({ ...event, actor })).toBe('{}');
-  });
+  it.each(['system', 'cli:root', 'cli:lockmaster', 'token:01J0000000000000000000000B', ACCOUNT])(
+    "accepte l'acteur %s",
+    (actor) => {
+      expect(validateAuditEvent({ ...event, actor })).toBe('{}');
+    },
+  );
 
-  it.each([
-    '',
-    'System',
-    'cli:',
-    'cli:Root',
-    'cli:a b',
-    'token:abc',
-    'token:',
-    '01J000000000000000000000IL',
-    'admin',
-  ])("refuse l'acteur « %s »", (actor) => {
-    expect(codeOf(() => validateAuditEvent({ ...event, actor }))).toBe('AUDIT_EVENT_INVALID');
-  });
+  it.each(['', 'System', 'cli:', 'cli:Root', 'cli:a b', 'token:abc', 'token:', '01J000000000000000000000IL', 'admin'])(
+    "refuse l'acteur « %s »",
+    (actor) => {
+      expect(codeOf(() => validateAuditEvent({ ...event, actor }))).toBe('AUDIT_EVENT_INVALID');
+    },
+  );
 
   it.each(['package.upload', 'decision.human', 'key.rotate', 'settings.update_value', 'a.b.c-d'])(
     "accepte l'action %s",
