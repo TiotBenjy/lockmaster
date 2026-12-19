@@ -365,6 +365,8 @@ CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_event BEGIN SELECT RAISE(A
 CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_event
   WHEN (SELECT value FROM setting WHERE key = 'audit.purge_in_progress') IS NOT '1'
   BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+-- Les clés `audit.*` sont réservées (SEC-21) : putSetting (et donc PATCH /settings) les refuse
+-- (SETTING_RESERVED) ; seule la fonction interne de purge (M9) écrira audit.purge_in_progress.
 CREATE TABLE audit_checkpoint (seq INTEGER PRIMARY KEY, hash TEXT NOT NULL, signature TEXT NOT NULL, at INTEGER NOT NULL);
 
 -- ─── Jobs, réglages, notifications, statistiques ───────────────────────

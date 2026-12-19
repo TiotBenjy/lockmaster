@@ -21,7 +21,8 @@ ordonnanceur en mémoire produit des désynchronisations (piège R1) : suppressi
   régénérable à tout moment par `lockmaster publish --all`.
 - Migrations : fichiers `src/db/migrations/NNNN_nom.sql`, **embarqués dans le bundle** par
   esbuild (loader `text` pour `.sql`), appliqués au démarrage, version suivie par
-  `PRAGMA user_version`. Règle unique : **une migration déjà commitée sur la branche principale
+  `PRAGMA user_version` (remplacé par la table `schema_migration`, voir l'amendement du
+  2026-12-19). Règle unique : **une migration déjà commitée sur la branche principale
   n'est jamais modifiée** ; tout changement passe par une nouvelle migration. Les migrations qui
   reconstruisent une table désactivent `foreign_keys` **hors** transaction (le pragma est sans
   effet dans une transaction), puis vérifient `PRAGMA foreign_key_check` avant de le réactiver.
@@ -61,3 +62,37 @@ par des *repositories* TS (`src/db/repos/*.ts`) : un backend PostgreSQL resterai
   d'exploitation, libéré automatiquement à la mort du processus). Aucun module natif
   supplémentaire. Les commandes CLI qui écrivent utilisent le même verrou et refusent de
   s'exécuter pendant que le service tourne, sauf celles qui passent par l'API.
+
+## Amendement (2026-12-19) : suivi des migrations
+
+La version du schéma n'est pas suivie par `PRAGMA user_version` : un entier seul ne dit pas si une
+migration déjà appliquée a été modifiée depuis. Le code tient une table `schema_migration`, par un
+moteur commun à la base de l'application et à `signer.db` (`src/system/sqlite-migrations.ts`, appelé
+par `src/db/migrations.ts` et `src/signer/migrations.ts` ; les deux bases ne partagent rien d'autre,
+ADR-0009).
+
+- Table `schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT NOT NULL,
+  applied_at INTEGER NOT NULL)`, créée si elle manque : une ligne par migration appliquée, avec
+  l'empreinte SHA-256 de son texte SQL (UTF-8) et la date d'application (ms UTC).
+- La liste embarquée est numérotée 1, 2, 3... sans trou, noms en `[a-z0-9_]+`, sinon refus
+  (`DB_MIGRATION_INVALID`).
+- À chaque ouverture, chaque ligne de la table est confrontée à la migration de même numéro. Un numéro
+  que le programme ne connaît pas signifie une base plus récente que le code : refus (`DB_TOO_NEW`),
+  jamais de retour arrière. Une empreinte différente signifie une migration modifiée après son
+  application : refus (`DB_MIGRATION_MISMATCH`). La règle « une migration commitée n'est jamais
+  modifiée » est donc vérifiée à l'exécution. La CLI de l'application sort sur ces deux erreurs avec
+  le code 78 (erreur de configuration, inutile de relancer) ; celle du signataire sort aujourd'hui
+  avec le code 1.
+- Les migrations en attente s'appliquent dans l'ordre, chacune dans sa propre transaction avec
+  l'insertion de sa ligne dans `schema_migration` : une migration qui échoue est annulée entièrement
+  et n'est pas enregistrée (`DB_MIGRATION_FAILED`).
+- Une migration qui reconstruit une table porte l'en-tête `-- lockmaster:foreign_keys=off` (ligne
+  seule) : `foreign_keys` est désactivé avant la transaction, `PRAGMA foreign_key_check` est exécuté
+  dans la transaction avant validation (une référence pendante fait échouer et annuler la migration),
+  puis `foreign_keys` est réactivé, y compris après un échec.
+- Les migrations sont appliquées par `lockmaster init` (création de la base) et au démarrage de
+  `lockmaster serve`, après le contrôle que la base est initialisée ; côté signataire, par
+  `lockmaster signer init` et au démarrage du service. `PRAGMA application_id` reconnaît une base
+  Lockmaster (ou du signataire) et ne porte aucune version.
+- La sauvegarde automatique avant migration (`docs/08` §6) n'est pas encore faite : elle arrive avec
+  `lockmaster backup` (M9).
