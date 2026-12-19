@@ -113,6 +113,9 @@ function isStrictHeader(header: string): boolean {
     type === 'x' ? PAX_NAME.test(name ?? '') : (type === '0' || type === '\0') && CONTROL_FILES.has(name ?? '');
   return (
     nameAllowed &&
+    // Une seule magie : une seconde (dans uname ou gname) ferait lire à apk un en-tête décalé dans ce bloc.
+    header.indexOf('ustar') === 257 &&
+    header.lastIndexOf('ustar') === 257 &&
     OCTAL_FIELD.test(header.slice(100, 156)) &&
     OCTAL_FIELD.test(header.slice(329, 345)) &&
     MAGIC.has(header.slice(257, 265)) &&

@@ -174,7 +174,9 @@ premier en-tête du membre contrôle a un octet libre, octets ignorés par notre
   `./PaxHeaders.<n>/<fichier>`, type `x`), suivi de nuls ;
 - mode, uid, gid, taille, mtime, somme de contrôle, devmajor et devminor en chiffres octaux, espaces et
   nuls ;
-- magie POSIX ou GNU exacte ; `uname` et `gname` en `[a-z0-9_-]` suivis de nuls ;
+- magie POSIX ou GNU exacte, et aucun autre `ustar` dans le bloc (un `uname` comme `aaaaaustar` fournirait
+  une seconde magie, donc un en-tête décalé lisible par apk dans ce bloc) ; `uname` et `gname` en
+  `[a-z0-9_-]` suivis de nuls ;
 - lien, préfixe et bourrage entièrement nuls ; aucun `#!` dans le bloc.
 
 Aucun `#!`, aucun en-tête ELF ni aucune magie binaire ne peut alors commencer le script forgé. Un vrai
