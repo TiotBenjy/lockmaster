@@ -236,7 +236,8 @@ Reporté de la revue d'ADR-0017 : validation du membre contrôle APK contre les 
 d'apk (ADR-0017, décision 3), sur tout `.apk` reçu : `ustar` seulement aux en-têtes, aucune ligne de
 `.PKGINFO` ni d'APKINDEX dans les scripts, aucun octet nul dans `.PKGINFO`, `datahash` unique et en
 dernière ligne (garde contre les lectures tronquées de `replaces`, `replaces_priority` et `triggers`),
-en-têtes stricts et aucune substitution de commande dans les valeurs de `.PKGINFO` (script forgé).
+le script forgé étant déjà refusé par le parseur (aucun `#!` dans le premier bloc du membre contrôle,
+ADR-0017, précision du 2026-12-19).
 Validée sur les vrais paquets d'Alpine 3.20 et 3.22 sans refus à tort ; sinon, nouvel ADR (ADR-0017,
 décision 7). SEC-02 n'est pas fermée sans elle.
 

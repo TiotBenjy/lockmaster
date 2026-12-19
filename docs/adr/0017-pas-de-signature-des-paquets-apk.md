@@ -154,3 +154,22 @@ garantissait pas le nom relu après un décalage.
 - **Documents mis à jour** : ADR-0009 (statut, tableau, précision APK), `docs/00` (G2), `docs/03`
   §4.3, `docs/04` §2.2, `docs/05` (`sign_mode`, commentaire de `signature_log.kind`), `docs/09` (M4
   et M5), `docs/11` (SEC-01, SEC-02, SEC-25).
+
+## Précision (2026-12-19) : script forgé, contrôle mis en place
+
+Lecture d'apk-tools 2.14 (`2.14-stable`, à confirmer par l'e2e de M5) :
+- `apk_db_run_script` (src/database.c) lance un script par `execve`, sans repli sur un shell ; un fichier
+  sans `#!` échoue (ENOEXEC).
+- Un script ne s'exécute qu'après la vérification du membre contrôle contre `C:`
+  (`apk_db_run_pending_script` exige `control_verified`). Dans l'attaque, ce membre est inchangé : la
+  vérification réussit et le script forgé s'exécute s'il commence par `#!`.
+- L'en-tête forgé doit être à cheval sur la fin du membre de signature, sinon le membre de signature
+  serait pris pour le contrôle et `C:` échouerait ; sa magie `ustar` y reste. Le script commence donc
+  entre les octets 1 et 249 du membre contrôle, dans son premier en-tête tar.
+
+Le parseur APK (`src/formats/apk/layout.ts`, `requireNoShebangInFirstHeader`) refuse donc tout `.apk`
+dont le premier bloc de 512 octets du membre contrôle contient `#!`, octets ignorés par notre lecteur
+compris (après l'octet nul d'un nom, d'un préfixe ou d'un lien). Un vrai script commence au moins à
+l'octet 512 et n'est pas touché. Ce contrôle remplace, pour ce cas, les en-têtes stricts et
+l'interdiction de la substitution de commande de la décision 3, qui ne restent nécessaires que si
+l'e2e montre un repli sur un shell.

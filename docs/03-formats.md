@@ -334,8 +334,9 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   décaler la lecture d'apk dans le membre contrôle. La validation (`docs/04` §2.2) refuse donc tout
   `.apk` dont le membre contrôle pourrait être relu autrement après un décalage (ADR-0017,
   décision 3) : `ustar` hors de la place d'un en-tête, ligne `clé = ` ou `X:` dans un script, octet nul
-  dans `.PKGINFO`, `datahash` absent, répété ou pas en dernière ligne, champ d'en-tête hors forme,
-  substitution de commande dans une valeur de `.PKGINFO` (liste exacte fixée en M4).
+  dans `.PKGINFO`, `datahash` absent, répété ou pas en dernière ligne (liste exacte fixée en M4).
+  Déjà en place dans le parseur : aucun `#!` dans le premier bloc de 512 octets du membre contrôle,
+  là où commencerait un script forgé (ADR-0017, précision du 2026-12-19).
 - L'e2e de M5 sur Alpine 3.20+ (apk-tools 2.x) vérifie qu'un paquet dont la clé d'origine est inconnue
   du client s'installe depuis le dépôt, qu'un paquet dont le membre contrôle ne correspond pas à `C:`
   est refusé, qu'un paquet piégé par un tar caché dans un script est refusé à l'upload, et si apk exécute
