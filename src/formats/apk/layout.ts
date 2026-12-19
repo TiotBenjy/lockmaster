@@ -55,6 +55,7 @@ export async function readApkLayout(source: ByteSource, options: ParseOptions): 
     signatures = first.entries.map(readSignature);
     control = await readMember(source, first.member.length, options);
   }
+  requireNoShebangInFirstHeader(control.member.data);
   const controlFiles = readControlFiles(control.entries);
   const pkginfo = controlFiles.get('.PKGINFO');
   if (pkginfo === undefined) throw invalid('.PKGINFO absent');
@@ -76,6 +77,19 @@ async function readMember(source: ByteSource, offset: number, options: ParseOpti
     signal: options.signal,
   });
   return { member, entries };
+}
+
+/**
+ * Script forgé (ADR-0017) : le membre de signature n'est ni signé ni couvert par C:. Un en-tête à cheval
+ * sur sa fin fait lire à apk un script dont le contenu commence entre les octets 1 et 249 du membre
+ * contrôle, inchangé, donc après une vérification de C: réussie (apk-tools 2.14, src/package.c
+ * apk_sign_ctx_mpart_cb ; src/database.c apk_db_run_pending_script). apk l'exécute par execve, sans repli
+ * sur un shell (apk_db_run_script) : il ne part que s'il commence par `#!`. Les octets bruts du premier
+ * bloc sont contrôlés, y compris ceux que notre lecteur ignore après l'octet nul d'un champ.
+ */
+function requireNoShebangInFirstHeader(control: Uint8Array): void {
+  const firstBlock = Buffer.from(control.buffer, control.byteOffset, Math.min(control.byteLength, 512));
+  if (firstBlock.includes('#!', 0, 'latin1')) throw invalid('« #! » dans le premier en-tête du contrôle');
 }
 
 function readSignature(entry: TarEntry): ApkSignature {

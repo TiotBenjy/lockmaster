@@ -11,6 +11,7 @@ import {
   buildApk,
   DEFAULT_DATA,
   DEFAULT_PKGINFO,
+  pkginfoText,
   signatureEntry,
 } from '../../../fixtures/builders/apk.js';
 import { buildTar } from '../../../fixtures/builders/tar.js';
@@ -156,6 +157,37 @@ describe('parseApk : métadonnées', () => {
     ['signature de plus de 64 Kio', { signature: [signatureEntry('RSA256', 'k.rsa.pub', 65_537)] }],
   ])('refuse : %s (FORMAT_INVALID)', async (_label, spec) => {
     expect(await codeOf(spec)).toBe('FORMAT_INVALID');
+  });
+
+  // Script forgé (ADR-0017) : un en-tête à cheval sur la fin du membre de signature (non signé) fait lire
+  // à apk un script dont le contenu commence entre les octets 1 et 249 du membre contrôle, qui ne change
+  // pas (C: reste valide). apk l'exécute par execve sans repli sur un shell : il ne part que s'il commence
+  // par `#!`. Aucun `#!` n'est donc admis dans le premier bloc du membre contrôle, même dans un champ
+  // d'en-tête que notre lecteur ignore (après l'octet nul d'un nom).
+  const datahash = createHash('sha256')
+    .update(gzipSync(buildTar(DEFAULT_DATA)))
+    .digest('hex');
+  const firstHeader = (spec: { path: string; prefix?: string; linkTarget?: string }): ApkSpec => ({
+    controlEntries: [{ ...spec, data: pkginfoText(DEFAULT_PKGINFO, datahash) }],
+  });
+
+  it.each([
+    ['après le nul du nom', firstHeader({ path: '.PKGINFO\0#!/usr/bin/env -S sh -c id' })],
+    ['dans le préfixe, après son nul', firstHeader({ path: '.PKGINFO', prefix: '\0#!/usr/bin/env -S sh -c id' })],
+    ['dans le lien du fichier', firstHeader({ path: '.PKGINFO', linkTarget: '\0#!/usr/bin/env -S sh -c id' })],
+  ])('refuse « #! » dans le premier en-tête du contrôle : %s (FORMAT_INVALID)', async (_label, spec) => {
+    expect(await codeOf(spec)).toBe('FORMAT_INVALID');
+  });
+
+  it('accepte les mêmes champs sans « #! » et un script en première entrée du contrôle', async () => {
+    expect(await codeOf(firstHeader({ path: '.PKGINFO\0abc', prefix: '\0abc' }))).toBe('aucune erreur');
+    const scriptFirst: ApkSpec = {
+      controlEntries: [
+        { path: '.post-install', data: SCRIPT, mode: 0o755 },
+        { path: '.PKGINFO', data: pkginfoText(DEFAULT_PKGINFO, datahash) },
+      ],
+    };
+    expect(await codeOf(scriptFirst)).toBe('aucune erreur');
   });
 
   it('refuse un paquet sans membre de données (FORMAT_TRUNCATED)', async () => {
