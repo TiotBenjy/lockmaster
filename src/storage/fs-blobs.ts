@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { type FileHandle, link, lstat, mkdir, open, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { LockmasterError } from '../domain/errors.js';
 import type { RandomSource } from '../domain/ports.js';
 import { DigestAccumulator } from '../formats/common/digests.js';
@@ -14,11 +14,19 @@ import type { BlobDigests, BlobStore, BlobWriteOptions, BlobWriter, StoredBlob }
 // donc un blob n'est jamais remplacé, même en cas d'écritures concurrentes du même contenu. Le fichier
 // est rendu immuable (0440) avant d'être visible. tmp/ et blobs/ sont sur le même système de fichiers
 // (sous data_dir).
+//
+// Durabilité : un blob n'est rendu (et la ligne de base qui le référence validée) qu'une fois son
+// entrée et celle de chaque dossier de son chemin synchronisées. Le dossier du blob et ses parents
+// jusqu'à blobsDir sont synchronisés à chaque écriture, doublon compris : un autre écrivain peut les
+// avoir créés sans les avoir encore synchronisés. Si blobsDir vient d'être créé, ses parents créés
+// le sont aussi.
 
 export interface FsBlobsOptions {
   blobsDir: string;
   tmpDir: string;
   random: RandomSource;
+  /** Synchronisation d'un dossier sur disque ; par défaut fsync réel (remplacée dans les tests). */
+  syncDirectory?: (dir: string) => Promise<void>;
 }
 
 const DIR_MODE = 0o750;
@@ -132,7 +140,8 @@ export class FsBlobs implements BlobStore, BlobWriter {
 
   async #install(tmp: string, digests: BlobDigests): Promise<StoredBlob> {
     const path = this.#path(digests.sha256);
-    await mkdir(dirname(path), { recursive: true, mode: DIR_MODE });
+    const firstCreated = await mkdir(dirname(path), { recursive: true, mode: DIR_MODE });
+    let created = true;
     try {
       await link(tmp, path);
     } catch (error) {
@@ -144,9 +153,23 @@ export class FsBlobs implements BlobStore, BlobWriter {
           `blob ${digests.sha256} : fichier existant non conforme, non remplacé`,
         );
       }
-      return { ...digests, created: false };
+      created = false;
     }
-    await fsyncDirectory(dirname(path));
-    return { ...digests, created: true };
+    await this.#syncDirectories(dirname(path), firstCreated);
+    return { ...digests, created };
+  }
+
+  // Synchronise le dossier du blob puis chaque parent jusqu'à blobsDir ; si blobsDir fait partie des
+  // dossiers que mkdir vient de créer, continue jusqu'au parent du premier dossier créé.
+  async #syncDirectories(blobDir: string, firstCreated: string | undefined): Promise<void> {
+    const sync = this.#options.syncDirectory ?? fsyncDirectory;
+    const root = resolve(this.#options.blobsDir);
+    const created = firstCreated === undefined ? undefined : resolve(firstCreated);
+    const rootCreated = created !== undefined && (created === root || root.startsWith(created + sep));
+    const last = rootCreated ? dirname(created) : root;
+    for (let dir = resolve(blobDir); ; dir = dirname(dir)) {
+      await sync(dir);
+      if (dir === last || dir === dirname(dir)) return;
+    }
   }
 }
