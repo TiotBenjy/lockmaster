@@ -126,8 +126,12 @@ Option globale : `--config <fichier>` (sinon `LOCKMASTER_CONFIG`, sinon `/etc/lo
 lockmaster serve                         démarre le service (défaut de l'unité systemd et de l'image)
                                     ; sans clé maîtresse ou base initialisée, refuse de démarrer
                                     avec un message clair « exécuter lockmaster init » (code de sortie 78)
-lockmaster init [--non-interactive]      (root) initialise le signataire sous son compte, puis l'application :
-                                    clés maîtresses, bases, une clé de signature par dépôt, admin + MFA
+lockmaster init [--non-interactive]      (root) initialise l'application : clé maîtresse, base, clé d'audit
+                                    générée par le signataire (certificat de révocation affiché une fois),
+                                    premier admin local du groupe admins-secours ; le signataire est déjà
+                                    initialisé par son unité (ADR-0018) et init échoue s'il est injoignable ;
+                                    aucune clé de dépôt (générée à repo create) ; MFA de l'admin imposée à
+                                    sa première connexion (M6, ADR-0010 §4 et §5)
 lockmaster doctor                        diagnostic : config, permissions, clamd, grype, bases, clés, horloge, disque,
                                     séparation du signataire (socket 0660 lockmaster-sign, fichiers illisibles par lockmaster)
 lockmaster healthcheck                   sonde pour le HEALTHCHECK conteneur (code retour)
