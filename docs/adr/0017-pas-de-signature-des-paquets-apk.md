@@ -155,21 +155,29 @@ garantissait pas le nom relu après un décalage.
   §4.3, `docs/04` §2.2, `docs/05` (`sign_mode`, commentaire de `signature_log.kind`), `docs/09` (M4
   et M5), `docs/11` (SEC-01, SEC-02, SEC-25).
 
-## Précision (2026-12-19) : script forgé, contrôle mis en place
+## Précision (2026-12-19) : script forgé, premier en-tête strict
 
 Lecture d'apk-tools 2.14 (`2.14-stable`, à confirmer par l'e2e de M5) :
-- `apk_db_run_script` (src/database.c) lance un script par `execve`, sans repli sur un shell ; un fichier
-  sans `#!` échoue (ENOEXEC).
 - Un script ne s'exécute qu'après la vérification du membre contrôle contre `C:`
   (`apk_db_run_pending_script` exige `control_verified`). Dans l'attaque, ce membre est inchangé : la
-  vérification réussit et le script forgé s'exécute s'il commence par `#!`.
-- L'en-tête forgé doit être à cheval sur la fin du membre de signature, sinon le membre de signature
-  serait pris pour le contrôle et `C:` échouerait ; sa magie `ustar` y reste. Le script commence donc
-  entre les octets 1 et 249 du membre contrôle, dans son premier en-tête tar.
+  vérification réussit et le script forgé s'exécute.
+- `apk_db_run_script` (src/database.c) le lance par `execve`, sans repli sur un shell. Un fichier qui
+  commence par `#!`, un binaire ELF ou toute magie enregistrée dans binfmt_misc suffit donc.
+- L'en-tête forgé doit être à cheval sur la fin du membre de signature, sinon ce membre serait pris pour
+  le contrôle et `C:` échouerait. Le script commence alors dans le premier bloc de 512 octets du membre
+  contrôle : entre les octets 1 et 250 si la magie `ustar` (5 octets comparés par apk) reste dans le
+  membre de signature, jusqu'à 507 si ce premier bloc fournit lui-même la magie.
 
-Le parseur APK (`src/formats/apk/layout.ts`, `requireNoShebangInFirstHeader`) refuse donc tout `.apk`
-dont le premier bloc de 512 octets du membre contrôle contient `#!`, octets ignorés par notre lecteur
-compris (après l'octet nul d'un nom, d'un préfixe ou d'un lien). Un vrai script commence au moins à
-l'octet 512 et n'est pas touché. Ce contrôle remplace, pour ce cas, les en-têtes stricts et
-l'interdiction de la substitution de commande de la décision 3, qui ne restent nécessaires que si
-l'e2e montre un repli sur un shell.
+Le parseur APK (`src/formats/apk/layout.ts`, `requireStrictFirstHeader`) refuse donc tout `.apk` dont le
+premier en-tête du membre contrôle a un octet libre, octets ignorés par notre lecteur tar compris :
+- nom exact d'un fichier de contrôle (type `0`), ou nom d'en-tête pax de GNU tar (`./PaxHeaders/<fichier>`,
+  `./PaxHeaders.<n>/<fichier>`, type `x`), suivi de nuls ;
+- mode, uid, gid, taille, mtime, somme de contrôle, devmajor et devminor en chiffres octaux, espaces et
+  nuls ;
+- magie POSIX ou GNU exacte ; `uname` et `gname` en `[a-z0-9_-]` suivis de nuls ;
+- lien, préfixe et bourrage entièrement nuls ; aucun `#!` dans le bloc.
+
+Aucun `#!`, aucun en-tête ELF ni aucune magie binaire ne peut alors commencer le script forgé. Un vrai
+script commence au moins à l'octet 512 et n'est pas touché. Ce contrôle couvre les en-têtes stricts de la
+décision 3. L'interdiction de la substitution de commande dans les valeurs de `.PKGINFO` n'est nécessaire
+que si l'e2e montre un repli sur un shell. L'e2e de M5 essaie aussi la variante ELF, pas seulement `#!`.
