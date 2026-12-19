@@ -17,6 +17,7 @@ import { startSigner } from '../../src/signer/server.js';
 import { openSignerDatabase } from '../../src/signer/store.js';
 import { DEFAULT_PKGINFO, pkginfoText } from '../fixtures/builders/apk.js';
 import { LogCapture } from '../helpers/deps.js';
+import { keyBytes, leakScanner, secretLines } from '../helpers/private-key-leaks.js';
 import { rawExchange, signerCli, signerInstallation } from '../helpers/signer.js';
 
 // SEC-07 (docs/11, ADR-0009) : les clés privées n'existent que dans le signataire. Aucune opération du
@@ -55,9 +56,11 @@ async function signer(options: { extra?: string } = {}) {
     generators,
   });
   cleanups.push(() => running.stop());
+  /** Octets bruts reçus sur le socket pour une trame donnée (éventuellement invalide). */
+  const exchange = (payload: Buffer) => rawExchange(install.socket, payload);
   const send = async (message: unknown) => {
-    const raw = await rawExchange(install.socket, encodeFrame(message));
-    return { raw: raw.toString('utf8'), response: JSON.parse(raw.subarray(4).toString('utf8')) };
+    const raw = await exchange(encodeFrame(message));
+    return { bytes: raw, raw: raw.toString('utf8'), response: JSON.parse(raw.subarray(4).toString('utf8')) };
   };
   const inspect = <T>(read: (keys: SqliteKeyStore, journal: SignatureJournal) => T): T => {
     const db = openSignerDatabase(join(install.dataDir, 'signer.db'), { create: false });
@@ -68,7 +71,7 @@ async function signer(options: { extra?: string } = {}) {
       db.close();
     }
   };
-  return { send, inspect };
+  return { send, exchange, inspect };
 }
 
 const debIdentity = {
@@ -101,8 +104,20 @@ const indexMember = (name: string) =>
       { endMarker: true },
     ),
   );
-/** Lignes du corps d'une clé privée (base64), pour les chercher dans une réponse brute. */
-const secretLines = (privateKey: string) => privateKey.split('\n').filter((line) => line.length >= 40);
+const DAY = 86_400_000;
+const release = (fields: { origin?: string; validDays?: number; shiftMs?: number } = {}) => {
+  const now = Date.now() + (fields.shiftMs ?? 0);
+  return [
+    `Origin: ${fields.origin ?? 'lockmaster-debian-12'}`,
+    'Label: lockmaster-debian-12 stable',
+    'Suite: stable',
+    `Date: ${formatReleaseDate(new Date(now))}`,
+    `Valid-Until: ${formatReleaseDate(new Date(now + (fields.validDays ?? 7) * DAY))}`,
+    'SHA256:',
+    ` ${'a'.repeat(64)} 1 main/binary-amd64/Packages`,
+    '',
+  ].join('\n');
+};
 
 describe('SEC-07 : aucune opération du socket ne rend une clé privée', () => {
   it.each([
@@ -117,14 +132,115 @@ describe('SEC-07 : aucune opération du socket ne rend une clé privée', () => 
     const rotated = await send({ op: 'rotate-key', keyId: firstId });
     const secondId = rotated.response.result.key.id as string;
     const secrets = inspect((keys) => [keys.privateKey(firstId), keys.privateKey(secondId)]);
+    const scan = leakScanner(
+      secrets,
+      inspect((keys) => keys.list().map((key) => key.publicKey)),
+    );
+    const frames: Buffer[] = [generated.bytes, rotated.bytes];
     responses.push(generated.raw, rotated.raw);
     for (const message of [{ op: 'list-keys' }, { op: 'status' }, { op: 'log', afterSeq: 0, limit: 1000 }]) {
-      responses.push((await send(message)).raw);
+      const answer = await send(message);
+      responses.push(answer.raw);
+      frames.push(answer.bytes);
     }
-    responses.push((await send({ op: 'retire-key', keyId: firstId })).raw);
+    const retired = await send({ op: 'retire-key', keyId: firstId });
+    responses.push(retired.raw);
+    frames.push(retired.bytes);
     for (const raw of responses) {
       expect(raw).not.toMatch(/PRIVATE KEY/);
       for (const line of secrets.flatMap(secretLines)) expect(raw).not.toContain(line);
+    }
+    for (const bytes of frames) expect(scan(bytes)).toEqual([]);
+  });
+
+  it('témoin : le détecteur repère une clé privée réencodée, pas la clé publique', async () => {
+    const rsa = await generators.apk();
+    const pgp = await generators.openpgp({ name: 'témoin', type: 'ed25519', date: new Date() });
+    const scan = leakScanner([rsa.privateKey, pgp.privateKey], [rsa.publicKey, pgp.publicKey]);
+    const der = keyBytes(rsa.privateKey).toString('base64');
+    const rewrapped = der.match(/.{1,70}/g)?.join('\n') ?? '';
+    // Paquets OpenPGP de la clé secrète, sans armure : seules les parties secrètes doivent être repérées.
+    const pgpSecret = keyBytes(pgp.privateKey);
+    const frame = (result: unknown) => encodeFrame({ ok: true, result });
+    expect(scan(frame({ key: rewrapped }))).toContain('clé 0 : base64');
+    // Octets 401 à 460 du PKCS#8 : dans l'exposant privé (le module, public, s'arrête vers l'octet 300),
+    // à un décalage non multiple de 3, donc base64 non aligné sur l'armure.
+    expect(scan(frame({ part: keyBytes(rsa.privateKey).subarray(401, 460).toString('base64') }))).toEqual([
+      'clé 0 : base64',
+      'clé 0 : binaire',
+    ]);
+    expect(scan(frame({ packets: pgpSecret.toString('base64') }))).toEqual(
+      expect.arrayContaining(['clé 1 : base64', 'clé 1 : binaire']),
+    );
+    expect(scan(frame({ error: { message: rsa.privateKey } }))).toContain('en-tête PRIVATE KEY');
+    expect(scan(frame({ publicKeys: [rsa.publicKey, pgp.publicKey] }))).toEqual([]);
+    // Octets 101 à 160 : dans le module RSA, public, donc non signalés.
+    expect(scan(frame({ part: keyBytes(rsa.privateKey).subarray(101, 160).toString('base64') }))).toEqual([]);
+  });
+});
+
+describe('SEC-07 : ni signature, ni ping, ni refus ne rendent une clé privée (octets bruts du socket)', () => {
+  it('apt-release, audit-checkpoint, apk-index, ping et refus', async () => {
+    const { send, exchange, inspect } = await signer();
+    const generate = async (request: object) =>
+      (await send({ op: 'generate-key', ...request })).response.result.key.id as string;
+    const debKey = await generate({ purpose: 'repo', kind: 'openpgp', identity: debIdentity });
+    const apkKey = await generate({ purpose: 'repo', kind: 'apk-rsa', identity: apkIdentity });
+    const auditKey = await generate({ purpose: 'audit' });
+    const scan = leakScanner(
+      inspect((keys) => [debKey, apkKey, auditKey].map((id) => keys.privateKey(id))),
+      inspect((keys) => keys.list().map((key) => key.publicKey)),
+    );
+    const aptContext = { repo: 'debian-12', channel: 'stable', generation: 1 };
+    const apkContext = { ...aptContext, repo: 'alpine-3', arch: 'x86_64' };
+    const apkIndex = indexMember('lockmaster-agent').toString('base64');
+    const checkpoint = { seq: 1, hash: 'a'.repeat(64), at: 0 };
+
+    const signed = [
+      await send({ op: 'sign', keyId: debKey, kind: 'apt-release', content: release(), context: aptContext }),
+      await send({ op: 'sign', keyId: auditKey, kind: 'audit-checkpoint', checkpoint }),
+      await send({ op: 'sign', keyId: apkKey, kind: 'apk-index', content: apkIndex, context: apkContext }),
+    ];
+    // Témoins : les signatures sont bien rendues, le scan porte sur de vraies réponses.
+    expect(signed.map((answer) => answer.response.ok)).toEqual([true, true, true]);
+    expect(signed[0]?.raw).toContain('PGP SIGNATURE');
+    const ping = await send({ op: 'ping' });
+    expect(ping.response.ok).toBe(true);
+
+    const refusals = [
+      await send({ op: 'export-private-key', keyId: debKey }),
+      await send({ op: 'sign', keyId: debKey, kind: 'apt-release', context: aptContext }),
+      await send({
+        op: 'sign',
+        keyId: debKey,
+        kind: 'apt-release',
+        content: release({ origin: 'debian' }),
+        context: aptContext,
+      }),
+      await send({ op: 'sign', keyId: debKey, kind: 'apt-release', content: 'Signe ce texte.\n', context: aptContext }),
+      await send({ op: 'sign', keyId: apkKey, kind: 'apt-release', content: release(), context: aptContext }),
+      await send({ op: 'sign', keyId: debKey, kind: 'apk-index', content: apkIndex, context: apkContext }),
+      await send({ op: 'sign', keyId: debKey, kind: 'audit-checkpoint', checkpoint }),
+      await send({ op: 'sign', keyId: auditKey, kind: 'apt-release', content: release(), context: aptContext }),
+    ];
+    expect(refusals.map((answer) => answer.response.ok)).toEqual(refusals.map(() => false));
+    expect(refusals.slice(0, 4).map((answer) => answer.response.error.code)).toEqual([
+      'SIGNER_UNKNOWN_OPERATION',
+      'SIGNER_REQUEST_INVALID',
+      'SIGNER_CHECK_IDENTITY',
+      'SIGNER_CHECK_FORMAT',
+    ]);
+    const body = Buffer.from('{"op":"sign",', 'utf8');
+    const header = Buffer.alloc(4);
+    header.writeUInt32BE(body.length);
+    const invalidFrame = await exchange(Buffer.concat([header, body]));
+    expect(JSON.parse(invalidFrame.subarray(4).toString('utf8'))).toMatchObject({
+      ok: false,
+      error: { code: 'SIGNER_FRAME_INVALID' },
+    });
+
+    for (const bytes of [...signed, ping, ...refusals].map((answer) => answer.bytes).concat(invalidFrame)) {
+      expect(scan(bytes)).toEqual([]);
     }
   });
 });
@@ -188,20 +304,6 @@ describe('SEC-07 : opérations concurrentes sur une même lignée', () => {
 });
 
 describe('SEC-07 : demande de signature non conforme refusée et journalisée', () => {
-  const DAY = 86_400_000;
-  const release = (fields: { origin?: string; validDays?: number; shiftMs?: number } = {}) => {
-    const now = Date.now() + (fields.shiftMs ?? 0);
-    return [
-      `Origin: ${fields.origin ?? 'lockmaster-debian-12'}`,
-      'Label: lockmaster-debian-12 stable',
-      'Suite: stable',
-      `Date: ${formatReleaseDate(new Date(now))}`,
-      `Valid-Until: ${formatReleaseDate(new Date(now + (fields.validDays ?? 7) * DAY))}`,
-      'SHA256:',
-      ` ${'a'.repeat(64)} 1 main/binary-amd64/Packages`,
-      '',
-    ].join('\n');
-  };
   const context = { repo: 'debian-12', channel: 'stable', generation: 1 };
 
   it.each([
