@@ -18,6 +18,9 @@ export function openSignerDatabase(path: string, options: { create: boolean }): 
     db.pragma('journal_mode = WAL');
     db.pragma('busy_timeout = 5000');
     db.pragma('foreign_keys = ON');
+    db.pragma('synchronous = NORMAL');
+    // Le schéma ne peut appeler que des fonctions SQL sans effet de bord.
+    db.pragma('trusted_schema = OFF');
     // Sans lui, INSERT OR REPLACE supprime une ligne sans déclencher les triggers BEFORE DELETE.
     db.pragma('recursive_triggers = ON');
     return db;
