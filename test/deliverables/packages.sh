@@ -2,7 +2,8 @@
 # Critère de sortie M0 « paquets » (docs/09) : le .deb (Debian 12, 13) ou le .rpm (Rocky 9, 10) de out/
 # est installé dans un conteneur dont systemd est le processus 1, puis :
 #  - lockmaster serve sans init sort avec 78 et « exécuter lockmaster init » ;
-#  - lockmaster init --non-interactive --admin-password-file, systemctl start lockmaster, /healthz ;
+#  - socket du signataire activé, lockmaster init --non-interactive --admin-password-file (clé du
+#    signataire root:root 0400, ping du signataire par activation), systemctl start lockmaster, /healthz ;
 #  - séparation du signataire : fichiers illisibles pour lockmaster, socket refusé à un autre compte ;
 #  - systemd-analyze verify, et security (signataire <= 1,0, application <= 2,0).
 # Usage : sh test/deliverables/packages.sh DEBIAN_12|DEBIAN_13|ROCKY_9|ROCKY_10   (podman requis)
@@ -58,7 +59,20 @@ expect_match "serve sans init : code 78" 'code=78' "$output"
 expect_match "serve sans init : « exécuter lockmaster init »" 'exécuter lockmaster init' "$output"
 
 x 'umask 077 && printf "mot-de-passe-de-test-solide\n" >/root/admin_password'
+# Ordre d'ADR-0018 : socket du signataire activé avant init (son service démarre à la première connexion).
+check "systemctl enable --now lockmaster-signer.socket" x 'systemctl enable --now lockmaster-signer.socket'
 check "lockmaster init --non-interactive" x 'lockmaster init --non-interactive --admin-password-file /root/admin_password'
+# Clé maîtresse du signataire (SEC-29) : root:root 0400, illisible pour le compte du signataire hors de son
+# unité ; systemd la transmet (LoadCredential=) à `signer init` (ExecStartPre) puis à `signer serve`.
+expect "clé du signataire root:root 0400" "root:root 400" "$(x 'stat -c "%U:%G %a" /etc/lockmaster-signer/master.key')"
+refuse "lockmaster-signer ne lit pas sa clé hors de son unité" x 'runuser -u lockmaster-signer -- cat /etc/lockmaster-signer/master.key'
+refuse "lockmaster ne lit pas la clé du signataire" x 'runuser -u lockmaster -- cat /etc/lockmaster-signer/master.key'
+# Délai borné : si le service ne démarre pas, la connexion reste en attente dans la file du socket.
+ping=$(x "timeout 60 runuser -u lockmaster -- /usr/lib/lockmaster/node/bin/node -e '$PING_JS' /run/lockmaster-sign/sign.sock" 2>&1 || true)
+expect_match "ping du signataire depuis lockmaster (activation par socket, clé par credential)" '"ok":true' "$ping"
+expect "lockmaster-signer.service actif" active "$(x 'systemctl is-active lockmaster-signer.service' || true)"
+# Diagnostic (sans contrôle) : propriétaire et droits du credential vus depuis l'hôte (PrivateUsers=yes).
+x 'ls -ln /run/credentials/lockmaster-signer.service/ 2>&1; journalctl -u lockmaster-signer.service --no-pager -n 20 2>&1' || true
 check "systemctl start lockmaster" x 'systemctl start lockmaster'
 healthz=
 for _ in $(seq 1 30); do
@@ -70,7 +84,7 @@ expect "/healthz" ok "$healthz"
 
 # Séparation du signataire (ADR-0009). Témoin d'abord : les chemins existent (vus par root), sinon
 # les refus ci-dessous ne prouveraient rien.
-check "témoin : fichiers du signataire et clé présents" x 'test -d /var/lib/lockmaster-signer && test -f /etc/lockmaster-signer/signer.toml && test -f /etc/lockmaster/master.key'
+check "témoin : fichiers du signataire et clé présents" x 'test -d /var/lib/lockmaster-signer && test -f /etc/lockmaster-signer/signer.toml && test -f /etc/lockmaster/master.key && test -f /etc/lockmaster-signer/master.key'
 refuse "lockmaster ne liste pas /var/lib/lockmaster-signer" x 'runuser -u lockmaster -- ls /var/lib/lockmaster-signer'
 refuse "lockmaster ne lit pas la configuration du signataire" x 'runuser -u lockmaster -- cat /etc/lockmaster-signer/signer.toml'
 refuse "lockmaster ne lit pas la clé maîtresse hors de son unité" x 'runuser -u lockmaster -- cat /etc/lockmaster/master.key'
