@@ -1,9 +1,11 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Db, openDatabase } from '../../../src/db/connection.js';
 import { migrateDatabase } from '../../../src/db/migrations.js';
+import { holdExclusiveLock, isOpenInProcess, writeNotADatabase } from '../../helpers/sqlite-files.js';
 
 // Réglages de connexion de la base de l'application (ADR-0002) : ils portent des invariants
 // (audit en ajout seul, schéma non fiable), d'où une vérification sur une vraie base fichier
@@ -40,6 +42,30 @@ describe('openDatabase', () => {
 
   it('les migrations passent avec trusted_schema = OFF', () => {
     expect(migrateDatabase(db, NOW).length).toBeGreaterThan(0);
+  });
+
+  it('un pragma en échec : erreur typée DB_UNAVAILABLE et base refermée', () => {
+    const path = join(dir, 'not-a-database.db');
+    writeNotADatabase(path);
+    expect(() => openDatabase(path, { create: false })).toThrow(
+      expect.objectContaining({ name: 'LockmasterError', code: 'DB_UNAVAILABLE' }),
+    );
+    expect(isOpenInProcess(path)).toBe(false);
+  });
+
+  it('attend une autre connexion qui tient la base au lieu de renvoyer SQLITE_BUSY', async () => {
+    const path = join(dir, 'locked.db');
+    const other = new Database(path);
+    other.exec('CREATE TABLE t (x INTEGER)');
+    other.close();
+    const lock = await holdExclusiveLock(path, 300);
+    const locked = openDatabase(path, { create: false });
+    try {
+      expect(locked.pragma('journal_mode', { simple: true })).toBe('wal');
+    } finally {
+      locked.close();
+      await lock.released;
+    }
   });
 
   it("INSERT OR REPLACE ne remplace pas une entrée d'audit existante", () => {
