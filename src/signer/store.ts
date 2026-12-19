@@ -12,16 +12,24 @@ const SIGNER_APPLICATION_ID = 0x4c4b5331;
 
 export const signerDatabasePath = (dataDir: string) => join(dataDir, 'signer.db');
 
+const BUSY_TIMEOUT_MS = 5000;
+
 export function openSignerDatabase(path: string, options: { create: boolean }): SignerDb {
+  let db: SignerDb | undefined;
   try {
-    const db = new Database(path, { fileMustExist: !options.create });
+    db = new Database(path, { fileMustExist: !options.create, timeout: BUSY_TIMEOUT_MS });
+    // Délai d'attente posé avant le passage en WAL, qui prend un verrou exclusif.
+    db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
     db.pragma('journal_mode = WAL');
-    db.pragma('busy_timeout = 5000');
     db.pragma('foreign_keys = ON');
+    db.pragma('synchronous = NORMAL');
+    // Le schéma ne peut appeler que des fonctions SQL sans effet de bord.
+    db.pragma('trusted_schema = OFF');
     // Sans lui, INSERT OR REPLACE supprime une ligne sans déclencher les triggers BEFORE DELETE.
     db.pragma('recursive_triggers = ON');
     return db;
   } catch (error) {
+    db?.close();
     throw new LockmasterError('SIGNER_DB_UNAVAILABLE', `base ${path} inutilisable : ${(error as Error).message}`);
   }
 }

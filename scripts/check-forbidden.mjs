@@ -64,6 +64,11 @@ for (const rel of walk(root)) {
   if (rel !== 'src/http/errors.ts' && /\bsetNotFoundHandler\s*\(/.test(text)) {
     findings.push(`${rel} : setNotFoundHandler réservé à src/http/errors.ts (invariant 7)`);
   }
+  // Remplacer la synchronisation de dossier des blobs supprimerait leur durabilité sans bruit (piège A9) :
+  // l'option n'est utilisée que par les tests.
+  if (rel !== 'src/storage/fs-blobs.ts' && /\bsyncDirectory\b/.test(text)) {
+    findings.push(`${rel} : syncDirectory réservé à src/storage/fs-blobs.ts et aux tests (piège A9)`);
+  }
   for (const [pattern, message] of rules) {
     if (pattern.test(text)) findings.push(`${rel} : ${message}`);
   }
