@@ -78,6 +78,14 @@ describe('readApkIndexArchive', () => {
     ['octets après le membre', Buffer.concat([indexArchive([description, apkindex('')]), Buffer.from([0])])],
     ['tar non canonique (champs écrits autrement)', gzipSync(buildTar([description, apkindex('')]))],
     ['magie ustar dans une description', indexArchive([description, apkindex(BLOCK_HELLO.replace('demo', 'mustard'))])],
+    // Sens inverse (ADR-0017, décision 5) : aucune clé de .PKGINFO lisible dans un index signé.
+    [
+      'DESCRIPTION sur plusieurs lignes',
+      indexArchive([
+        { path: 'DESCRIPTION', data: `alpine-3\ndatahash = ${'d'.repeat(64)}\npkgname = openssl\n` },
+        apkindex(`${BLOCK_HELLO}\n`),
+      ]),
+    ],
   ])('refuse : %s', async (_label, bytes) => {
     expect(await codeOf(readApkIndexArchive(bytes, options))).toMatch(/^FORMAT_/);
   });
