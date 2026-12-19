@@ -234,11 +234,11 @@ non vérifiée, types inconnus sautés) restent refusés plutôt que reproduits.
 
 Reporté de la revue d'ADR-0017 : validation du membre contrôle APK contre les lectures décalées
 d'apk (ADR-0017, décision 3), sur tout `.apk` reçu : `ustar` seulement aux en-têtes, aucune ligne de
-`.PKGINFO` ni d'APKINDEX dans les scripts, aucun octet nul dans `.PKGINFO`, et une garde contre les
-lectures tronquées des lignes `pkgname`, `provides` et `replaces` dont la forme reste à fixer (celle
-des 769 octets d'ADR-0009 refuserait la plupart des paquets abuild). Validée sur les vrais paquets
-d'Alpine 3.20 et 3.22 sans refus à tort ; sinon, nouvel ADR (ADR-0017, décision 7). SEC-02 n'est pas
-fermée sans elle.
+`.PKGINFO` ni d'APKINDEX dans les scripts, aucun octet nul dans `.PKGINFO`, `datahash` unique et en
+dernière ligne (garde contre les lectures tronquées de `replaces`, `replaces_priority` et `triggers`),
+en-têtes stricts et aucune substitution de commande dans les valeurs de `.PKGINFO` (script forgé).
+Validée sur les vrais paquets d'Alpine 3.20 et 3.22 sans refus à tort ; sinon, nouvel ADR (ADR-0017,
+décision 7). SEC-02 n'est pas fermée sans elle.
 
 - [ ] Machine à états + table de vérité testée ; jobs persistants (`jobs/`) avec reprise
 - [ ] Pool de `worker_threads` pour l'analyse des paquets (`resourceLimits`, échéance, recréation) ;
@@ -273,7 +273,9 @@ l'est, en RSA256.
 - [ ] `publish/apk` : APKINDEX signé RSA256, paquets publiés sans re-signature (ADR-0017) ; e2e `apk add`
       sur Alpine 3.20+, dont un paquet à clé d'origine inconnue du client et un paquet dont le membre
       contrôle ne correspond pas à `C:` (refusé), et un paquet dont le membre n°1 réécrit décale la lecture
-      vers un tar caché dans un script (refusé à l'upload) ; `sign_mode = 'preserve'` imposé pour un dépôt `apk`
+      vers un tar caché dans un script (refusé à l'upload), une lecture tronquée de `.PKGINFO` (apk échoue),
+      un script forgé couvrant le membre contrôle sans membre de données (apk l'exécute-t-il avant de
+      vérifier `C:` ?) ; `sign_mode = 'preserve'` imposé pour un dépôt `apk`
 - [ ] Page de configuration client (API) pour les 3 formats
 
 ## M6 : Authentification, autorisation, UI

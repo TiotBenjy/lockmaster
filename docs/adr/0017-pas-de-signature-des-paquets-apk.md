@@ -21,8 +21,11 @@ Lecture d'apk-tools 2.14 (ADR-0009, à confirmer par l'e2e de M5) :
   réécrire le fichier publié (serveur de dépôt ou compte rsync compromis, ADR-0008) peut placer dans
   le membre n°1 une entrée qui déborde, et décaler la lecture d'apk dans le membre n°2 sans changer
   `C:`. Il peut ainsi lui faire lire un en-tête caché dans un script ou un bourrage, avec un script
-  d'installation exécuté en root, ou une tranche de `.PKGINFO` tronquée (`replaces = busybox-extras`
-  lu `replaces = busybox`).
+  d'installation exécuté en root, une tranche de `.PKGINFO` tronquée (`replaces = busybox-extras`
+  lu `replaces = busybox`), ou un script forgé dont le contenu est une tranche du membre contrôle
+  (en-têtes tar, lignes de `.PKGINFO` et scripts), exécutée par le shell.
+- Depuis un dépôt, apk prend `pkgname` et `provides` dans l'index signé. Dans `.PKGINFO`, il ne lit à
+  l'installation que `replaces`, `replaces_priority`, `triggers` et `datahash`.
 
 Signer le paquet ne protège pas de cette attaque, puisque apk ne vérifie pas cette signature depuis
 un dépôt. Ce qui protégeait, c'était le contenu du membre contrôle publié : en `resign`, un membre
@@ -50,11 +53,19 @@ garantissait pas le nom relu après un décalage.
    - aucun fichier de contrôle autre que `.PKGINFO` ne contient une ligne lisible comme une clé de
      `.PKGINFO` (`clé = valeur`) ou comme une ligne d'APKINDEX (`X:valeur`) ;
    - `.PKGINFO` ne contient aucun octet nul ;
-   - aucune lecture tronquée d'une ligne revendiquée (`pkgname`, `provides`, `replaces`) ne peut
-     aboutir. La forme de cette dernière garde reste à fixer en M4. Celle d'ADR-0009 (769 octets non
-     nuls après la ligne) supposait un `.PKGINFO` écrit par Lockmaster avec un bourrage final. Dans un
-     `.PKGINFO` produit par abuild, `datahash` est la dernière ligne et `provides` ou `replaces` la
-     précèdent de peu : appliquée telle quelle, elle refuserait la plupart des vrais paquets.
+   - aucune lecture tronquée de `.PKGINFO` ne peut changer `replaces`, `replaces_priority` ou
+     `triggers` sans faire échouer apk. Celle d'ADR-0009 (769 octets non nuls après la ligne) supposait
+     un `.PKGINFO` écrit par Lockmaster avec un bourrage final : appliquée aux paquets abuild, où
+     `datahash` est la dernière ligne, elle refuserait la plupart des vrais paquets. Forme retenue,
+     à confirmer en e2e : `datahash` présent une seule fois, en dernière ligne, suivi seulement de son
+     saut de ligne (disposition d'abuild). Une tranche relue commence toujours au début de `.PKGINFO` ;
+     tronquée avant `datahash`, elle perd l'empreinte des données, et apk compare alors contrôle et
+     données ensemble à `C:`, ce qui échoue ; tronquée dans `datahash`, l'empreinte est fausse ;
+   - aucun en-tête du membre contrôle ni aucune valeur de `.PKGINFO` ne peut s'exécuter si une tranche
+     du membre est relue comme un script : en-têtes stricts (`linkname` vide, `uname` et `gname` limités
+     à `[a-z0-9_-]`, aucun saut de ligne), et aucune substitution de commande dans les valeurs de
+     `.PKGINFO` (`$`, accent grave). La liste exacte est fixée en M4 : interdire aussi `;`, `|` ou `>`
+     refuserait les lignes `maintainer = Nom <e-mail>` des paquets officiels.
    Ces contrôles sont des fonctions pures de `src/formats/apk/` et ont leurs tests de propriété. M4
    les valide sur les vrais paquets d'Alpine 3.20 et 3.22 déjà utilisés en e2e (`docs/10`) : aucun
    refus à tort d'un paquet officiel.
@@ -78,9 +89,13 @@ garantissait pas le nom relu après un décalage.
    - un paquet non re-signé (clé d'origine absente de `/etc/apk/keys`) s'installe depuis un dépôt dont
      l'index est signé ;
    - un paquet dont le membre contrôle ne correspond pas à `C:` est refusé ;
-   - un paquet publié dont on réécrit le membre n°1 pour décaler la lecture d'apk vers un tar caché dans
-     un script est refusé dès l'upload. Si ce tar caché n'est pas détecté, c'est `apk add` qui doit
-     échouer.
+   - sans la garde, apk suit le décalage vers un tar caché dans un script ; avec la garde, ce paquet est
+     refusé dès l'upload ;
+   - une lecture tronquée de `.PKGINFO` (membre n°1 forgé, avec et sans membre de données) fait échouer
+     apk ;
+   - un script forgé couvrant le membre contrôle, membre de données supprimé : l'e2e établit si apk
+     exécute un script avant d'avoir vérifié `C:`. Si oui, la reconstruction à la publication (voie 2)
+     devient probablement nécessaire.
 
    Si l'e2e contredit la lecture d'apk-tools, ou si M4 ne trouve pas de garde contre les lectures
    tronquées compatible avec les vrais paquets, un nouvel ADR choisit entre deux voies : rétablir une
@@ -124,8 +139,10 @@ garantissait pas le nom relu après un décalage.
   modifiée.
 - **Pipeline (M4)** : nouveaux contrôles de validation APK (décision 3), avec leurs tests, dont ceux
   qui portaient sur le signataire : script contenant un tar caché, ligne de `.PKGINFO` ou d'APKINDEX
-  dans un script, octet nul dans `.PKGINFO`, ligne revendiquée tronquée. SEC-02 n'est pas fermée sans
-  eux.
+  dans un script, octet nul dans `.PKGINFO`, `datahash` absent, répété ou suivi d'une autre ligne,
+  champ d'en-tête hors forme, substitution de commande dans une valeur. SEC-02 n'est pas fermée sans
+  eux. Ce dernier cas (script forgé) existait déjà avec l'ancienne reconstruction, qui recopiait
+  `pkgdesc` telle quelle.
 - **Risque résiduel** : en plus des noms non contrôlés d'ADR-0009 (`install_if`, provides à espace de
   noms ou sans version), `C:` est un SHA-1. Un uploader qui produit deux membres contrôle en
   collision, de connivence avec un serveur de dépôt compromis, peut faire servir l'autre version.
