@@ -158,7 +158,7 @@ unité initialise (ADR-0018).
 - [ ] `db/` : connexion (pragmas), migrations embarquées, `0001_init.sql` (= `docs/05`), helper `tx`
       synchrone, repositories Kysely typés
 - [ ] `storage/` : blobs adressés par contenu (tmp + fsync + rename), `paths.ts` validé et testé
-- [ ] `crypto/` : `seal/unseal` AES-256-GCM avec AAD, scrypt, jetons, TOTP anti-rejeu, primitives
+- [x] `crypto/` : `seal/unseal` AES-256-GCM avec AAD, scrypt, jetons, TOTP anti-rejeu, primitives
       OpenPGP (clearsign + détachée) et RSA APK
 - [ ] **Service de signature** `src/signer/` (ADR-0009) : protocole (préfixe de longueur, zod, 16 MiB,
       30 s), opérations `ping/status/list-keys/generate-key/rotate-key/retire-key/sign/log` et rien
@@ -181,6 +181,15 @@ unité initialise (ADR-0018).
       (SEC-05) est générée à `lockmaster repo create` (M3). L'inscription MFA de l'admin est imposée à
       sa première connexion (M6, ADR-0010 §4 et §5)
 
+État au 2026-12-19 : la case `crypto/` est complète (`seal`/`unseal` AES-256-GCM avec AAD, scrypt
+N=2^17, jetons `lkm_`, TOTP anti-rejeu, OpenPGP en signature en clair et détachée avec certificat de
+révocation, RSA APK). Les autres cases restent ouvertes :
+- `db/` : réglages `recursive_triggers` et `trusted_schema`, repositories de l'audit et des clés ;
+- `storage/` : synchronisation (fsync) des dossiers créés ;
+- signataire et tests SEC-07 : clé maîtresse transmise par `LoadCredential=`, recherche d'une clé
+  privée dans les réponses de `sign`, test des imports réels de `src/` ;
+- `audit/` : tout le module reste à écrire ;
+- `init` : initialisation du signataire par son unité, clé d'audit, admin de secours, `audit verify`.
 
 ## M3 : Publication APT de bout en bout (sans scan)
 
