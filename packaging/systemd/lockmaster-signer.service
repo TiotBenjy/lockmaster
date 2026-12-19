@@ -1,6 +1,7 @@
 [Unit]
 Description=lockmaster - service de signature (seul détenteur des clés)
 Documentation=file:///usr/share/doc/lockmaster/adr/0009-processus-signataire-separe.md
+Documentation=file:///usr/share/doc/lockmaster/adr/0018-initialisation-du-signataire-par-systemd.md
 Requires=lockmaster-signer.socket
 After=lockmaster-signer.socket
 
@@ -8,6 +9,14 @@ After=lockmaster-signer.socket
 Type=exec
 User=lockmaster-signer
 Group=lockmaster-signer
+# Clé maîtresse du signataire (root:root 0400, créée par `sudo lockmaster init`, illisible pour le compte
+# lockmaster-signer hors de cette unité) transmise par systemd dans le dossier des credentials
+# (SEC-29, ADR-0018). Pour la chiffrer avec systemd-creds :
+# /usr/share/doc/lockmaster/examples/signer-master-key-credential.conf (LoadCredentialEncrypted=).
+LoadCredential=master.key:/etc/lockmaster-signer/master.key
+Environment=LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE=%d/master.key
+# Base du signataire créée ou migrée à chaque démarrage (idempotent), avec la clé transmise ci-dessus.
+ExecStartPre=/usr/bin/lockmaster signer init --config /etc/lockmaster-signer/signer.toml
 # Reçoit le socket de systemd (SD_LISTEN_FDS, descripteur 3).
 ExecStart=/usr/bin/lockmaster signer serve --config /etc/lockmaster-signer/signer.toml --socket-activation
 Restart=on-failure

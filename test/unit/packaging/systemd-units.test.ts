@@ -50,6 +50,31 @@ describe('unités systemd livrées', () => {
     );
   });
 
+  it('lockmaster-signer.service reçoit sa clé maîtresse par LoadCredential et lance signer init avant serve (ADR-0018)', () => {
+    const directives = lines('packaging/systemd/lockmaster-signer.service');
+    expect(directives).toContain('LoadCredential=master.key:/etc/lockmaster-signer/master.key');
+    // Préfixe de la configuration du signataire (src/signer/config.ts), pas celui de l'application.
+    expect(directives).toContain('Environment=LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE=%d/master.key');
+    expect(directives).toContain(
+      'ExecStartPre=/usr/bin/lockmaster signer init --config /etc/lockmaster-signer/signer.toml',
+    );
+  });
+
+  it("le drop-in d'exemple du signataire remplace sa clé en clair par la clé chiffrée", () => {
+    const directives = lines('packaging/examples/signer-master-key-credential.conf');
+    const reset = directives.indexOf('LoadCredential=');
+    expect(reset).toBeGreaterThan(-1);
+    expect(
+      directives.indexOf('LoadCredentialEncrypted=master.key:/etc/lockmaster-signer/master.key.cred'),
+    ).toBeGreaterThan(reset);
+  });
+
+  it('les exemples de drop-in sont livrés dans la documentation du paquet', () => {
+    const stage = read('packaging/stage.sh');
+    expect(stage).toContain('examples/master-key-credential.conf');
+    expect(stage).toContain('examples/signer-master-key-credential.conf');
+  });
+
   it("le signataire n'a aucun réseau (ADR-0009)", () => {
     const directives = lines('packaging/systemd/lockmaster-signer.service');
     expect(directives).toContain('PrivateNetwork=yes');
