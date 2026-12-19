@@ -164,7 +164,9 @@ Reporté de M0 (SEC-29) : la clé maîtresse de l'application est en `root:root`
       30 s), opérations `ping/status/list-keys/generate-key/rotate-key/retire-key/sign/log` et rien
       d'autre, contrôles par type de demande, identité liée à chaque clé, limites de débit, base
       `signer.db` (clés chiffrées, journal chaîné append-only), écoute par activation systemd ou socket
-      créé (vérification 0660 + groupe), CLI `lockmaster signer ...` ; `src/signer-client/` côté application
+      créé (vérification 0660 + groupe), CLI `lockmaster signer ...` ; `src/signer-client/` côté application.
+      Les types de demande `rpm-repomd` et `rpm-header` sont reportés en M5 (ADR-0009, amendement du
+      2026-12-19) : en M2, `sign` couvre `apt-release`, `apk-index` et `audit-checkpoint`
 - [ ] Tests (`test/security/SEC-07*`) : demande non conforme (mauvais `Origin`, contenu arbitraire,
       `Valid-Until` excessif, nom hors motifs) refusée **et journalisée** ; aucune opération n'exporte de
       clé privée ; le code de l'application n'importe jamais `src/signer/` (test de dépendances)
@@ -257,6 +259,11 @@ décision 7). SEC-02 n'est pas fermée sans elle.
 ## M5 : RPM et APK
 
 Exigences `docs/11` : SEC-03 (clés hors bande, `gpgkey=file://`, empreinte affichée ; e2e : un serveur de dépôt qui sert une autre clé ne fait rien installer), SEC-02 (épinglage client : apt preferences, dnf `includepkgs`, apk dépôt étiqueté ; e2e : `openssl` 99.0 interne non installé par `apt upgrade`), SEC-25 (analyse de l'artefact re-signé).
+
+Reporté de M2 (décision du porteur, 2026-12-19) : les types de demande `rpm-repomd` et `rpm-header`
+du signataire (ADR-0009, amendement du 2026-12-19), avec leurs contrôles et leurs tests SEC-07
+(demande non conforme refusée et journalisée). Ils servent les deux premières cases ci-dessous et
+sont validés par `rpm -K` et `dnf` (`gpgcheck=1`, `repo_gpgcheck=1`).
 
 Reporté de M1 (revue du parseur rpm) : le parseur exige l'UTF-8 strict dans toutes les chaînes de
 l'en-tête (fail-closed) ; vérifier sur un corpus de vrais paquets Rocky 9 et 10 qu'aucun n'est refusé.
