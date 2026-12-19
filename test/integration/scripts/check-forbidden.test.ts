@@ -59,6 +59,31 @@ describe('scripts/check-forbidden.mjs', () => {
     expect(result.stderr).toContain('deploy/a.conf');
   });
 
+  it.each([
+    ['src/db/repos/a.ts', "db.prepare('INSERT OR REPLACE INTO decision VALUES (?)');\n"],
+    ['src/db/repos/a.ts', 'db.prepare(`insert or replace into audit_event VALUES (?)`);\n'],
+    ['src/db/repos/a.ts', "db.prepare('REPLACE INTO decision VALUES (?)');\n"],
+    ['src/db/repos/a.ts', "qb.insertInto('decision').orReplace().values(v);\n"],
+    ['src/db/migrations/0009_x.sql', 'INSERT OR REPLACE INTO setting VALUES (1);\n'],
+  ])("refuse un remplacement qui contournerait un trigger d'ajout seul : %s (%#)", (path, content) => {
+    const root = tree({ [path]: content });
+    const result = runScript(SCRIPT, [root]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(path);
+    expect(result.stderr).toContain('OR REPLACE');
+  });
+
+  it('accepte la mention du remplacement dans un commentaire, et la fonction SQL replace()', () => {
+    const root = tree({
+      'src/db/a.ts':
+        "// Sans recursive_triggers, INSERT OR REPLACE supprimerait sans trigger.\nreplace(x, 'a', 'b');\n",
+      'src/db/migrations/0009_x.sql': "-- bloque aussi INSERT OR REPLACE\nSELECT replace(name, 'a', 'b') FROM t;\n",
+    });
+    const result = runScript(SCRIPT, [root]);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+
   it('accepte setNotFoundHandler dans src/http/errors.ts seulement', () => {
     const root = tree({ 'src/http/errors.ts': 'app.setNotFoundHandler(() => {});\n' });
     expect(runScript(SCRIPT, [root]).status).toBe(0);
