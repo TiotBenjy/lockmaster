@@ -82,6 +82,10 @@ et celle du signataire (clés de signature), chacune lisible par un seul compte.
 paquets, `root:root` 0400 transmise au service par `LoadCredential=`, chiffrable par
 `LoadCredentialEncrypted=` (SEC-29, ADR-0012) ; secret de conteneur lisible par l'UID 10001) ; Lockmaster refuse de démarrer si elle manque,
 est trop courte, est lisible par `others`, ou se trouve sous `data_dir`.
+La clé maîtresse du signataire suit la même règle (ADR-0018) : paquets, `/etc/lockmaster-signer/master.key`
+en `root:root` 0400 créée par `lockmaster init` (refus d'un lien, d'une clé lisible par un groupe ou par
+`others`, d'un dossier parent non sûr), transmise à `lockmaster-signer.service` par `LoadCredential=`
+(chiffrable par `LoadCredentialEncrypted=`) ; secret de conteneur lisible par l'UID 10002.
 Rotation : `lockmaster keys rotate-master --new <fichier>` rechiffre tout en une transaction.
 
 ### 3.4 Authentification et sessions
@@ -170,6 +174,10 @@ Permissions atomiques (`src/auth/permissions.ts`) :
   groupe `lockmaster-sign` (seul le compte de l'application en est membre), base et clé maîtresse
   lisibles par lui seul. Vérifié : un autre compte ne peut pas se connecter au socket ; le compte de
   l'application ne peut ni lire ni lister les fichiers du signataire, ni remplacer son socket.
+- Paquets : la clé maîtresse du signataire (`root:root` 0400) n'est lisible ni par le compte de
+  l'application ni par `lockmaster-signer` hors de son unité ; systemd la transmet au service
+  (`LoadCredential=`), qui s'initialise lui-même (`ExecStartPre=lockmaster signer init`, ADR-0018) :
+  l'application ne lance aucun processus du signataire (invariant 3).
 - Contrôles avant signature par type de demande (identité liée à la clé, dates, structure), limite de
   débit par clé, journal de signatures chaîné propre au signataire et exporté par l'hôte.
 - Ce qui reste possible à un attaquant maître de l'application : obtenir des signatures **conformes**

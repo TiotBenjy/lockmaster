@@ -17,7 +17,10 @@ request_timeout   = "30s"
 
 [security]
 # Clé maîtresse du signataire (distincte de celle de l'application) : chiffre les clés de signature.
-# Paquets : root:lockmaster-signer 0440, ou LoadCredentialEncrypted= (systemd >= 250) via un drop-in.
+# Paquets (ADR-0018) : créée par `sudo lockmaster init` en root:root 0400, illisible pour le compte
+# lockmaster-signer ; l'unité la transmet par LoadCredential= et remplace cette valeur par
+# LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE=%d/master.key. Chiffrement (LoadCredentialEncrypted=) :
+# /usr/share/doc/lockmaster/examples/signer-master-key-credential.conf. Conteneurs : secret monté.
 master_key_file = "/etc/lockmaster-signer/master.key"
 
 [limits]

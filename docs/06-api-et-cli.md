@@ -126,8 +126,9 @@ Option globale : `--config <fichier>` (sinon `LOCKMASTER_CONFIG`, sinon `/etc/lo
 lockmaster serve                         démarre le service (défaut de l'unité systemd et de l'image)
                                     ; sans clé maîtresse ou base initialisée, refuse de démarrer
                                     avec un message clair « exécuter lockmaster init » (code de sortie 78)
-lockmaster init [--non-interactive]      (root) initialise le signataire sous son compte, puis l'application :
-                                    clés maîtresses, bases, une clé de signature par dépôt, admin + MFA
+lockmaster init [--non-interactive]      (root, socket du signataire activé avant, ADR-0018) : clés maîtresses de
+                                    l'application et du signataire (root:root 0400), base, une clé de
+                                    signature par dépôt demandée au signataire, admin + MFA
 lockmaster doctor                        diagnostic : config, permissions, clamd, grype, bases, clés, horloge, disque,
                                     séparation du signataire (socket 0660 lockmaster-sign, fichiers illisibles par lockmaster)
 lockmaster healthcheck                   sonde pour le HEALTHCHECK conteneur (code retour)
@@ -140,7 +141,8 @@ lockmaster keys gen-master [--out F] | list | rotate | retire | export-public
 lockmaster keys rotate-master --new F    rechiffre les secrets de l'application avec une nouvelle clé maîtresse
 
 Service de signature (exécuté sous le compte lockmaster-signer ; ADR-0009) :
-lockmaster signer init                   base du signataire, clé maîtresse du signataire si absente
+lockmaster signer init                   base du signataire, clé maîtresse du signataire si absente et
+                                    créable ; paquets : lancé par l'unité (ExecStartPre, ADR-0018)
 lockmaster signer serve [--socket P | --socket-activation]
 lockmaster signer keys list | import --openpgp|--apk --repo R | emergency-rotate --repo R
 lockmaster signer log [--since ...]        journal de signatures (vérification de la chaîne incluse)
