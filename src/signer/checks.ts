@@ -4,7 +4,7 @@ import { canonicalJson } from '../domain/canonical-json.js';
 import { LockmasterError } from '../domain/errors.js';
 import type { SignRequest } from '../domain/signer-protocol.js';
 import { nameAllowed } from '../domain/signing-key.js';
-import { type ApkClaims, readApkControlMember, readApkIndexArchive } from '../formats/apk/signing-input.js';
+import { type ApkClaims, readApkIndexArchive } from '../formats/apk/signing-input.js';
 import { DEFAULT_LIMITS } from '../formats/common/limits.js';
 import { type ParsedRelease, parseRelease } from '../formats/deb/release.js';
 import type { KeyRecord } from './keystore.js';
@@ -112,49 +112,26 @@ function rsaSignature(content: Uint8Array) {
 }
 
 /**
- * Contenu APK lu strictement (tar canonique, src/formats/apk/signing-input.ts) dont chaque nom revendiqué
- * (paquet, provides versionné, replaces) est conforme aux motifs liés à la clé.
+ * apk-index : flux n°2 d'APKINDEX.tar.gz (DESCRIPTION puis APKINDEX), lu strictement (tar canonique,
+ * src/formats/apk/signing-input.ts), dont chaque nom revendiqué (paquet, provides versionné, replaces)
+ * est conforme aux motifs liés à la clé. Les paquets APK eux-mêmes ne sont pas signés (ADR-0017).
  */
-async function apkClaims(
-  request: Extract<SignRequest, { kind: 'apk-index' | 'apk-package' }>,
-  key: KeyRecord,
-  read: (content: Uint8Array) => Promise<ApkClaims>,
-): Promise<{ content: Uint8Array; packages: readonly string[] }> {
-  requireKey(key, 'repo', 'apk-rsa', 'apk');
-  if (request.context.repo !== key.identity?.repoName) throw refuse('SIGNER_CHECK_IDENTITY', 'dépôt étranger à la clé');
-  const content = Buffer.from(request.content, 'base64');
-  let claims: ApkClaims;
-  try {
-    claims = await read(content);
-  } catch {
-    throw refuse('SIGNER_CHECK_FORMAT', 'contenu APK mal formé ou de structure inattendue');
-  }
-  for (const name of claims.names) requireAllowedName(name, key);
-  return { content, packages: claims.packages };
-}
-
-/** apk-index : flux n°2 d'APKINDEX.tar.gz (DESCRIPTION puis APKINDEX). */
 async function apkIndex(
   request: Extract<SignRequest, { kind: 'apk-index' }>,
   key: KeyRecord,
   signal: AbortSignal | undefined,
 ): Promise<PreparedSignature> {
-  const { content, packages } = await apkClaims(request, key, (bytes) =>
-    readApkIndexArchive(bytes, { limits: DEFAULT_LIMITS, signal }),
-  );
-  return { content, request: { ...request.context, packages: packages.length }, sign: rsaSignature(content) };
-}
-
-/** apk-package : membre contrôle compressé d'un .apk. */
-async function apkPackage(
-  request: Extract<SignRequest, { kind: 'apk-package' }>,
-  key: KeyRecord,
-  signal: AbortSignal | undefined,
-): Promise<PreparedSignature> {
-  const { content, packages } = await apkClaims(request, key, (bytes) =>
-    readApkControlMember(bytes, { limits: DEFAULT_LIMITS, signal }),
-  );
-  return { content, request: { repo: request.context.repo, name: packages[0] ?? '' }, sign: rsaSignature(content) };
+  requireKey(key, 'repo', 'apk-rsa', 'apk');
+  if (request.context.repo !== key.identity?.repoName) throw refuse('SIGNER_CHECK_IDENTITY', 'dépôt étranger à la clé');
+  const content = Buffer.from(request.content, 'base64');
+  let claims: ApkClaims;
+  try {
+    claims = await readApkIndexArchive(content, { limits: DEFAULT_LIMITS, signal });
+  } catch {
+    throw refuse('SIGNER_CHECK_FORMAT', 'contenu APK mal formé ou de structure inattendue');
+  }
+  for (const name of claims.names) requireAllowedName(name, key);
+  return { content, request: { ...request.context, packages: claims.packages.length }, sign: rsaSignature(content) };
 }
 
 export async function prepareSignature(
@@ -171,7 +148,5 @@ export async function prepareSignature(
       return auditCheckpoint(request, key);
     case 'apk-index':
       return apkIndex(request, key, signal);
-    case 'apk-package':
-      return apkPackage(request, key, signal);
   }
 }

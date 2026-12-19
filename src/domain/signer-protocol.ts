@@ -50,7 +50,8 @@ const signRequestSchema = z.discriminatedUnion('kind', [
     kind: z.literal('audit-checkpoint'),
     checkpoint: z.strictObject({ seq: z.number().int().min(1), hash: sha256Hex, at: z.number().int().min(0) }),
   }),
-  // RSA APK : octets compressés d'un membre gzip, en base64 (flux n°2 d'APKINDEX.tar.gz, membre contrôle).
+  // RSA APK : octets compressés du flux gzip n°2 d'APKINDEX.tar.gz, en base64. Les paquets APK ne sont
+  // pas signés (ADR-0017) : apk ne vérifie pas leur signature à l'installation depuis un dépôt.
   z.strictObject({
     op: z.literal('sign'),
     keyId,
@@ -62,13 +63,6 @@ const signRequestSchema = z.discriminatedUnion('kind', [
       generation: z.number().int().min(0),
       arch: z.string().regex(/^[a-z0-9_]{1,32}$/),
     }),
-  }),
-  z.strictObject({
-    op: z.literal('sign'),
-    keyId,
-    kind: z.literal('apk-package'),
-    content: base64,
-    context: z.strictObject({ repo: name }),
   }),
 ]);
 
@@ -142,7 +136,7 @@ export const checkpointSignatureSchema = z.strictObject({
   signature: z.string().max(64 * 1024),
 });
 
-/** apk-index, apk-package : signature RSA PKCS#1 v1.5 SHA-256 en base64 (contenu de `.SIGN.RSA256.<clé>`). */
+/** apk-index : signature RSA PKCS#1 v1.5 SHA-256 en base64 (contenu de `.SIGN.RSA256.<clé>`). */
 export const apkSignatureSchema = z.strictObject({ signature: z.string().max(2048) });
 
 export const logSchema = z.strictObject({

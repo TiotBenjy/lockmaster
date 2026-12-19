@@ -15,7 +15,7 @@ import { SqliteKeyStore } from '../../src/signer/keystore-sqlite.js';
 import type { KeyGenerators } from '../../src/signer/operations.js';
 import { startSigner } from '../../src/signer/server.js';
 import { openSignerDatabase } from '../../src/signer/store.js';
-import { DEFAULT_PKGINFO, pkginfoText, signablePkginfoText } from '../fixtures/builders/apk.js';
+import { DEFAULT_PKGINFO, pkginfoText } from '../fixtures/builders/apk.js';
 import { LogCapture } from '../helpers/deps.js';
 import { rawExchange, signerCli, signerInstallation } from '../helpers/signer.js';
 
@@ -86,7 +86,7 @@ const apkIdentity = {
 
 const file = (path: string, data: string | Uint8Array, mode = 0o644) => ({ path, mode, data: Buffer.from(data) });
 const pkginfoFor = (name: string) =>
-  signablePkginfoText(
+  pkginfoText(
     [['pkgname', name], ...DEFAULT_PKGINFO.filter(([key]) => key !== 'pkgname' && key !== 'replaces')],
     'd'.repeat(64),
   );
@@ -101,26 +101,6 @@ const indexMember = (name: string) =>
       { endMarker: true },
     ),
   );
-/**
- * Membre contrôle conforme en apparence (`lockmaster-agent`) dont un script contient un second tar avec
- * un `.PKGINFO` `openssl` : apk-tools lit tous les membres comme un seul flux tar, et un membre de
- * signature dont une entrée déborde décalerait sa lecture jusqu'à ce tar caché.
- */
-const hiddenControlMember = () =>
-  gzipSync(
-    writeCanonicalTar(
-      [
-        file('.PKGINFO', pkginfoFor('lockmaster-agent')),
-        file(
-          '.post-install',
-          writeCanonicalTar([file('.PKGINFO', pkginfoFor('openssl'))], { endMarker: false }),
-          0o755,
-        ),
-      ],
-      { endMarker: false },
-    ),
-  );
-
 /** Lignes du corps d'une clé privée (base64), pour les chercher dans une réponse brute. */
 const secretLines = (privateKey: string) => privateKey.split('\n').filter((line) => line.length >= 40);
 
@@ -244,19 +224,15 @@ describe('SEC-07 : demande de signature non conforme refusée et journalisée', 
     expect(entries.filter((entry) => entry.outcome === 'signed')).toHaveLength(1);
   });
 
-  it.each([
-    ['apk-package', 'paquet', (name: string) => controlMember(name)],
-    ['apk-index', 'index', (name: string) => indexMember(name)],
-  ])('nom hors motifs (%s) : refus journalisé, sans signature', async (kind, _label, build) => {
+  it('nom hors motifs (apk-index) : refus journalisé, sans signature', async () => {
+    const kind = 'apk-index';
     const { send, inspect } = await signer();
     const identity = { ...apkIdentity, allowedNames: ['lockmaster-*'] };
     const keyId = (await send({ op: 'generate-key', purpose: 'repo', kind: 'apk-rsa', identity })).response.result.key
       .id as string;
-    const context =
-      kind === 'apk-index'
-        ? { repo: 'alpine-3', channel: 'stable', generation: 1, arch: 'x86_64' }
-        : { repo: 'alpine-3' };
-    const sign = (name: string) => send({ op: 'sign', keyId, kind, content: build(name).toString('base64'), context });
+    const context = { repo: 'alpine-3', channel: 'stable', generation: 1, arch: 'x86_64' };
+    const sign = (name: string) =>
+      send({ op: 'sign', keyId, kind, content: indexMember(name).toString('base64'), context });
     expect((await sign('lockmaster-agent')).response.ok).toBe(true);
     const refused = await sign('openssl');
     expect(refused.response).toMatchObject({ ok: false, error: { code: 'SIGNER_CHECK_NAME' } });
@@ -266,59 +242,18 @@ describe('SEC-07 : demande de signature non conforme refusée et journalisée', 
     expect(entries.filter((entry) => entry.outcome === 'signed')).toHaveLength(1);
   });
 
-  it('apk-package : en-tête tar caché dans un script, refus journalisé, sans signature', async () => {
+  // ADR-0017 : apk ne vérifie pas la signature d'un .apk installé depuis un dépôt, et celle d'un membre
+  // contrôle ne garantit pas le nom lu par `apk add ./x.apk`. Le signataire ne signe plus de paquet APK.
+  it('apk-package : type retiré, refus journalisé sans signature même avec une clé APK du dépôt', async () => {
     const { send, inspect } = await signer();
-    const identity = { ...apkIdentity, allowedNames: ['lockmaster-*'] };
-    const keyId = (await send({ op: 'generate-key', purpose: 'repo', kind: 'apk-rsa', identity })).response.result.key
-      .id as string;
-    const content = hiddenControlMember().toString('base64');
+    const keyId = (await send({ op: 'generate-key', purpose: 'repo', kind: 'apk-rsa', identity: apkIdentity })).response
+      .result.key.id as string;
+    const content = controlMember('lockmaster-agent').toString('base64');
     const refused = await send({ op: 'sign', keyId, kind: 'apk-package', content, context: { repo: 'alpine-3' } });
-    expect(refused.response).toMatchObject({ ok: false, error: { code: 'SIGNER_CHECK_FORMAT' } });
+    expect(refused.response).toMatchObject({ ok: false, error: { code: 'SIGNER_REQUEST_INVALID' } });
     expect(refused.raw).not.toContain('"signature"');
     const entries = inspect((_keys, journal) => journal.list({ afterSeq: 0, limit: 10 }));
-    expect(entries.at(-1)).toMatchObject({ kind: 'apk-package', keyId, outcome: 'refused' });
-    expect(entries.filter((entry) => entry.outcome === 'signed')).toHaveLength(0);
-  });
-
-  it('apk-package : ligne de .PKGINFO dans un script (en-tête à cheval sur la frontière), refus journalisé', async () => {
-    const { send, inspect } = await signer();
-    const identity = { ...apkIdentity, allowedNames: ['lockmaster-*'] };
-    const keyId = (await send({ op: 'generate-key', purpose: 'repo', kind: 'apk-rsa', identity })).response.result.key
-      .id as string;
-    const member = gzipSync(
-      writeCanonicalTar(
-        [
-          file('.PKGINFO', pkginfoFor('lockmaster-agent')),
-          file('.post-install', '#!/bin/sh\nexit 0\npkgname = openssl\n', 0o755),
-        ],
-        { endMarker: false },
-      ),
-    );
-    const content = member.toString('base64');
-    const refused = await send({ op: 'sign', keyId, kind: 'apk-package', content, context: { repo: 'alpine-3' } });
-    expect(refused.response).toMatchObject({ ok: false, error: { code: 'SIGNER_CHECK_FORMAT' } });
-    const entries = inspect((_keys, journal) => journal.list({ afterSeq: 0, limit: 10 }));
-    expect(entries.at(-1)).toMatchObject({ kind: 'apk-package', keyId, outcome: 'refused' });
-    expect(entries.filter((entry) => entry.outcome === 'signed')).toHaveLength(0);
-  });
-
-  it('apk-package : octets nuls après pkgname dans .PKGINFO (lecture tronquée par apk), refus journalisé', async () => {
-    const { send, inspect } = await signer();
-    const identity = { ...apkIdentity, allowedNames: ['lockmaster-*'] };
-    const keyId = (await send({ op: 'generate-key', purpose: 'repo', kind: 'apk-rsa', identity })).response.result.key
-      .id as string;
-    const lines = [
-      ...DEFAULT_PKGINFO.filter(([key]) => key !== 'pkgname' && key !== 'replaces'),
-      ['pkgname', 'lockmaster-agent-acme'] as const,
-    ];
-    const pkginfo = `${pkginfoText(lines, 'd'.repeat(64))}#${'\0'.repeat(900)}\n`;
-    const member = gzipSync(writeCanonicalTar([file('.PKGINFO', pkginfo)], { endMarker: false }));
-    const content = member.toString('base64');
-    const refused = await send({ op: 'sign', keyId, kind: 'apk-package', content, context: { repo: 'alpine-3' } });
-    expect(refused.response).toMatchObject({ ok: false, error: { code: 'SIGNER_CHECK_FORMAT' } });
-    expect(refused.raw).not.toContain('"signature"');
-    const entries = inspect((_keys, journal) => journal.list({ afterSeq: 0, limit: 10 }));
-    expect(entries.at(-1)).toMatchObject({ kind: 'apk-package', keyId, outcome: 'refused' });
+    expect(entries.at(-1)).toMatchObject({ kind: 'unknown', keyId, outcome: 'refused' });
     expect(entries.filter((entry) => entry.outcome === 'signed')).toHaveLength(0);
   });
 

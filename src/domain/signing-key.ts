@@ -13,7 +13,7 @@ export interface KeyIdentity {
   repoName: string;
   repoFormat: RepoFormat;
   originLabel: string;
-  /** Motifs de noms de paquets que cette clé peut signer (rpm-header, apk-package). */
+  /** Motifs de noms de paquets que cette clé peut signer (rpm-header, apk-index). */
   allowedNames: readonly string[];
 }
 

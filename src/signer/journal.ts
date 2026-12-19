@@ -10,14 +10,7 @@ import { runTransaction } from '../system/sqlite-tx.js';
 // outcome, reason]) ; `request` est stocké en JSON canonique (clés triées), donc recalculable tel quel.
 // La troncature de la fin de chaîne ne se voit qu'en comparant la tête exportée (SEC-21).
 
-export const SIGNATURE_KINDS = [
-  'apt-release',
-  'rpm-repomd',
-  'rpm-header',
-  'apk-index',
-  'apk-package',
-  'audit-checkpoint',
-] as const;
+export const SIGNATURE_KINDS = ['apt-release', 'rpm-repomd', 'rpm-header', 'apk-index', 'audit-checkpoint'] as const;
 export type SignatureKind = (typeof SIGNATURE_KINDS)[number];
 /** Cycle de vie des clés, journalisé comme les signatures (résultat `done`). */
 export const KEY_EVENT_KINDS = ['key-generate', 'key-rotate', 'key-retire'] as const;

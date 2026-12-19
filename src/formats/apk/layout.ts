@@ -85,7 +85,7 @@ function readSignature(entry: TarEntry): ApkSignature {
 }
 
 /** Noms exacts (apk compare `.PKGINFO` à la lettre ; `./.PKGINFO` serait un fichier de données). */
-export function readControlFiles(entries: readonly TarEntry[]): Map<string, Uint8Array> {
+function readControlFiles(entries: readonly TarEntry[]): Map<string, Uint8Array> {
   const files = new Map<string, Uint8Array>();
   for (const entry of entries) {
     if (entry.type !== 'file' || !CONTROL_FILES.has(entry.path)) throw invalid('entrée de contrôle inattendue');

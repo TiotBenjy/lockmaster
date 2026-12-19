@@ -99,10 +99,10 @@ describe('requêtes et réponses', () => {
       content: 'H4sIAAAAAAAAAw==',
       context: { repo: 'alpine-3', channel: 'stable', generation: 4, arch: 'x86_64' },
     },
-    { op: 'sign', keyId: '01JKEY', kind: 'apk-package', content: 'H4sI', context: { repo: 'alpine-3' } },
   ];
 
   const apk = { repo: 'alpine-3' };
+  const apkIndex = { repo: 'alpine-3', channel: 'stable', generation: 4, arch: 'x86_64' };
 
   it.each(valid)('accepte $op tel quel', (request) => {
     expect(parseRequest(request)).toEqual(request);
@@ -133,9 +133,10 @@ describe('requêtes et réponses', () => {
       'hachage de point de contrôle mal formé',
       { op: 'sign', keyId: 'k', kind: 'audit-checkpoint', checkpoint: { seq: 1, hash: 'abc', at: 0 } },
     ],
-    ['APK en base64 non canonique', { op: 'sign', keyId: 'k', kind: 'apk-package', content: 'H4sJ=', context: apk }],
-    ['APK hors alphabet base64', { op: 'sign', keyId: 'k', kind: 'apk-package', content: 'H4s*', context: apk }],
-    ['APK vide', { op: 'sign', keyId: 'k', kind: 'apk-package', content: '', context: apk }],
+    ['apk-package retiré (ADR-0017)', { op: 'sign', keyId: 'k', kind: 'apk-package', content: 'H4sI', context: apk }],
+    ['APK en base64 non canonique', { op: 'sign', keyId: 'k', kind: 'apk-index', content: 'H4sJ=', context: apkIndex }],
+    ['APK hors alphabet base64', { op: 'sign', keyId: 'k', kind: 'apk-index', content: 'H4s*', context: apkIndex }],
+    ['APK vide', { op: 'sign', keyId: 'k', kind: 'apk-index', content: '', context: apkIndex }],
     [
       'APKINDEX sans architecture',
       {
