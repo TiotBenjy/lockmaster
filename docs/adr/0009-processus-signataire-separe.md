@@ -2,6 +2,7 @@
 
 - Statut : accepté (décision du porteur, 2026-10-24), résout SEC-07 de `docs/11`
 - Amende : ADR-0001 (deux processus : l'application et le signataire), ADR-0007 (livraison)
+- Amendé par : ADR-0017 (type de demande `apk-package` retiré, les paquets APK ne sont pas signés)
 
 ## Contexte
 
@@ -34,7 +35,7 @@ et l'application écrit cette base de toute façon). Il vérifie ce qu'on lui de
 | `rpm-repomd` (renvoie `repomd.xml.asc`) | OpenPGP du dépôt | XML bien formé, élément racine `repomd`, `revision` ~maintenant, uniquement des entrées `data` |
 | `rpm-header` (signature d'en-tête de paquet, mode `resign`) | OpenPGP du dépôt | en-tête RPM analysé avec les mêmes limites que `docs/03` ; `NAME` conforme aux motifs de noms liés à la clé |
 | `apk-index` (renvoie la signature RSA de l'APKINDEX) | RSA APK du dépôt | flux gzip contenant un tar avec exactement `DESCRIPTION` et `APKINDEX` ; `P:` de chaque bloc conforme aux motifs liés à la clé (précision ci-dessous) |
-| `apk-package` (mode `resign`) | RSA APK du dépôt | membre de contrôle `.PKGINFO` analysé ; `pkgname` conforme aux motifs liés à la clé |
+| `apk-package` | aucune | retiré par ADR-0017 : refusé comme un type inconnu et journalisé |
 | `audit-checkpoint` | clé d'audit | structure `{seq, hash, at}` uniquement |
 
 - **Identité liée à chaque clé** : nom du dépôt, format, `origin_label`, motifs de noms autorisés.
@@ -134,23 +135,17 @@ Conséquences pour le signataire :
   aucun en-tête étendu. La magie `ustar` n'y figure qu'à la place prévue de chaque en-tête : une lecture
   décalée tombe sur un bloc sans magie (erreur d'apk) ou sur un bloc nul (fin d'archive). Un contenu qui
   contient le mot `ustar` (une description « mustard », par exemple) est donc refusé. La publication
-  (M5) produit ces tar canoniques et reconstruit le membre contrôle d'un paquet re-signé.
-- **Noms revendiqués** : dans l'APKINDEX comme dans `.PKGINFO`, le nom du paquet (`P:`, `pkgname`) et
-  ses `provides` versionnés hors espace de noms (`p:openssl=99`, mais pas `so:` ni `cmd:`) doivent être
-  conformes aux motifs liés à la clé (`SIGNER_CHECK_NAME`). Les `replaces` aussi, mais le contrôle ne
-  porte que pour `apk-package` : apk ne lit pas `r:` dans un index de dépôt et prend les `replaces` dans
-  le `.PKGINFO` du paquet à l'installation. Le contrôle de `r:` dans `apk-index` est gardé par cohérence,
-  sans garantie propre.
-- **Membre de contrôle relu par une lecture décalée** : un en-tête `.PKGINFO` ou `APKINDEX` à cheval sur
-  la frontière du membre de signature fait lire à apk une tranche quelconque du membre de contrôle signé,
-  où la dernière valeur d'une clé l'emporte. Le signataire refuse donc, pour `apk-package` : dans un
-  fichier de contrôle autre que `.PKGINFO`, une ligne lisible comme une clé de `.PKGINFO` (`clé = `) ou
-  comme une ligne d'APKINDEX (`X:`), les deux types partageant la clé du dépôt ; dans `.PKGINFO`, tout
-  octet nul (commentaires compris) et toute ligne `pkgname`, `provides` ou `replaces` suivie de moins de
-  769 octets. apk lit le dernier segment d'une tranche sans délimiteur (`pkgname = nginx-acme` lu
-  `pkgname = nginx`) : avec 769 octets non nuls à suivre, sa lecture décalée tombe sur un bloc non nul
-  sans magie et échoue, alors qu'un bloc nul serait lu comme une fin d'archive.
-- **Risque résiduel `install_if` et provides non contrôlés** : `install_if` n'est pas contrôlé par le
+  (M5) produit ces tar canoniques.
+- **Noms revendiqués** : dans l'APKINDEX, le nom du paquet (`P:`) et ses `provides` versionnés hors
+  espace de noms (`p:openssl=99`, mais pas `so:` ni `cmd:`) doivent être conformes aux motifs liés à la
+  clé (`SIGNER_CHECK_NAME`). Les `r:` aussi, sans garantie propre : apk ne lit pas `r:` dans un index de
+  dépôt et prend les `replaces` dans le `.PKGINFO` du paquet à l'installation, que le signataire ne voit
+  pas (ADR-0017).
+- **Membre de contrôle relu par une lecture décalée** : ce risque ne portait que sur `apk-package`, dont
+  la signature ne garantissait pas le nom relu par `apk add ./x.apk`. Ce type est retiré par ADR-0017, avec
+  les refus qui le protégeaient (lignes de `.PKGINFO` ou d'APKINDEX dans les scripts, octets nuls et
+  769 octets après une ligne revendiquée).
+- **Risque résiduel `install_if`, `replaces` et provides non contrôlés** : `install_if` n'est pas contrôlé par le
   signataire, car ses noms désignent d'autres paquets (`lang`, `busybox`) par construction. Les provides à
   espace de noms (`so:`, `cmd:`, `pc:`) et les provides sans version ne le sont pas non plus : leurs noms
   désignent des bibliothèques ou des virtuels, et un provides versionné `so:libcrypto.so.3=99` peut faire
@@ -162,6 +157,6 @@ Conséquences pour le signataire :
 Un motif est un glob dont seul `*` est spécial. Il est ancré aux deux bouts et sensible à la casse
 (`nameAllowed`, `src/domain/signing-key.ts`). Une liste vide ne permet de signer aucun paquet.
 
-Les contenus APK passent en base64 canonique dans la demande (octets compressés du membre gzip signé).
+Le contenu APK passe en base64 canonique dans la demande (octets compressés du flux gzip n°2 signé).
 La réponse est `{signature}` en base64 : le contenu de `.SIGN.RSA256.<clé>`, que l'application place
 elle-même dans le membre signature.

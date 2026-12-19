@@ -325,16 +325,13 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   étendu, et le mot `ustar` n'y figure qu'aux en-têtes. Les noms `P:` et les `p:` versionnés hors espace
   de noms doivent suivre les motifs de la clé ; les `r:` aussi, sans garantie propre (apk ne les lit pas
   dans un index de dépôt).
-- Membre de contrôle présenté à la signature (`apk-package`) : aucune ligne `clé = ` ni `X:` hors de
-  `.PKGINFO`, aucun octet nul dans `.PKGINFO`, au moins 769 octets après chaque ligne `pkgname`,
-  `provides` ou `replaces` (ADR-0009, précision APK). La publication (M5) reconstruit ce membre sans
-  recopier les octets envoyés, commentaires compris.
-- Paquets : apk vérifie la signature d'un `.apk` installé depuis un fichier (`apk add ./x.apk`,
-  `apk verify`). Depuis un dépôt, il compare seulement le membre contrôle au `C:` de l'index signé (lecture
-  d'apk-tools 2.14, à confirmer en e2e). Modes `preserve` / `resign` comme pour RPM : `resign`
-  reconstruit le membre contrôle en tar canonique et le fait signer par la clé du dépôt (nouveau blob,
-  nouveau `C:`). Validé en e2e avec `apk add` sur Alpine
-  3.20+ (apk-tools 2.x). apk-tools 3 (format v3/ADB) : hors périmètre v1, documenter.
+- Paquets : **non re-signés** (ADR-0017). apk vérifie la signature d'un `.apk` installé depuis un fichier
+  (`apk add ./x.apk`, `apk verify`) ; depuis un dépôt, il compare seulement le membre contrôle au `C:` de
+  l'index signé (lecture d'apk-tools 2.14). Les paquets sont donc publiés avec les octets analysés, leur
+  signature d'origine comprise, et `sign_mode` est sans effet pour un dépôt `apk`. L'e2e de M5 sur
+  Alpine 3.20+ (apk-tools 2.x) vérifie qu'un paquet dont la clé d'origine est inconnue du client
+  s'installe depuis le dépôt et qu'un paquet dont le membre contrôle ne correspond pas à `C:` est
+  refusé. apk-tools 3 (format v3/ADB) : hors périmètre v1, documenter.
 
 ### 4.4 Configuration client
 

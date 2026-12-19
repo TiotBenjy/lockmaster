@@ -49,7 +49,7 @@ CREATE TABLE repository (
   distro      TEXT NOT NULL,          -- identifiant SBOM : debian-12, rocky-9, alpine-3.20
   codename    TEXT,                   -- APT : bookworm
   components  TEXT NOT NULL DEFAULT '["main"]' CHECK (json_valid(components)),
-  sign_mode   TEXT NOT NULL DEFAULT 'resign' CHECK (sign_mode IN ('preserve','resign')),
+  sign_mode   TEXT NOT NULL DEFAULT 'resign' CHECK (sign_mode IN ('preserve','resign')),  -- sans effet pour apk (ADR-0017)
   signing_key_id TEXT REFERENCES signing_key(id),
   require_auth INTEGER NOT NULL DEFAULT 1 CHECK (require_auth IN (0,1)),   -- privé par défaut
   allowed_names TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(allowed_names)), -- motifs glob des noms que ce dépôt possède (SEC-02) ; [] = aucun upload accepté avant configuration
@@ -411,7 +411,7 @@ CREATE TABLE signature_log (                   -- journal chaîné, append-only
   at         INTEGER NOT NULL,                 -- horloge du signataire, jamais une valeur reçue par le socket
   key_id     TEXT REFERENCES key(id),          -- NULL seulement pour un refus qui ne désigne aucune clé connue
   kind       TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 32),
-                                               -- apt-release, rpm-repomd, rpm-header, apk-index, apk-package,
+                                               -- apt-release, rpm-repomd, rpm-header, apk-index,
                                                -- audit-checkpoint ; key-generate, key-rotate, key-retire ; unknown (refus)
   content_sha256 TEXT NOT NULL,                -- contenu signé, clé publique (cycle de vie) ou demande refusée
   request    TEXT NOT NULL CHECK (json_valid(request)),   -- contexte déclaré : dépôt, canal, génération, paquet

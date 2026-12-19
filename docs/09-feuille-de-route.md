@@ -256,12 +256,15 @@ jamais par recopie de `control` ; `S:` vient de la taille réelle du fichier, et
 (taille installée) va dans `I:`. `signatures.keyName` ne sert jamais à construire un chemin. Déjà
 vérifié en M1 (`test/e2e/formats/packages.test.ts`) : sur de vrais `.apk` d'Alpine 3.20 et 3.22,
 `indexChecksum`, nom, version, architecture et taille égalent ceux d'`apk index`. Les paquets
-officiels sont signés en `.SIGN.RSA.` (SHA-1) : le mode `resign` doit les re-signer en RSA256.
+officiels sont signés en `.SIGN.RSA.` (SHA-1) ; ils ne sont pas re-signés (ADR-0017), seul l'APKINDEX
+l'est, en RSA256.
 
 - [ ] `publish/rpm` : primary/filelists/other (+ zst optionnel), repomd, `.asc` ; e2e `dnf install`
       sur Rocky 9 et Rocky 10 avec `gpgcheck=1` et `repo_gpgcheck=1`
 - [ ] Signature des RPM (mode `resign`) validée par `rpm -K` ; mode `preserve`
-- [ ] `publish/apk` : APKINDEX signé RSA256 ; re-signature des `.apk` ; e2e `apk add` sur Alpine 3.20+
+- [ ] `publish/apk` : APKINDEX signé RSA256, paquets publiés sans re-signature (ADR-0017) ; e2e `apk add`
+      sur Alpine 3.20+, dont un paquet à clé d'origine inconnue du client et un paquet dont le membre
+      contrôle ne correspond pas à `C:` (refusé) ; `resign` refusé pour un dépôt `apk`
 - [ ] Page de configuration client (API) pour les 3 formats
 
 ## M6 : Authentification, autorisation, UI
