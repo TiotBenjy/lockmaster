@@ -1,4 +1,14 @@
-import { chmodSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -14,6 +24,16 @@ async function setup(extra = '') {
   const install = installation(await freePort(), extra);
   cleanups.push(install.cleanup);
   return install;
+}
+
+/** Droits et contenu lus par un seul descripteur : pas de vérification par chemin puis lecture (CWE-367). */
+function readWithMode(path: string): { mode: number; content: string } {
+  const fd = openSync(path, 'r');
+  try {
+    return { mode: fstatSync(fd).mode & 0o777, content: readFileSync(fd, 'utf8') };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 describe('lockmaster : aide, usage, root', () => {
@@ -58,8 +78,8 @@ describe('lockmaster keys gen-master', () => {
     const { root } = await setup();
     const out = join(root, 'new.key');
     expect((await cli(['keys', 'gen-master', '--out', out])).code).toBe(0);
-    expect(statSync(out).mode & 0o777).toBe(0o400);
-    const before = readFileSync(out, 'utf8');
+    const { mode, content: before } = readWithMode(out);
+    expect(mode).toBe(0o400);
     const again = await cli(['keys', 'gen-master', '--out', out]);
     expect(again.code).toBe(1);
     expect(readFileSync(out, 'utf8')).toBe(before);
@@ -159,11 +179,11 @@ describe('lockmaster init', () => {
     const first = await cli(['init', '--non-interactive', '--config', config]);
     expect(first.stderr).toBe('');
     expect(first.code).toBe(0);
-    expect(statSync(keyFile).mode & 0o777).toBe(0o400);
+    const { mode, content: key } = readWithMode(keyFile);
+    expect(mode).toBe(0o400);
     expect(statSync(dataDir).mode & 0o777).toBe(0o750);
     expect(existsSync(join(dataDir, 'lockmaster.db'))).toBe(true);
 
-    const key = readFileSync(keyFile, 'utf8');
     const second = await cli(['init', '--non-interactive', '--config', config]);
     expect(second.code).toBe(0);
     expect(readFileSync(keyFile, 'utf8')).toBe(key);
