@@ -41,6 +41,7 @@ describe('scripts/check-forbidden.mjs', () => {
     ['src/web/p.tsx', 'const a = <div style="color: red" />;\n', 'style'],
     ['src/web/client/a.ts', "import Alpine from 'alpinejs';\n", 'alpinejs'],
     ['src/http/routes/x.ts', 'app.setNotFoundHandler(() => {});\n', 'setNotFoundHandler'],
+    ['src/app.ts', 'new FsBlobs({ blobsDir, tmpDir, random, syncDirectory: async () => {} });\n', 'syncDirectory'],
   ])('refuse %s contenant un motif interdit (%#)', (path, content, label) => {
     const root = tree({ [path]: content });
     const result = runScript(SCRIPT, [root]);
@@ -61,6 +62,16 @@ describe('scripts/check-forbidden.mjs', () => {
   it('accepte setNotFoundHandler dans src/http/errors.ts seulement', () => {
     const root = tree({ 'src/http/errors.ts': 'app.setNotFoundHandler(() => {});\n' });
     expect(runScript(SCRIPT, [root]).status).toBe(0);
+  });
+
+  it('accepte syncDirectory dans src/storage/fs-blobs.ts seulement, et dans les tests', () => {
+    const root = tree({
+      'src/storage/fs-blobs.ts': 'const sync = this.#options.syncDirectory ?? fsyncDirectory;\n',
+      'test/integration/storage/fs-blobs.test.ts': 'new FsBlobs({ syncDirectory: async () => {} });\n',
+    });
+    const result = runScript(SCRIPT, [root]);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
   });
 
   it('ignore les fichiers tiers vendorisés, les licences et node_modules', () => {

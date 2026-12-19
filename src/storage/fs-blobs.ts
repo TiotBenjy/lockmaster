@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { type FileHandle, link, lstat, mkdir, open, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { LockmasterError } from '../domain/errors.js';
 import type { RandomSource } from '../domain/ports.js';
 import { DigestAccumulator } from '../formats/common/digests.js';
@@ -14,11 +14,22 @@ import type { BlobDigests, BlobStore, BlobWriteOptions, BlobWriter, StoredBlob }
 // donc un blob n'est jamais remplacé, même en cas d'écritures concurrentes du même contenu. Le fichier
 // est rendu immuable (0440) avant d'être visible. tmp/ et blobs/ sont sur le même système de fichiers
 // (sous data_dir).
+//
+// Durabilité : un blob n'est rendu (et la ligne de base qui le référence validée) qu'une fois son
+// entrée et celle de chaque dossier de son chemin synchronisées. Le dossier du blob et ses parents
+// jusqu'au parent de blobsDir sont synchronisés à chaque écriture, doublon compris : un autre écrivain
+// peut les avoir créés sans les avoir encore synchronisés. Si un ancêtre de blobsDir vient d'être créé
+// (par mkdir de blobs/ ou de tmp/), la synchronisation remonte jusqu'à son parent.
 
 export interface FsBlobsOptions {
   blobsDir: string;
   tmpDir: string;
   random: RandomSource;
+  /**
+   * Synchronisation d'un dossier sur disque ; par défaut fsync réel. Réservée aux tests : un garde CI
+   * (scripts/check-forbidden.mjs) refuse son usage ailleurs dans src/.
+   */
+  syncDirectory?: (dir: string) => Promise<void>;
 }
 
 const DIR_MODE = 0o750;
@@ -31,6 +42,9 @@ async function writeAll(handle: FileHandle, chunk: Uint8Array): Promise<void> {
   let offset = 0;
   while (offset < chunk.length) offset += (await handle.write(chunk, offset, chunk.length - offset)).bytesWritten;
 }
+
+const isAncestorOrSelf = (ancestor: string, dir: string) =>
+  ancestor === dir || dir.startsWith(ancestor.endsWith(sep) ? ancestor : ancestor + sep);
 
 async function fsyncDirectory(dir: string): Promise<void> {
   const handle = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY);
@@ -92,7 +106,7 @@ export class FsBlobs implements BlobStore, BlobWriter {
     assertMaxBytes(options.maxBytes);
     if (options.expectedSha256 !== undefined) assertSha256(options.expectedSha256);
     if (options.signal?.aborted) throw aborted();
-    await mkdir(this.#options.tmpDir, { recursive: true, mode: DIR_MODE });
+    const tmpCreated = await mkdir(this.#options.tmpDir, { recursive: true, mode: DIR_MODE });
     const tmp = join(this.#options.tmpDir, `${Buffer.from(this.#options.random.bytes(16)).toString('hex')}.part`);
     const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
     const handle = await open(tmp, flags, 0o600);
@@ -105,7 +119,7 @@ export class FsBlobs implements BlobStore, BlobWriter {
       } finally {
         await handle.close();
       }
-      return await this.#install(tmp, digests);
+      return await this.#install(tmp, digests, tmpCreated);
     } finally {
       await rm(tmp, { force: true });
     }
@@ -130,9 +144,10 @@ export class FsBlobs implements BlobStore, BlobWriter {
     return digests;
   }
 
-  async #install(tmp: string, digests: BlobDigests): Promise<StoredBlob> {
+  async #install(tmp: string, digests: BlobDigests, tmpCreated: string | undefined): Promise<StoredBlob> {
     const path = this.#path(digests.sha256);
-    await mkdir(dirname(path), { recursive: true, mode: DIR_MODE });
+    const blobCreated = await mkdir(dirname(path), { recursive: true, mode: DIR_MODE });
+    let created = true;
     try {
       await link(tmp, path);
     } catch (error) {
@@ -144,9 +159,23 @@ export class FsBlobs implements BlobStore, BlobWriter {
           `blob ${digests.sha256} : fichier existant non conforme, non remplacé`,
         );
       }
-      return { ...digests, created: false };
+      created = false;
     }
-    await fsyncDirectory(dirname(path));
-    return { ...digests, created: true };
+    await this.#syncDirectories(dirname(path), [tmpCreated, blobCreated]);
+    return { ...digests, created };
+  }
+
+  // Synchronise le dossier du blob puis chaque parent jusqu'au parent de blobsDir. createdDirs : premiers
+  // dossiers créés par les mkdir récursifs ; si l'un est un ancêtre de blobsDir, continue jusqu'à son parent.
+  async #syncDirectories(blobDir: string, createdDirs: ReadonlyArray<string | undefined>): Promise<void> {
+    const sync = this.#options.syncDirectory ?? fsyncDirectory;
+    let last = dirname(resolve(this.#options.blobsDir));
+    for (const created of createdDirs) {
+      if (created !== undefined && isAncestorOrSelf(resolve(created), last)) last = dirname(resolve(created));
+    }
+    for (let dir = resolve(blobDir); ; dir = dirname(dir)) {
+      await sync(dir);
+      if (dir === last || dir === dirname(dir)) return;
+    }
   }
 }
