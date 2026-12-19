@@ -152,8 +152,8 @@ SELinux reporté en M10 (seconde dérogation).
 Exigences `docs/11` : SEC-21 (points de contrôle d'audit périodiques, clé d'audit dédiée, réglages réservés), SEC-06 (certificat de révocation généré avec chaque clé), SEC-05 (une clé par dépôt).
 
 Reporté de M0 (SEC-29) : la clé maîtresse de l'application est en `root:root` 0400 et transmise par
-`LoadCredential=` ; faire de même pour celle du signataire (`lockmaster-signer.service`) quand
-`lockmaster init` initialisera le signataire.
+`LoadCredential=` ; faire de même pour celle du signataire (`lockmaster-signer.service`), que son
+unité initialise (ADR-0018).
 
 - [ ] `db/` : connexion (pragmas), migrations embarquées, `0001_init.sql` (= `docs/05`), helper `tx`
       synchrone, repositories Kysely typés
@@ -171,14 +171,25 @@ Reporté de M0 (SEC-29) : la clé maîtresse de l'application est en `root:root`
       `Valid-Until` excessif, nom hors motifs) refusée **et journalisée** ; aucune opération n'exporte de
       clé privée ; le code de l'application n'importe jamais `src/signer/` (test de dépendances)
 - [ ] `audit/` : `record(tx, ...)` chaîné, triggers append-only, `verify`, export JSONL, checkpoints signés
-- [ ] CLI `lockmaster init` (initialise le signataire sous son compte, puis l'application : clés maîtresses,
-      bases, une clé par dépôt via le signataire, premier admin **local** membre du groupe local
-      `admins-secours` lié au rôle `admin` global, ADR-0010) et `lockmaster audit verify`
+- [ ] CLI `lockmaster init` et `lockmaster audit verify`. Le signataire est initialisé par son unité
+      systemd (`ExecStartPre=lockmaster signer init`, clé maîtresse transmise par `LoadCredential=`,
+      socket activé avant `lockmaster init`, ADR-0018). `init` initialise ensuite l'application (clé
+      maîtresse, base), fait générer par le signataire **la seule clé d'audit** dédiée (SEC-21,
+      certificat de révocation affiché une fois) et crée le premier admin **local**, membre du groupe
+      local `admins-secours` lié au rôle `admin` global (ADR-0010) ; il échoue si le signataire est
+      injoignable et se relance sans dommage. À l'init, aucun dépôt n'existe : la clé de chaque dépôt
+      (SEC-05) est générée à `lockmaster repo create` (M3). L'inscription MFA de l'admin est imposée à
+      sa première connexion (M6, ADR-0010 §4 et §5)
+
 
 ## M3 : Publication APT de bout en bout (sans scan)
 
 Exigences `docs/11` : SEC-05 (`Origin`/`Label` uniques, `Valid-Until` 7 j), SEC-25 (hash revérifié pendant l'envoi vers les cibles).
 
+- [ ] `lockmaster repo create` : la clé du dépôt est générée par le signataire (`generate-key`,
+      identité liée : nom, format, `origin_label`, motifs de noms), une par dépôt (SEC-05), certificat
+      de révocation affiché une seule fois (SEC-06) ; `lockmaster init` n'en crée aucune (décision du
+      porteur, 2026-12-19)
 - [ ] `publish/deb` : `Packages`(+gz), `Release`, `InRelease`, `Release.gpg`, by-hash, déterminisme ;
       strophes construites depuis une liste de champs autorisés (recherche insensible à la casse),
       jamais par recopie du contrôle (`docs/03` §2.1, revue du parseur deb)
