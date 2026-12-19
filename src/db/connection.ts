@@ -2,8 +2,8 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { LockmasterError } from '../domain/errors.js';
 
-// Connexion SQLite (ADR-0002). En M0, la base ne porte que son marqueur d'initialisation
-// (PRAGMA application_id) ; le schéma et les migrations arrivent en M2.
+// Connexion SQLite (ADR-0002) : pragmas posés à chaque ouverture, marqueur d'initialisation
+// (PRAGMA application_id). Le schéma est appliqué par migrations.ts.
 
 export type Db = Database.Database;
 
@@ -23,6 +23,11 @@ export function openDatabase(path: string, options: { create: boolean }): Db {
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
   db.pragma('synchronous = NORMAL');
+  // Le schéma ne peut appeler que des fonctions SQL sans effet de bord.
+  db.pragma('trusted_schema = OFF');
+  // Sans lui, INSERT OR REPLACE supprime une ligne sans déclencher les triggers BEFORE DELETE
+  // (audit en ajout seul contourné).
+  db.pragma('recursive_triggers = ON');
   return db;
 }
 
