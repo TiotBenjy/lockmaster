@@ -386,6 +386,57 @@ CREATE TABLE download_stat (day INTEGER NOT NULL, repo_id TEXT NOT NULL, package
   PRIMARY KEY (day, repo_id, package_name, arch));
 ```
 
+## Migrations suivantes
+
+Chaque migration ajoutée après `0001` est reproduite ici dans son propre bloc, comparé au fichier par
+`test/integration/db/schema.test.ts`.
+
+### 0002_audit_chain
+
+Chaînage de l'audit imposé par la base (SEC-21). Le hachage d'une entrée se recalcule depuis l'export :
+`hash = SHA-256(prev_hash + "\n" + JSON.stringify([seq, at, actor, ip, action, target, details]))`, où
+`details` est le texte JSON canonique stocké (clés triées, `src/domain/audit.ts`) et `prev_hash` de la
+première entrée vaut 64 zéros. Un point de contrôle signe le JSON canonique de `{seq, hash, at}` avec la
+clé d'audit du signataire (`key_id`). Les décisions deviennent aussi insupprimables.
+
+```sql
+-- Chaînage de l'audit imposé par la base et points de contrôle immuables (docs/05, SEC-21).
+-- Le hachage lui-même n'est pas recalculable en SQL : `lockmaster audit verify` le contrôle.
+
+-- Clé d'audit qui a signé le point de contrôle (NULL seulement pour une ligne antérieure à 0002).
+ALTER TABLE audit_checkpoint ADD COLUMN key_id TEXT REFERENCES signing_key(id);
+
+-- Entrée suivante : seq = dernière + 1 et prev_hash = hash de la dernière ; table vide (ou purgée en
+-- entier) : suite du dernier point de contrôle, sinon genèse. Bloque aussi INSERT OR REPLACE et un seq omis.
+CREATE TRIGGER audit_event_chain BEFORE INSERT ON audit_event
+  WHEN NEW.seq IS NOT coalesce((SELECT max(seq) FROM audit_event), (SELECT max(seq) FROM audit_checkpoint), 0) + 1
+    OR NEW.prev_hash IS NOT coalesce((SELECT hash FROM audit_event ORDER BY seq DESC LIMIT 1),
+                                     (SELECT hash FROM audit_checkpoint ORDER BY seq DESC LIMIT 1),
+                                     '0000000000000000000000000000000000000000000000000000000000000000')
+    OR length(NEW.hash) <> 64 OR NEW.hash GLOB '*[^0-9a-f]*'
+  BEGIN SELECT RAISE(ABORT, 'audit chain mismatch'); END;
+
+-- Point de contrôle : hachage de l'entrée qu'il couvre, numéro encore libre, clé d'audit connue.
+CREATE TRIGGER audit_checkpoint_chain BEFORE INSERT ON audit_checkpoint
+  WHEN NEW.hash IS NOT (SELECT hash FROM audit_event WHERE seq = NEW.seq)
+    OR EXISTS (SELECT 1 FROM audit_checkpoint WHERE seq = NEW.seq)
+    OR NOT EXISTS (SELECT 1 FROM signing_key WHERE id = NEW.key_id AND purpose = 'audit')
+  BEGIN SELECT RAISE(ABORT, 'audit checkpoint mismatch'); END;
+CREATE TRIGGER audit_checkpoint_no_update BEFORE UPDATE ON audit_checkpoint
+  BEGIN SELECT RAISE(ABORT, 'audit checkpoint is append-only'); END;
+CREATE TRIGGER audit_checkpoint_no_delete BEFORE DELETE ON audit_checkpoint
+  BEGIN SELECT RAISE(ABORT, 'audit checkpoint is append-only'); END;
+
+-- Décisions append-only aussi contre la suppression : avec recursive_triggers, un remplacement (OR REPLACE)
+-- passe par une suppression, donc ne peut plus changer un verdict. Un paquet supprimé garde sa ligne
+-- (état `deleted`) : la cascade depuis package_version est refusée elle aussi.
+CREATE TRIGGER decision_no_delete BEFORE DELETE ON decision
+  BEGIN SELECT RAISE(ABORT, 'decision is append-only'); END;
+
+-- Une seule clé d'audit active à la fois (les retirées restent pour vérifier les anciens points de contrôle).
+CREATE UNIQUE INDEX signing_key_one_active_audit ON signing_key(purpose) WHERE purpose = 'audit' AND state = 'active';
+```
+
 ## Base du service de signature (`/var/lib/lockmaster-signer/signer.db`, ADR-0009)
 
 Base SQLite **distincte**, lisible par le seul compte `lockmaster-signer`. L'application n'y a aucun accès.
@@ -441,7 +492,9 @@ CREATE TABLE rate_window (key_id TEXT NOT NULL, minute INTEGER NOT NULL, count I
   reste la première.
 - La purge d'audit (rétention) est la **seule** suppression autorisée ; elle crée d'abord un
   `audit_checkpoint` signé par la clé OpenPGP de l'instance contenant le hash de la dernière
-  entrée purgée, afin que la chaîne restante reste vérifiable.
+  entrée purgée, afin que la chaîne restante reste vérifiable. Les points de contrôle eux-mêmes ne sont
+  jamais purgés (0002_audit_chain) ; si toute la chaîne est purgée, l'entrée suivante part du dernier
+  point de contrôle.
 - `download_stat` est alimenté par `src/stats/` : journaux d'accès JSON envoyés par nginx en syslog
   UDP (ADR-0008), filtrés (sources autorisées, statut 200/206, chemins de paquets uniquement),
   agrégés en mémoire et écrits toutes les 60 s. Facultatif : vide si nginx n'envoie rien.
