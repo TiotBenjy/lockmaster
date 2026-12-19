@@ -50,7 +50,7 @@ Fonctions attendues :
 | # | Piège | Réponse |
 |---|---|---|
 | G1 | Index APK non signé | APKINDEX signé RSA256 (`docs/03` §4.3) |
-| G2 | Paquets RPM non signés et instructions client avec `gpgcheck=0` | RPM re-signés (mode `resign`) ; `gpgcheck=1` et `repo_gpgcheck=1` (`docs/03` §3.4) ; APK : APKINDEX signé, qui fixe l'empreinte de chaque paquet (apk ne vérifie pas la signature d'un paquet installé depuis un dépôt, ADR-0017) |
+| G2 | Paquets RPM non signés et instructions client avec `gpgcheck=0` | RPM re-signés (mode `resign`) ; `gpgcheck=1` et `repo_gpgcheck=1` (`docs/03` §3.4) ; APK : APKINDEX signé, qui fixe l'empreinte du membre contrôle de chaque paquet, et membre contrôle validé à l'upload contre les lectures décalées (apk ne vérifie pas la signature d'un paquet installé depuis un dépôt, à confirmer en e2e, ADR-0017) |
 | G3 | Échec de signature des métadonnées ignoré | une génération n'est basculée qu'après vérification de ses signatures (ADR-0003) |
 | G4 | Clé privée sans phrase de passe, montée dans le conteneur nginx exposé | clés uniquement dans le signataire, chiffrées ; aucune clé sur le serveur de dépôt (ADR-0008, ADR-0009) |
 | G5 | Signature amont absente ou illisible traitée comme un avertissement | signature amont obligatoire avec trousseau explicite (invariant 8) |

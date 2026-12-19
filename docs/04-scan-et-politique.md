@@ -49,6 +49,8 @@ stateDiagram-v2
   échappé, jamais exécuté).
 - Inventaire obligatoire du contenu, pendant la lecture faite pour l'antivirus (`docs/03` §2.1) :
   setuid/setgid, périphériques, world-writable, chemins sensibles exécutés en root sans script.
+- APK (upload, import et miroir) : membre contrôle non relisible après un décalage de lecture
+  (`docs/03` §4.3, ADR-0017) ; sinon refus de format, qu'aucune décision humaine ne lève.
 
 ### 2.3 ClamAV (`src/scan/clamd.ts`)
 

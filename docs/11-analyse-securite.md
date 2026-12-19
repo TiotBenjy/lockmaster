@@ -145,8 +145,12 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   4. **Côté clients** : la page « configuration client » fournit l'épinglage, apt : préférences
      `Pin: release o=<Origin du dépôt>` priorité 100 par défaut, 500 seulement pour les noms du dépôt ;
      dnf : `includepkgs=` (noms du dépôt) ; apk : dépôt étiqueté `@<repo>`.
-- **Test** : chacun des cas ci-dessus aboutit à `pending_review` ; e2e : un `openssl` 99.0 interne n'est
-  pas installé par `apt upgrade` sur un client configuré selon la page.
+  5. **Script APK caché** : apk relit le membre contrôle d'un `.apk` à travers le membre de signature, non
+     couvert par `C:` ; un serveur de dépôt compromis peut décaler cette lecture vers un en-tête caché dans
+     un script revu et approuvé. Tout `.apk` reçu dont le membre contrôle serait relisible autrement est
+     refusé à la validation (ADR-0017, décision 3).
+- **Test** : chacun des cas 1 à 3 aboutit à `pending_review`, le cas 5 à un refus de format ; e2e : un
+  `openssl` 99.0 interne n'est pas installé par `apt upgrade` sur un client configuré selon la page.
 - **Résiduel** : un paquet légitime de l'équipe propriétaire avec un script hostile n'est arrêté que par
   la revue humaine (le diff des scripts est affiché).
 

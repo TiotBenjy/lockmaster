@@ -327,11 +327,18 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   dans un index de dépôt).
 - Paquets : **non re-signés** (ADR-0017). apk vérifie la signature d'un `.apk` installé depuis un fichier
   (`apk add ./x.apk`, `apk verify`) ; depuis un dépôt, il compare seulement le membre contrôle au `C:` de
-  l'index signé (lecture d'apk-tools 2.14). Les paquets sont donc publiés avec les octets analysés, leur
-  signature d'origine comprise, et `sign_mode` est sans effet pour un dépôt `apk`. L'e2e de M5 sur
-  Alpine 3.20+ (apk-tools 2.x) vérifie qu'un paquet dont la clé d'origine est inconnue du client
-  s'installe depuis le dépôt et qu'un paquet dont le membre contrôle ne correspond pas à `C:` est
-  refusé. apk-tools 3 (format v3/ADB) : hors périmètre v1, documenter.
+  l'index signé (lecture d'apk-tools 2.14, à confirmer en e2e). Les paquets sont donc publiés avec les
+  octets analysés, leur signature d'origine comprise, et `sign_mode` vaut toujours `preserve` pour un
+  dépôt `apk`.
+- `C:` ne couvre ni le membre de signature ni celui des données : une réécriture du fichier publié peut
+  décaler la lecture d'apk dans le membre contrôle. La validation (`docs/04` §2.2) refuse donc tout
+  `.apk` dont le membre contrôle pourrait être relu autrement après un décalage (ADR-0017,
+  décision 3) : `ustar` hors de la place d'un en-tête, ligne `clé = ` ou `X:` dans un script, octet nul
+  dans `.PKGINFO`, ligne revendiquée exposée à une lecture tronquée (forme fixée en M4).
+- L'e2e de M5 sur Alpine 3.20+ (apk-tools 2.x) vérifie qu'un paquet dont la clé d'origine est inconnue
+  du client s'installe depuis le dépôt, qu'un paquet dont le membre contrôle ne correspond pas à `C:`
+  est refusé, et qu'un paquet piégé par un tar caché dans un script est refusé à l'upload. apk-tools 3
+  (format v3/ADB) : hors périmètre v1, documenter.
 
 ### 4.4 Configuration client
 

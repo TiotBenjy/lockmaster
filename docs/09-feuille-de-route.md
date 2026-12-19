@@ -232,6 +232,14 @@ pris pour un bloc de fin, préfixe ustar prioritaire sur un nom long `L`, `K` ig
 non vérifiée, types inconnus sautés) restent refusés plutôt que reproduits. La règle SEC-02 analyse
 `install_if` (gardé brut dans `control`, syntaxe déjà validée).
 
+Reporté de la revue d'ADR-0017 : validation du membre contrôle APK contre les lectures décalées
+d'apk (ADR-0017, décision 3), sur tout `.apk` reçu : `ustar` seulement aux en-têtes, aucune ligne de
+`.PKGINFO` ni d'APKINDEX dans les scripts, aucun octet nul dans `.PKGINFO`, et une garde contre les
+lectures tronquées des lignes `pkgname`, `provides` et `replaces` dont la forme reste à fixer (celle
+des 769 octets d'ADR-0009 refuserait la plupart des paquets abuild). Validée sur les vrais paquets
+d'Alpine 3.20 et 3.22 sans refus à tort ; sinon, nouvel ADR (ADR-0017, décision 7). SEC-02 n'est pas
+fermée sans elle.
+
 - [ ] Machine à états + table de vérité testée ; jobs persistants (`jobs/`) avec reprise
 - [ ] Pool de `worker_threads` pour l'analyse des paquets (`resourceLimits`, échéance, recréation) ;
       test : bombe de décompression et paquet qui boucle -> worker terminé, paquet en `error`,
@@ -264,7 +272,8 @@ l'est, en RSA256.
 - [ ] Signature des RPM (mode `resign`) validée par `rpm -K` ; mode `preserve`
 - [ ] `publish/apk` : APKINDEX signé RSA256, paquets publiés sans re-signature (ADR-0017) ; e2e `apk add`
       sur Alpine 3.20+, dont un paquet à clé d'origine inconnue du client et un paquet dont le membre
-      contrôle ne correspond pas à `C:` (refusé) ; `resign` refusé pour un dépôt `apk`
+      contrôle ne correspond pas à `C:` (refusé), et un paquet dont le membre n°1 réécrit décale la lecture
+      vers un tar caché dans un script (refusé à l'upload) ; `sign_mode = 'preserve'` imposé pour un dépôt `apk`
 - [ ] Page de configuration client (API) pour les 3 formats
 
 ## M6 : Authentification, autorisation, UI

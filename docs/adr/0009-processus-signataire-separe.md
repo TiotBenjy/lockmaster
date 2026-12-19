@@ -141,10 +141,12 @@ Conséquences pour le signataire :
   clé (`SIGNER_CHECK_NAME`). Les `r:` aussi, sans garantie propre : apk ne lit pas `r:` dans un index de
   dépôt et prend les `replaces` dans le `.PKGINFO` du paquet à l'installation, que le signataire ne voit
   pas (ADR-0017).
-- **Membre de contrôle relu par une lecture décalée** : ce risque ne portait que sur `apk-package`, dont
-  la signature ne garantissait pas le nom relu par `apk add ./x.apk`. Ce type est retiré par ADR-0017, avec
-  les refus qui le protégeaient (lignes de `.PKGINFO` ou d'APKINDEX dans les scripts, octets nuls et
-  769 octets après une ligne revendiquée).
+- **Membre de contrôle relu par une lecture décalée** : un en-tête placé dans le membre de signature
+  (non signé, non couvert par `C:`) peut faire relire à apk une tranche quelconque du membre contrôle.
+  Ce risque vaut aussi pour l'installation depuis un dépôt. ADR-0017 retire `apk-package` et déplace
+  les gardes qui le traitaient dans la validation du pipeline, appliquée à tout `.apk` reçu.
+- **Sens inverse** : une signature `apk-index` ne peut pas servir de signature de membre contrôle,
+  car aucune clé de `.PKGINFO` n'est lisible dans un index accepté (ADR-0017, décision 5).
 - **Risque résiduel `install_if`, `replaces` et provides non contrôlés** : `install_if` n'est pas contrôlé par le
   signataire, car ses noms désignent d'autres paquets (`lang`, `busybox`) par construction. Les provides à
   espace de noms (`so:`, `cmd:`, `pc:`) et les provides sans version ne le sont pas non plus : leurs noms

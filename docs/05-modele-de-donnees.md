@@ -49,7 +49,7 @@ CREATE TABLE repository (
   distro      TEXT NOT NULL,          -- identifiant SBOM : debian-12, rocky-9, alpine-3.20
   codename    TEXT,                   -- APT : bookworm
   components  TEXT NOT NULL DEFAULT '["main"]' CHECK (json_valid(components)),
-  sign_mode   TEXT NOT NULL DEFAULT 'resign' CHECK (sign_mode IN ('preserve','resign')),  -- sans effet pour apk (ADR-0017)
+  sign_mode   TEXT NOT NULL DEFAULT 'resign' CHECK (sign_mode IN ('preserve','resign')),  -- toujours preserve pour apk (ADR-0017 ; CHECK ajouté en M5)
   signing_key_id TEXT REFERENCES signing_key(id),
   require_auth INTEGER NOT NULL DEFAULT 1 CHECK (require_auth IN (0,1)),   -- privé par défaut
   allowed_names TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(allowed_names)), -- motifs glob des noms que ce dépôt possède (SEC-02) ; [] = aucun upload accepté avant configuration
