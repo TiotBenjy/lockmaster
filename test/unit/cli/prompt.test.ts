@@ -7,6 +7,7 @@ import {
   applyKeys,
   checkAdminPassword,
   type HiddenInput,
+  type KeyState,
   readAdminPassword,
   ttyHiddenInput,
 } from '../../../src/cli/prompt.js';
@@ -155,23 +156,41 @@ describe('readAdminPassword : sans fichier', () => {
 });
 
 describe('applyKeys (terminal en mode brut)', () => {
+  const typed = (text: string): KeyState => ({ text, sequence: 'none' });
+  const more = (text: string) => ({ kind: 'more', state: typed(text) });
+
   it('Entrée termine ; effacement par point de code ; Ctrl-U vide la ligne', () => {
-    expect(applyKeys('', 'abc')).toEqual({ kind: 'more', text: 'abc' });
-    expect(applyKeys('abc', '\x7f\bd\r')).toEqual({ kind: 'done', text: 'ad' });
-    expect(applyKeys('a\u{1F511}', '\x7f')).toEqual({ kind: 'more', text: 'a' });
-    expect(applyKeys('', '\x7f')).toEqual({ kind: 'more', text: '' });
-    expect(applyKeys('abc', '\x15xy\n')).toEqual({ kind: 'done', text: 'xy' });
+    expect(applyKeys(typed(''), 'abc')).toEqual(more('abc'));
+    expect(applyKeys(typed('abc'), '\x7f\bd\r')).toEqual({ kind: 'done', text: 'ad' });
+    expect(applyKeys(typed('a\u{1F511}'), '\x7f')).toEqual(more('a'));
+    expect(applyKeys(typed(''), '\x7f')).toEqual(more(''));
+    expect(applyKeys(typed('abc'), '\x15xy\n')).toEqual({ kind: 'done', text: 'xy' });
   });
 
   it("Ctrl-C et Ctrl-D annulent ; séquences d'échappement et autres contrôles ignorés", () => {
-    expect(applyKeys('abc', '\x03')).toEqual({ kind: 'cancel' });
-    expect(applyKeys('abc', '\x04')).toEqual({ kind: 'cancel' });
-    expect(applyKeys('a', '\x1b[A\x1b[3~\x1bOPb\x00\tc')).toEqual({ kind: 'more', text: 'abc' });
+    expect(applyKeys(typed('abc'), '\x03')).toEqual({ kind: 'cancel' });
+    expect(applyKeys(typed('abc'), '\x04')).toEqual({ kind: 'cancel' });
+    expect(applyKeys(typed('a'), '\x1b[A\x1b[3~\x1bOPb\x00\tc')).toEqual(more('abc'));
+  });
+
+  it("séquence d'échappement coupée entre deux paquets : rien n'est ajouté", () => {
+    for (const [head, tail] of [
+      ['\x1b', '[A'],
+      ['\x1b[', 'A'],
+      ['\x1b[3', '~'],
+      ['\x1b', 'OP'],
+      ['\x1bO', 'P'],
+    ]) {
+      const first = applyKeys(typed('a'), head ?? '');
+      expect(first.kind, JSON.stringify(head)).toBe('more');
+      if (first.kind !== 'more') continue;
+      expect(applyKeys(first.state, `${tail}b`), JSON.stringify([head, tail])).toEqual(more('ab'));
+    }
   });
 
   it('borne la longueur conservée (au-delà, la vérification refusera)', () => {
-    const result = applyKeys('', 'x'.repeat(10_000));
-    expect(result.kind === 'more' && result.text.length).toBe(1025);
+    const result = applyKeys(typed(''), 'x'.repeat(10_000));
+    expect(result.kind === 'more' && result.state.text.length).toBe(1025);
   });
 });
 
@@ -209,6 +228,15 @@ describe('ttyHiddenInput', () => {
     expect(tty.paused).toBe(true);
     expect(tty.listenerCount('data')).toBe(0);
     expect(stderr).toBe('Mot de passe : \n');
+  });
+
+  it("flèche reçue en deux paquets (ESC puis « [A ») : rien n'est ajouté au mot de passe", async () => {
+    const tty = new FakeTty();
+    const pending = ttyHiddenInput(tty, output).readHidden('? ');
+    tty.emit('data', 'a\x1b');
+    tty.emit('data', '[A');
+    tty.emit('data', 'b\r');
+    expect(await pending).toBe('ab');
   });
 
   it('Ctrl-C ou fin du flux : saisie annulée, terminal rétabli', async () => {

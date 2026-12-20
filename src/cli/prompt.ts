@@ -101,11 +101,17 @@ export async function readAdminPassword(source: AdminPasswordSource, io: PromptI
   return promptTwice(io);
 }
 
-export type KeyResult = { kind: 'more'; text: string } | { kind: 'done'; text: string } | { kind: 'cancel' };
-
 const ESC = 0x1b;
 /** Position dans une séquence d'échappement : hors séquence, après ESC, dans CSI (`ESC [`), dans SS3 (`ESC O`). */
-type EscapeState = 'none' | 'start' | 'csi' | 'ss3';
+export type EscapeState = 'none' | 'start' | 'csi' | 'ss3';
+
+/** Saisie en cours ; la séquence d'échappement peut être coupée entre deux paquets du terminal. */
+export interface KeyState {
+  text: string;
+  sequence: EscapeState;
+}
+
+export type KeyResult = { kind: 'more'; state: KeyState } | { kind: 'done'; text: string } | { kind: 'cancel' };
 
 /** Nouvel état après un caractère d'une séquence d'échappement (flèches, touches de fonction). */
 function escapeStep(state: EscapeState, code: number, char: string): EscapeState {
@@ -123,9 +129,9 @@ function escapeStep(state: EscapeState, code: number, char: string): EscapeState
  * point de code, Ctrl-U vide la ligne ; séquences d'échappement et autres contrôles ignorés. Au-delà de
  * MAX_ADMIN_PASSWORD_LENGTH + 1 unités, rien n'est ajouté (checkAdminPassword refusera).
  */
-export function applyKeys(text: string, chunk: string): KeyResult {
-  let current = text;
-  let sequence: EscapeState = 'none';
+export function applyKeys(state: KeyState, chunk: string): KeyResult {
+  let current = state.text;
+  let sequence = state.sequence;
   for (const char of chunk) {
     const code = char.codePointAt(0) ?? 0;
     if (sequence !== 'none') {
@@ -144,7 +150,7 @@ export function applyKeys(text: string, chunk: string): KeyResult {
       current += char;
     }
   }
-  return { kind: 'more', text: current };
+  return { kind: 'more', state: { text: current, sequence } };
 }
 
 /** Flux d'entrée d'un terminal (process.stdin). */
@@ -166,8 +172,9 @@ export function ttyHiddenInput(input: RawInput, output: Output): HiddenInput {
     readHidden(prompt) {
       output.write(prompt);
       return new Promise((resolve, reject) => {
+        // Caractère UTF-8 et séquence d'échappement peuvent tous deux être coupés entre deux paquets.
         const decoder = new StringDecoder('utf8');
-        let text = '';
+        let state: KeyState = { text: '', sequence: 'none' };
         const finish = () => {
           input.off('data', onData);
           input.off('end', onEnd);
@@ -180,9 +187,9 @@ export function ttyHiddenInput(input: RawInput, output: Output): HiddenInput {
           reject(new LockmasterError('ADMIN_PASSWORD_CANCELLED', 'saisie du mot de passe interrompue'));
         };
         const onData = (chunk: Buffer | string) => {
-          const result = applyKeys(text, typeof chunk === 'string' ? chunk : decoder.write(chunk));
+          const result = applyKeys(state, typeof chunk === 'string' ? chunk : decoder.write(chunk));
           if (result.kind === 'more') {
-            text = result.text;
+            state = result.state;
           } else if (result.kind === 'done') {
             finish();
             resolve(result.text);
