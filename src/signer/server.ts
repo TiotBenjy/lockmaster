@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { lstatSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import type { DestinationStream } from 'pino';
 import { defaultAllowedGids, readSecretFile } from '../config/secret-file.js';
@@ -11,7 +10,7 @@ import { encodeFrame, FrameReader } from '../domain/signer-protocol.js';
 import { createLogger, type Logger } from '../log.js';
 import { runTransaction } from '../system/sqlite-tx.js';
 import { signerSystemClock } from './clock.js';
-import type { SignerConfig } from './config.js';
+import { isMissing, type SignerConfig } from './config.js';
 import { createDispatcher, type Dispatcher } from './dispatch.js';
 import { PACKAGE_HINT_MISSING, prepareSignerDatabase } from './init.js';
 import { SignatureJournal } from './journal.js';
@@ -60,15 +59,6 @@ export function keyGroups(config: SignerConfig): number[] {
   return defaultAllowedGids().filter((gid) => gid === 0 || gid !== socketGroup);
 }
 
-function isMissing(path: string): boolean {
-  try {
-    lstatSync(path);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT';
-  }
-}
-
 /**
  * S'initialise au démarrage (ADR-0018) : clé maîtresse lue et validée d'abord, jamais créée ; puis base
  * créée ou migrée (idempotent). Sans clé lisible et valide, refus (code 78) sans rien créer.
@@ -93,8 +83,19 @@ function preflight(config: SignerConfig, clock: Clock): { db: SignerDb; masterKe
   return { db, masterKey };
 }
 
+/** Envoie la réponse puis ferme ; un client qui garde son côté ouvert n'occupe pas un emplacement indéfiniment. */
+function respond(socket: Socket, response: unknown): void {
+  let frame: Buffer;
+  try {
+    frame = encodeFrame(response);
+  } catch {
+    frame = encodeFrame({ ok: false, error: { code: 'SIGNER_INTERNAL', message: 'réponse impossible à encoder' } });
+  }
+  socket.end(frame);
+  setTimeout(() => socket.destroy(), CLOSE_GRACE_MS).unref();
+}
+
 function serveConnection(socket: Socket, logger: Logger, limits: SignerConfig['server'], dispatcher: Dispatcher): void {
-  const timeoutMs = limits.request_timeout;
   const reader = new FrameReader(limits.max_message_bytes);
   // Échéance ou départ du client : une opération en cours abandonne sans rien écrire (operations.ts).
   const deadline = new AbortController();
@@ -104,15 +105,7 @@ function serveConnection(socket: Socket, logger: Logger, limits: SignerConfig['s
     if (finished) return;
     finished = true;
     clearTimeout(timer);
-    let frame: Buffer;
-    try {
-      frame = encodeFrame(response);
-    } catch {
-      frame = encodeFrame({ ok: false, error: { code: 'SIGNER_INTERNAL', message: 'réponse impossible à encoder' } });
-    }
-    socket.end(frame);
-    // Un client qui garde son côté ouvert ne doit pas occuper un emplacement indéfiniment.
-    setTimeout(() => socket.destroy(), CLOSE_GRACE_MS).unref();
+    respond(socket, response);
   };
   const refuse = (code: string, message: string) => {
     logger.warn({ event: 'signer.request_refused', code }, 'request refused');
@@ -126,7 +119,7 @@ function serveConnection(socket: Socket, logger: Logger, limits: SignerConfig['s
     deadline.abort();
     if (!finished && message !== undefined) dispatcher.recordRefusal(message, 'SIGNER_TIMEOUT');
     refuse('SIGNER_TIMEOUT', 'délai de requête dépassé');
-  }, timeoutMs);
+  }, limits.request_timeout);
   socket.on('close', () => {
     clearTimeout(timer);
     deadline.abort();
@@ -166,18 +159,8 @@ export async function startSigner(config: SignerConfig, options: SignerStartOpti
   const logger = createLogger(config.log, options.logDestination);
   const keys = new SqliteKeyStore(db, masterKey);
   // Chaque entrée du journal part aussi dans journald (ADR-0009) : tête exportable hors de l'hôte (SEC-21).
-  const journal = new SignatureJournal(db, (record) =>
-    logger.info(
-      {
-        event: 'signer.journal_appended',
-        seq: record.seq,
-        hash: record.hash,
-        kind: record.kind,
-        keyId: record.keyId,
-        outcome: record.outcome,
-      },
-      'journal entry appended',
-    ),
+  const journal = new SignatureJournal(db, ({ seq, hash, kind, keyId, outcome }) =>
+    logger.info({ event: 'signer.journal_appended', seq, hash, kind, keyId, outcome }, 'journal entry appended'),
   );
   const operations = new SignerOperations({
     keys,
