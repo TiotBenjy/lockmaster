@@ -31,6 +31,11 @@ export interface VerifyAuditOptions {
   toleranceMs?: number;
   /** Entrées lues par tranche (1 à 1000, 500 par défaut). */
   pageSize?: number;
+  /**
+   * Empreintes des clés d'audit obtenues hors de la base (signataire, opérateur). Sans elles, les clés
+   * publiques lues en base font foi : qui peut réécrire le fichier peut aussi y substituer sa clé.
+   */
+  trustedFingerprints?: readonly string[];
   signal?: AbortSignal;
 }
 
@@ -82,7 +87,9 @@ class ChainWalk {
 
   constructor(db: Db, options: VerifyAuditOptions) {
     this.#options = options;
-    this.#keys = new Map(auditPublicKeys(db).map((key) => [key.id, key]));
+    const trusted = options.trustedFingerprints === undefined ? null : new Set(options.trustedFingerprints);
+    const keys = auditPublicKeys(db).filter((key) => trusted === null || trusted.has(key.fingerprint));
+    this.#keys = new Map(keys.map((key) => [key.id, key]));
     this.#tolerance = options.toleranceMs ?? DEFAULT_CHECKPOINT_TOLERANCE_MS;
     this.checkpoints = new StoredCheckpointCursor(db, options.pageSize ?? DEFAULT_PAGE_SIZE);
   }

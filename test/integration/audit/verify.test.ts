@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type VerifyAuditOptions, verifyAudit } from '../../../src/audit/verify.js';
 import type { AuditEventTable } from '../../../src/db/schema.js';
-import { auditHash } from '../../../src/domain/audit.js';
-import { FakeCheckpointVerifier } from '../../fakes/checkpoint-verifier.js';
+import { auditHash, checkpointPayload } from '../../../src/domain/audit.js';
+import { FakeCheckpointKey, FakeCheckpointVerifier } from '../../fakes/checkpoint-verifier.js';
 import { AuditFixture, NOW } from './helpers.js';
 
 // `lockmaster audit verify` (SEC-21, docs/05) : chaque hachage recalculé depuis les colonnes stockées,
@@ -175,6 +175,24 @@ describe('altérations détectées', () => {
     audit.sql('DELETE FROM audit_event WHERE seq <= 3');
     audit.sql('UPDATE audit_event SET prev_hash = ? WHERE seq = 4', 'f'.repeat(64));
     expect(await verify()).toEqual({ ok: false, code: 'CHAIN_BROKEN', at: 4 });
+  });
+});
+
+describe("empreintes de clés d'audit épinglées hors de la base", () => {
+  it("refuse un point de contrôle d'une clé substituée en base (clé publique et empreinte)", async () => {
+    audit.record(2);
+    audit.checkpoint(2);
+    const pinned = [audit.key.fingerprint];
+    expect(await verify({ trustedFingerprints: pinned })).toMatchObject({ ok: true });
+    // L'attaquant remplace la clé d'audit par la sienne et re-signe le point de contrôle.
+    const attacker = new FakeCheckpointKey('9'.repeat(40));
+    audit.dropTriggers();
+    audit.sql('UPDATE signing_key SET fingerprint = ?, public_key = ?', attacker.fingerprint, attacker.publicKey);
+    const at = NOW + 2;
+    const payload = checkpointPayload({ seq: 2, hash: audit.hashOf(2), at });
+    audit.sql('UPDATE audit_checkpoint SET signature = ?', attacker.signSync(payload, new Date(at)));
+    expect(await verify()).toMatchObject({ ok: true });
+    expect(await verify({ trustedFingerprints: pinned })).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 2 });
   });
 });
 
