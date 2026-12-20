@@ -152,8 +152,8 @@ SELinux reporté en M10 (seconde dérogation).
 Exigences `docs/11` : SEC-21 (points de contrôle d'audit périodiques, clé d'audit dédiée, réglages réservés), SEC-06 (certificat de révocation généré avec chaque clé), SEC-05 (une clé par dépôt).
 
 Reporté de M0 (SEC-29) : la clé maîtresse de l'application est en `root:root` 0400 et transmise par
-`LoadCredential=` ; faire de même pour celle du signataire (`lockmaster-signer.service`), que son
-unité initialise (ADR-0018).
+`LoadCredential=` ; faire de même pour celle du signataire (`lockmaster-signer.service`), qui
+s'initialise au démarrage de son service (ADR-0018).
 
 - [ ] `db/` : connexion (pragmas), migrations embarquées, `0001_init.sql` (= `docs/05`), helper `tx`
       synchrone, repositories Kysely typés
@@ -171,9 +171,10 @@ unité initialise (ADR-0018).
       `Valid-Until` excessif, nom hors motifs) refusée **et journalisée** ; aucune opération n'exporte de
       clé privée ; le code de l'application n'importe jamais `src/signer/` (test de dépendances)
 - [ ] `audit/` : `record(tx, ...)` chaîné, triggers append-only, `verify`, export JSONL, checkpoints signés
-- [ ] CLI `lockmaster init` et `lockmaster audit verify`. Le signataire est initialisé par son unité
-      systemd (`ExecStartPre=lockmaster signer init`, clé maîtresse transmise par `LoadCredential=`,
-      socket activé avant `lockmaster init`, ADR-0018). `init` initialise ensuite l'application (clé
+- [ ] CLI `lockmaster init` et `lockmaster audit verify`. Le signataire s'initialise au démarrage de
+      son service (`signer serve` crée ou migre sa base, clé maîtresse `root:root` 0400 créée par
+      `lockmaster init` et transmise par `LoadCredential=`, socket activé avant `lockmaster init`,
+      ADR-0018). `init` initialise ensuite l'application (clé
       maîtresse, base), fait générer par le signataire **la seule clé d'audit** dédiée (SEC-21,
       certificat de révocation affiché une fois) et crée le premier admin **local**, membre du groupe
       local `admins-secours` lié au rôle `admin` global (ADR-0010) ; il échoue si le signataire est
@@ -189,7 +190,8 @@ révocation, RSA APK). Les autres cases restent ouvertes :
 - signataire et tests SEC-07 : clé maîtresse transmise par `LoadCredential=`, recherche d'une clé
   privée dans les réponses de `sign`, test des imports réels de `src/` ;
 - `audit/` : tout le module reste à écrire ;
-- `init` : initialisation du signataire par son unité, clé d'audit, admin de secours, `audit verify`.
+- `init` : clé d'audit, admin de secours, `audit verify` (le signataire s'initialise au démarrage de
+  son service, ADR-0018).
 
 ## M3 : Publication APT de bout en bout (sans scan)
 
