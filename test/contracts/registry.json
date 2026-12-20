@@ -4,6 +4,7 @@
   "BlobStore": "describeBlobStoreContract",
   "BlobWriter": "describeBlobStoreContract",
   "ByteSource": "describeByteSourceContract",
+  "CheckpointSigner": "describeCheckpointSignerContract",
   "CheckpointWriter": "describeAuditRecorderContract",
   "KeyStore": "describeKeyStoreContract",
   "PackageFormat": "describePackageFormatContract"
