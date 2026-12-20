@@ -368,6 +368,12 @@ Exigences `docs/11` : SEC-13 (garde SSRF avec résolution épinglée), SEC-17 (m
 
 Exigences `docs/11` : SEC-28 (statistiques syslog), SEC-30 (snapshots re-signés, retrait des paquets devenus dangereux), SEC-18.
 
+Reporté de M2 (revue de l'audit) : le service de purge de l'audit s'arrête exactement au numéro d'un
+point de contrôle existant (la base, par `audit_event_purge`, n'impose que la purge des plus anciennes
+entrées couvertes par le dernier point de contrôle), et vérifie la signature de ce point de contrôle
+avant toute suppression (`docs/05` §Notes). Tests : une purge demandée entre deux points de contrôle
+s'arrête au précédent ; un point de contrôle à la signature invalide bloque la purge sans rien supprimer.
+
 - [ ] Canaux, promotion (unitaire et par lot), approbation 4 yeux
 - [ ] Snapshots nommés, rollback audité
 - [ ] Rétention : versions par canal, blobs orphelins, audit (avec checkpoint), générations

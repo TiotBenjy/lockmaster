@@ -516,9 +516,11 @@ CREATE TABLE rate_window (key_id TEXT NOT NULL, minute INTEGER NOT NULL, count I
   contrôle : le signataire refuse tout point de contrôle dont le numéro recule. Elle s'appuie sur le
   dernier point de contrôle déjà signé par la clé d'audit dédiée et ne supprime que des entrées qu'il
   couvre, de la plus ancienne vers la plus récente (0002_audit_chain l'impose : entrée la plus ancienne
-  seulement, numéro au plus égal à celui du dernier point de contrôle). Elle s'arrête exactement au
-  numéro d'un point de contrôle existant : le `prev_hash` de la première entrée restante égale alors le
-  hachage de ce point de contrôle, ancre de la vérification. La fin de la chaîne ne se tronque jamais. Les points de contrôle
+  seulement, numéro au plus égal à celui du dernier point de contrôle). La base n'impose que cela : elle
+  accepterait un arrêt entre deux points de contrôle. C'est le service de purge (M8) qui s'arrête
+  exactement au numéro d'un point de contrôle existant, après avoir vérifié la signature de ce point de
+  contrôle avant toute suppression : le `prev_hash` de la première entrée restante égale alors le hachage
+  de ce point de contrôle, ancre de la vérification. La fin de la chaîne ne se tronque jamais. Les points de contrôle
   ne sont jamais purgés ; si toute la chaîne est purgée, c'est que le dernier point de contrôle couvrait
   la tête, et l'entrée suivante reprend après lui sans réutiliser de numéro.
 - `download_stat` est alimenté par `src/stats/` : journaux d'accès JSON envoyés par nginx en syslog
