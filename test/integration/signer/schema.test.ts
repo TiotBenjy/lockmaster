@@ -52,9 +52,19 @@ const insertLog = (
     .run(seq, options.keyId === undefined ? 'k1' : options.keyId, options.outcome ?? 'signed', prevHash, `h${seq}`);
 
 describe('schéma de la base du signataire', () => {
-  it('0001_signer.sql reproduit exactement docs/05', () => {
-    expect(SIGNER_MIGRATIONS.map((migration) => migration.name)).toEqual(['signer']);
-    expect(statements(SIGNER_MIGRATIONS[0]?.sql ?? '')).toEqual(statements(documentedSchema()));
+  it('les migrations reproduisent exactement docs/05, dans le même ordre', () => {
+    expect(SIGNER_MIGRATIONS.map((migration) => migration.name)).toEqual(['signer', 'master_key_check']);
+    const all = SIGNER_MIGRATIONS.flatMap((migration) => statements(migration.sql));
+    expect(all).toEqual(statements(documentedSchema()));
+  });
+
+  it('témoin de clé maîtresse : une seule ligne, ni modifiable ni supprimable', () => {
+    const insert = (id: number) =>
+      db.prepare('INSERT INTO master_key_check (id, sealed, created_at) VALUES (?, ?, 0)').run(id, Buffer.from('x'));
+    insert(1);
+    expect(() => insert(2)).toThrow(/CHECK/);
+    expect(() => db.prepare("UPDATE master_key_check SET sealed = x'00'").run()).toThrow(/append-only/);
+    expect(() => db.prepare('DELETE FROM master_key_check').run()).toThrow(/append-only/);
   });
 
   it("une clé de dépôt porte un nom de dépôt, une clé d'audit non", () => {

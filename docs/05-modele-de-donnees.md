@@ -505,6 +505,15 @@ CREATE TRIGGER signature_log_chain BEFORE INSERT ON signature_log
   BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 CREATE TABLE rate_window (key_id TEXT NOT NULL, minute INTEGER NOT NULL, count INTEGER NOT NULL,
   PRIMARY KEY (key_id, minute));
+-- Témoin de clé maîtresse (migration 0002, ADR-0018) : valeur fixe scellée avec la clé maîtresse du
+-- signataire ; au démarrage, une clé maîtresse qui ne la déchiffre pas est refusée avant toute écriture.
+CREATE TABLE master_key_check (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  sealed     BLOB NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TRIGGER master_key_check_no_update BEFORE UPDATE ON master_key_check BEGIN SELECT RAISE(ABORT, 'append-only'); END;
+CREATE TRIGGER master_key_check_no_delete BEFORE DELETE ON master_key_check BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 ```
 
 ## Notes

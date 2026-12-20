@@ -374,7 +374,11 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   `redact` pino pour `authorization`, `cookie`, `set-cookie`, `x-csrf-token`.
 - **Application** (ADR-0012, proposé) : paquets : clé `root:root` 0400 transmise par `LoadCredential=` ;
   `LoadCredentialEncrypted=` par un drop-in d'exemple que l'opérateur active (`lockmaster init` ne peut
-  pas lancer `systemd-creds`, invariant 3).
+  pas lancer `systemd-creds`, invariant 3). Clé du signataire (ADR-0018, M2) : même traitement,
+  `root:root` 0400 créée par `lockmaster init`, `LoadCredential=` de `lockmaster-signer.service`, drop-in
+  d'exemple `signer-master-key-credential.conf` ; l'application crée cette clé sans jamais la lire, et
+  `signer serve` s'initialise lui-même au démarrage. Tests : `test/security/SEC-29-signer-master-key.test.ts`,
+  `test/integration/signer/signer-init.test.ts`, `test/deliverables/packages.sh`.
 
 ### SEC-30 (M) : Snapshots
 - **Exigence** (M8) : `Release` d'un snapshot re-signé avec un `Valid-Until` frais à chaque
