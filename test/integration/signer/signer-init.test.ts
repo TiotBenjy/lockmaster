@@ -198,7 +198,7 @@ describe('lockmaster signer serve : initialisation au démarrage (ADR-0018)', ()
 
   it('base antérieure au témoin dont aucune clé ne se déchiffre : 78, base inchangée', async () => {
     const { root, config, dataDir } = install();
-    const path = legacyDatabase(dataDir, parseMasterKey(generateMasterKeyText()));
+    const path = legacyDatabase(dataDir, parseMasterKey(Buffer.from(generateMasterKeyText())));
     const before = readFileSync(path);
     const key = credential(root);
     const result = await run(['serve', '--config', config], { LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE: key });
@@ -210,7 +210,7 @@ describe('lockmaster signer serve : initialisation au démarrage (ADR-0018)', ()
   it('base antérieure au témoin dont une clé se déchiffre : témoin posé, base servie', async () => {
     const { root, config, dataDir, socket } = install();
     const content = generateMasterKeyText();
-    const path = legacyDatabase(dataDir, parseMasterKey(content));
+    const path = legacyDatabase(dataDir, parseMasterKey(Buffer.from(content)));
     const key = credential(root, content);
     const loaded = loadSignerConfig({ path: config, env: { LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE: key } });
     const signer = await startSigner(loaded, { logDestination: new LogCapture() });
