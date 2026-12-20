@@ -53,11 +53,19 @@ function uncoveredHead(reader: AuditReader): CheckpointFields | null {
   return { seq: head.seq, hash: head.hash, at: 0 };
 }
 
+/** Codes qu'un CheckpointSigner lève lui-même (forme, clé, contenu) : transmis tels quels. */
+const SIGNER_LOCAL_CODES = new Set([
+  'AUDIT_CHECKPOINT_INVALID',
+  'AUDIT_KEY_MISSING',
+  'AUDIT_CHECKPOINT_SIGNATURE_INVALID',
+  'AUDIT_CHECKPOINT_SIGN_FAILED',
+]);
+
 async function requestSignature(deps: CheckpointDeps, fields: CheckpointFields) {
   try {
     return await deps.signer.sign(fields);
   } catch (error) {
-    if (error instanceof LockmasterError && error.code.startsWith('AUDIT_')) throw error;
+    if (error instanceof LockmasterError && SIGNER_LOCAL_CODES.has(error.code)) throw error;
     const cause = error instanceof LockmasterError ? error.code : 'UNEXPECTED';
     throw new LockmasterError('AUDIT_CHECKPOINT_SIGN_FAILED', `signature du point de contrôle refusée (${cause})`, {
       cause: error,
@@ -81,11 +89,15 @@ async function verifySigned(
   }
 }
 
-function write(deps: CheckpointDeps, checkpoint: CheckpointRecord & { keyId: string }): CheckpointRecord {
+/** Écrit le point et son entrée d'audit ; `written` faux si un point existant couvre déjà cette tête. */
+function write(
+  deps: CheckpointDeps,
+  checkpoint: CheckpointRecord & { keyId: string },
+): { checkpoint: CheckpointRecord; written: boolean } {
   return deps.transaction((t) => {
     const last = deps.reader.lastCheckpoint();
     // Un point de même numéro ou plus récent écrit entre-temps couvre déjà cette tête.
-    if (last !== null && last.seq >= checkpoint.seq) return last;
+    if (last !== null && last.seq >= checkpoint.seq) return { checkpoint: last, written: false };
     deps.writer.append(t, checkpoint);
     const { seq, hash, at, keyId } = checkpoint;
     deps.recorder.record(t, {
@@ -96,7 +108,7 @@ function write(deps: CheckpointDeps, checkpoint: CheckpointRecord & { keyId: str
       target: null,
       details: { seq, hash, keyId },
     });
-    return { ...checkpoint };
+    return { checkpoint: { ...checkpoint }, written: true };
   });
 }
 
@@ -106,8 +118,13 @@ async function signAndWrite(deps: CheckpointDeps, head: CheckpointFields): Promi
   const fields = { seq: head.seq, hash: head.hash, at: deps.clock.now().getTime() };
   const signed = await requestSignature(deps, fields);
   await verifySigned(key, fields, signed, deps.clock.now());
-  const checkpoint = write(deps, { ...fields, signature: signed.signature, keyId: key.id });
-  deps.logger.info({ event: 'audit.checkpoint.created', seq: checkpoint.seq, keyId: checkpoint.keyId });
+  const { checkpoint, written } = write(deps, { ...fields, signature: signed.signature, keyId: key.id });
+  if (written) {
+    deps.logger.info({ event: 'audit.checkpoint.created', seq: checkpoint.seq, keyId: checkpoint.keyId });
+  } else {
+    // Rien d'écrit : un point existant (son seq est journalisé) couvre déjà la tête signée.
+    deps.logger.info({ event: 'audit.checkpoint.skipped', seq: checkpoint.seq, signedSeq: fields.seq });
+  }
   return checkpoint;
 }
 

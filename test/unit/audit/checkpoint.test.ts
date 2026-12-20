@@ -118,6 +118,9 @@ describe('createCheckpoint', () => {
     };
     expect(await createCheckpoint(withSigner(racing))).toMatchObject({ seq: 1 });
     expect(actions()).toEqual(['package.upload']);
+    const events = logs.lines.map((line) => line['event']);
+    expect(events).not.toContain('audit.checkpoint.created');
+    expect(logs.lines.find((line) => line['event'] === 'audit.checkpoint.skipped')).toMatchObject({ seq: 1 });
   });
 
   it("sans clé d'audit active : AUDIT_KEY_MISSING journalisé, sans appel au signataire", async () => {
@@ -131,6 +134,9 @@ describe('createCheckpoint', () => {
     ['SIGNER_CHECK_DATE', 'horloge hors fenêtre'],
     ['SIGNER_CHECK_SEQUENCE', 'seq qui recule'],
     ['SIGNER_UNAVAILABLE', 'signataire injoignable'],
+    // Code d'apparence locale venu d'ailleurs que du service : enveloppé, jamais transmis tel quel.
+    ['AUDIT_EVENT_INVALID', 'imitation'],
+    ['AUDIT_CHECKPOINT_POLICY', 'imitation'],
   ])('refus du signataire (%s) : erreur typée journalisée, rien écrit', async (code, message) => {
     record();
     const refusing: CheckpointSigner = { sign: () => Promise.reject(new LockmasterError(code, message)) };
