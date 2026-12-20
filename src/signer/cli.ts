@@ -49,7 +49,10 @@ function logRange(after: string | undefined, limit: string | undefined): { after
   return valid ? { afterSeq, limit: size } : null;
 }
 
-const CONFIG_ERROR = /^(CONFIG_|PATH_|NOT_INITIALIZED$|SECRET_FILE_|MASTER_KEY_|SIGNER_SOCKET_|SIGNER_ACTIVATION_)/;
+// Erreurs de configuration ou d'installation que le redémarrage ne corrige pas : 78
+// (RestartPreventExitStatus). Les erreurs transitoires (base verrouillée, SIGNER_DB_UNAVAILABLE) restent à 1.
+const CONFIG_ERROR =
+  /^(CONFIG_|PATH_|NOT_INITIALIZED$|SECRET_FILE_|MASTER_KEY_|SIGNER_SOCKET_|SIGNER_ACTIVATION_|DATA_DIR_UNSAFE$|DATA_DIR_INVALID$|SIGNER_DB_FOREIGN$|DB_TOO_NEW$|DB_MIGRATION_MISMATCH$)/;
 const SHUTDOWN_TIMEOUT_MS = 8_000;
 
 function loadConfig(runtime: SignerCliRuntime, cliPath: string | undefined, socket: string | undefined): SignerConfig {

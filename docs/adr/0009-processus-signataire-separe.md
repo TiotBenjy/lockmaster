@@ -3,7 +3,8 @@
 - Statut : accepté (décision du porteur, 2026-10-24), résout SEC-07 de `docs/11`
 - Amende : ADR-0001 (deux processus : l'application et le signataire), ADR-0007 (livraison)
 - Amendé par : ADR-0017 (type de demande `apk-package` retiré, les paquets APK ne sont pas signés) ;
-  amendement du 2026-12-19 (demandes `rpm-repomd` et `rpm-header` reportées en M5)
+  amendement du 2026-12-19 (demandes `rpm-repomd` et `rpm-header` reportées en M5) ; ADR-0018
+  (initialisation du signataire)
 
 ## Contexte
 

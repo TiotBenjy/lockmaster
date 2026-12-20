@@ -51,8 +51,9 @@ Les conteneurs ne changent pas (secret monté lisible par l'UID 10001).
   service se démarre par `systemctl`. Une clé absente fait échouer l'unité (code 243, fail closed) et
   non le code 78 de `serve` : `RestartPreventExitStatus=78` ne joue pas, le redémarrage s'arrête à
   `StartLimitBurst`.
-- La clé du signataire recevra le même traitement en M2, quand `lockmaster init` initialisera le
-  signataire (`docs/09`).
+- La clé du signataire reçoit le même traitement en M2 : ADR-0018 (clé `root:root` 0400 créée par
+  `lockmaster init`, transmise par `LoadCredential=` ; `signer serve` s'initialise lui-même au
+  démarrage de son unité).
 - `lockmaster doctor` (M9) signalera une clé en clair sans drop-in de chiffrement.
 - Documents mis à jour : `docs/02` (§3.3), `docs/08` (§1 et arborescence), `docs/09` (M2),
   `docs/11` (SEC-29), `deploy/lockmaster.example.toml`. Tests : `test/security/SEC-07-init-root.test.ts`,

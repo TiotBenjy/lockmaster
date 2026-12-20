@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import type { DestinationStream } from 'pino';
 import { defaultAllowedGids, readSecretFile } from '../config/secret-file.js';
@@ -13,9 +13,9 @@ import { runTransaction } from '../system/sqlite-tx.js';
 import { signerSystemClock } from './clock.js';
 import type { SignerConfig } from './config.js';
 import { createDispatcher, type Dispatcher } from './dispatch.js';
+import { PACKAGE_HINT_MISSING, prepareSignerDatabase } from './init.js';
 import { SignatureJournal } from './journal.js';
 import { SqliteKeyStore } from './keystore-sqlite.js';
-import { migrateSignerDatabase } from './migrations.js';
 import { type KeyGenerators, productionGenerators, SignerOperations } from './operations.js';
 import { RateLimiter } from './rate-limit.js';
 import { SignerSigning } from './signing.js';
@@ -26,7 +26,6 @@ import { isSignerDatabase, openSignerDatabase, type SignerDb, signerDatabasePath
 // Chaque refus est journalisé dans journald (event signer.request_refused) et, pour une demande reçue en
 // entier, dans le journal de signatures (dispatch.ts).
 
-const RUN_INIT = 'exécuter lockmaster signer init';
 // Peu de clients légitimes (l'application) : 8 connexions bornent aussi la mémoire (8 x 16 Mio).
 const MAX_CONNECTIONS = 8;
 const CLOSE_GRACE_MS = 1_000;
@@ -45,10 +44,6 @@ export interface RunningSigner {
   stop(): Promise<void>;
 }
 
-function notInitialized(reason: string): LockmasterError {
-  return new LockmasterError('NOT_INITIALIZED', `${reason} : ${RUN_INIT}`);
-}
-
 /**
  * Groupes admis pour une clé lisible par le groupe : root et le groupe principal du signataire, SAUF
  * le groupe du socket (lockmaster-sign), partagé avec l'application. En compose, le groupe principal
@@ -65,22 +60,35 @@ export function keyGroups(config: SignerConfig): number[] {
   return defaultAllowedGids().filter((gid) => gid === 0 || gid !== socketGroup);
 }
 
+function isMissing(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+/**
+ * S'initialise au démarrage (ADR-0018) : clé maîtresse lue et validée d'abord, jamais créée ; puis base
+ * créée ou migrée (idempotent). Sans clé lisible et valide, refus (code 78) sans rien créer.
+ */
 function preflight(config: SignerConfig, clock: Clock): { db: SignerDb; masterKey: Buffer } {
   const keyFile = config.security.master_key_file;
-  if (!existsSync(keyFile)) throw notInitialized(`clé maîtresse du signataire absente (${keyFile})`);
+  if (isMissing(keyFile)) {
+    throw new LockmasterError(
+      'NOT_INITIALIZED',
+      `clé maîtresse du signataire absente (${keyFile}) : ${PACKAGE_HINT_MISSING}`,
+    );
+  }
   const masterKey = parseMasterKey(readSecretFile(keyFile, { allowedGids: keyGroups(config) }));
+  prepareSignerDatabase(config, clock, masterKey);
   const path = signerDatabasePath(config.server.data_dir);
-  if (!existsSync(path)) throw notInitialized(`base du signataire absente (${path})`);
   const db = openSignerDatabase(path, { create: false });
+  // Garde : la base vient d'être marquée et migrée par prepareSignerDatabase.
   if (!isSignerDatabase(db)) {
     db.close();
-    throw notInitialized(`base du signataire non initialisée (${path})`);
-  }
-  try {
-    migrateSignerDatabase(db, clock.now().getTime());
-  } catch (error) {
-    db.close();
-    throw error;
+    throw new LockmasterError('NOT_INITIALIZED', `base du signataire non reconnue (${path})`);
   }
   return { db, masterKey };
 }

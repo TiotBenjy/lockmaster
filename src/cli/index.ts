@@ -28,7 +28,7 @@ const COMMANDS: readonly Command[] = [
     words: ['init'],
     options: ['config', 'non-interactive', 'admin-password-file'],
     allowRoot: true,
-    summary: 'initialise la clé maîtresse et la base (idempotent)',
+    summary: 'initialise les clés maîtresses et la base (idempotent)',
     run: initCommand,
   },
   {
