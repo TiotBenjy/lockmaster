@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { z } from 'zod';
 import { canonicalJson } from '../domain/canonical-json.js';
 import { LockmasterError } from '../domain/errors.js';
 import { runTransaction } from '../system/sqlite-tx.js';
@@ -62,6 +63,14 @@ const MAX_PAGE = 1000;
 const MAX_REQUEST_BYTES = 4096;
 const MAX_REQUEST_DEPTH = 8;
 const MAX_REASON_LENGTH = 512;
+
+/** Contexte journalisé d'un point de contrôle d'audit signé : état de référence de la monotonie (SEC-21). */
+const signedCheckpointSchema = z.strictObject({
+  seq: z.number().int().min(1),
+  hash: z.string().regex(SHA256),
+  at: z.number().int().min(0),
+});
+export type SignedCheckpoint = z.infer<typeof signedCheckpointSchema>;
 
 const invalid = (reason: string) => new LockmasterError('SIGNER_LOG_INVALID', `entrée de journal refusée : ${reason}`);
 
@@ -172,6 +181,23 @@ export class SignatureJournal {
       .prepare('SELECT * FROM signature_log WHERE seq > ? ORDER BY seq LIMIT ?')
       .all(afterSeq, limit) as Row[];
     return rows.map(toRecord);
+  }
+
+  /**
+   * Dernier point de contrôle d'audit signé ({seq, hash, at} journalisés avec la signature), ou null.
+   * Toutes les clés d'audit forment une seule lignée (rotation comme régénération) : la recherche ne
+   * filtre pas par clé. Une entrée illisible fait refuser la demande (fail closed).
+   */
+  lastSignedCheckpoint(): SignedCheckpoint | null {
+    const row = this.#db
+      .prepare(
+        "SELECT request FROM signature_log WHERE kind = 'audit-checkpoint' AND outcome = 'signed' ORDER BY seq DESC LIMIT 1",
+      )
+      .get() as { request: string } | undefined;
+    if (row === undefined) return null;
+    const parsed = signedCheckpointSchema.safeParse(JSON.parse(row.request));
+    if (!parsed.success) throw invalid('dernier point de contrôle signé illisible');
+    return parsed.data;
   }
 
   /** Dernière entrée (numéro et hachage), sans parcourir la chaîne : à exporter pour détecter une troncature. */
