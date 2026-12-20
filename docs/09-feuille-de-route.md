@@ -319,6 +319,13 @@ aujourd'hui toute route non publique ; il doit déléguer au contrôle d'accès.
 délai court pour les requêtes ordinaires, un délai propre aux uploads dans leur flux, et une limite
 de connexions par IP (sinon un client lent occupe les 1024 connexions).
 
+Reporté de M2 (revue de l'admin de secours) : l'administration des groupes interdit de retirer le rôle
+`admin` global à un groupe `break_glass`, et de créer un groupe `break_glass` ailleurs que dans
+`lockmaster init` (`src/auth/bootstrap.ts`). init refuse déjà de promouvoir un compte existant
+(`BREAK_GLASS_ACCOUNT_EXISTS`) et de rendre le rôle à un groupe de secours peuplé
+(`BREAK_GLASS_ROLE_MISSING`) : l'ajout d'un compte existant au groupe de secours passe par
+l'administration avec 4 yeux (SEC-18).
+
 - [ ] Sessions cookie `__Host-`, CSRF, connexion locale, verrouillage, limite par IP, MFA TOTP + codes
       de récupération, réinitialisation de mot de passe (SMTP)
 - [ ] RBAC 5 rôles + portée par dépôt, attribués **uniquement par groupes** (ADR-0010) : groupes
