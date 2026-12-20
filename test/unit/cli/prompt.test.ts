@@ -86,6 +86,40 @@ describe('readAdminPassword : fichier (--admin-password-file)', () => {
     }
   });
 
+  it('efface le tampon lu dans le fichier, après succès comme après refus', async () => {
+    for (const [content, valid] of [
+      [`${GOOD}\n`, true],
+      ['court', false],
+      [`${GOOD}\u0007`, false],
+    ] as const) {
+      let read: Buffer | undefined;
+      const readSecret = (path: string) => {
+        read = Buffer.from(content);
+        expect(path).toBe('/run/secrets/admin_password');
+        return read;
+      };
+      const attempt = readAdminPassword(
+        { file: '/run/secrets/admin_password', nonInteractive: true },
+        { terminal: noTerminal, output, readSecret },
+      );
+      if (valid) await expect(attempt).resolves.toBe(GOOD);
+      else await expect(attempt).rejects.toBeInstanceOf(Error);
+      expect(read?.length, content).toBeGreaterThan(0);
+      expect(
+        read?.every((byte) => byte === 0),
+        content,
+      ).toBe(true);
+    }
+    const invalid = Buffer.from([0x61, 0xff, 0x62]);
+    await expect(
+      readAdminPassword(
+        { file: '/run/secrets/admin_password', nonInteractive: true },
+        { terminal: noTerminal, output, readSecret: () => invalid },
+      ),
+    ).rejects.toMatchObject({ code: 'ADMIN_PASSWORD_INVALID' });
+    expect(invalid.every((byte) => byte === 0)).toBe(true);
+  });
+
   it("le fichier l'emporte sur le terminal : aucune invite", async () => {
     const tty = terminal([]);
     const file = secretFile(GOOD);

@@ -32,6 +32,8 @@ export interface PromptIo {
   terminal: HiddenInput;
   /** Messages destinés à l'opérateur (invites refusées) ; jamais le mot de passe. */
   output: Output;
+  /** Lecture du fichier secret ; readSecretFile par défaut (tests : tampon observé). */
+  readSecret?: (path: string, options?: SecretFileOptions) => Buffer;
 }
 
 /** Longueur (en points de code) et caractères ; le message ne cite jamais le mot de passe. */
@@ -56,15 +58,18 @@ export function checkAdminPassword(password: string): void {
   }
 }
 
-/** Contenu d'un fichier de mot de passe : UTF-8 strict, un seul saut de ligne final retiré. */
+/**
+ * Contenu d'un fichier de mot de passe : UTF-8 strict, un seul saut de ligne final retiré. Le tampon lu
+ * est effacé dans tous les cas (la chaîne rendue, elle, ne peut pas l'être en JavaScript).
+ */
 function decodePasswordFile(bytes: Buffer): string {
-  let text: string;
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r?\n$/, '');
   } catch {
     throw new LockmasterError('ADMIN_PASSWORD_INVALID', 'fichier de mot de passe administrateur : UTF-8 invalide');
+  } finally {
+    bytes.fill(0);
   }
-  return text.replace(/\r?\n$/, '');
 }
 
 async function promptTwice(io: PromptIo): Promise<string> {
@@ -85,7 +90,8 @@ async function promptTwice(io: PromptIo): Promise<string> {
 /** Mot de passe de l'admin de secours, vérifié par checkAdminPassword. */
 export async function readAdminPassword(source: AdminPasswordSource, io: PromptIo): Promise<string> {
   if (source.file !== undefined) {
-    const password = decodePasswordFile(readSecretFile(source.file, source.secretFile));
+    const read = io.readSecret ?? readSecretFile;
+    const password = decodePasswordFile(read(source.file, source.secretFile));
     checkAdminPassword(password);
     return password;
   }
