@@ -388,6 +388,13 @@ s'arrête au précédent ; un point de contrôle à la signature invalide bloque
 
 Exigences `docs/11` : SEC-06 (rotation d'urgence + runbook + exercice e2e), SEC-16 (sauvegardes chiffrées et authentifiées, versionnement de la clé maîtresse), SEC-23 (bundles air-gap signés et épinglés), SEC-27 (migrations de schéma, rotation des clés importées). SEC-26 (S3) est reporté après la v1.
 
+Reporté de M2 (revue du signataire) : le signataire refuse tout point de contrôle d'audit qui recule
+(ADR-0009, amendement du 2026-12-19, suite). Écrire la procédure de reprise après un saut de `seq` signé
+par une application compromise (les points suivants sont refusés : déni de service persistant, qu'aucune
+opération du socket ne lève), et fixer le comportement de `backup/restore` face à une chaîne restaurée
+qui diverge à des `seq` déjà signés (points refusés tant que la chaîne n'a pas dépassé le dernier `seq`
+signé).
+
 - [ ] `lockmaster backup/restore` (+ `--verify`), sauvegarde pré-migration automatique
 - [ ] `lockmaster feeds export/import` et bundles de paquets (air-gap)
 - [ ] Cible `rsync` (`publish/targets/rsync.ts`) : `lockmaster targets keygen/trust/check`, rrsync côté

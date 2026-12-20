@@ -337,10 +337,13 @@ describe('checkpointPayload', () => {
     };
     const request = parseRequest({ op: 'sign', keyId: auditKey.id, kind: 'audit-checkpoint', checkpoint });
     if (request.op !== 'sign') throw new Error('demande inattendue');
-    const prepared = await prepareSignature(request, auditKey, new Date(checkpoint.at), {
-      maxClockSkewMs: 0,
-      maxValidUntilDays: 7,
-    });
+    const prepared = await prepareSignature(
+      request,
+      auditKey,
+      new Date(checkpoint.at),
+      { maxClockSkewMs: 0, maxValidUntilDays: 7 },
+      { lastSignedCheckpoint: () => null },
+    );
     expect(Buffer.from(prepared.content).toString('utf8')).toBe(checkpointPayload(checkpoint));
   });
 

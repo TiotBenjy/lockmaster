@@ -17,6 +17,16 @@ export interface PreparedSignature {
   content: Uint8Array;
   request: Record<string, unknown>;
   sign(privateKey: string, now: Date): Promise<Record<string, unknown>>;
+  /**
+   * Contrôle refait dans la transaction d'ajout au journal (après BEGIN IMMEDIATE) : un point signé
+   * pendant la signature, par cette connexion ou une autre, est pris en compte.
+   */
+  recheck?(): void;
+}
+
+/** État du signataire lu par les contrôles, toujours dans sa propre base, jamais dans la demande. */
+export interface CheckState {
+  lastSignedCheckpoint(): Checkpoint | null;
 }
 
 /** Limites de la configuration du signataire ([limits] de signer.toml). */
@@ -85,18 +95,44 @@ function aptRelease(
   };
 }
 
-/** audit-checkpoint : seulement le JSON canonique de {seq, hash, at}, avec la clé d'audit. */
+type Checkpoint = Extract<SignRequest, { kind: 'audit-checkpoint' }>['checkpoint'];
+
+/**
+ * Monotonie des points de contrôle (SEC-21) face au dernier point signé, lu dans le journal du signataire :
+ * at à au plus max_clock_skew de l'horloge du signataire (comme Date d'apt-release : un point ne peut pas
+ * être antidaté), seq qui recule ou même seq avec un autre hachage (chaîne réécrite) refusés, même seq et
+ * même hachage acceptés (relance), at jamais antérieur à celui du dernier point signé.
+ */
+function requireMonotonic(checkpoint: Checkpoint, last: Checkpoint | null, now: Date, limits: CheckLimits): void {
+  if (Math.abs(checkpoint.at - now.getTime()) > limits.maxClockSkewMs) {
+    throw refuse('SIGNER_CHECK_DATE', "at trop éloigné de l'horloge du signataire");
+  }
+  if (last === null) return;
+  if (checkpoint.seq < last.seq || (checkpoint.seq === last.seq && checkpoint.hash !== last.hash)) {
+    throw refuse('SIGNER_CHECK_SEQUENCE', 'point de contrôle en recul ou en conflit avec le dernier signé');
+  }
+  if (checkpoint.at < last.at) throw refuse('SIGNER_CHECK_DATE', 'at antérieur au dernier point de contrôle signé');
+}
+
+/** audit-checkpoint : seulement le JSON canonique de {seq, hash, at}, avec la clé d'audit, sans recul. */
 function auditCheckpoint(
   request: Extract<SignRequest, { kind: 'audit-checkpoint' }>,
   key: KeyRecord,
+  now: Date,
+  limits: CheckLimits,
+  state: CheckState,
 ): PreparedSignature {
   requireKey(key, 'audit', 'openpgp');
-  const payload = canonicalJson(request.checkpoint, 1);
+  const { checkpoint } = request;
+  const check = () => requireMonotonic(checkpoint, state.lastSignedCheckpoint(), now, limits);
+  check();
+  const payload = canonicalJson(checkpoint, 1);
   const content = new TextEncoder().encode(payload);
   return {
     content,
-    request: { seq: request.checkpoint.seq },
+    request: { seq: checkpoint.seq, hash: checkpoint.hash, at: checkpoint.at },
     sign: async (privateKey, at) => ({ payload, signature: await detachSign(privateKey, content, at) }),
+    recheck: check,
   };
 }
 
@@ -139,13 +175,14 @@ export async function prepareSignature(
   key: KeyRecord,
   now: Date,
   limits: CheckLimits,
+  state: CheckState,
   signal?: AbortSignal,
 ): Promise<PreparedSignature> {
   switch (request.kind) {
     case 'apt-release':
       return aptRelease(request, key, now, limits);
     case 'audit-checkpoint':
-      return auditCheckpoint(request, key);
+      return auditCheckpoint(request, key, now, limits, state);
     case 'apk-index':
       return apkIndex(request, key, signal);
   }
