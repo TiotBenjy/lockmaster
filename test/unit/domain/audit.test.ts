@@ -107,8 +107,31 @@ describe('canonicalDetails', () => {
     ['dans un tableau', { list: [{ apiToken: 'x' }] }],
     ['casse quelconque', { ClientSecret: 'x' }],
     ['private', { privateKey: 'x' }],
+    ['passphrase', { keyPassphrase: 'x' }],
+    ['credential', { repoCredential: 'x' }],
+    ['otp en mot isolé', { mfaOtp: '123456' }],
+    ['totp', { totp_secret: 'x' }],
+    ['totp seul', { totpStep: 1 }],
+    ['recovery', { recoveryCodes: ['x'] }],
+    ['htpasswd', { htpasswdLine: 'x' }],
+    ['apikey', { apikey: 'x' }],
+    ['api_key', { api_key: 'x' }],
+    ['seed', { seed: 'x' }],
+    ['seed en mot isolé', { rng_seed: 'x' }],
   ])('refuse une clé dont le nom évoque un secret : %s', (_label, value) => {
     expect(codeOf(() => canonicalDetails(value))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it.each(['tokenId', 'token_id', 'keyId', 'key_id', 'rootPath', 'footprint', 'exceeded'])(
+    "accepte l'identifiant ou le mot ordinaire « %s »",
+    (key) => {
+      expect(() => canonicalDetails({ [key]: 'x' })).not.toThrow();
+    },
+  );
+
+  it('échappe en ASCII un demi-caractère isolé, garde les caractères valides en UTF-8', () => {
+    expect(canonicalDetails({ v: 'x\uD800y' })).toBe('{"v":"x\\ud800y"}');
+    expect(canonicalDetails({ v: '\u00e9\u{1F600}' })).toBe('{"v":"\u00e9\u{1F600}"}');
   });
 
   it('refuse une profondeur de plus de 8 niveaux, sans dépassement de pile', () => {
@@ -182,10 +205,21 @@ describe('validateAuditEvent', () => {
     ['adresse IP invalide', { ip: '10.0.0.1; DROP' }],
     ['adresse IP trop longue', { ip: '1'.repeat(46) }],
     ['cible avec caractère de contrôle', { target: 'a\nb' }],
+    ['cible avec demi-caractère isolé', { target: '\uD800' }],
+    ['cible avec demi-caractère isolé au milieu', { target: 'x\uD800y' }],
+    ['cible avec caractère de format (U+202E)', { target: 'a\u202Eb' }],
+    ['cible avec caractère de format (U+200B)', { target: 'a\u200Bb' }],
+    ['acteur avec caractère de format', { actor: 'system\u200D' }],
+    ['action avec demi-caractère isolé', { action: 'a.b\uDC00' }],
+    ['adresse IP avec caractère de format', { ip: '::1\uFEFF' }],
     ['cible trop longue', { target: 'x'.repeat(257) }],
     ['action trop longue', { action: `a.${'b'.repeat(63)}` }],
   ])('refuse un événement mal formé : %s', (_label, change) => {
     expect(codeOf(() => validateAuditEvent({ ...event, ...change }))).toBe('AUDIT_EVENT_INVALID');
+  });
+
+  it('accepte une cible aux caractères non ASCII valides', () => {
+    expect(() => validateAuditEvent({ ...event, target: 'd\u00e9p\u00f4t \u{1F600}' })).not.toThrow();
   });
 
   it('rend les détails canoniques et refuse ceux qui portent un secret', () => {

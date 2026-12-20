@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Db, openDatabase } from '../../../src/db/connection.js';
 import { APP_MIGRATIONS, migrateDatabase } from '../../../src/db/migrations.js';
-import { AUDIT_GENESIS, auditHash } from '../../../src/domain/audit.js';
+import { AUDIT_GENESIS, auditHash, canonicalDetails, validateAuditEvent } from '../../../src/domain/audit.js';
 import { applyMigrations } from '../../../src/system/sqlite-migrations.js';
 
 // Migration 0002 (docs/05, SEC-21) : la base impose le chaînage de l'audit (numéro suivant, hachage
@@ -155,6 +155,53 @@ describe("points de contrôle d'audit", () => {
     run("INSERT INTO setting (key, value, updated_at) VALUES ('audit.purge_in_progress', '1', 0)");
     expect(() => run('DELETE FROM audit_checkpoint')).toThrow(/append-only/);
     expect(db.prepare('SELECT signature FROM audit_checkpoint').get()).toEqual({ signature: 'sig' });
+  });
+});
+
+describe('hachage recalculable après relecture', () => {
+  type Stored = {
+    seq: number;
+    at: number;
+    actor: string;
+    ip: string | null;
+    action: string;
+    target: string | null;
+    details: string;
+    prev_hash: string;
+    hash: string;
+  };
+
+  function storeAndRecompute(target: string, details: Record<string, unknown>): { stored: string; recomputed: string } {
+    const canonical = validateAuditEvent({
+      at: NOW,
+      actor: 'system',
+      ip: '::1',
+      action: 'test.event',
+      target,
+      details,
+    });
+    const fields = { seq: 1, at: NOW, actor: 'system', ip: '::1', action: 'test.event', target, details: canonical };
+    const hash = auditHash({ ...fields, prevHash: AUDIT_GENESIS });
+    run(
+      `INSERT INTO audit_event (seq, at, actor, ip, action, target, details, prev_hash, hash)
+       VALUES (@seq, @at, @actor, @ip, @action, @target, @details, @prev_hash, @hash)`,
+      { ...fields, prev_hash: AUDIT_GENESIS, hash },
+    );
+    const row = db.prepare('SELECT * FROM audit_event WHERE seq = 1').get() as Stored;
+    const reread = canonicalDetails(JSON.parse(row.details));
+    return { stored: row.hash, recomputed: auditHash({ ...row, details: reread, prevHash: row.prev_hash }) };
+  }
+
+  it('avec des caractères non ASCII valides et un demi-caractère échappé dans les détails', () => {
+    const { stored, recomputed } = storeAndRecompute('d\u00e9p\u00f4t \u{1F600}', {
+      note: '\u00e9t\u00e9 \u{1F600}',
+      brut: 'x\uD800y',
+    });
+    expect(recomputed).toBe(stored);
+  });
+
+  it('refuse en amont une cible à demi-caractère isolé, que SQLite relirait autrement', () => {
+    expect(() => storeAndRecompute('x\uD800y', {})).toThrow(expect.objectContaining({ code: 'AUDIT_EVENT_INVALID' }));
   });
 });
 
