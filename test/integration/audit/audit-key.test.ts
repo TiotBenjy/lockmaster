@@ -33,7 +33,9 @@ let logs: LogCapture;
 beforeEach(() => {
   db = openDatabase(':memory:', { create: true });
   migrateDatabase(db, NOW.getTime());
-  cleanups.push(() => db.close());
+  cleanups.push(() => {
+    db.close();
+  });
   audit = new MemoryAudit();
   logs = new LogCapture();
 });
