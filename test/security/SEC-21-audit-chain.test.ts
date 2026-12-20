@@ -1,0 +1,206 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { OpenPgpCheckpointVerifier } from '../../src/audit/checkpoint-verifier.js';
+import { SqliteAuditLog } from '../../src/audit/sqlite-audit-log.js';
+import { verifyAudit } from '../../src/audit/verify.js';
+import { detachSign, type GeneratedOpenPgpKey, generateOpenPgpKey } from '../../src/crypto/openpgp.js';
+import { type Db, databasePath, openDatabase } from '../../src/db/connection.js';
+import { migrateDatabase } from '../../src/db/migrations.js';
+import { insertSigningKey } from '../../src/db/repos/signing-keys.js';
+import { tx } from '../../src/db/tx.js';
+import { auditHash, checkpointPayload } from '../../src/domain/audit.js';
+
+// SEC-21 (piège A7) : un attaquant qui a accès au fichier de la base retire les triggers d'ajout seul et
+// réécrit l'audit. `verifyAudit` détecte chaque altération avec le bon code, sur une vraie base fichier,
+// avec de vrais points de contrôle OpenPGP signés par la clé d'audit ; une chaîne saine et une chaîne
+// purgée selon docs/05 restent valides.
+
+const NOW = 1_800_000_000_000;
+const MINUTE = 60_000;
+const KEY_ID = 'KAUDITSEC21';
+let auditKey: GeneratedOpenPgpKey;
+let attackerKey: GeneratedOpenPgpKey;
+let dir: string;
+let db: Db;
+let log: SqliteAuditLog;
+
+beforeAll(async () => {
+  const date = new Date('2026-01-01T00:00:00Z');
+  [auditKey, attackerKey] = await Promise.all([
+    generateOpenPgpKey({ name: 'Audit', type: 'ed25519', date, validityDays: 730 }),
+    generateOpenPgpKey({ name: 'Attaquant', type: 'ed25519', date, validityDays: 730 }),
+  ]);
+}, 60_000);
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'lkm-sec21-chain-'));
+  db = openDatabase(databasePath(dir), { create: true });
+  migrateDatabase(db, NOW);
+  log = new SqliteAuditLog(db);
+  tx(db, (t) =>
+    insertSigningKey(t, {
+      id: KEY_ID,
+      kind: 'openpgp',
+      purpose: 'audit',
+      repoId: null,
+      fingerprint: auditKey.fingerprint,
+      publicKey: auditKey.publicKey,
+      state: 'active',
+      createdAt: NOW,
+      expiresAt: null,
+    }),
+  );
+});
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const sql = (statement: string, ...params: unknown[]) => db.prepare(statement).run(...params);
+const hashOf = (seq: number) =>
+  (db.prepare('SELECT hash FROM audit_event WHERE seq = ?').get(seq) as { hash: string }).hash;
+const verify = (anchor?: { seq: number; hash: string }) =>
+  verifyAudit(db, {
+    verifier: new OpenPgpCheckpointVerifier(),
+    trustedFingerprints: [auditKey.fingerprint],
+    ...(anchor === undefined ? {} : { anchor }),
+  });
+
+function record(count: number): void {
+  for (let index = 0; index < count; index++) {
+    tx(db, (t) =>
+      log.record(t, { at: NOW + index, actor: 'system', ip: null, action: 'test.event', target: null, details: {} }),
+    );
+  }
+}
+
+async function sign(key: GeneratedOpenPgpKey, seq: number, hash: string, at: number, signedAt = at) {
+  const payload = new TextEncoder().encode(checkpointPayload({ seq, hash, at }));
+  return detachSign(key.privateKey, payload, new Date(signedAt));
+}
+
+async function checkpoint(seq: number, at = NOW + seq * MINUTE, signedAt = at): Promise<void> {
+  const hash = hashOf(seq);
+  const signature = await sign(auditKey, seq, hash, at, signedAt);
+  tx(db, (t) => log.append(t, { seq, hash, at, signature, keyId: KEY_ID }));
+}
+
+function dropTriggers(): void {
+  for (const name of [
+    'audit_no_update',
+    'audit_no_delete',
+    'audit_event_chain',
+    'audit_event_purge',
+    'audit_checkpoint_chain',
+    'audit_checkpoint_no_update',
+    'audit_checkpoint_no_delete',
+  ]) {
+    db.exec(`DROP TRIGGER ${name}`);
+  }
+}
+
+describe('SEC-21 : chaîne saine', () => {
+  it('une chaîne intacte avec ses points de contrôle signés est valide', async () => {
+    record(6);
+    await checkpoint(3);
+    await checkpoint(6);
+    expect(await verify({ seq: 6, hash: hashOf(6) })).toEqual({
+      ok: true,
+      count: 6,
+      head: { seq: 6, hash: hashOf(6) },
+      checkpoints: 2,
+    });
+  });
+
+  it("une chaîne purgée selon docs/05 (jusqu'à un point de contrôle) puis prolongée est valide", async () => {
+    record(6);
+    await checkpoint(3);
+    sql("INSERT INTO setting (key, value, updated_at) VALUES ('audit.purge_in_progress', '1', 0)");
+    sql('DELETE FROM audit_event WHERE seq <= 3');
+    sql("DELETE FROM setting WHERE key = 'audit.purge_in_progress'");
+    record(2);
+    await checkpoint(8);
+    expect(await verify()).toMatchObject({ ok: true, count: 5, checkpoints: 2 });
+  });
+});
+
+describe('SEC-21 : altérations par accès direct au fichier, triggers retirés', () => {
+  beforeEach(async () => {
+    record(6);
+    await checkpoint(3);
+    await checkpoint(6);
+    dropTriggers();
+  });
+
+  it('champ modifié : CHAIN_BROKEN', async () => {
+    sql("UPDATE audit_event SET actor = 'cli:attaquant' WHERE seq = 2");
+    expect(await verify()).toEqual({ ok: false, code: 'CHAIN_BROKEN', at: 2 });
+  });
+
+  it('champ modifié avec hachage recalculé : la chaîne ne se raccroche plus (CHAIN_BROKEN)', async () => {
+    const row = db.prepare('SELECT * FROM audit_event WHERE seq = 2').get() as {
+      seq: number;
+      at: number;
+      ip: null;
+      action: string;
+      target: null;
+      details: string;
+      prev_hash: string;
+    };
+    const hash = auditHash({ ...row, actor: 'cli:attaquant', prevHash: row.prev_hash });
+    sql("UPDATE audit_event SET actor = 'cli:attaquant', hash = ? WHERE seq = 2", hash);
+    expect(await verify()).toEqual({ ok: false, code: 'CHAIN_BROKEN', at: 3 });
+  });
+
+  it('entrée supprimée au milieu : SEQ_GAP', async () => {
+    sql('DELETE FROM audit_event WHERE seq = 4');
+    expect(await verify()).toEqual({ ok: false, code: 'SEQ_GAP', at: 5 });
+  });
+
+  it('fin tronquée sous le dernier point de contrôle : TRUNCATED', async () => {
+    sql('DELETE FROM audit_event WHERE seq >= 5');
+    expect(await verify()).toEqual({ ok: false, code: 'TRUNCATED', at: 6 });
+  });
+
+  it('fin tronquée avec le point de contrôle qui la couvre : ancre exportée (ANCHOR_MISMATCH)', async () => {
+    const anchor = { seq: 6, hash: hashOf(6) };
+    sql('DELETE FROM audit_checkpoint WHERE seq = 6');
+    sql('DELETE FROM audit_event WHERE seq >= 5');
+    expect(await verify(anchor)).toEqual({ ok: false, code: 'ANCHOR_MISMATCH', at: 6 });
+  });
+
+  it('point de contrôle remplacé (autre entrée, même signature) : CHECKPOINT_SIGNATURE', async () => {
+    sql('UPDATE audit_checkpoint SET hash = ? WHERE seq = 3', hashOf(2));
+    expect(await verify()).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 3 });
+  });
+
+  it("signature remplacée par celle d'une autre clé : CHECKPOINT_SIGNATURE", async () => {
+    const at = NOW + 3 * MINUTE;
+    sql('UPDATE audit_checkpoint SET signature = ? WHERE seq = 3', await sign(attackerKey, 3, hashOf(3), at));
+    expect(await verify()).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 3 });
+  });
+
+  it("clé d'audit substituée en base (clé et empreinte) puis points re-signés : CHECKPOINT_SIGNATURE", async () => {
+    sql('UPDATE signing_key SET fingerprint = ?, public_key = ?', attackerKey.fingerprint, attackerKey.publicKey);
+    const at = NOW + 3 * MINUTE;
+    sql('UPDATE audit_checkpoint SET signature = ? WHERE seq = 3', await sign(attackerKey, 3, hashOf(3), at));
+    expect(await verify()).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 3 });
+  });
+
+  it('point de contrôle antidaté (at une heure avant la signature) : CHECKPOINT_SIGNATURE', async () => {
+    sql('DELETE FROM audit_checkpoint WHERE seq = 6');
+    const signedAt = NOW + 6 * MINUTE;
+    const at = signedAt - 60 * MINUTE;
+    const signature = await sign(auditKey, 6, hashOf(6), at, signedAt);
+    sql(
+      'INSERT INTO audit_checkpoint (seq, hash, signature, at, key_id) VALUES (6, ?, ?, ?, ?)',
+      hashOf(6),
+      signature,
+      at,
+      KEY_ID,
+    );
+    expect(await verify()).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 6 });
+  });
+});
