@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { exportAuditJsonl } from '../../../src/audit/export.js';
+import { auditHash } from '../../../src/domain/audit.js';
 import { AuditFixture } from './helpers.js';
 
 // Export JSONL de l'audit (docs/05 §Export de l'audit, SEC-21) : une ligne par entrée telle que stockée,
@@ -120,6 +121,52 @@ describe('export JSONL', () => {
     await expect(exportAuditJsonl(audit.db, new Collector(), { pageSize: 0 })).rejects.toMatchObject({
       code: 'AUDIT_EXPORT_OPTIONS',
     });
+  });
+
+  it("échoue si la destination est détruite sans erreur pendant l'attente de drain", async () => {
+    audit.record(3);
+    // Destination qui n'acquitte jamais son écriture, puis détruite sans erreur : aucun drain ne viendra.
+    const stuck = new Writable({ highWaterMark: 1, write: () => {} });
+    setTimeout(() => stuck.destroy(), 20);
+    await expect(exportAuditJsonl(audit.db, stuck, { pageSize: 1 })).rejects.toMatchObject({
+      code: 'AUDIT_EXPORT_DESTINATION',
+    });
+  }, 5_000);
+
+  it('échoue si la destination est déjà détruite ou terminée', async () => {
+    audit.record(1);
+    const destroyed = new Collector();
+    destroyed.destroy();
+    await expect(exportAuditJsonl(audit.db, destroyed)).rejects.toMatchObject({ code: 'AUDIT_EXPORT_DESTINATION' });
+    const ended = new Collector();
+    ended.end();
+    await expect(exportAuditJsonl(audit.db, ended)).rejects.toMatchObject({ code: 'AUDIT_EXPORT_DESTINATION' });
+  });
+
+  it("n'écrit jamais U+2028, U+2029 ni U+0085 bruts (séparateurs de ligne pour certains lecteurs)", async () => {
+    const separators = '\u2028\u2029\u0085';
+    const details = JSON.stringify({ note: `a${separators}b` });
+    const fields = { seq: 1, at: 0, actor: 'system', ip: null, action: 'test.event', target: `t${separators}` };
+    const hash = auditHash({ ...fields, prevHash: '0'.repeat(64), details });
+    // Écriture directe en base, triggers compris (la chaîne reste valide).
+    audit.sql(
+      'INSERT INTO audit_event (seq, at, actor, ip, action, target, details, prev_hash, hash) VALUES (1, 0, ?, NULL, ?, ?, ?, ?, ?)',
+      fields.actor,
+      fields.action,
+      fields.target,
+      details,
+      '0'.repeat(64),
+      hash,
+    );
+    const out = new Collector();
+    await exportAuditJsonl(audit.db, out);
+    const text = out.chunks.join('');
+    expect(text).not.toMatch(/[\u2028\u2029\u0085]/);
+    expect(text.split('\n')).toHaveLength(2);
+    const [line] = out.lines();
+    expect(line?.['target']).toBe(fields.target);
+    expect(line?.['details']).toBe(details);
+    expect(line && thirdPartyHash(line)).toBe(hash);
   });
 
   it("propage l'erreur de la destination", async () => {

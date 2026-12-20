@@ -470,7 +470,10 @@ JSON par entrée, telle que stockée et par numéro croissant, puis une ligne pa
 formule de 0002_audit_chain, `SHA-256(prev_hash + "\n" + JSON.stringify([seq, at, actor, ip, action,
 target, details]))`, et vérifie la signature d'un point de contrôle sur le JSON canonique de
 `{seq, hash, at}` avec la clé publique d'audit `key_id` obtenue hors bande. Après une purge, la première
-ligne `event` a pour `prev_hash` le `hash` du point de contrôle de numéro `seq - 1`.
+ligne `event` a pour `prev_hash` le `hash` du point de contrôle de numéro `seq - 1`. Les caractères
+U+2028, U+2029 et U+0085, que certains lecteurs prennent pour une fin de ligne, sont toujours écrits en
+séquence d'échappement JSON (`\u2028`, `\u2029`, `\u0085`) : la valeur relue est identique. Une destination
+fermée avant la fin fait échouer l'export (`AUDIT_EXPORT_DESTINATION`).
 
 `lockmaster audit verify` (`src/audit/verify.ts`) relit la chaîne par tranches et rend la première anomalie,
 par numéro croissant : `CHAIN_BROKEN` (hachage recalculé différent, ou `prev_hash` qui ne prolonge pas
