@@ -83,11 +83,18 @@ export async function openPgpKeyType(publicKey: string): Promise<OpenPgpKeyType>
   throw keyInvalid();
 }
 
-/**
- * Empreinte d'une clé publique OpenPGP seule (un seul bloc d'armure, une seule clé, aucune partie privée) :
- * l'application vérifie ainsi la partie publique rendue par le signataire avant de la garder.
- */
-export async function openPgpFingerprint(publicKey: string): Promise<string> {
+export interface OpenPgpPublicKeyInfo {
+  fingerprint: string;
+  /** Armure réécrite par la bibliothèque : aucun texte d'origine autour ni en en-tête. */
+  armored: string;
+  /** Date de création de la clé primaire (ms). */
+  createdAt: number;
+  /** Expiration de la clé primaire (ms), null si elle n'expire pas. */
+  expiresAt: number | null;
+}
+
+/** Clé publique OpenPGP seule : un seul bloc d'armure public, une seule clé, aucune partie privée. */
+async function readSinglePublicKey(publicKey: string): Promise<openpgp.Key> {
   const blocks = publicKey.match(/-----BEGIN PGP [A-Z ]+-----/g) ?? [];
   if (blocks.length !== 1 || blocks[0] !== '-----BEGIN PGP PUBLIC KEY BLOCK-----') throw keyInvalid();
   let keys: openpgp.Key[];
@@ -98,7 +105,33 @@ export async function openPgpFingerprint(publicKey: string): Promise<string> {
   }
   const [key] = keys;
   if (keys.length !== 1 || key === undefined || key.isPrivate()) throw keyInvalid();
-  return key.getFingerprint();
+  return key;
+}
+
+/**
+ * Empreinte d'une clé publique OpenPGP seule : l'application vérifie ainsi la partie publique rendue par
+ * le signataire avant de la garder.
+ */
+export async function openPgpFingerprint(publicKey: string): Promise<string> {
+  return (await readSinglePublicKey(publicKey)).getFingerprint();
+}
+
+/** Clé publique seule lue et normalisée : ce qui est gardé vient de la clé, pas du texte reçu. */
+export async function readOpenPgpPublicKey(publicKey: string): Promise<OpenPgpPublicKeyInfo> {
+  const key = await readSinglePublicKey(publicKey);
+  let expiration: Date | number | null;
+  try {
+    expiration = await key.getExpirationTime();
+  } catch {
+    throw keyInvalid();
+  }
+  const expiresAt = expiration instanceof Date ? expiration.getTime() : null;
+  return {
+    fingerprint: key.getFingerprint(),
+    armored: key.armor(),
+    createdAt: key.getCreationTime().getTime(),
+    expiresAt,
+  };
 }
 
 async function readSigningKey(armoredKey: string): Promise<openpgp.PrivateKey> {

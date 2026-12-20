@@ -8,6 +8,7 @@ import {
   OPENPGP_KEY_VALIDITY_DAYS,
   openPgpFingerprint,
   openPgpKeyType,
+  readOpenPgpPublicKey,
   verifyClearsigned,
   verifyDetached,
 } from '../../../src/crypto/openpgp.js';
@@ -91,6 +92,28 @@ describe('clés OpenPGP (docs/03 §5, docs/02 §3.3, SEC-06)', () => {
     expect(await codeOf(() => openPgpFingerprint(ed.privateKey))).toBe('OPENPGP_KEY_INVALID');
     expect(await codeOf(() => openPgpFingerprint(`${rsa.publicKey}${ed.publicKey}`))).toBe('OPENPGP_KEY_INVALID');
     expect(await codeOf(() => openPgpFingerprint('pas une clé'))).toBe('OPENPGP_KEY_INVALID');
+  });
+
+  it('lit une clé publique seule : armure normalisée sans texte autour, empreinte, dates de la clé', async () => {
+    const read = await readOpenPgpPublicKey(`texte avant\n${ed.publicKey}\ntexte après\n`);
+    expect(read.fingerprint).toBe(ed.fingerprint);
+    expect(read.armored.startsWith('-----BEGIN PGP PUBLIC KEY BLOCK-----')).toBe(true);
+    expect(read.armored).not.toContain('texte');
+    expect(await openPgpFingerprint(read.armored)).toBe(ed.fingerprint);
+    expect(read.createdAt).toBe(DATE.getTime());
+    expect(read.expiresAt).toBe(DATE.getTime() + OPENPGP_KEY_VALIDITY_DAYS * DAY);
+    expect(await codeOf(() => readOpenPgpPublicKey(ed.privateKey))).toBe('OPENPGP_KEY_INVALID');
+  });
+
+  it('clé publique sans expiration : expiresAt null', async () => {
+    const { publicKey } = await openpgp.generateKey({
+      type: 'ecc',
+      curve: 'ed25519Legacy',
+      userIDs: [{ name: 'sans expiration' }],
+      date: DATE,
+      format: 'armored',
+    });
+    expect((await readOpenPgpPublicKey(publicKey)).expiresAt).toBeNull();
   });
 
   it('certificat de révocation généré avec la clé, qui révoque bien la clé publique', async () => {
