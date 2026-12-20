@@ -83,11 +83,14 @@ describe('auditHash', () => {
 
 describe('canonicalDetails', () => {
   it("ne dépend pas de l'ordre des clés", () => {
-    const entries = fc.dictionary(
-      fc.string({ minLength: 1, maxLength: 8 }).filter((key) => !/password|secret|token|private/i.test(key)),
-      fc.oneof(fc.integer(), fc.string({ maxLength: 16 }), fc.boolean(), fc.constant(null)),
-      { maxKeys: 12 },
-    );
+    // Seuls les objets acceptés comptent ici : les refus ont leurs propres tests.
+    const entries = fc
+      .dictionary(
+        fc.string({ minLength: 1, maxLength: 8 }),
+        fc.oneof(fc.integer(), fc.string({ maxLength: 16 }), fc.boolean(), fc.constant(null)),
+        { maxKeys: 12 },
+      )
+      .filter((value) => codeOf(() => canonicalDetails(value)) === 'aucune erreur');
     fc.assert(
       fc.property(entries, (value) => {
         const reversed = Object.fromEntries(Object.entries(value).reverse());
@@ -118,16 +121,178 @@ describe('canonicalDetails', () => {
     ['api_key', { api_key: 'x' }],
     ['seed', { seed: 'x' }],
     ['seed en mot isolé', { rng_seed: 'x' }],
+    ['session', { sessionId: 'x' }],
+    ['session en minuscules collées', { sessionid: 'x' }],
+    ['session_id', { session_id: 'x' }],
+    ['cookie', { cookie: 'x' }],
+    ['cookie dans un nom', { setCookie: 'x' }],
+    ['csrf', { csrf: 'x' }],
+    ['passwd', { passwd: 'x' }],
+    ['pass_word', { pass_word: 'x' }],
+    ['pwd', { pwd: 'x' }],
+    ['pwd en mot isolé (camelCase)', { apiPwd: 'x' }],
+    ['pwd en majuscules', { DB_PWD: 'x' }],
+    ['pwd suivi de chiffres', { pwd2: 'x' }],
+    ['otp après un sigle', { MFAOtp: '123456' }],
+    ['authorization', { authorization: 'x' }],
+    ['Authorization', { Authorization: 'x' }],
+    ['bearer', { bearerValue: 'x' }],
+    ['masterKey', { masterKey: 'x' }],
+    ['master_key', { master_key: 'x' }],
+    ['master-key', { 'master-key': 'x' }],
+    ['api.key', { 'api.key': 'x' }],
+    ['pleine chasse (NFKC)', { '\uFF50\uFF41\uFF53\uFF53\uFF57\uFF4F\uFF52\uFF44': 'x' }],
   ])('refuse une clé dont le nom évoque un secret : %s', (_label, value) => {
     expect(codeOf(() => canonicalDetails(value))).toBe('AUDIT_DETAILS_INVALID');
   });
 
-  it.each(['tokenId', 'token_id', 'keyId', 'key_id', 'rootPath', 'footprint', 'exceeded'])(
-    "accepte l'identifiant ou le mot ordinaire « %s »",
-    (key) => {
-      expect(() => canonicalDetails({ [key]: 'x' })).not.toThrow();
-    },
-  );
+  // Refus à tort assumés : un mot long se cherche partout dans le nom ; on renomme la clé.
+  it.each(['sessionCount', 'cookieless', 'possession'])('refuse aussi « %s » (mot long dans le nom)', (key) => {
+    expect(codeOf(() => canonicalDetails({ [key]: 1 }))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it.each([
+    'tokenId',
+    'token_id',
+    'keyId',
+    'key_id',
+    'rootPath',
+    'footprint',
+    'exceeded',
+    'compassion',
+    'passage',
+    'seedling',
+    'spwdx',
+  ])("accepte l'identifiant ou le mot ordinaire « %s »", (key) => {
+    expect(() => canonicalDetails({ [key]: 'x' })).not.toThrow();
+  });
+
+  it.each([
+    ['valeur', { note: 'lkm_AbCdEf' }],
+    ['identifiant de jeton', { tokenId: 'lkm_AbCdEf' }],
+    ['token_id', { token_id: 'lkm_AbCdEf' }],
+    ['keyId', { keyId: 'lkm_AbCdEf' }],
+    ['dans un tableau', { list: ['ok', { v: 'lkm_AbCdEf' }] }],
+    ['dans une chaîne', { header: 'Bearer lkm_AbCdEf' }],
+    ['nom de clé', { lkm_AbCdEf: true }],
+  ])("refuse un jeton d'API (préfixe lkm_) : %s", (_label, value) => {
+    expect(codeOf(() => canonicalDetails(value))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it.each([
+    ['DEL', '\u007F'],
+    ['C1 (U+0085)', '\u0085'],
+    ['C1 (U+009B)', '\u009B'],
+    ['nul', '\u0000'],
+    ['saut de ligne', '\n'],
+    ['U+202E', '\u202E'],
+    ['U+200B', '\u200B'],
+    ['demi-caractère isolé', '\uD800'],
+  ])('refuse un nom de clé avec un caractère de contrôle, de format ou mal formé : %s', (_label, char) => {
+    expect(codeOf(() => canonicalDetails({ [`a${char}b`]: 1 }))).toBe('AUDIT_DETAILS_INVALID');
+    expect(codeOf(() => canonicalDetails({ n: { [`a${char}b`]: 1 } }))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it('refuse un nom de secret coupé par un caractère invisible', () => {
+    expect(codeOf(() => canonicalDetails({ 'pass\u200Bword': 'x' }))).toBe('AUDIT_DETAILS_INVALID');
+    expect(codeOf(() => canonicalDetails({ 'to\u00ADken': 'x' }))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it.each([
+    ['U+202E', '\u202E'],
+    ['U+200B', '\u200B'],
+    ['U+FEFF', '\uFEFF'],
+    ['DEL', '\u007F'],
+    ['C1 (U+009B)', '\u009B'],
+    ['nul', '\u0000'],
+    ['échappement ANSI', '\u001B'],
+  ])('refuse une valeur avec un caractère de format ou de contrôle invisible : %s', (_label, char) => {
+    expect(codeOf(() => canonicalDetails({ v: `a${char}b` }))).toBe('AUDIT_DETAILS_INVALID');
+    expect(codeOf(() => canonicalDetails({ v: ['ok', `a${char}b`] }))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  // Invisibles hors Cf : U+034F (CGJ), U+FE00 (sélecteur de variante), U+3164 (remplissage hangul),
+  // U+2028 (séparateur de ligne, laissé tel quel par JSON.stringify : coupe une ligne JSONL).
+  it.each([
+    ['U+034F', '\u034F'],
+    ['U+FE00', '\uFE00'],
+    ['U+3164', '\u3164'],
+    ['U+2028', '\u2028'],
+    ['U+2029', '\u2029'],
+  ])('refuse un caractère invisible hors Cf dans un nom de clé et dans une valeur : %s', (_label, char) => {
+    expect(codeOf(() => canonicalDetails({ [`a${char}b`]: 1 }))).toBe('AUDIT_DETAILS_INVALID');
+    expect(codeOf(() => canonicalDetails({ v: `a${char}b` }))).toBe('AUDIT_DETAILS_INVALID');
+    expect(codeOf(() => canonicalDetails({ v: [{ w: `a${char}b` }] }))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it("valide le texte stocké, pas une seconde lecture de l'objet", () => {
+    let reads = 0;
+    const details = {
+      get x() {
+        reads += 1;
+        return reads === 1 ? { password: 'p' } : { ok: 1 };
+      },
+    };
+    let stored = '';
+    const code = codeOf(() => {
+      stored = canonicalDetails(details);
+    });
+    expect(code === 'AUDIT_DETAILS_INVALID' || !stored.includes('password')).toBe(true);
+  });
+
+  it('ne recopie pas le nom de clé refusé dans le message', () => {
+    const messageOf = (fn: () => unknown) => {
+      try {
+        fn();
+        return '';
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    expect(messageOf(() => canonicalDetails({ n: { myPasswordField: 'x' } }))).not.toContain('myPasswordField');
+    expect(messageOf(() => canonicalDetails({ n: { myPasswordField: 'x' } }))).not.toBe('');
+  });
+
+  it.each([
+    ['priv_key', { priv_key: 'x' }],
+    ['privKey', { privKey: 'x' }],
+    ['private-key', { 'private-key': 'x' }],
+    ['otpauth', { otpauthUri: 'x' }],
+    ['pass isolé', { pass: 'x' }],
+    ['pass en camelCase', { dbPass: 'x' }],
+    ['pass séparé', { pass_hint: 'x' }],
+  ])('refuse les noms de secrets ajoutés : %s', (_label, value) => {
+    expect(codeOf(() => canonicalDetails(value))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it.each(['passage', 'compass', 'bypass', 'passenger'])('accepte « %s » (pass non isolé)', (key) => {
+    expect(() => canonicalDetails({ [key]: 'x' })).not.toThrow();
+  });
+
+  it.each([
+    ['URI TOTP', { uri: 'otpauth://totp/lockmaster:alice?secret=JBSWY3DPEHPK3PXP' }],
+    ['URI TOTP en majuscules', { uri: 'OTPAUTH://totp/x' }],
+    ['clé PKCS#8', { pem: '-----BEGIN PRIVATE KEY-----\nMIIE' }],
+    ['clé RSA', { v: ['ok', 'x -----BEGIN RSA PRIVATE KEY-----'] }],
+    ['clé OpenPGP', { v: '-----BEGIN PGP PRIVATE KEY BLOCK-----' }],
+    ['clé OpenSSH', { v: '-----BEGIN OPENSSH PRIVATE KEY-----' }],
+  ])('refuse une valeur qui porte un secret reconnaissable : %s', (_label, value) => {
+    expect(codeOf(() => canonicalDetails(value))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it('accepte une clé publique en valeur', () => {
+    expect(() => canonicalDetails({ v: '-----BEGIN PGP PUBLIC KEY BLOCK-----' })).not.toThrow();
+  });
+
+  it('refuse un tableau creux', () => {
+    const sparse: unknown[] = [];
+    sparse[1] = 1;
+    expect(codeOf(() => canonicalDetails({ a: sparse }))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it('accepte tabulation et sauts de ligne dans une valeur (échappés par JSON)', () => {
+    expect(canonicalDetails({ v: 'a\tb\r\nc' })).toBe('{"v":"a\\tb\\r\\nc"}');
+  });
 
   it('échappe en ASCII un demi-caractère isolé, garde les caractères valides en UTF-8', () => {
     expect(canonicalDetails({ v: 'x\uD800y' })).toBe('{"v":"x\\ud800y"}');
@@ -213,6 +378,16 @@ describe('validateAuditEvent', () => {
     ['action avec demi-caractère isolé', { action: 'a.b\uDC00' }],
     ['adresse IP avec caractère de format', { ip: '::1\uFEFF' }],
     ['cible trop longue', { target: 'x'.repeat(257) }],
+    ["cible qui est un jeton d'API", { target: 'lkm_AbCdEf' }],
+    ["cible qui contient un jeton d'API", { target: 'jeton lkm_AbCdEf' }],
+    ['cible avec U+034F', { target: 'a\u034Fb' }],
+    ['cible avec U+FE00', { target: 'a\uFE00b' }],
+    ['cible avec U+3164', { target: 'a\u3164b' }],
+    ['cible avec U+2028', { target: 'a\u2028b' }],
+    ['acteur avec U+2028', { actor: 'system\u2028' }],
+    ['acteur avec U+3164', { actor: 'cli:root\u3164' }],
+    ['cible avec une URI TOTP', { target: 'otpauth://totp/x' }],
+    ['cible avec une clé privée', { target: '-----BEGIN PRIVATE KEY-----' }],
     ['action trop longue', { action: `a.${'b'.repeat(63)}` }],
   ])('refuse un événement mal formé : %s', (_label, change) => {
     expect(codeOf(() => validateAuditEvent({ ...event, ...change }))).toBe('AUDIT_EVENT_INVALID');

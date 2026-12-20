@@ -18,6 +18,13 @@ describe('canonicalJson', () => {
     expect(() => canonicalJson(value, 8)).toThrow(expect.objectContaining({ code: 'CANONICAL_JSON_INVALID' }));
   });
 
+  it('refuse un tableau creux, qui donnerait un texte non JSON', () => {
+    const sparse: unknown[] = [];
+    sparse[1] = 1;
+    expect(() => canonicalJson({ a: sparse }, 8)).toThrow(expect.objectContaining({ code: 'CANONICAL_JSON_INVALID' }));
+    expect(() => canonicalJson(new Array(2), 8)).toThrow(expect.objectContaining({ code: 'CANONICAL_JSON_INVALID' }));
+  });
+
   it('refuse au-delà de la profondeur maximale, sans dépassement de pile', () => {
     expect(canonicalJson({ a: { b: 1 } }, 2)).toBe('{"a":{"b":1}}');
     expect(() => canonicalJson({ a: { b: { c: 1 } } }, 2)).toThrow(

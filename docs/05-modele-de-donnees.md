@@ -402,7 +402,12 @@ zéros. `details` y figure comme une chaîne : le texte JSON canonique stocké (
 sens de RFC 8785 (clés triées par unités de code UTF-16, nombres au format ECMAScript, aucun espace),
 où un demi-caractère UTF-16 isolé est échappé en `\udXXX` et tout autre caractère reste en UTF-8.
 `actor`, `action`, `ip` et `target` sont refusés à l'enregistrement s'ils contiennent un demi-caractère
-isolé ou un caractère de contrôle ou de format. Un point de contrôle signe le JSON canonique de
+isolé ou un caractère invisible (contrôle, format, ignorable par défaut, séparateur de ligne ou de
+paragraphe), comme les noms de clés de `details` ; les valeurs de `details` refusent les mêmes caractères,
+sauf tabulation et fins de ligne. Aucune chaîne de `details` ni `target` ne peut contenir un jeton d'API
+(préfixe `lkm_`), une URI `otpauth:` ou une clé privée armurée, et une clé de `details` dont le nom évoque
+un secret est refusée. Ces contrôles portent sur le texte canonique relu, celui qui est stocké
+(`src/domain/audit.ts`). Un point de contrôle signe le JSON canonique de
 `{seq, hash, at}` avec la clé d'audit dédiée du signataire (`key_id`, non retirée). La purge ne retire
 que les plus anciennes entrées déjà couvertes par un point de contrôle. Les décisions deviennent aussi
 insupprimables.
@@ -569,9 +574,11 @@ CREATE TRIGGER master_key_check_no_delete BEFORE DELETE ON master_key_check BEGI
   contrôle : le signataire refuse tout point de contrôle dont le numéro recule. Elle s'appuie sur le
   dernier point de contrôle déjà signé par la clé d'audit dédiée et ne supprime que des entrées qu'il
   couvre, de la plus ancienne vers la plus récente (0002_audit_chain l'impose : entrée la plus ancienne
-  seulement, numéro au plus égal à celui du dernier point de contrôle). Elle s'arrête exactement au
-  numéro d'un point de contrôle existant : le `prev_hash` de la première entrée restante égale alors le
-  hachage de ce point de contrôle, ancre de la vérification. La fin de la chaîne ne se tronque jamais. Les points de contrôle
+  seulement, numéro au plus égal à celui du dernier point de contrôle). La base n'impose que cela : elle
+  accepterait un arrêt entre deux points de contrôle. C'est le service de purge (M8) qui s'arrête
+  exactement au numéro d'un point de contrôle existant, après avoir vérifié la signature de ce point de
+  contrôle avant toute suppression : le `prev_hash` de la première entrée restante égale alors le hachage
+  de ce point de contrôle, ancre de la vérification. La fin de la chaîne ne se tronque jamais. Les points de contrôle
   ne sont jamais purgés ; si toute la chaîne est purgée, c'est que le dernier point de contrôle couvrait
   la tête, et l'entrée suivante reprend après lui sans réutiliser de numéro.
 - `download_stat` est alimenté par `src/stats/` : journaux d'accès JSON envoyés par nginx en syslog

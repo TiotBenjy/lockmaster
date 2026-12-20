@@ -319,6 +319,13 @@ aujourd'hui toute route non publique ; il doit déléguer au contrôle d'accès.
 délai court pour les requêtes ordinaires, un délai propre aux uploads dans leur flux, et une limite
 de connexions par IP (sinon un client lent occupe les 1024 connexions).
 
+Reporté de M2 (revue de l'audit) : un appelant qui passe à l'audit un texte fourni par un attaquant
+(identifiant d'une connexion en échec, nom de fichier envoyé) le neutralise avant l'enregistrement
+(empreinte, ou remplacement des caractères refusés). Sinon `validateAuditEvent` le refuse
+(`AUDIT_EVENT_INVALID` ou `AUDIT_DETAILS_INVALID`) et annule, dans la même transaction, le compteur de
+verrouillage et la trace de l'échec. Test : une connexion en échec avec un identifiant contenant U+2028,
+`lkm_` ou un nom de secret incrémente le compteur et laisse une entrée d'audit.
+
 - [ ] Sessions cookie `__Host-`, CSRF, connexion locale, verrouillage, limite par IP, MFA TOTP + codes
       de récupération, réinitialisation de mot de passe (SMTP)
 - [ ] RBAC 5 rôles + portée par dépôt, attribués **uniquement par groupes** (ADR-0010) : groupes
@@ -369,6 +376,15 @@ Exigences `docs/11` : SEC-13 (garde SSRF avec résolution épinglée), SEC-17 (m
 ## M8 : Promotion, snapshots, rétention, observabilité, notifications
 
 Exigences `docs/11` : SEC-28 (statistiques syslog), SEC-30 (snapshots re-signés, retrait des paquets devenus dangereux), SEC-18.
+
+Reporté de M2 (revue de l'audit) : le service de purge de l'audit s'arrête exactement au numéro d'un
+point de contrôle existant (la base, par `audit_event_purge`, n'impose que la purge des plus anciennes
+entrées couvertes par le dernier point de contrôle), et vérifie la signature de ce point de contrôle
+avant toute suppression (`docs/05` §Notes). Tests : une purge demandée entre deux points de contrôle
+s'arrête au précédent ; un point de contrôle à la signature invalide bloque la purge sans rien supprimer.
+L'export CSV de l'audit neutralise les débuts de formule (`=`, `+`, `-`, `@`, tabulation, retour chariot
+en tête de cellule) ; l'URL d'un webhook est un secret (elle porte souvent son jeton) et n'entre pas dans
+l'audit, qui ne garde que l'identifiant du canal de notification.
 
 - [ ] Canaux, promotion (unitaire et par lot), approbation 4 yeux
 - [ ] Snapshots nommés, rollback audité
