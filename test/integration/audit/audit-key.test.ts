@@ -122,10 +122,26 @@ describe('ensureAuditKey avec le vrai signataire', () => {
     const running = await signer();
     const { key } = await running.client.generateKey({ purpose: 'audit' });
     const result = await ensureAuditKey(deps(running.client));
-    expect(result).toEqual({ outcome: 'adopted', key: activeAuditKey(db) });
+    expect(result).toEqual({ outcome: 'adopted', key: activeAuditKey(db), revocationCertificateUnavailable: true });
     expect(result.key.id).toBe(key.id);
     expect(await auditKeysOf(running.client)).toHaveLength(1);
     expect(entries().map((entry) => entry.action)).toEqual(['key.adopt']);
+  });
+
+  it("génération puis échec de l'écriture, puis relance : adoptée, certificat signalé indisponible", async () => {
+    const running = await signer();
+    const failing: AuditRecorder = {
+      record: () => {
+        throw new LockmasterError('DB_BUSY', 'base verrouillée');
+      },
+    };
+    expect(await codeOf(() => ensureAuditKey(deps(running.client, failing)))).toBe('DB_BUSY');
+    expect(activeAuditKey(db)).toBeNull();
+    const result = await ensureAuditKey(deps(running.client));
+    expect(result).toMatchObject({ outcome: 'adopted', revocationCertificateUnavailable: true });
+    expect(result).not.toHaveProperty('revocationCertificate');
+    const warning = logs.lines.find((line) => line['event'] === 'audit.key.revocation_unavailable');
+    expect(warning).toMatchObject({ level: 'warn', keyId: result.key.id });
   });
 
   it("clé d'audit en base sans équivalent chez le signataire : AUDIT_KEY_MISMATCH, rien n'est écrasé", async () => {
@@ -189,6 +205,39 @@ describe('ensureAuditKey : contrôles des réponses du signataire', () => {
   it("clé d'audit du signataire en rotation (aucune active) : AUDIT_KEY_STATE, rien n'est généré", async () => {
     const key = await publicAuditKey({ state: 'rotating_in' });
     expect(await codeOf(() => ensureAuditKey(deps(keyClient(() => [key], neverGenerate))))).toBe('AUDIT_KEY_STATE');
+  });
+
+  it.each([
+    ['deux clés actives', 'active', 'active'],
+    ['une active et une en rotation', 'active', 'rotating_in'],
+  ] as const)(
+    "plusieurs clés d'audit non retirées (%s) : AUDIT_KEY_STATE, rien écrit",
+    async (_label, first, second) => {
+      const keys = [
+        await publicAuditKey({ state: first }),
+        await publicAuditKey({ id: '01JAUDITKEY000000000000002', state: second }),
+      ];
+      expect(await codeOf(() => ensureAuditKey(deps(keyClient(() => keys, neverGenerate))))).toBe('AUDIT_KEY_STATE');
+      expect(activeAuditKey(db)).toBeNull();
+      expect(entries()).toEqual([]);
+    },
+  );
+
+  it("partie publique gardée sous forme normalisée : aucun texte autour de l'armure", async () => {
+    const key = await publicAuditKey();
+    const wrapped = { ...key, publicKey: `texte avant\n${key.publicKey}\ntexte après\n` };
+    const result = await ensureAuditKey(deps(keyClient(() => [wrapped], neverGenerate)));
+    const stored = activeAuditKey(db)?.publicKey ?? '';
+    expect(stored).toBe(result.key.publicKey);
+    expect(stored.startsWith('-----BEGIN PGP PUBLIC KEY BLOCK-----')).toBe(true);
+    expect(stored).not.toContain('texte');
+  });
+
+  it('dates de la clé lues dans la clé elle-même, pas dans la réponse du signataire', async () => {
+    const key = await publicAuditKey({ createdAt: 1, expiresAt: 2 });
+    const result = await ensureAuditKey(deps(keyClient(() => [key], neverGenerate)));
+    expect(result.key.createdAt).toBe(NOW.getTime());
+    expect(result.key.expiresAt).toBe(NOW.getTime() + 730 * 86_400_000);
   });
 
   it("échec de l'entrée d'audit : la clé n'est pas gardée non plus (même transaction)", async () => {

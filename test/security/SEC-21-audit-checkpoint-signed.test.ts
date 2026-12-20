@@ -160,11 +160,13 @@ describe("SEC-06 et SEC-21 : clé d'audit unique, certificat de révocation jama
     expect(stored.includes(certificate)).toBe(false);
   });
 
-  it('relance après une génération interrompue : la clé du signataire est adoptée, pas doublée', async () => {
+  it('relance après une génération interrompue : clé adoptée, pas doublée, certificat signalé perdu', async () => {
     const { key } = await running.client.generateKey({ purpose: 'audit' });
     const result = await ensure();
     expect(result.outcome).toBe('adopted');
     expect(result).not.toHaveProperty('revocationCertificate');
+    // SEC-06 : le certificat rendu à la génération interrompue est perdu ; l'appelant doit le savoir.
+    expect(result).toMatchObject({ revocationCertificateUnavailable: true });
     expect(activeAuditKey(db)?.id).toBe(key.id);
     expect((await running.client.listKeys()).filter((remote) => remote.purpose === 'audit')).toHaveLength(1);
     expect((await ensure()).outcome).toBe('existing');
