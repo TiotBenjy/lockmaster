@@ -239,7 +239,7 @@ describe('sign : apt-release', () => {
     });
     await moving.sign(aptRequest(key.id, release()));
     expect(await codeOf(() => moving.sign(aptRequest(key.id, release())))).toBe('SIGNER_RATE_LIMITED');
-    const checkpoint = { seq: 1, hash: 'b'.repeat(64), at: 0 };
+    const checkpoint = { seq: 1, hash: 'b'.repeat(64), at: NOW.getTime() };
     await expect(
       moving.sign({ op: 'sign', keyId: other.id, kind: 'audit-checkpoint', checkpoint }),
     ).resolves.toBeDefined();
