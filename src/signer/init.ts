@@ -6,8 +6,9 @@ import type { Clock } from '../domain/ports.js';
 import { writeNewFile } from '../system/files.js';
 import { signerSystemClock } from './clock.js';
 import type { SignerConfig } from './config.js';
+import { recordMasterKeyCheck, verifyMasterKey } from './master-key-check.js';
 import { migrateSignerDatabase } from './migrations.js';
-import { markSignerDatabase, openSignerDatabase, signerDatabasePath } from './store.js';
+import { markSignerDatabase, openSignerDatabase, openSignerDatabaseReadOnly, signerDatabasePath } from './store.js';
 
 // `lockmaster signer init`, exécuté sous le compte lockmaster-signer (jamais en root) : clé
 // maîtresse du signataire (distincte de celle de l'application) vérifiée, ou créée si absente et si
@@ -23,7 +24,7 @@ const PACKAGE_HINT_UNREADABLE =
   'la base est initialisée au démarrage de lockmaster-signer.service, inutile de lancer `signer init`';
 export const PACKAGE_HINT_MISSING = 'paquets : lancer « sudo lockmaster init » ; conteneurs : monter la clé en secret';
 
-function checkOrCreateKey(keyFile: string): string {
+function checkOrCreateKey(keyFile: string): { line: string; masterKey: Buffer } {
   if (existsSync(keyFile)) {
     let content: Buffer;
     try {
@@ -34,11 +35,11 @@ function checkOrCreateKey(keyFile: string): string {
       }
       throw error;
     }
-    parseMasterKey(content);
-    return `clé maîtresse du signataire existante conservée : ${keyFile}`;
+    return { line: `clé maîtresse du signataire existante conservée : ${keyFile}`, masterKey: parseMasterKey(content) };
   }
+  const text = generateMasterKeyText();
   try {
-    writeNewFile(keyFile, generateMasterKeyText(), 0o400);
+    writeNewFile(keyFile, text, 0o400);
   } catch (error) {
     if (error instanceof LockmasterError && error.code === 'FILE_CREATE_REFUSED') {
       throw new LockmasterError(
@@ -48,18 +49,20 @@ function checkOrCreateKey(keyFile: string): string {
     }
     throw error;
   }
-  return `clé maîtresse du signataire créée : ${keyFile}`;
+  return { line: `clé maîtresse du signataire créée : ${keyFile}`, masterKey: parseMasterKey(Buffer.from(text)) };
 }
 
 export function initSigner(config: SignerConfig, clock: Clock = signerSystemClock): string[] {
-  return [checkOrCreateKey(config.security.master_key_file), ...prepareSignerDatabase(config, clock)];
+  const { line, masterKey } = checkOrCreateKey(config.security.master_key_file);
+  return [line, ...prepareSignerDatabase(config, clock, masterKey)];
 }
 
 /**
- * Dossier de données 0700 (créé s'il manque), base créée si besoin, marquée et migrée. Idempotent.
- * Appelé seulement une fois la clé maîtresse lue et validée : jamais de base sans clé.
+ * Dossier de données 0700 (créé s'il manque), base créée si besoin, marquée et migrée, témoin de clé
+ * maîtresse posé. Idempotent. Appelé seulement une fois la clé maîtresse lue et validée : jamais de base
+ * sans clé. Une base d'une autre application ou d'une autre clé maîtresse est refusée avant toute écriture.
  */
-export function prepareSignerDatabase(config: SignerConfig, clock: Clock): string[] {
+export function prepareSignerDatabase(config: SignerConfig, clock: Clock, masterKey: Buffer): string[] {
   const lines: string[] = [];
   const dir = config.server.data_dir;
   if (existsSync(dir) || lstatSafe(dir)) {
@@ -73,11 +76,22 @@ export function prepareSignerDatabase(config: SignerConfig, clock: Clock): strin
   }
   const path = signerDatabasePath(dir);
   const existed = existsSync(path);
+  // Contrôles en lecture seule d'abord (base étrangère, témoin) : un refus n'écrit rien, pas même le
+  // passage en WAL d'une base encore en journal classique.
+  if (existed) {
+    const readOnly = openSignerDatabaseReadOnly(path);
+    try {
+      verifyMasterKey(readOnly, masterKey);
+    } finally {
+      readOnly.close();
+    }
+  }
   const db = openSignerDatabase(path, { create: true });
   let applied: string[];
   try {
     markSignerDatabase(db);
     applied = migrateSignerDatabase(db, clock.now().getTime());
+    recordMasterKeyCheck(db, masterKey, clock.now().getTime());
   } finally {
     db.close();
   }

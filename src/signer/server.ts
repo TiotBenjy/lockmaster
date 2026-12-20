@@ -82,7 +82,7 @@ function preflight(config: SignerConfig, clock: Clock): { db: SignerDb; masterKe
     );
   }
   const masterKey = parseMasterKey(readSecretFile(keyFile, { allowedGids: keyGroups(config) }));
-  prepareSignerDatabase(config, clock);
+  prepareSignerDatabase(config, clock, masterKey);
   const path = signerDatabasePath(config.server.data_dir);
   const db = openSignerDatabase(path, { create: false });
   // Garde : la base vient d'être marquée et migrée par prepareSignerDatabase.

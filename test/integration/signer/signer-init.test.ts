@@ -1,11 +1,15 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateMasterKeyText } from '../../../src/crypto/master-key.js';
+import { generateMasterKeyText, parseMasterKey } from '../../../src/crypto/master-key.js';
 import { runSignerCli } from '../../../src/signer/cli.js';
 import { loadSignerConfig } from '../../../src/signer/config.js';
+import { SqliteKeyStore } from '../../../src/signer/keystore-sqlite.js';
+import { SIGNER_MIGRATIONS } from '../../../src/signer/migrations.js';
 import { startSigner } from '../../../src/signer/server.js';
 import { createSignerClient } from '../../../src/signer-client/client.js';
+import { applyMigrations } from '../../../src/system/sqlite-migrations.js';
 import { LogCapture } from '../../helpers/deps.js';
 import { signerInstallation } from '../../helpers/signer.js';
 
@@ -54,6 +58,32 @@ async function run(args: string[], env: Record<string, string> = {}) {
   return { code, stdout, stderr };
 }
 
+const SIGNER_APPLICATION_ID = 0x4c4b5331;
+
+/** signer.db au schéma 0001 seulement (avant le témoin de clé maîtresse), avec une clé scellée par `sealKey`. */
+function legacyDatabase(dataDir: string, sealKey: Buffer): string {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  chmodSync(dataDir, 0o700);
+  const path = join(dataDir, 'signer.db');
+  const db = new Database(path);
+  db.pragma(`application_id = ${SIGNER_APPLICATION_ID}`);
+  applyMigrations(db, SIGNER_MIGRATIONS.slice(0, 1), 0);
+  new SqliteKeyStore(db, sealKey).insert({
+    id: 'k1',
+    kind: 'openpgp',
+    purpose: 'audit',
+    fingerprint: 'f'.repeat(40),
+    publicKey: '-----BEGIN PUBLIC KEY-----\nx\n-----END PUBLIC KEY-----\n',
+    privateKey: '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n',
+    identity: null,
+    state: 'retired',
+    createdAt: 0,
+    expiresAt: null,
+  });
+  db.close();
+  return path;
+}
+
 /** Clé de root simulée : illisible pour le compte qui lance la commande (tests hors root). */
 function unreadableKey(keyFile: string): string {
   const key = generateMasterKeyText();
@@ -100,6 +130,96 @@ describe('lockmaster signer serve : initialisation au démarrage (ADR-0018)', ()
     expect(result.code).toBe(78);
     expect(result.stderr).toContain('illisible');
     expect(existsSync(join(dataDir, 'signer.db'))).toBe(false);
+  });
+
+  // Erreurs d'installation que le redémarrage ne corrige pas : 78, comme une configuration invalide
+  // (RestartPreventExitStatus=78), et rien n'est créé ni modifié.
+  it('dossier de données accessible au groupe : 78, aucune base créée', async () => {
+    const { root, config, dataDir } = install();
+    const key = credential(root);
+    mkdirSync(dataDir, { recursive: true });
+    chmodSync(dataDir, 0o750);
+    const result = await run(['serve', '--config', config], { LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE: key });
+    expect(result.stderr).toContain('0700 attendu');
+    expect(result.code).toBe(78);
+    expect(existsSync(join(dataDir, 'signer.db'))).toBe(false);
+  });
+
+  it("dossier de données qui n'est pas un dossier : 78", async () => {
+    const { root, config, dataDir } = install();
+    const key = credential(root);
+    rmSync(dataDir, { recursive: true, force: true });
+    writeFileSync(dataDir, 'pas un dossier');
+    const result = await run(['serve', '--config', config], { LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE: key });
+    expect(result.code).toBe(78);
+    expect(readFileSync(dataDir, 'utf8')).toBe('pas un dossier');
+  });
+
+  it("base existante d'une autre application : 78, base laissée intacte", async () => {
+    const { root, config, dataDir } = install();
+    const key = credential(root);
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const path = join(dataDir, 'signer.db');
+    const foreign = new Database(path);
+    foreign.exec('CREATE TABLE autre (id INTEGER)');
+    foreign.close();
+    const before = readFileSync(path);
+    const result = await run(['serve', '--config', config], { LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE: key });
+    expect(result.stderr).toContain("n'est pas une base du signataire");
+    expect(result.code).toBe(78);
+    // Octets identiques : ni marquage, ni passage en WAL, ni migration.
+    expect(readFileSync(path).equals(before)).toBe(true);
+    expect(existsSync(`${path}-wal`)).toBe(false);
+  });
+
+  // Témoin de clé maîtresse (scellé dans signer.db) : une autre clé maîtresse que celle de la création
+  // est refusée avant toute écriture, au lieu de servir une base dont aucune clé ne se déchiffre.
+  it('base créée sous une autre clé maîtresse : 78, base inchangée', async () => {
+    const { root, config, dataDir } = install();
+    const first = credential(root);
+    const env = (key: string) => ({ LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE: key });
+    expect((await run(['init', '--config', config], env(first))).code).toBe(0);
+    const path = join(dataDir, 'signer.db');
+    const before = readFileSync(path);
+    const other = join(root, 'autre.key');
+    writeFileSync(other, generateMasterKeyText(), { mode: 0o400 });
+
+    for (const command of ['serve', 'init']) {
+      const result = await run([command, '--config', config], env(other));
+      expect(result.stderr).toContain('ne correspond pas');
+      expect(result.code).toBe(78);
+    }
+    expect(readFileSync(path).equals(before)).toBe(true);
+    const reopened = new Database(path, { readonly: true });
+    expect(reopened.pragma('application_id', { simple: true })).toBe(SIGNER_APPLICATION_ID);
+    reopened.close();
+    expect((await run(['init', '--config', config], env(first))).code).toBe(0);
+  });
+
+  it('base antérieure au témoin dont aucune clé ne se déchiffre : 78, base inchangée', async () => {
+    const { root, config, dataDir } = install();
+    const path = legacyDatabase(dataDir, parseMasterKey(generateMasterKeyText()));
+    const before = readFileSync(path);
+    const key = credential(root);
+    const result = await run(['serve', '--config', config], { LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE: key });
+    expect(result.stderr).toContain('ne correspond pas');
+    expect(result.code).toBe(78);
+    expect(readFileSync(path).equals(before)).toBe(true);
+  });
+
+  it('base antérieure au témoin dont une clé se déchiffre : témoin posé, base servie', async () => {
+    const { root, config, dataDir, socket } = install();
+    const content = generateMasterKeyText();
+    const path = legacyDatabase(dataDir, parseMasterKey(content));
+    const key = credential(root, content);
+    const loaded = loadSignerConfig({ path: config, env: { LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE: key } });
+    const signer = await startSigner(loaded, { logDestination: new LogCapture() });
+    cleanups.push(() => signer.stop());
+    expect(await createSignerClient({ socketPath: socket, timeoutMs: 2000 }).ping()).toBe(true);
+    await signer.stop();
+    const db = new Database(path, { readonly: true });
+    expect(db.prepare('SELECT count(*) AS n FROM master_key_check').get()).toEqual({ n: 1 });
+    db.close();
   });
 
   it('clé au contenu invalide : 78, aucune base créée', async () => {

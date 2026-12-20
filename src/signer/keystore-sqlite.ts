@@ -38,6 +38,8 @@ const SELECT_ONE = `SELECT id, kind, purpose, fingerprint, public_key, repo_name
   allowed_names, state, created_at, expires_at FROM key WHERE id = ?`;
 const SELECT_ALL = `SELECT id, kind, purpose, fingerprint, public_key, repo_name, repo_format, origin_label,
   allowed_names, state, created_at, expires_at FROM key ORDER BY created_at, id`;
+const SELECT_ALL_SEALED = `SELECT id, kind, purpose, fingerprint, public_key, repo_name, repo_format, origin_label,
+  allowed_names, state, created_at, expires_at, private_key_enc FROM key`;
 const INSERT = `INSERT INTO key (id, kind, purpose, fingerprint, public_key, repo_name, repo_format, origin_label,
   allowed_names, state, created_at, expires_at, private_key_enc)
   VALUES (@id, @kind, @purpose, @fingerprint, @publicKey, @repoName, @repoFormat, @originLabel, @allowedNames,
@@ -140,6 +142,24 @@ export class SqliteKeyStore implements KeyStore {
     if (record.state === 'retired') throw new LockmasterError('KEY_RETIRED', 'clé retirée');
     const row = this.#db.prepare('SELECT private_key_enc FROM key WHERE id = ?').get(id) as { private_key_enc: Buffer };
     return unseal(this.#requireMasterKey(), row.private_key_enc, sealContext(record)).toString('utf8');
+  }
+
+  /**
+   * Base antérieure au témoin de clé maîtresse (master-key-check.ts) : `null` sans aucune clé, sinon
+   * vrai si au moins une clé, retirée comprise, se déchiffre avec la clé maîtresse courante.
+   */
+  decryptsAnyKey(): boolean | null {
+    const masterKey = this.#requireMasterKey();
+    const rows = this.#db.prepare(SELECT_ALL_SEALED).all() as Array<KeyRow & { private_key_enc: Buffer }>;
+    if (rows.length === 0) return null;
+    return rows.some((row) => {
+      try {
+        unseal(masterKey, row.private_key_enc, sealContext(toRecord(row)));
+        return true;
+      } catch {
+        return false;
+      }
+    });
   }
 
   /** Compare et écrit : l'état observé doit être attendu et toujours le même au moment de l'écriture. */
