@@ -273,9 +273,23 @@ describe('audit-checkpoint : monotonie imposée par le signataire', () => {
 });
 
 describe('journal : garde exécutée dans la transaction d ajout', () => {
-  it('une garde qui lève empêche l ajout ; elle voit le dernier état de la base', () => {
+  it('le second contrôle de sign s exécute dans la transaction d ajout, le premier hors transaction', async () => {
+    const { operations, signing, journal } = services();
+    const keyId = await auditKey(operations);
+    const inTransaction: boolean[] = [];
+    const read = journal.lastSignedCheckpoint.bind(journal);
+    journal.lastSignedCheckpoint = () => {
+      inTransaction.push(db.inTransaction);
+      return read();
+    };
+    await checkpoint(signing, keyId, { seq: 1, hash: hash('a'), at: at() });
+    expect(inTransaction).toEqual([false, true]);
+  });
+
+  it('une garde qui lève empêche l ajout ; elle voit le dernier état de la base, dans la transaction', () => {
     const { journal } = services();
     const seen: Array<number | undefined> = [];
+    const inTransaction: boolean[] = [];
     const entry = {
       at: at(),
       keyId: null,
@@ -288,10 +302,12 @@ describe('journal : garde exécutée dans la transaction d ajout', () => {
     expect(() =>
       journal.append(entry, () => {
         seen.push(journal.head()?.seq);
+        inTransaction.push(db.inTransaction);
         throw new Error('refus de la garde');
       }),
     ).toThrow('refus de la garde');
     expect(seen).toEqual([1]);
+    expect(inTransaction).toEqual([true]);
     expect(journal.head()?.seq).toBe(1);
   });
 });
