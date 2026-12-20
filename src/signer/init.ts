@@ -12,15 +12,16 @@ import { markSignerDatabase, openSignerDatabase, signerDatabasePath } from './st
 // `lockmaster signer init`, exécuté sous le compte lockmaster-signer (jamais en root) : clé
 // maîtresse du signataire (distincte de celle de l'application) vérifiée, ou créée si absente et si
 // son dossier le permet ; dossier de données 0700, base marquée et migrée. Idempotent, ne remplace
-// jamais une clé ni une base.
-// Paquets (ADR-0018) : la clé root:root 0400 est créée par `sudo lockmaster init`, et l'unité lance
-// `signer init` en ExecStartPre avec la clé transmise par systemd (LoadCredential=, chemin %d/master.key).
-// Lancé à la main, il ne peut ni lire ni créer cette clé : l'erreur le dit (code 78).
+// jamais une clé ni une base. Sert en dev et en conteneur.
+// Paquets (ADR-0018) : la clé root:root 0400 est créée par `sudo lockmaster init`, et `signer serve`
+// fait lui-même l'initialisation de la base au démarrage de l'unité (prepareSignerDatabase), avec la clé
+// transmise par systemd (LoadCredential=, chemin %d/master.key). Lancé à la main, `signer init` ne peut
+// ni lire ni créer cette clé : l'erreur le dit (code 78).
 
 const PACKAGE_HINT_UNREADABLE =
   "paquets : la clé (root:root 0400) n'est lisible que par systemd, qui la transmet au signataire ; " +
-  "`signer init` s'exécute au démarrage de lockmaster-signer.service (ExecStartPre)";
-const PACKAGE_HINT_MISSING = 'paquets : lancer « sudo lockmaster init » ; conteneurs : monter la clé en secret';
+  'la base est initialisée au démarrage de lockmaster-signer.service, inutile de lancer `signer init`';
+export const PACKAGE_HINT_MISSING = 'paquets : lancer « sudo lockmaster init » ; conteneurs : monter la clé en secret';
 
 function checkOrCreateKey(keyFile: string): string {
   if (existsSync(keyFile)) {
@@ -51,7 +52,15 @@ function checkOrCreateKey(keyFile: string): string {
 }
 
 export function initSigner(config: SignerConfig, clock: Clock = signerSystemClock): string[] {
-  const lines = [checkOrCreateKey(config.security.master_key_file)];
+  return [checkOrCreateKey(config.security.master_key_file), ...prepareSignerDatabase(config, clock)];
+}
+
+/**
+ * Dossier de données 0700 (créé s'il manque), base créée si besoin, marquée et migrée. Idempotent.
+ * Appelé seulement une fois la clé maîtresse lue et validée : jamais de base sans clé.
+ */
+export function prepareSignerDatabase(config: SignerConfig, clock: Clock): string[] {
+  const lines: string[] = [];
   const dir = config.server.data_dir;
   if (existsSync(dir) || lstatSafe(dir)) {
     const stat = lstatSync(dir);

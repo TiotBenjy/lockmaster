@@ -34,12 +34,15 @@ async function running(socketTimeout = '30s') {
 }
 
 describe('lockmaster signer init / serve', () => {
-  it('serve sans init : code 78 et « exécuter lockmaster signer init »', async () => {
+  // serve s'initialise lui-même (ADR-0018), mais jamais sans clé maîtresse : ni clé ni base créées.
+  it('serve sans clé maîtresse : code 78, message explicite, aucune base créée', async () => {
     const install = signerInstallation();
     cleanups.push(install.cleanup);
     const result = await signerCli(['serve', '--config', install.config]);
     expect(result.code).toBe(78);
-    expect(result.stderr).toContain('exécuter lockmaster signer init');
+    expect(result.stderr).toContain('clé maîtresse du signataire absente');
+    expect(existsSync(install.keyFile)).toBe(false);
+    expect(existsSync(join(install.dataDir, 'signer.db'))).toBe(false);
   });
 
   it('init crée la clé maîtresse du signataire (0400) et sa base (dossier 0700), et est idempotent', async () => {
