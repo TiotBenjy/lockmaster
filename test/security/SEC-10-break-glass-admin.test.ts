@@ -4,7 +4,8 @@ import { BREAK_GLASS_GROUP, type BreakGlassDeps, ensureBreakGlassAdmin } from '.
 import { PasswordHasher } from '../../src/crypto/password.js';
 import { type Db, openDatabase } from '../../src/db/connection.js';
 import { migrateDatabase } from '../../src/db/migrations.js';
-import { breakGlassMembers, effectiveRoles } from '../../src/db/repos/groups.js';
+import { createLocalAccount } from '../../src/db/repos/accounts.js';
+import { addGroupMember, breakGlassMembers, effectiveRoles, ensureLocalGroup } from '../../src/db/repos/groups.js';
 import { tx } from '../../src/db/tx.js';
 import { createIdGenerator } from '../../src/domain/id.js';
 import { FakeClock } from '../fakes/clock.js';
@@ -129,6 +130,48 @@ describe('SEC-10 / invariant 9 : audit dans la même transaction', () => {
       (row) => row.action,
     );
     expect(actions).toEqual(['group.create', 'group.role_grant', 'account.create', 'group.member_add']);
+    db.close();
+  }, 30_000);
+});
+
+/** Nombre de lignes de chaque table : un refus ne doit en changer aucun. */
+function rowCounts(db: Db): Record<string, number> {
+  const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all() as Array<{ name: string }>;
+  return Object.fromEntries(
+    tables.map(({ name }) => [name, (db.prepare(`SELECT count(*) AS n FROM "${name}"`).get() as { n: number }).n]),
+  );
+}
+
+describe('SEC-10 / SEC-18 : init ne promeut aucun compte ni groupe existant', () => {
+  it('compte local existant (nom exact ou autre casse) : refusé, aucune ligne ajoutée, audit compris', async () => {
+    const passwordHash = await hasher.hash(PASSWORD);
+    for (const username of ['ops', 'OPS']) {
+      const db = openBase();
+      createLocalAccount(db, { id: 'A1', username: 'ops', passwordHash, now: 0 });
+      const before = rowCounts(db);
+      expect(() => tx(db, (t) => ensureBreakGlassAdmin(t, deps(), { username, passwordHash })), username).toThrow(
+        expect.objectContaining({ code: 'BREAK_GLASS_ACCOUNT_EXISTS' }),
+      );
+      expect(rowCounts(db), username).toEqual(before);
+      expect(effectiveRoles(db, 'A1')).toEqual([]);
+      db.close();
+    }
+  }, 30_000);
+
+  it("groupe de secours avec un membre mais sans rôle admin : refusé, rien dans group_role ni dans l'audit", async () => {
+    const passwordHash = await hasher.hash(PASSWORD);
+    const db = openBase();
+    const groupId = ensureLocalGroup(db, { id: 'G1', name: BREAK_GLASS_GROUP, breakGlass: true, now: 0 });
+    createLocalAccount(db, { id: 'A1', username: 'membre', passwordHash, now: 0 });
+    addGroupMember(db, { groupId, accountId: 'A1', addedBy: 'system', now: 0 });
+    const before = rowCounts(db);
+    expect(() => tx(db, (t) => ensureBreakGlassAdmin(t, deps(), { username: 'secours', passwordHash }))).toThrow(
+      expect.objectContaining({ code: 'BREAK_GLASS_ROLE_MISSING' }),
+    );
+    expect(rowCounts(db)).toEqual(before);
+    expect(before['group_role']).toBe(0);
+    expect(before['audit_event']).toBe(0);
+    expect(effectiveRoles(db, 'A1')).toEqual([]);
     db.close();
   }, 30_000);
 });

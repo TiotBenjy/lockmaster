@@ -92,6 +92,33 @@ export function ensureGroupRole(db: Db, grant: NewGroupRole): boolean {
   return true;
 }
 
+/** Vrai si le groupe local porte ce rôle en portée globale (repo_id NULL). */
+export function hasGlobalGroupRole(db: Db, localGroupId: string, role: Role): boolean {
+  const row = first(
+    db,
+    qb
+      .selectFrom('group_role')
+      .select('id')
+      .where('group_kind', '=', 'local')
+      .where('local_group_id', '=', localGroupId)
+      .where('role', '=', role)
+      .where('repo_id', 'is', null),
+  );
+  return row !== undefined;
+}
+
+/** Nombre de membres du groupe local, comptes désactivés ou d'annuaire compris. */
+export function countGroupMembers(db: Db, groupId: string): number {
+  const row = first(
+    db,
+    qb
+      .selectFrom('local_group_member')
+      .select((eb) => eb.fn.countAll<number>().as('n'))
+      .where('group_id', '=', groupId),
+  );
+  return row?.n ?? 0;
+}
+
 export interface EffectiveRole {
   role: Role;
   repoId: string | null;

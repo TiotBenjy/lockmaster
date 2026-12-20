@@ -10,7 +10,7 @@ import { type PasswordHash, PasswordHasher } from '../../../src/crypto/password.
 import { type Db, openDatabase } from '../../../src/db/connection.js';
 import { migrateDatabase } from '../../../src/db/migrations.js';
 import { createLocalAccount } from '../../../src/db/repos/accounts.js';
-import { addGroupMember, effectiveRoles, ensureLocalGroup } from '../../../src/db/repos/groups.js';
+import { addGroupMember, effectiveRoles, ensureGroupRole, ensureLocalGroup } from '../../../src/db/repos/groups.js';
 import { tx } from '../../../src/db/tx.js';
 import { createIdGenerator } from '../../../src/domain/id.js';
 import { MemoryAudit } from '../../fakes/audit.js';
@@ -118,20 +118,20 @@ describe('ensureBreakGlassAdmin : relance', () => {
     expect(effectiveRoles(db, result.account.id)).toEqual([{ role: 'admin', repoId: null }]);
   });
 
-  it('ajoute au groupe un compte local existant hors du groupe, sans toucher à son mot de passe', () => {
+  it('refuse un compte local existant hors du groupe (promotion admin sans 4 yeux, SEC-18), sans rien écrire', () => {
     createLocalAccount(db, { id: 'A1', username: 'Secours', passwordHash: firstHash, now: NOW });
-    const result = ensure({ username: 'secours', passwordHash: secondHash });
-    expect(result).toMatchObject({
-      passwordSet: false,
-      created: { group: true, role: true, account: false, membership: true },
-      account: { id: 'A1', username: 'Secours' },
-    });
-    expect(rows('SELECT password_hash FROM account')).toEqual([{ password_hash: firstHash }]);
-    expect(actions()).toEqual(['group.create', 'group.role_grant', 'group.member_add']);
+    expect(() => ensure({ username: 'secours', passwordHash: secondHash })).toThrow(
+      expect.objectContaining({ code: 'BREAK_GLASS_ACCOUNT_EXISTS' }),
+    );
+    expect(rows('SELECT id, password_hash FROM account')).toEqual([{ id: 'A1', password_hash: firstHash }]);
+    for (const table of ['local_group', 'local_group_member', 'group_role', 'audit_event']) {
+      expect(count(table), table).toBe(0);
+    }
   });
 
   it("un membre désactivé ou d'annuaire ne compte pas comme compte de secours actif", () => {
     const groupId = ensureLocalGroup(db, { id: 'G1', name: BREAK_GLASS_GROUP, breakGlass: true, now: NOW });
+    ensureGroupRole(db, { id: 'R1', localGroupId: groupId, role: 'admin', repoId: null, createdBy: 'test', now: NOW });
     createLocalAccount(db, { id: 'A1', username: 'ancien', passwordHash: firstHash, now: NOW });
     db.prepare("UPDATE account SET disabled = 1 WHERE id = 'A1'").run();
     db.prepare(
@@ -177,18 +177,30 @@ describe("ensureBreakGlassAdmin : refus (fail closed, rien n'est écrit)", () =>
     expect(count('group_role') + count('account') + count('audit_event')).toBe(0);
   });
 
+  it('refuse de rendre le rôle admin à un groupe de secours qui a déjà des membres, même inactifs', () => {
+    const groupId = ensureLocalGroup(db, { id: 'G1', name: BREAK_GLASS_GROUP, breakGlass: true, now: NOW });
+    createLocalAccount(db, { id: 'A1', username: 'ancien', passwordHash: firstHash, now: NOW });
+    db.prepare("UPDATE account SET disabled = 1 WHERE id = 'A1'").run();
+    addGroupMember(db, { groupId, accountId: 'A1', addedBy: 'system', now: NOW });
+    expect(() => ensure({ username: 'secours', passwordHash: secondHash })).toThrow(
+      expect.objectContaining({ code: 'BREAK_GLASS_ROLE_MISSING' }),
+    );
+    expect(count('group_role') + count('audit_event')).toBe(0);
+    expect(count('account')).toBe(1);
+  });
+
   it("refuse un compte existant désactivé ou d'annuaire, sans le réactiver", () => {
     createLocalAccount(db, { id: 'A1', username: 'secours', passwordHash: firstHash, now: NOW });
     db.prepare("UPDATE account SET disabled = 1 WHERE id = 'A1'").run();
     expect(() => ensure({ username: 'secours', passwordHash: secondHash })).toThrow(
-      expect.objectContaining({ code: 'BREAK_GLASS_ACCOUNT_DISABLED' }),
+      expect.objectContaining({ code: 'BREAK_GLASS_ACCOUNT_EXISTS' }),
     );
     db.prepare(
       `INSERT INTO account (id, username, auth_source, directory_connector, directory_subject, created_at)
        VALUES ('A2', 'ad-user', 'directory', 'ad', 'guid', ?)`,
     ).run(NOW);
     expect(() => ensure({ username: 'AD-user', passwordHash: secondHash })).toThrow(
-      expect.objectContaining({ code: 'BREAK_GLASS_ACCOUNT_NOT_LOCAL' }),
+      expect.objectContaining({ code: 'BREAK_GLASS_ACCOUNT_EXISTS' }),
     );
     expect(rows('SELECT id, disabled FROM account ORDER BY id')).toEqual([
       { id: 'A1', disabled: 1 },

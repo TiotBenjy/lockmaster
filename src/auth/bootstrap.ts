@@ -5,9 +5,11 @@ import {
   addGroupMember,
   type BreakGlassMember,
   breakGlassMembers,
+  countGroupMembers,
   ensureGroupRole,
   ensureLocalGroup,
   findLocalGroup,
+  hasGlobalGroupRole,
 } from '../db/repos/groups.js';
 import type { Tx } from '../db/tx.js';
 import { LockmasterError } from '../domain/errors.js';
@@ -17,8 +19,10 @@ import type { Clock } from '../domain/ports.js';
 // Premier administrateur, créé par `lockmaster init` (ADR-0010 §4, docs/02 §3.4) : compte LOCAL, membre
 // du groupe local de secours `admins-secours` lié au rôle `admin` global. Idempotent : une relance ne
 // remplace jamais un mot de passe et ne crée pas de second admin dès que le groupe a un membre local
-// actif ; un état partiel (groupe sans rôle ni membre, compte hors du groupe) est complété. Chaque
-// création écrit son entrée d'audit dans la transaction `t` (invariant 9), sans secret dans `details`.
+// actif. init ne promeut rien d'existant (SEC-18, 4 yeux en M6) : un compte existant hors du groupe est
+// refusé (BREAK_GLASS_ACCOUNT_EXISTS), et le rôle admin n'est attribué qu'à un groupe sans aucun membre
+// (BREAK_GLASS_ROLE_MISSING sinon). Chaque création écrit son entrée d'audit dans la transaction `t`
+// (invariant 9), sans secret dans `details` ; un refus n'écrit rien.
 // MFA : aucune colonne ne la marque ; elle est imposée par le rôle admin (ADR-0010 §5) tant que
 // `totp_enabled` vaut 0, donc à la première connexion (M6).
 // Le hachage scrypt est asynchrone : l'appelant le calcule AVANT d'ouvrir la transaction synchrone.
@@ -94,32 +98,37 @@ function ensureGroup(step: Step): { id: string; created: boolean } {
   return { id, created: true };
 }
 
+/**
+ * Rôle admin global du groupe : attribué seulement à un groupe sans aucun membre (actif ou non, local ou
+ * d'annuaire). Le rendre à un groupe peuplé ferait de tous ses membres des admins sans les 4 yeux.
+ */
 function ensureAdminRole(step: Step, groupId: string): boolean {
+  if (hasGlobalGroupRole(step.t, groupId, 'admin')) return false;
+  if (countGroupMembers(step.t, groupId) > 0) {
+    throw fail(
+      'BREAK_GLASS_ROLE_MISSING',
+      `le groupe « ${BREAK_GLASS_GROUP} » a des membres mais plus le rôle admin : à rétablir par l'administration (4 yeux)`,
+    );
+  }
   const grant = { localGroupId: groupId, role: 'admin', repoId: null, createdBy: step.actor, now: step.now } as const;
-  if (!ensureGroupRole(step.t, { ...grant, id: step.deps.newId() })) return false;
+  ensureGroupRole(step.t, { ...grant, id: step.deps.newId() });
   audit(step, 'group.role_grant', groupId, { group: BREAK_GLASS_GROUP, role: 'admin', scope: 'global' });
   return true;
 }
 
-/** Compte local actif de ce nom, ou créé ; jamais réactivé, jamais de mot de passe remplacé. */
-function ensureAccount(step: Step, input: BreakGlassInput): { id: string; username: string; created: boolean } {
+/** Nouveau compte local ; tout compte existant de ce nom (casse ignorée) est refusé, jamais promu. */
+function createAccount(step: Step, input: BreakGlassInput): { id: string; username: string } {
   const existing = findAccountByUsername(step.t, input.username);
   if (existing) {
-    if (existing.auth_source !== 'local') {
-      throw fail('BREAK_GLASS_ACCOUNT_NOT_LOCAL', `le compte « ${existing.username} » vient de l'annuaire`);
-    }
-    if (existing.disabled !== 0) {
-      throw fail(
-        'BREAK_GLASS_ACCOUNT_DISABLED',
-        `le compte « ${existing.username} » est désactivé : refus de le réactiver`,
-      );
-    }
-    return { id: existing.id, username: existing.username, created: false };
+    throw fail(
+      'BREAK_GLASS_ACCOUNT_EXISTS',
+      `le compte « ${existing.username} » existe déjà : init ne le rend pas admin (ajout au groupe de secours par l'administration, 4 yeux)`,
+    );
   }
   const id = step.deps.newId();
   createLocalAccount(step.t, { id, username: input.username, passwordHash: input.passwordHash, now: step.now });
   audit(step, 'account.create', id, { username: input.username, authSource: 'local', mfaRequired: true });
-  return { id, username: input.username, created: true };
+  return { id, username: input.username };
 }
 
 function checkInput(input: BreakGlassInput): void {
@@ -140,33 +149,29 @@ export function ensureBreakGlassAdmin(t: Tx, deps: BreakGlassDeps, input: BreakG
   checkInput(input);
   const step: Step = { t, deps, actor: input.actor ?? INIT_ACTOR, now: deps.clock.now().getTime() };
   const group = ensureGroup(step);
+  // Un groupe qui a un membre et pas de rôle est refusé ici : un membre actif implique le rôle déjà là.
   const role = ensureAdminRole(step, group.id);
   const active = breakGlassMembers(t).filter((member) => member.groupId === group.id && member.authSource === 'local');
   const holder = active[0];
   if (holder) {
     return {
-      changed: group.created || role,
-      created: { group: group.created, role, account: false, membership: false },
+      changed: false,
+      created: { group: false, role: false, account: false, membership: false },
       groupId: group.id,
       account: { id: holder.accountId, username: holder.username },
       passwordSet: false,
       members: breakGlassMembers(t),
     };
   }
-  const account = ensureAccount(step, input);
-  const membership = addGroupMember(t, {
-    groupId: group.id,
-    accountId: account.id,
-    addedBy: step.actor,
-    now: step.now,
-  });
-  if (membership) audit(step, 'group.member_add', group.id, { group: BREAK_GLASS_GROUP, accountId: account.id });
+  const account = createAccount(step, input);
+  addGroupMember(t, { groupId: group.id, accountId: account.id, addedBy: step.actor, now: step.now });
+  audit(step, 'group.member_add', group.id, { group: BREAK_GLASS_GROUP, accountId: account.id });
   return {
     changed: true,
-    created: { group: group.created, role, account: account.created, membership },
+    created: { group: group.created, role, account: true, membership: true },
     groupId: group.id,
-    account: { id: account.id, username: account.username },
-    passwordSet: account.created,
+    account,
+    passwordSet: true,
     members: breakGlassMembers(t),
   };
 }

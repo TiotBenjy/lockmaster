@@ -5,10 +5,12 @@ import { createLocalAccount, findAccountByUsername } from '../../../src/db/repos
 import {
   addGroupMember,
   breakGlassMembers,
+  countGroupMembers,
   effectiveRoles,
   ensureGroupRole,
   ensureLocalGroup,
   findLocalGroup,
+  hasGlobalGroupRole,
 } from '../../../src/db/repos/groups.js';
 import { getSetting, putSetting } from '../../../src/db/repos/settings.js';
 
@@ -69,6 +71,19 @@ describe('groupes et rôles (ADR-0010)', () => {
     const member = { groupId: admins, accountId: 'A1', addedBy: 'system', now: NOW };
     expect(addGroupMember(db, member)).toBe(true);
     expect(addGroupMember(db, member)).toBe(false);
+  });
+
+  it('hasGlobalGroupRole et countGroupMembers lisent sans rien écrire', () => {
+    const admins = ensureLocalGroup(db, { id: 'G1', name: 'admins-secours', breakGlass: true, now: NOW });
+    expect(hasGlobalGroupRole(db, admins, 'admin')).toBe(false);
+    expect(countGroupMembers(db, admins)).toBe(0);
+    ensureGroupRole(db, { id: 'R1', localGroupId: admins, role: 'reader', repoId: null, createdBy: 's', now: NOW });
+    expect(hasGlobalGroupRole(db, admins, 'admin')).toBe(false);
+    ensureGroupRole(db, { id: 'R2', localGroupId: admins, role: 'admin', repoId: null, createdBy: 's', now: NOW });
+    expect(hasGlobalGroupRole(db, admins, 'admin')).toBe(true);
+    db.prepare("UPDATE account SET disabled = 1 WHERE id = 'A1'").run();
+    addGroupMember(db, { groupId: admins, accountId: 'A1', addedBy: 'system', now: NOW });
+    expect(countGroupMembers(db, admins)).toBe(1);
   });
 });
 
