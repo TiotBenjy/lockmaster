@@ -40,17 +40,19 @@ export class SignerSigning {
     if (signal?.aborted) throw new LockmasterError('SIGNER_TIMEOUT', 'délai de requête dépassé');
     // Clé relue après l'attente : un retrait d'urgence pendant la signature l'emporte.
     this.#usableKey(key.id, this.#deps.clock.now());
-    // État relu après l'attente, sans autre attente avant l'ajout : deux demandes concurrentes ne peuvent
-    // pas être signées toutes les deux contre le même état (points de contrôle d'audit, SEC-21).
-    prepared.recheck?.();
-    this.#deps.journal.append({
-      at: now.getTime(),
-      keyId: key.id,
-      kind: request.kind,
-      contentSha256: sha256(prepared.content),
-      request: prepared.request,
-      outcome: 'signed',
-    });
+    // État relu dans la transaction d'ajout : deux demandes concurrentes, même venues de deux processus, ne
+    // sont pas signées toutes les deux contre le même état (points de contrôle d'audit, SEC-21).
+    this.#deps.journal.append(
+      {
+        at: now.getTime(),
+        keyId: key.id,
+        kind: request.kind,
+        contentSha256: sha256(prepared.content),
+        request: prepared.request,
+        outcome: 'signed',
+      },
+      prepared.recheck,
+    );
     return result;
   }
 

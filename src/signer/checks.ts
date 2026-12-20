@@ -18,8 +18,8 @@ export interface PreparedSignature {
   request: Record<string, unknown>;
   sign(privateKey: string, now: Date): Promise<Record<string, unknown>>;
   /**
-   * Contrôle refait juste avant l'ajout au journal, sans attente entre les deux : une demande concurrente
-   * signée pendant la signature (attente asynchrone) est prise en compte.
+   * Contrôle refait dans la transaction d'ajout au journal (après BEGIN IMMEDIATE) : un point signé
+   * pendant la signature, par cette connexion ou une autre, est pris en compte.
    */
   recheck?(): void;
 }
@@ -99,21 +99,19 @@ type Checkpoint = Extract<SignRequest, { kind: 'audit-checkpoint' }>['checkpoint
 
 /**
  * Monotonie des points de contrôle (SEC-21) face au dernier point signé, lu dans le journal du signataire :
- * seq qui recule ou même seq avec un autre hachage (chaîne réécrite) refusés ; même seq et même hachage
- * acceptés (relance) ; at qui recule au-delà de max_clock_skew refusé, at en avance sur l'horloge du
- * signataire aussi (il bloquerait tous les points suivants).
+ * at à au plus max_clock_skew de l'horloge du signataire (comme Date d'apt-release : un point ne peut pas
+ * être antidaté), seq qui recule ou même seq avec un autre hachage (chaîne réécrite) refusés, même seq et
+ * même hachage acceptés (relance), at jamais antérieur à celui du dernier point signé.
  */
 function requireMonotonic(checkpoint: Checkpoint, last: Checkpoint | null, now: Date, limits: CheckLimits): void {
-  if (checkpoint.at > now.getTime() + limits.maxClockSkewMs) {
-    throw refuse('SIGNER_CHECK_DATE', "at en avance sur l'horloge du signataire");
+  if (Math.abs(checkpoint.at - now.getTime()) > limits.maxClockSkewMs) {
+    throw refuse('SIGNER_CHECK_DATE', "at trop éloigné de l'horloge du signataire");
   }
   if (last === null) return;
   if (checkpoint.seq < last.seq || (checkpoint.seq === last.seq && checkpoint.hash !== last.hash)) {
     throw refuse('SIGNER_CHECK_SEQUENCE', 'point de contrôle en recul ou en conflit avec le dernier signé');
   }
-  if (checkpoint.at < last.at - limits.maxClockSkewMs) {
-    throw refuse('SIGNER_CHECK_DATE', 'at antérieur au dernier point de contrôle signé');
-  }
+  if (checkpoint.at < last.at) throw refuse('SIGNER_CHECK_DATE', 'at antérieur au dernier point de contrôle signé');
 }
 
 /** audit-checkpoint : seulement le JSON canonique de {seq, hash, at}, avec la clé d'audit, sans recul. */

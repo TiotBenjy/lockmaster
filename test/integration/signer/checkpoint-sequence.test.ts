@@ -137,25 +137,72 @@ describe('audit-checkpoint : monotonie imposée par le signataire', () => {
     expect(signedCheckpoints(journal)).toHaveLength(3);
   });
 
-  it('refuse un at antérieur au dernier point signé au-delà de la tolérance d horloge', async () => {
+  it('refuse un at antérieur au dernier point signé, même dans la tolérance d horloge', async () => {
     const { operations, signing, journal } = services();
     const keyId = await auditKey(operations);
     await checkpoint(signing, keyId, { seq: 20, hash: hash('a'), at: at() });
-    expect(await codeOf(() => checkpoint(signing, keyId, { seq: 21, hash: hash('b'), at: at(-SKEW - 1) }))).toBe(
+    expect(await codeOf(() => checkpoint(signing, keyId, { seq: 21, hash: hash('b'), at: at(-1) }))).toBe(
       'SIGNER_CHECK_DATE',
     );
-    // Dans la tolérance d'horloge (max_clock_skew) : accepté.
-    await checkpoint(signing, keyId, { seq: 21, hash: hash('b'), at: at(-SKEW) });
+    // Même at : accepté (relance, ou deux points dans la même milliseconde).
+    await checkpoint(signing, keyId, { seq: 21, hash: hash('b'), at: at() });
     expect(signedCheckpoints(journal)).toHaveLength(2);
   });
 
-  it("refuse un at dans le futur de l'horloge du signataire, qui bloquerait les points suivants", async () => {
+  it('trois points successifs reculés de max_clock_skew : la borne basse ne s érode pas', async () => {
     const { operations, signing, journal } = services();
     const keyId = await auditKey(operations);
-    expect(await codeOf(() => checkpoint(signing, keyId, { seq: 1, hash: hash('a'), at: at(SKEW + 1) }))).toBe(
+    await checkpoint(signing, keyId, { seq: 1, hash: hash('a'), at: at() });
+    expect(await codeOf(() => checkpoint(signing, keyId, { seq: 2, hash: hash('b'), at: at(-SKEW) }))).toBe(
       'SIGNER_CHECK_DATE',
     );
+    expect(await codeOf(() => checkpoint(signing, keyId, { seq: 3, hash: hash('c'), at: at(-2 * SKEW) }))).toBe(
+      'SIGNER_CHECK_DATE',
+    );
+    expect(signedCheckpoints(journal)).toHaveLength(1);
+  });
+
+  it("refuse un at hors de la fenêtre max_clock_skew autour de l'horloge du signataire, dès le premier point", async () => {
+    const { operations, signing, journal } = services();
+    const keyId = await auditKey(operations);
+    for (const value of [0, at(-SKEW - 1), at(SKEW + 1)]) {
+      expect(await codeOf(() => checkpoint(signing, keyId, { seq: 1, hash: hash('a'), at: value }))).toBe(
+        'SIGNER_CHECK_DATE',
+      );
+    }
     expect(signedCheckpoints(journal)).toEqual([]);
+    // Bords de la fenêtre : acceptés.
+    await checkpoint(signing, keyId, { seq: 1, hash: hash('a'), at: at(-SKEW) });
+    await checkpoint(signing, keyId, { seq: 2, hash: hash('b'), at: at(SKEW) });
+  });
+
+  it('refuse une relance même seq et même hachage dont le at est sorti de la fenêtre', async () => {
+    let now = NOW;
+    const { operations, signing, journal } = services(() => now);
+    const keyId = await auditKey(operations);
+    await checkpoint(signing, keyId, { seq: 20, hash: hash('a'), at: at() });
+    now = new Date(NOW.getTime() + 3_600_000);
+    expect(await codeOf(() => checkpoint(signing, keyId, { seq: 20, hash: hash('a'), at: at() }))).toBe(
+      'SIGNER_CHECK_DATE',
+    );
+    await checkpoint(signing, keyId, { seq: 20, hash: hash('a'), at: now.getTime() });
+    expect(signedCheckpoints(journal)).toHaveLength(2);
+  });
+
+  it('ancienne entrée signée sans hash ni at : demande refusée (fail closed)', async () => {
+    const { operations, signing, journal } = services();
+    const keyId = await auditKey(operations);
+    journal.append({
+      at: at(),
+      keyId,
+      kind: 'audit-checkpoint',
+      contentSha256: hash('0'),
+      request: { seq: 1 },
+      outcome: 'signed',
+    });
+    expect(await codeOf(() => checkpoint(signing, keyId, { seq: 2, hash: hash('a'), at: at() }))).toBe(
+      'SIGNER_LOG_INVALID',
+    );
   });
 
   it('conserve la lignée à la rotation et à la régénération de la clé d audit', async () => {
@@ -199,5 +246,52 @@ describe('audit-checkpoint : monotonie imposée par le signataire', () => {
     ]);
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     expect(signedCheckpoints(journal)).toHaveLength(1);
+  });
+
+  it("second contrôle dans la transaction d'ajout : un point signé par une autre connexion pendant la signature l'emporte", async () => {
+    const { operations, signing, journal } = services();
+    const keyId = await auditKey(operations);
+    // Seconde connexion à signer.db (un second processus) : elle journalise un point seq 5 signé pendant
+    // que la première connexion attend sa signature.
+    const other = openSignerDatabase(join(dir, 'signer.db'), { create: false });
+    try {
+      const first = checkpoint(signing, keyId, { seq: 5, hash: hash('a'), at: at() });
+      new SignatureJournal(other).append({
+        at: at(),
+        keyId,
+        kind: 'audit-checkpoint',
+        contentSha256: hash('0'),
+        request: { seq: 5, hash: hash('b'), at: at() },
+        outcome: 'signed',
+      });
+      expect(await codeOf(() => first)).toBe('SIGNER_CHECK_SEQUENCE');
+    } finally {
+      other.close();
+    }
+    expect(signedCheckpoints(journal)).toEqual([{ seq: 5, hash: hash('b'), at: at() }]);
+  });
+});
+
+describe('journal : garde exécutée dans la transaction d ajout', () => {
+  it('une garde qui lève empêche l ajout ; elle voit le dernier état de la base', () => {
+    const { journal } = services();
+    const seen: Array<number | undefined> = [];
+    const entry = {
+      at: at(),
+      keyId: null,
+      kind: 'unknown' as const,
+      contentSha256: hash('0'),
+      request: {},
+      outcome: 'refused' as const,
+    };
+    journal.append(entry);
+    expect(() =>
+      journal.append(entry, () => {
+        seen.push(journal.head()?.seq);
+        throw new Error('refus de la garde');
+      }),
+    ).toThrow('refus de la garde');
+    expect(seen).toEqual([1]);
+    expect(journal.head()?.seq).toBe(1);
   });
 });

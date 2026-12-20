@@ -136,9 +136,11 @@ export class SignatureJournal {
     this.#onAppend = onAppend;
   }
 
-  append(entry: JournalEntry): JournalRecord {
+  /** `guard` : contrôle exécuté dans la transaction, avant l'ajout ; s'il lève, rien n'est ajouté. */
+  append(entry: JournalEntry, guard?: () => void): JournalRecord {
     const request = checkedRequest(entry);
     const record = runTransaction(this.#db, () => {
+      guard?.();
       const last = this.#db.prepare('SELECT seq, hash FROM signature_log ORDER BY seq DESC LIMIT 1').get() as
         | { seq: number; hash: string }
         | undefined;
