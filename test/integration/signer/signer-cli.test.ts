@@ -46,6 +46,19 @@ async function withKey() {
 }
 
 describe('lockmaster signer keys list / log', () => {
+  // La base est créée au démarrage du service (ADR-0018) : le message n'envoie plus à `signer init`.
+  it.each([['keys', 'list'], ['log']])(
+    '%s sans base : 78, renvoi à sudo lockmaster init et au service',
+    async (...args) => {
+      const install = signerInstallation();
+      cleanups.push(install.cleanup);
+      const result = await signerCli([...args, '--config', install.config]);
+      expect(result.code).toBe(78);
+      expect(result.stderr).toContain('sudo lockmaster init');
+      expect(result.stderr).toContain('lockmaster-signer.service');
+      expect(result.stderr).not.toContain('signer init');
+    },
+  );
   it('keys list : identifiant, type, usage, état, dépôt et empreinte, jamais de clé privée', async () => {
     const { install, keyId } = await withKey();
     const result = await signerCli(['keys', 'list', '--config', install.config]);
