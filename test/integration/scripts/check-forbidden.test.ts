@@ -73,6 +73,8 @@ describe('scripts/check-forbidden.mjs', () => {
     ['src/db/repos/a.ts', "db.exec('CREATE TABLE t (a UNIQUE ON CONFLICT REPLACE)');\n"],
     ['src/db/repos/a.ts', "/* note */ db.prepare('INSERT OR REPLACE INTO t VALUES (1)');\n"],
     ['src/db/repos/a.ts', "const u = 'http://x'; db.prepare('INSERT OR REPLACE INTO t VALUES (1)');\n"],
+    ['src/db/migrations/0009_x.sql', 'CREATE TABLE [x/*] (a UNIQUE ON CONFLICT REPLACE); -- */\n'],
+    ['src/db/migrations/0009_x.sql', 'SELECT 1; -- INSERT OR REPLACE en fin de ligne\n'],
   ])("refuse un remplacement qui contournerait un trigger d'ajout seul : %s (%#)", (path, content) => {
     const root = tree({ [path]: content });
     const result = runScript(SCRIPT, [root]);
@@ -99,6 +101,16 @@ describe('scripts/check-forbidden.mjs', () => {
     ['src/audit/recorder.ts', '/*\n * note\n */ const t = db as Tx;\n'],
     ['src/audit/recorder.ts', 'class A {\n  *rows() {\n    yield db as Tx;\n  }\n}\n'],
     ['src/audit/recorder.ts', "const u = 'http://x'; const t = db as Tx;\n"],
+    ['src/audit/recorder.ts', 'const t = db as (Tx);\n'],
+    ['src/audit/recorder.ts', 'const t = db as ( Tx );\n'],
+    ['src/audit/recorder.ts', 'interface Handle extends Tx {}\nconst t = db as unknown as Handle;\n'],
+    // Lectures faussées par une expression régulière ou un gabarit imbriqué : la ligne brute reste contrôlée.
+    ['src/audit/recorder.ts', 'const re = /[/*]/;\nconst t = db as Tx;\n// */\n'],
+    ['src/audit/recorder.ts', 'const re = /[//]/; const t = db as Tx;\n'],
+    // Gabarit imbriqué dont l'expression contient un accent grave, écrit en deux morceaux pour le lint.
+    ['src/audit/recorder.ts', ['const x = `$', '{"`"}`; const y = "//"; const t = db as Tx;\n'].join('')],
+    // Un commentaire en fin de ligne ne masque pas la ligne : il est contrôlé avec elle.
+    ['src/audit/recorder.ts', 'const a = 1; // db as Tx\n'],
   ])('refuse de fabriquer un Tx hors de src/db/tx.ts : %s (%#)', (path, content) => {
     const root = tree({ [path]: content });
     const result = runScript(SCRIPT, [root]);
@@ -127,9 +139,9 @@ describe('scripts/check-forbidden.mjs', () => {
         ' * const t = db as Tx;',
         ' */',
         'export function record(tx: Tx, rows: Array<Tx>, next: Promise<Tx>): Map<string, Tx> {',
-        '  return withTx<Tx>(tx); // fin de ligne : db as Tx',
+        '  return withTx<Tx>(tx); // fin de ligne',
         '}',
-        "const url = 'http://exemple/'; // db as Tx",
+        "const url = 'http://exemple/'; // commentaire",
         'const quote = "/* pas un commentaire */";',
         '',
       ].join('\n'),
@@ -143,13 +155,13 @@ describe('scripts/check-forbidden.mjs', () => {
     const root = tree({
       'src/db/a.ts': [
         '// Sans recursive_triggers, INSERT OR REPLACE supprimerait sans trigger.',
-        "replace(x, 'a', 'b'); // ON CONFLICT REPLACE",
+        "replace(x, 'a', 'b'); // remplacement",
         '/* REPLACE INTO */ const y = 1;',
         '',
       ].join('\n'),
       'src/db/migrations/0009_x.sql': [
         '-- bloque aussi INSERT OR REPLACE et ON CONFLICT REPLACE',
-        "SELECT replace(name, 'a', 'b') FROM t; -- OR REPLACE",
+        "SELECT replace(name, 'a', 'b') FROM t; -- remplacement",
         '/* REPLACE INTO */',
         'INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET b = 1;',
         'INSERT INTO t VALUES (2) ON CONFLICT DO NOTHING;',

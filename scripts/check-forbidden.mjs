@@ -40,17 +40,19 @@ const WEB_RULES = [
 ];
 
 // Un remplacement SQL (INSERT OR REPLACE, REPLACE INTO, contrainte ON CONFLICT REPLACE, `orReplace()` de
-// Kysely) supprime puis insère : il contournerait les triggers d'ajout seul (audit, décisions). Les
-// commentaires peuvent en parler.
+// Kysely) supprime puis insère : il contournerait les triggers d'ajout seul (audit, décisions). Un
+// commentaire sur sa propre ligne peut en parler (voir `codeToCheck`).
 const REPLACE = /\bOR\s+REPLACE\b|\bREPLACE\s+INTO\b|\bON\s+CONFLICT\s+REPLACE\b|\.orReplace\s*\(|\.replaceInto\s*\(/i;
 // `Tx` n'est qu'un marquage de type : seul src/db/tx.ts en fabrique un (invariant 9 tenu par le compilateur).
-// Formes refusées ailleurs : `as Tx` (ou `as espace.Tx`), conversion `<Tx>valeur`, `import('...').Tx`, alias
-// d'import ou d'export (`Tx as T`) et alias de type (`type T = Tx`), qui permettraient ensuite `as T`.
-// Garde heuristique, pas un analyseur : une conversion indirecte (`as never`, `as any`, `as Parameters<...>[0]`,
-// interface qui étend Tx) lui échappe ; `as never` n'est pas interdit partout (usages légitimes), la revue
-// reste nécessaire.
+// Formes refusées ailleurs : `as Tx` (ou `as espace.Tx`, `as (Tx)`), conversion `<Tx>valeur`,
+// `import('...').Tx`, alias d'import ou d'export (`Tx as T`), alias de type (`type T = Tx`) et type qui
+// étend Tx (`extends Tx`, aucun usage dans src/), qui permettraient ensuite `as T`.
+// Garde heuristique, pas un analyseur : une conversion indirecte (`as never`, `as any`, `as Parameters<...>[0]`)
+// lui échappe ; `as never` n'est pas interdit partout (usages légitimes), la revue reste nécessaire.
 const TX_FORGERIES = [
   /\bas\s+(?:[\w$]+\s*\.\s*)*Tx\b/,
+  /\bas\s*\(\s*Tx\s*\)/,
+  /\bextends\s+Tx\b/,
   /(?<![\w$])<\s*Tx\s*>/,
   /\)\s*\.\s*Tx\b/,
   /\bTx\s+as\s+[\w$]+/,
@@ -61,8 +63,10 @@ const TX_FORGERIES = [
 // commentaire sur la même ligne reste contrôlé. Les chaînes sont reconnues pour ne pas prendre `'http://'`
 // ou `'--'` pour un commentaire. SQL : commentaires `--` et en bloc, chaînes '...' et "..." ; TypeScript :
 // commentaires `//` et en bloc, chaînes '...', "..." et `...`, échappement par `\`. Une chaîne simple non
-// fermée s'arrête à la fin de la ligne. Limite : une expression régulière littérale qui contient un début de
-// commentaire ou un guillemet non échappé fausse la lecture de sa ligne (ou du bloc).
+// fermée s'arrête à la fin de la ligne. Cette lecture peut être faussée : une expression régulière littérale
+// qui contient un début de commentaire ou un guillemet, un gabarit imbriqué dont l'expression contient un
+// accent grave (`${"`"}`), un identifiant SQL entre crochets qui contient `/*`. `codeToCheck` la complète
+// donc par les lignes brutes.
 function withoutComments(text, sql) {
   const lineComment = sql ? '--' : '//';
   const quotes = sql ? `'"` : `'"\``;
@@ -93,6 +97,17 @@ function withoutComments(text, sql) {
   return out;
 }
 
+// Texte contrôlé par les règles Tx et REPLACE : union du texte sans commentaires et des lignes brutes qui ne
+// commencent pas par un commentaire (`//`, `--` en SQL, `/*`, `*`). Une lecture faussée ne masque donc pas
+// une ligne de code ; en contrepartie, un commentaire en fin de ligne est contrôlé avec sa ligne. Limite
+// restante : une ligne de code qui commence par `*` (suite d'une multiplication) à l'intérieur d'un faux
+// commentaire en bloc.
+function codeToCheck(text, sql) {
+  const commentLine = sql ? /^\s*(--|\/\*|\*)/ : /^\s*(\/\/|\/\*|\*)/;
+  const rawLines = text.split('\n').filter((line) => !commentLine.test(line));
+  return `${withoutComments(text, sql)}\n${rawLines.join('\n')}`;
+}
+
 function* walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
@@ -113,7 +128,7 @@ for (const rel of walk(root)) {
   const text = readFileSync(join(root, rel), 'utf8');
   for (const finding of aiTypoFindings(text)) findings.push(`${rel} : caractère interdit ${finding}`);
   const isSql = /^src\/.*\.sql$/.test(rel);
-  const code = isSource || isSql ? withoutComments(text, isSql) : '';
+  const code = isSource || isSql ? codeToCheck(text, isSql) : '';
   if (REPLACE.test(code)) {
     findings.push(
       `${rel} : OR REPLACE / REPLACE INTO / ON CONFLICT REPLACE interdit, contourne les triggers d'ajout seul (invariant 9)`,
@@ -121,7 +136,9 @@ for (const rel of walk(root)) {
   }
   if (!isSource) continue;
   if (rel !== 'src/db/tx.ts' && TX_FORGERIES.some((pattern) => pattern.test(code))) {
-    findings.push(`${rel} : as Tx, <Tx>, alias de Tx ou import('...').Tx réservés à src/db/tx.ts (invariant 9)`);
+    findings.push(
+      `${rel} : as Tx, <Tx>, extends Tx, alias de Tx ou import('...').Tx réservés à src/db/tx.ts (invariant 9)`,
+    );
   }
   const rules = rel.startsWith('src/web/') ? [...SRC_RULES, ...WEB_RULES] : SRC_RULES;
   // Un gestionnaire 404 supplémentaire échapperait au contrôle d'accès (src/http/authorize.ts).
