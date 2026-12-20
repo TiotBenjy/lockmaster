@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { canonicalJson } from '../domain/canonical-json.js';
 import { LockmasterError } from '../domain/errors.js';
+import { KEY_ID } from '../domain/signing-key.js';
 import { runTransaction } from '../system/sqlite-tx.js';
 
 // Journal de signatures du signataire (ADR-0009, docs/05 signature_log) : chaque signature ou refus est
@@ -58,11 +59,17 @@ interface Row {
 
 const GENESIS = '0'.repeat(64);
 const SHA256 = /^[0-9a-f]{64}$/;
-const KEY_ID = /^[0-9A-Za-z_-]{1,64}$/;
 const MAX_PAGE = 1000;
 const MAX_REQUEST_BYTES = 4096;
 const MAX_REQUEST_DEPTH = 8;
 const MAX_REASON_LENGTH = 512;
+
+const INSERT = `INSERT INTO signature_log (seq, at, key_id, kind, content_sha256, request, outcome, reason, prev_hash, hash)
+  VALUES (@seq, @at, @key_id, @kind, @content_sha256, @request, @outcome, @reason, @prev_hash, @hash)`;
+const SELECT_HEAD = 'SELECT seq, hash FROM signature_log ORDER BY seq DESC LIMIT 1';
+const SELECT_PAGE = 'SELECT * FROM signature_log WHERE seq > ? ORDER BY seq LIMIT ?';
+const SELECT_LAST_CHECKPOINT =
+  "SELECT request FROM signature_log WHERE kind = 'audit-checkpoint' AND outcome = 'signed' ORDER BY seq DESC LIMIT 1";
 
 /** Contexte journalisé d'un point de contrôle d'audit signé : état de référence de la monotonie (SEC-21). */
 const signedCheckpointSchema = z.strictObject({
@@ -71,6 +78,9 @@ const signedCheckpointSchema = z.strictObject({
   at: z.number().int().min(0),
 });
 export type SignedCheckpoint = z.infer<typeof signedCheckpointSchema>;
+
+/** Empreinte journalisée (`contentSha256`) d'un contenu signé, d'une clé publique ou d'une demande ; texte en UTF-8. */
+export const contentSha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
 
 const invalid = (reason: string) => new LockmasterError('SIGNER_LOG_INVALID', `entrée de journal refusée : ${reason}`);
 
@@ -105,9 +115,7 @@ function checkedRequest(entry: JournalEntry): string {
 
 function chainHash(row: Omit<Row, 'hash'>): string {
   const fields = [row.seq, row.at, row.key_id, row.kind, row.content_sha256, row.request, row.outcome, row.reason];
-  return createHash('sha256')
-    .update(`${row.prev_hash}\n${JSON.stringify(fields)}`, 'utf8')
-    .digest('hex');
+  return contentSha256(`${row.prev_hash}\n${JSON.stringify(fields)}`);
 }
 
 const toRecord = (row: Row): JournalRecord => ({
@@ -141,9 +149,7 @@ export class SignatureJournal {
     const request = checkedRequest(entry);
     const record = runTransaction(this.#db, () => {
       guard?.();
-      const last = this.#db.prepare('SELECT seq, hash FROM signature_log ORDER BY seq DESC LIMIT 1').get() as
-        | { seq: number; hash: string }
-        | undefined;
+      const last = this.head();
       const row: Omit<Row, 'hash'> = {
         seq: (last?.seq ?? 0) + 1,
         at: entry.at,
@@ -156,12 +162,7 @@ export class SignatureJournal {
         prev_hash: last?.hash ?? GENESIS,
       };
       const full: Row = { ...row, hash: chainHash(row) };
-      this.#db
-        .prepare(
-          `INSERT INTO signature_log (seq, at, key_id, kind, content_sha256, request, outcome, reason, prev_hash, hash)
-           VALUES (@seq, @at, @key_id, @kind, @content_sha256, @request, @outcome, @reason, @prev_hash, @hash)`,
-        )
-        .run(full);
+      this.#db.prepare(INSERT).run(full);
       return toRecord(full);
     });
     this.#onAppend?.(record);
@@ -170,19 +171,11 @@ export class SignatureJournal {
 
   list(range: { afterSeq: number; limit: number }): JournalRecord[] {
     const { afterSeq, limit } = range;
-    if (
-      !Number.isSafeInteger(afterSeq) ||
-      afterSeq < 0 ||
-      !Number.isSafeInteger(limit) ||
-      limit < 1 ||
-      limit > MAX_PAGE
-    ) {
+    const valid = Number.isSafeInteger(afterSeq) && afterSeq >= 0 && Number.isSafeInteger(limit) && limit >= 1;
+    if (!valid || limit > MAX_PAGE) {
       throw new LockmasterError('SIGNER_LOG_RANGE', `tranche de journal invalide (1 à ${MAX_PAGE} entrées)`);
     }
-    const rows = this.#db
-      .prepare('SELECT * FROM signature_log WHERE seq > ? ORDER BY seq LIMIT ?')
-      .all(afterSeq, limit) as Row[];
-    return rows.map(toRecord);
+    return (this.#db.prepare(SELECT_PAGE).all(afterSeq, limit) as Row[]).map(toRecord);
   }
 
   /**
@@ -191,11 +184,7 @@ export class SignatureJournal {
    * filtre pas par clé. Une entrée illisible fait refuser la demande (fail closed).
    */
   lastSignedCheckpoint(): SignedCheckpoint | null {
-    const row = this.#db
-      .prepare(
-        "SELECT request FROM signature_log WHERE kind = 'audit-checkpoint' AND outcome = 'signed' ORDER BY seq DESC LIMIT 1",
-      )
-      .get() as { request: string } | undefined;
+    const row = this.#db.prepare(SELECT_LAST_CHECKPOINT).get() as { request: string } | undefined;
     if (row === undefined) return null;
     const parsed = signedCheckpointSchema.safeParse(JSON.parse(row.request));
     if (!parsed.success) throw invalid('dernier point de contrôle signé illisible');
@@ -204,10 +193,7 @@ export class SignatureJournal {
 
   /** Dernière entrée (numéro et hachage), sans parcourir la chaîne : à exporter pour détecter une troncature. */
   head(): { seq: number; hash: string } | null {
-    const row = this.#db.prepare('SELECT seq, hash FROM signature_log ORDER BY seq DESC LIMIT 1').get() as
-      | { seq: number; hash: string }
-      | undefined;
-    return row ?? null;
+    return (this.#db.prepare(SELECT_HEAD).get() as { seq: number; hash: string } | undefined) ?? null;
   }
 
   /** Recalcule toute la chaîne : numéros contigus depuis 1, chaînage et hachage de chaque entrée. */

@@ -56,9 +56,8 @@ export function resolveSignerConfigPath(cliPath: string | undefined, env: Env): 
   return chosen ? { path: chosen, explicit: true } : { path: DEFAULT_SIGNER_CONFIG_PATH, explicit: false };
 }
 
-/** Seule l'absence du fichier PAR DÉFAUT est tolérée ; un fichier illisible n'est jamais ignoré. */
-function defaultFileAbsent(path: string, explicit: boolean): boolean {
-  if (explicit) return false;
+/** Vrai seulement si le chemin n'existe pas (ENOENT) : un fichier illisible n'est jamais pris pour absent. */
+export function isMissing(path: string): boolean {
   try {
     lstatSync(path);
     return false;
@@ -76,7 +75,8 @@ export interface SignerConfigOptions {
 }
 
 export function loadSignerConfig(options: SignerConfigOptions): SignerConfig {
-  const fileMissing = defaultFileAbsent(options.path, options.explicit ?? true);
+  // Seule l'absence du fichier PAR DÉFAUT est tolérée.
+  const fileMissing = options.explicit === false && isMissing(options.path);
   const fromFile = fileMissing ? {} : readTomlFile(options.path);
   const doc = applyEnvOverrides(fromFile, options.env, {
     prefix: 'LOCKMASTER_SIGNER__',

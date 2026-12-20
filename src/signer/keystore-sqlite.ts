@@ -97,10 +97,8 @@ export class SqliteKeyStore implements KeyStore {
   }
 
   #requireMasterKey(): Buffer {
-    if (this.#masterKey === null) {
-      throw new LockmasterError('SIGNER_MASTER_KEY_REQUIRED', 'clé maîtresse du signataire nécessaire');
-    }
-    return this.#masterKey;
+    if (this.#masterKey !== null) return this.#masterKey;
+    throw new LockmasterError('SIGNER_MASTER_KEY_REQUIRED', 'clé maîtresse du signataire nécessaire');
   }
 
   insert(key: NewKey): void {
