@@ -10,7 +10,7 @@ import { migrateSignerDatabase } from '../../../src/signer/migrations.js';
 import { type KeyGenerators, SignerOperations } from '../../../src/signer/operations.js';
 import { RateLimiter } from '../../../src/signer/rate-limit.js';
 import { SignerSigning } from '../../../src/signer/signing.js';
-import { openSignerDatabase, type SignerDb } from '../../../src/signer/store.js';
+import { markSignerDatabase, openSignerDatabase, type SignerDb } from '../../../src/signer/store.js';
 import { runTransaction } from '../../../src/system/sqlite-tx.js';
 import { FakeRandom } from '../../fakes/random.js';
 
@@ -42,6 +42,9 @@ let db: SignerDb;
 
 function open(): SignerDb {
   db = openSignerDatabase(join(dir, 'signer.db'), { create: true });
+  // Marquée comme en production (prepareSignerDatabase) : une base non marquée qui contient des tables
+  // est refusée à la réouverture (SIGNER_DB_FOREIGN).
+  markSignerDatabase(db);
   migrateSignerDatabase(db, 0);
   return db;
 }
