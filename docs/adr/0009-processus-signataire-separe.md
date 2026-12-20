@@ -171,3 +171,35 @@ arrivent avec la publication RPM (M5), où `rpm -K` et `dnf` (`gpgcheck=1`, `rep
 permettent de valider les signatures produites par un vrai client. D'ici là, le signataire les refuse
 comme un type inconnu et journalise le refus (type `unknown`). Leurs contrôles restent ceux du tableau :
 la décision d'origine n'est pas modifiée, seul son calendrier l'est.
+
+## Amendement (2026-12-19, suite) : points de contrôle d'audit monotones
+
+Constat de revue : le contrôle `audit-checkpoint` du tableau (« structure `{seq, hash, at}` uniquement »)
+laissait une application compromise faire signer des points de contrôle pour une chaîne d'audit
+réécrite (même `seq` avec un autre hachage, ou `seq` qui recule). Seuls le journal du signataire et
+l'export hors hôte le révélaient, après coup.
+
+Le contrôle s'ajoute à celui du tableau. Le signataire refuse, avec journalisation du refus comme pour
+tout contrôle :
+- un `seq` inférieur au dernier `seq` signé, ou égal avec un autre `hash` (`SIGNER_CHECK_SEQUENCE`).
+  Le même `seq` avec le même `hash` est accepté : c'est une relance ;
+- un `at` antérieur de plus de `max_clock_skew` au `at` du dernier point signé, ou en avance de plus de
+  `max_clock_skew` sur l'horloge du signataire (`SIGNER_CHECK_DATE`). Sans cette seconde borne, un `at`
+  lointain empêcherait de signer tout point suivant.
+
+L'état de référence est la dernière entrée `audit-checkpoint` signée du journal de signatures, dont le
+contexte journalisé porte désormais `{seq, hash, at}` (auparavant `{seq}` seul). Pas de table ni de
+migration : le journal est déjà append-only, chaîné et écrit dans la même base, donc l'état survit au
+redémarrage et ne vient jamais de la demande. Le contrôle est refait juste avant l'ajout au journal,
+après la signature : deux demandes concurrentes ne sont pas signées contre le même état.
+
+Toutes les clés d'audit forment une seule lignée (une clé d'audit non retirée au plus, sans dépôt) :
+l'état ne dépend pas de la clé, il survit à une rotation comme à un retrait suivi d'une nouvelle clé
+d'audit. Aucune opération du socket ne le remet à zéro.
+
+Conséquences :
+- après une restauration de la base de l'application (M9), les points de contrôle sont refusés tant que
+  la chaîne restaurée n'a pas dépassé le dernier `seq` signé ; ce refus est exact (la chaîne a changé)
+  et la procédure de restauration devra le traiter ;
+- une application compromise peut encore faire signer un `seq` très grand et bloquer les points
+  suivants : c'est un déni de service, visible au journal, de la même classe que le retrait d'une clé.

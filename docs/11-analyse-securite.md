@@ -315,7 +315,10 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
 - **Exigence** (M2/M9) : points de contrôle **périodiques** (horaires et tous les N événements) signés
   par la clé d'audit dédiée et **exportés hors hôte** (syslog, webhook, stockage WORM) : détecte la
   troncature de fin de chaîne ; la clé de réglage `audit.purge_in_progress` et tout réglage réservé sont
-  hors de portée de `PATCH /settings`.
+  hors de portée de `PATCH /settings`. Le signataire refuse et journalise un point de contrôle qui recule
+  (`seq` inférieur au dernier signé, même `seq` avec un autre hachage, `at` qui recule au-delà de
+  `max_clock_skew`), d'après son propre journal de signatures (ADR-0009, amendement du 2026-12-19, suite ;
+  test : `test/security/SEC-21-signer-checkpoint-monotone.test.ts`).
 
 ### SEC-22 (M) : Épuisement de ressources
 - **Exigence** (M4/M7) : clés de configuration `limits.*` : uploads simultanés et octets par principal,
