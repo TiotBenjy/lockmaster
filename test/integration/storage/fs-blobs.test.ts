@@ -9,8 +9,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { type FileHandle, open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FsBlobs } from '../../../src/storage/fs-blobs.js';
 import { describeBlobStoreContract } from '../../contracts/blob-store.contract.js';
 import { FakeRandom } from '../../fakes/random.js';
@@ -21,13 +22,35 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-function storage() {
-  const { root, cleanup } = makeTree({ 'data/keep': '' });
+type SyncDirectory = (dir: string) => Promise<void>;
+
+function storage(syncDirectory?: SyncDirectory, files: Record<string, string> = { 'data/keep': '' }) {
+  const { root, cleanup } = makeTree(files);
   cleanups.push(cleanup);
   const blobsDir = join(root, 'data/blobs');
   const tmpDir = join(root, 'data/tmp');
-  const blobs = new FsBlobs({ blobsDir, tmpDir, random: new FakeRandom('blobs') });
+  const random = new FakeRandom('blobs');
+  const blobs = new FsBlobs(
+    syncDirectory === undefined ? { blobsDir, tmpDir, random } : { blobsDir, tmpDir, random, syncDirectory },
+  );
   return { root, blobsDir, tmpDir, blobs };
+}
+
+// Synchronisation de dossier observée : chaque appel note le dossier et la présence du blob à sa place.
+function recordingStorage(files?: Record<string, string>) {
+  const events: string[] = [];
+  let finalFile = '';
+  const setup = storage(async (dir) => {
+    events.push(`dir ${dir} blob=${existsSync(finalFile)}`);
+  }, files);
+  finalFile = finalPath(setup.blobsDir);
+  return { ...setup, events, finalFile };
+}
+
+// Chemin complet synchronisé pour CONTENT, du dossier du blob au parent de la racine des blobs.
+function blobChain(blobsDir: string): string[] {
+  const cd = dirname(finalPath(blobsDir));
+  return [cd, dirname(cd), join(blobsDir, 'sha256'), blobsDir, dirname(blobsDir)];
 }
 
 async function* once(data: Uint8Array): AsyncIterable<Uint8Array> {
@@ -123,6 +146,72 @@ describe('FsBlobs : stockage sur disque', () => {
     await expect(blobs.has(SHA)).resolves.toBe(false);
   });
 
+  it("synchronise le fichier, puis le lie, puis son dossier et chaque parent jusqu'au parent de la racine préexistante", async () => {
+    const { blobsDir, events, finalFile, blobs } = recordingStorage();
+    mkdirSync(blobsDir);
+    const probe = await open(join(blobsDir, '..', 'keep'), 'r');
+    const fileHandle = Object.getPrototypeOf(probe) as FileHandle;
+    await probe.close();
+    const originalSync = fileHandle.sync;
+    const spy = vi.spyOn(fileHandle, 'sync').mockImplementation(function (this: FileHandle) {
+      events.push(`file blob=${existsSync(finalFile)}`);
+      return originalSync.call(this);
+    });
+    try {
+      await blobs.write(once(CONTENT), { maxBytes: 1 << 20 });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(events).toEqual(['file blob=false', ...blobChain(blobsDir).map((dir) => `dir ${dir} blob=true`)]);
+  });
+
+  it("synchronise aussi le parent de la racine des blobs quand elle vient d'être créée", async () => {
+    const { blobsDir, events, blobs } = recordingStorage();
+    await blobs.write(once(CONTENT), { maxBytes: 1 << 20 });
+    expect(events.at(-1)).toBe(`dir ${dirname(blobsDir)} blob=true`);
+  });
+
+  it('remonte au-delà quand mkdir(tmpDir) a créé un ancêtre commun de la racine des blobs', async () => {
+    const { root, blobsDir, events, blobs } = recordingStorage({ keep: '' });
+    await blobs.write(once(CONTENT), { maxBytes: 1 << 20 });
+    expect(events).toEqual([...blobChain(blobsDir), root].map((dir) => `dir ${dir} blob=true`));
+  });
+
+  // Un autre écrivain peut avoir créé et lié sans avoir encore synchronisé : le doublon ne rend la main
+  // qu'après avoir synchronisé lui-même tout le chemin.
+  it('doublon (EEXIST) : synchronise le dossier du blob et ses parents avant de rendre la main', async () => {
+    const { blobsDir, events, blobs } = recordingStorage();
+    await blobs.write(once(CONTENT), { maxBytes: 1 << 20 });
+    events.splice(0);
+    expect((await blobs.write(once(CONTENT), { maxBytes: 1 << 20 })).created).toBe(false);
+    expect(events).toEqual(blobChain(blobsDir).map((dir) => `dir ${dir} blob=true`));
+  });
+
+  // Racine absente, deux écrivains : un seul crée la racine, mais aucun ne rend la main avant d'avoir
+  // lui-même synchronisé son entrée dans le dossier parent.
+  it('deux écritures concurrentes, racine absente : chacune synchronise le parent de la racine', async () => {
+    const { root, cleanup } = makeTree({ 'data/keep': '' });
+    cleanups.push(cleanup);
+    const blobsDir = join(root, 'data/blobs');
+    const tmpDir = join(root, 'data/tmp');
+    const writer = (seed: string, synced: string[]) =>
+      new FsBlobs({
+        blobsDir,
+        tmpDir,
+        random: new FakeRandom(seed),
+        syncDirectory: async (dir) => void synced.push(dir),
+      });
+    const syncedA: string[] = [];
+    const syncedB: string[] = [];
+    const other = new TextEncoder().encode('autre paquet\n'.repeat(1000));
+    await Promise.all([
+      writer('a', syncedA).write(once(CONTENT), { maxBytes: 1 << 20 }),
+      writer('b', syncedB).write(once(other), { maxBytes: 1 << 20 }),
+    ]);
+    expect(syncedA).toContain(dirname(blobsDir));
+    expect(syncedB).toContain(dirname(blobsDir));
+  });
+
   it("ne lit pas à travers un lien symbolique posé à l'emplacement du blob", async () => {
     const { root, blobsDir, blobs } = storage();
     const path = finalPath(blobsDir);
@@ -135,5 +224,29 @@ describe('FsBlobs : stockage sur disque', () => {
       }
     };
     await expect(read()).rejects.toMatchObject({ code: 'BLOB_NOT_FOUND' });
+  });
+});
+
+describe('FsBlobs : échec de synchronisation de dossier (fail-closed)', () => {
+  const where = {
+    'dossier du blob': (blobsDir: string) => dirname(finalPath(blobsDir)),
+    'racine des blobs': (blobsDir: string) => blobsDir,
+  };
+
+  it.each([
+    ['dossier du blob', 'première écriture'],
+    ['racine des blobs', 'première écriture'],
+    ['dossier du blob', 'doublon'],
+    ['racine des blobs', 'doublon'],
+  ] as const)('synchronisation du %s en échec, %s : write rejette et tmp/ reste vide', async (target, kind) => {
+    const failure = new Error('fsync de dossier en échec');
+    let failOn: string | undefined;
+    const { blobsDir, tmpDir, blobs } = storage(async (dir) => {
+      if (dir === failOn) throw failure;
+    });
+    if (kind === 'doublon') await blobs.write(once(CONTENT), { maxBytes: 1 << 20 });
+    failOn = where[target](blobsDir);
+    await expect(blobs.write(once(CONTENT), { maxBytes: 1 << 20 })).rejects.toBe(failure);
+    expect(readdirSync(tmpDir)).toEqual([]);
   });
 });
