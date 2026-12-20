@@ -11,12 +11,11 @@ import type { SignerDb } from './store.js';
 
 const WITNESS = Buffer.from('lockmaster-signer master key check v1', 'utf8');
 const CONTEXT = { table: 'master_key_check', column: 'sealed', id: '1' };
+const INSERT_WITNESS = 'INSERT INTO master_key_check (id, sealed, created_at) VALUES (1, ?, ?)';
 
-const mismatch = () =>
-  new LockmasterError(
-    'MASTER_KEY_MISMATCH',
-    "la clé maîtresse du signataire ne correspond pas à la base signer.db (clé remplacée ou base d'une autre installation)",
-  );
+const MISMATCH =
+  "la clé maîtresse du signataire ne correspond pas à la base signer.db (clé remplacée ou base d'une autre installation)";
+const mismatch = () => new LockmasterError('MASTER_KEY_MISMATCH', MISMATCH);
 
 function hasTable(db: SignerDb, name: string): boolean {
   return db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) !== undefined;
@@ -34,12 +33,8 @@ function storedWitness(db: SignerDb): Buffer | undefined {
  */
 export function verifyMasterKey(db: SignerDb, masterKey: Buffer): void {
   const sealed = storedWitness(db);
-  if (sealed !== undefined) {
-    checkWitness(sealed, masterKey);
-    return;
-  }
-  if (!hasTable(db, 'key')) return;
-  if (new SqliteKeyStore(db, masterKey).decryptsAnyKey() === false) throw mismatch();
+  if (sealed !== undefined) checkWitness(sealed, masterKey);
+  else if (hasTable(db, 'key') && new SqliteKeyStore(db, masterKey).decryptsAnyKey() === false) throw mismatch();
 }
 
 function checkWitness(sealed: Buffer, masterKey: Buffer): void {
@@ -66,10 +61,7 @@ export function recordMasterKeyCheck(db: SignerDb, masterKey: Buffer, now: numbe
         checkWitness(sealed, masterKey);
         return false;
       }
-      db.prepare('INSERT INTO master_key_check (id, sealed, created_at) VALUES (1, ?, ?)').run(
-        seal(masterKey, WITNESS, CONTEXT),
-        now,
-      );
+      db.prepare(INSERT_WITNESS).run(seal(masterKey, WITNESS, CONTEXT), now);
       return true;
     })
     .immediate();

@@ -1,9 +1,8 @@
-import { createHash } from 'node:crypto';
 import { LockmasterError } from '../domain/errors.js';
 import type { Clock } from '../domain/ports.js';
 import type { SignRequest } from '../domain/signer-protocol.js';
 import { type CheckLimits, prepareSignature } from './checks.js';
-import type { SignatureJournal } from './journal.js';
+import { contentSha256, type SignatureJournal } from './journal.js';
 import type { KeyRecord, KeyStore } from './keystore.js';
 import type { RateLimiter } from './rate-limit.js';
 
@@ -18,8 +17,6 @@ export interface SignerSigningDeps {
   rate: RateLimiter;
   limits: CheckLimits;
 }
-
-const sha256 = (content: Uint8Array) => createHash('sha256').update(content).digest('hex');
 
 export class SignerSigning {
   readonly #deps: SignerSigningDeps;
@@ -47,7 +44,7 @@ export class SignerSigning {
         at: now.getTime(),
         keyId: key.id,
         kind: request.kind,
-        contentSha256: sha256(prepared.content),
+        contentSha256: contentSha256(prepared.content),
         request: prepared.request,
         outcome: 'signed',
       },

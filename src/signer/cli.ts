@@ -57,12 +57,8 @@ const SHUTDOWN_TIMEOUT_MS = 8_000;
 
 function loadConfig(runtime: SignerCliRuntime, cliPath: string | undefined, socket: string | undefined): SignerConfig {
   const { path, explicit } = resolveSignerConfigPath(cliPath, runtime.env);
-  return loadSignerConfig({
-    path,
-    env: runtime.env,
-    explicit,
-    ...(socket === undefined ? {} : { socketPath: socket }),
-  });
+  const socketPath = socket === undefined ? {} : { socketPath: socket };
+  return loadSignerConfig({ path, env: runtime.env, explicit, ...socketPath });
 }
 
 async function serve(runtime: SignerCliRuntime, config: SignerConfig, activation: boolean): Promise<number> {
@@ -94,13 +90,8 @@ export async function runSignerCli(argv: readonly string[], runtime: SignerCliRu
   const serveOnly = values.socket !== undefined || values['socket-activation'] !== undefined;
   const logOnly = values.after !== undefined || values.limit !== undefined;
   const range = logRange(values.after, values.limit);
-  if (
-    !COMMANDS.includes(command) ||
-    (command !== 'serve' && serveOnly) ||
-    (command !== 'log' && logOnly) ||
-    range === null ||
-    (values.socket && values['socket-activation'])
-  ) {
+  const misplaced = (command !== 'serve' && serveOnly) || (command !== 'log' && logOnly);
+  if (!COMMANDS.includes(command) || misplaced || range === null || (values.socket && values['socket-activation'])) {
     runtime.stderr.write(`commande ou options invalides : « signer ${command} »\n\n${USAGE}`);
     return EXIT.USAGE;
   }

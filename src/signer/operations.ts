@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { apkKeyFingerprint, generateApkRsaKey } from '../crypto/apk-rsa.js';
 import {
   generateOpenPgpKey,
@@ -10,16 +9,8 @@ import { LockmasterError } from '../domain/errors.js';
 import type { IdGenerator } from '../domain/id.js';
 import type { Clock } from '../domain/ports.js';
 import type { GenerateKeyRequest, PublicSigningKey } from '../domain/signer-protocol.js';
-import type { KeyEventKind, SignatureJournal } from './journal.js';
-import {
-  type KeyIdentity,
-  type KeyKind,
-  type KeyPurpose,
-  type KeyRecord,
-  type KeyState,
-  type KeyStore,
-  validateKeyLine,
-} from './keystore.js';
+import { contentSha256, type KeyEventKind, type SignatureJournal } from './journal.js';
+import { type KeyRecord, type KeyState, type KeyStore, validateKeyLine } from './keystore.js';
 
 // Gestion des clés par le socket (ADR-0009) : générer, faire tourner, retirer, lister, état, journal.
 // Le matériel de clé est produit en mémoire ; l'insertion, les changements d'état et l'entrée de journal
@@ -63,19 +54,12 @@ export const productionGenerators: KeyGenerators = {
     return { ...key, expiresAt: date.getTime() + OPENPGP_KEY_VALIDITY_DAYS * DAY_MS };
   },
   async apk() {
-    const { privateKeyPem, publicKeyPem } = await generateApkRsaKey();
-    return {
-      privateKey: privateKeyPem,
-      publicKey: publicKeyPem,
-      fingerprint: apkKeyFingerprint(publicKeyPem),
-      expiresAt: null,
-    };
+    const { privateKeyPem: privateKey, publicKeyPem: publicKey } = await generateApkRsaKey();
+    return { privateKey, publicKey, fingerprint: apkKeyFingerprint(publicKey), expiresAt: null };
   },
 };
 
 const MAX_LIVE_KEYS = 512;
-
-const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 /** Échéance de la demande passée (ou client parti) : rien n'est écrit, le refus est journalisé par l'appelant. */
 function ensureNotAborted(signal: AbortSignal | undefined): void {
@@ -90,8 +74,11 @@ function toPublic(record: KeyRecord): PublicSigningKey {
   };
 }
 
-/** Clés de la même lignée : même usage, même type, même dépôt (aucun pour la clé d'audit). */
-const sameLine = (a: KeyRecord, b: { purpose: KeyPurpose; kind: KeyKind; identity: KeyIdentity | null }) =>
+/** Lignée d'une clé : usage, type et identité (aucune pour la clé d'audit). */
+type KeyLine = Pick<KeyRecord, 'purpose' | 'kind' | 'identity'>;
+
+/** Clés de la même lignée : même usage, même type, même dépôt. */
+const sameLine = (a: KeyRecord, b: KeyLine) =>
   a.purpose === b.purpose && a.kind === b.kind && a.identity?.repoName === b.identity?.repoName;
 
 export class SignerOperations {
@@ -179,7 +166,7 @@ export class SignerOperations {
   }
 
   /** Une seule clé non retirée par lignée. */
-  #ensureRoomFor(line: { purpose: KeyPurpose; kind: KeyKind; identity: KeyIdentity | null }): void {
+  #ensureRoomFor(line: KeyLine): void {
     if (this.#deps.keys.list().some((key) => key.state !== 'retired' && sameLine(key, line))) {
       throw new LockmasterError('KEY_EXISTS', 'une clé existe déjà pour ce dépôt et ce type : faire une rotation');
     }
@@ -200,17 +187,13 @@ export class SignerOperations {
     return key;
   }
 
-  #material(line: { purpose: KeyPurpose; kind: KeyKind; identity: KeyIdentity | null }, type: OpenPgpKeyType) {
+  #material(line: KeyLine, type: OpenPgpKeyType) {
     if (line.kind === 'apk-rsa') return this.#deps.generators.apk();
     const name = line.identity === null ? 'Lockmaster audit' : `Lockmaster ${line.identity.repoName}`;
     return this.#deps.generators.openpgp({ name, type, date: this.#deps.clock.now() });
   }
 
-  #insert(
-    line: { purpose: KeyPurpose; kind: KeyKind; identity: KeyIdentity | null },
-    material: KeyMaterial,
-    state: KeyState,
-  ): KeyRecord {
+  #insert(line: KeyLine, material: KeyMaterial, state: KeyState): KeyRecord {
     const record: KeyRecord = {
       id: this.#deps.newId(),
       kind: line.kind,
@@ -231,7 +214,7 @@ export class SignerOperations {
       at: this.#deps.clock.now().getTime(),
       keyId: key.id,
       kind,
-      contentSha256: sha256(key.publicKey),
+      contentSha256: contentSha256(key.publicKey),
       request,
       outcome: 'done',
     });
@@ -239,8 +222,6 @@ export class SignerOperations {
 
   #generated(key: KeyRecord, material: KeyMaterial): GeneratedKey {
     const certificate = material.revocationCertificate;
-    return certificate === undefined
-      ? { key: toPublic(key) }
-      : { key: toPublic(key), revocationCertificate: certificate };
+    return { key: toPublic(key), ...(certificate === undefined ? {} : { revocationCertificate: certificate }) };
   }
 }
