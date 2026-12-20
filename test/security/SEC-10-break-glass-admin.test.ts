@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AuditRecorder } from '../../src/audit/types.js';
 import { BREAK_GLASS_GROUP, type BreakGlassDeps, ensureBreakGlassAdmin } from '../../src/auth/bootstrap.js';
-import { PasswordHasher } from '../../src/crypto/password.js';
+import { type PasswordHash, PasswordHasher } from '../../src/crypto/password.js';
 import { type Db, openDatabase } from '../../src/db/connection.js';
 import { migrateDatabase } from '../../src/db/migrations.js';
 import { createLocalAccount } from '../../src/db/repos/accounts.js';
@@ -33,6 +33,7 @@ const deps = (audit: AuditRecorder = auditTableRecorder()): BreakGlassDeps => ({
   audit,
   clock,
   newId: createIdGenerator(clock, new FakeRandom('sec-10')),
+  passwords: hasher,
 });
 
 /** Toutes les valeurs textuelles de la base (tables, audit compris), pour y chercher un secret. */
@@ -174,4 +175,26 @@ describe('SEC-10 / SEC-18 : init ne promeut aucun compte ni groupe existant', ()
     expect(effectiveRoles(db, 'A1')).toEqual([]);
     db.close();
   }, 30_000);
+});
+
+describe('SEC-10 / docs/02 §3.3 : seule une empreinte aux paramètres de production est stockée', () => {
+  it('empreinte bien formée de coût faible (scrypt$1024$1$1$...) ou à sel nul : refusée, rien écrit', () => {
+    const salt = Buffer.alloc(16, 7).toString('base64');
+    const key = Buffer.alloc(64, 9).toString('base64');
+    for (const weak of [
+      `scrypt$1024$1$1$${salt}$${key}`,
+      `scrypt$131072$8$1$${Buffer.alloc(16).toString('base64')}$${key}`,
+    ]) {
+      const db = openBase();
+      const passwordHash = weak as PasswordHash;
+      const before = rowCounts(db);
+      expect(
+        () => tx(db, (t) => ensureBreakGlassAdmin(t, deps(), { username: 'secours', passwordHash })),
+        weak,
+      ).toThrow(expect.objectContaining({ code: 'BREAK_GLASS_PASSWORD_HASH_INVALID' }));
+      expect(rowCounts(db), weak).toEqual(before);
+      expect(before['account'] ?? 0, weak).toBe(0);
+      db.close();
+    }
+  });
 });

@@ -32,7 +32,12 @@ let secondHash: PasswordHash;
 beforeEach(async () => {
   db = openDatabase(':memory:', { create: true });
   migrateDatabase(db, 0);
-  deps = { audit: auditTableRecorder(), clock, newId: createIdGenerator(clock, new FakeRandom('bootstrap')) };
+  deps = {
+    audit: auditTableRecorder(),
+    clock,
+    newId: createIdGenerator(clock, new FakeRandom('bootstrap')),
+    passwords: hasher,
+  };
   firstHash ??= await hasher.hash('premier mot de passe');
   secondHash ??= await hasher.hash('second mot de passe');
 });
@@ -157,6 +162,17 @@ describe("ensureBreakGlassAdmin : refus (fail closed, rien n'est écrit)", () =>
     expect(() => ensure({ username: 'secours', passwordHash: plain })).toThrow(
       expect.objectContaining({ code: 'BREAK_GLASS_PASSWORD_HASH_INVALID' }),
     );
+    nothingWritten();
+  });
+
+  it("refuse une empreinte scrypt bien formée mais d'un autre coût que celui du hacheur (scrypt$1024$1$1$...)", () => {
+    const salt = Buffer.alloc(16, 7).toString('base64');
+    const key = Buffer.alloc(64, 9).toString('base64');
+    for (const weak of [`scrypt$1024$1$1$${salt}$${key}`, `scrypt$131072$8$1$${salt}$${key}`]) {
+      expect(() => ensure({ username: 'secours', passwordHash: weak as PasswordHash }), weak).toThrow(
+        expect.objectContaining({ code: 'BREAK_GLASS_PASSWORD_HASH_INVALID' }),
+      );
+    }
     nothingWritten();
   });
 

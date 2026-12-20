@@ -65,24 +65,38 @@ function wellFormed({ N, r, p }: ScryptParams): boolean {
   return powerOfTwo && small && 128 * N * r <= MAX_MEMORY / 2;
 }
 
-/** Base64 canonique (relu puis réencodé à l'identique) de `bytes` octets exactement. */
+/**
+ * Base64 canonique (relu puis réencodé à l'identique) de `bytes` octets exactement, pas tous nuls
+ * (un sel ou une sortie nuls ne viennent jamais de `hash`, qui tire le sel au hasard).
+ */
 function base64Of(text: string, bytes: number): boolean {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return false;
   const decoded = Buffer.from(text, 'base64');
-  return decoded.length === bytes && decoded.toString('base64') === text;
+  return decoded.length === bytes && decoded.toString('base64') === text && decoded.some((byte) => byte !== 0);
+}
+
+/** Paramètres d'une empreinte de forme valide (`scrypt$N$r$p$sel$hash`), sinon undefined. */
+function hashParams(value: string): ScryptParams | undefined {
+  const parts = value.split('$');
+  if (parts.length !== 6 || parts[0] !== 'scrypt') return undefined;
+  const [N, r, p] = parts.slice(1, 4).map((part) => (/^[1-9][0-9]{0,8}$/.test(part) ? Number(part) : Number.NaN));
+  const params = { N: N ?? Number.NaN, r: r ?? Number.NaN, p: p ?? Number.NaN };
+  const valid = wellFormed(params) && base64Of(parts[4] ?? '', SALT_BYTES) && base64Of(parts[5] ?? '', KEY_BYTES);
+  return valid ? params : undefined;
 }
 
 /**
  * Vrai si `value` a la forme d'une empreinte produite par `PasswordHasher.hash` (paramètres dans les
- * bornes, sel de 16 octets, sortie de 64 octets) : défense en profondeur contre un mot de passe en
- * clair stocké à la place de son empreinte. Ne dit rien du coût, vérifié à la lecture par `verify`.
+ * bornes, sel de 16 octets et sortie de 64 octets non nuls) : défense en profondeur contre un mot de
+ * passe en clair stocké à la place de son empreinte. Ne dit rien du coût : voir `PasswordHasher.isCurrent`.
  */
 export function isPasswordHash(value: string): value is PasswordHash {
-  const parts = value.split('$');
-  if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
-  const [N, r, p] = parts.slice(1, 4).map((part) => (/^[1-9][0-9]{0,8}$/.test(part) ? Number(part) : Number.NaN));
-  const params = { N: N ?? Number.NaN, r: r ?? Number.NaN, p: p ?? Number.NaN };
-  return wellFormed(params) && base64Of(parts[4] ?? '', SALT_BYTES) && base64Of(parts[5] ?? '', KEY_BYTES);
+  return hashParams(value) !== undefined;
+}
+
+/** Ce qu'exige le code qui stocke une empreinte : sa forme et les paramètres courants (src/auth/bootstrap.ts). */
+export interface PasswordHashPolicy {
+  isCurrent(value: string): value is PasswordHash;
 }
 
 /** Longueur vérifiée sur la chaîne brute, avant la normalisation NFKC qui peut l'étendre (x18). */
@@ -92,7 +106,7 @@ interface Waiter {
   resolve: () => void;
 }
 
-export class PasswordHasher {
+export class PasswordHasher implements PasswordHashPolicy {
   readonly #params: ScryptParams;
   readonly #concurrency: number;
   readonly #maxQueue: number;
@@ -126,6 +140,12 @@ export class PasswordHasher {
     const key = await this.#limited(() => derive(password, salt, this.#params), signal);
     const { N, r, p } = this.#params;
     return `scrypt$${N}$${r}$${p}$${salt.toString('base64')}$${key.toString('base64')}` as PasswordHash;
+  }
+
+  /** Vrai si `value` est une empreinte de forme valide calculée exactement avec les paramètres de ce hacheur. */
+  isCurrent(value: string): value is PasswordHash {
+    const params = hashParams(value);
+    return params?.N === this.#params.N && params.r === this.#params.r && params.p === this.#params.p;
   }
 
   /** Vérifie un mot de passe ; une empreinte stockée illisible ou hors bornes lève PASSWORD_HASH_INVALID. */

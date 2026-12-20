@@ -107,8 +107,9 @@ describe('PasswordHasher (scrypt, docs/02 §3.3)', () => {
   it('isPasswordHash reconnaît une empreinte produite par hash, jamais un mot de passe ni une forme approchée', async () => {
     const stored = await new PasswordHasher({ ...POOL, params: FAST }).hash('secret');
     expect(isPasswordHash(stored)).toBe(true);
-    const salt = Buffer.alloc(16).toString('base64');
-    const hash = Buffer.alloc(64).toString('base64');
+    const salt = Buffer.alloc(16, 7).toString('base64');
+    const hash = Buffer.alloc(64, 9).toString('base64');
+    const zero = (bytes: number) => Buffer.alloc(bytes).toString('base64');
     expect(isPasswordHash(`scrypt$131072$8$1$${salt}$${hash}`)).toBe(true);
     for (const value of [
       '',
@@ -118,12 +119,35 @@ describe('PasswordHasher (scrypt, docs/02 §3.3)', () => {
       `scrypt$131072$8$1$${salt}$${hash}$`,
       `scrypt$1000$8$1$${salt}$${hash}`,
       `scrypt$131072$0$1$${salt}$${hash}`,
-      `scrypt$131072$8$1$${Buffer.alloc(4).toString('base64')}$${hash}`,
-      `scrypt$131072$8$1$${salt}$${Buffer.alloc(16).toString('base64')}`,
-      `scrypt$131072$8$1$${salt}$${hash.replace('A', '*')}`,
+      `scrypt$131072$8$1$${Buffer.alloc(4, 7).toString('base64')}$${hash}`,
+      `scrypt$131072$8$1$${salt}$${Buffer.alloc(16, 9).toString('base64')}`,
+      `scrypt$131072$8$1$${salt}$${hash.replace(/^./, '*')}`,
       `bcrypt$131072$8$1$${salt}$${hash}`,
+      // Sel ou sortie entièrement nuls : jamais produits par hash (aléa de 16 octets).
+      `scrypt$131072$8$1$${zero(16)}$${hash}`,
+      `scrypt$131072$8$1$${salt}$${zero(64)}`,
     ]) {
       expect(isPasswordHash(value), value).toBe(false);
+    }
+  });
+
+  it('isCurrent : empreinte de la forme attendue ET aux paramètres exacts du hacheur (coût faible refusé)', async () => {
+    const hasher = new PasswordHasher({ ...POOL, params: FAST });
+    const stored = await hasher.hash('secret');
+    expect(hasher.isCurrent(stored)).toBe(true);
+    const salt = Buffer.alloc(16, 7).toString('base64');
+    const hash = Buffer.alloc(64, 9).toString('base64');
+    const production = new PasswordHasher(POOL);
+    expect(production.isCurrent(`scrypt$131072$8$1$${salt}$${hash}`)).toBe(true);
+    for (const value of [
+      stored,
+      `scrypt$1024$1$1$${salt}$${hash}`,
+      `scrypt$65536$8$1$${salt}$${hash}`,
+      `scrypt$131072$8$2$${salt}$${hash}`,
+      `scrypt$131072$8$1$${Buffer.alloc(16).toString('base64')}$${hash}`,
+      'mot de passe en clair',
+    ]) {
+      expect(production.isCurrent(value), value).toBe(false);
     }
   });
 

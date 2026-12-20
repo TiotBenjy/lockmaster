@@ -1,5 +1,5 @@
 import type { AuditRecorder } from '../audit/types.js';
-import { isPasswordHash, type PasswordHash } from '../crypto/password.js';
+import type { PasswordHash, PasswordHashPolicy } from '../crypto/password.js';
 import { createLocalAccount, findAccountByUsername } from '../db/repos/accounts.js';
 import {
   addGroupMember,
@@ -38,11 +38,13 @@ export interface BreakGlassDeps {
   audit: AuditRecorder;
   clock: Clock;
   newId: IdGenerator;
+  /** Le PasswordHasher de l'application : l'empreinte doit être à ses paramètres exacts. */
+  passwords: PasswordHashPolicy;
 }
 
 export interface BreakGlassInput {
   username: string;
-  /** Empreinte calculée par PasswordHasher.hash ; ignorée si le compte existe déjà. */
+  /** Empreinte calculée par PasswordHasher.hash ; ignorée à la relance (installation déjà complète). */
   passwordHash: PasswordHash;
   /** `cli:<nom>` ; `cli:init` par défaut. */
   actor?: string;
@@ -131,22 +133,26 @@ function createAccount(step: Step, input: BreakGlassInput): { id: string; userna
   return { id, username: input.username };
 }
 
-function checkInput(input: BreakGlassInput): void {
+function checkInput(input: BreakGlassInput, passwords: PasswordHashPolicy): void {
   if (!USERNAME.test(input.username)) {
     throw fail(
       'BREAK_GLASS_USERNAME_INVALID',
       'nom de compte invalide (lettres, chiffres, « . », « _ », « - », au plus 64 caractères)',
     );
   }
-  // Défense en profondeur : jamais un mot de passe en clair stocké à la place de son empreinte.
-  if (!isPasswordHash(input.passwordHash)) {
-    throw fail('BREAK_GLASS_PASSWORD_HASH_INVALID', "le mot de passe fourni n'est pas une empreinte scrypt");
+  // Défense en profondeur : jamais un mot de passe en clair, ni une empreinte d'un coût plus faible que
+  // celui du hacheur de l'application (docs/02 §3.3), stockés comme empreinte.
+  if (!passwords.isCurrent(input.passwordHash)) {
+    throw fail(
+      'BREAK_GLASS_PASSWORD_HASH_INVALID',
+      "le mot de passe fourni n'est pas une empreinte scrypt aux paramètres courants",
+    );
   }
 }
 
 /** Crée ou complète l'admin de secours dans la transaction `t` ; voir l'en-tête du module. */
 export function ensureBreakGlassAdmin(t: Tx, deps: BreakGlassDeps, input: BreakGlassInput): BreakGlassResult {
-  checkInput(input);
+  checkInput(input, deps.passwords);
   const step: Step = { t, deps, actor: input.actor ?? INIT_ACTOR, now: deps.clock.now().getTime() };
   const group = ensureGroup(step);
   // Un groupe qui a un membre et pas de rôle est refusé ici : un membre actif implique le rôle déjà là.
