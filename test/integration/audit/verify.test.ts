@@ -220,6 +220,15 @@ describe("empreintes de clés d'audit épinglées hors de la base", () => {
   });
 });
 
+describe('tolérance alignée sur le max_clock_skew du signataire', () => {
+  it('un signataire réglé à 1 h : écart de 50 min refusé par défaut, accepté avec toleranceMs = 1 h', async () => {
+    audit.record(1);
+    audit.checkpoint(1, NOW, NOW + 50 * MINUTE);
+    expect(await verify()).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 1 });
+    expect(await verify({ toleranceMs: 60 * MINUTE })).toMatchObject({ ok: true, checkpoints: 1 });
+  });
+});
+
 describe('empreintes épinglées : forme', () => {
   it('une empreinte épinglée en majuscules donne une vérification OK', async () => {
     audit.record(2);

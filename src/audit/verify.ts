@@ -24,6 +24,9 @@ import type { AuditHead, AuditVerification } from './types.js';
 // première anomalie rencontrée, dans l'ordre des numéros, est rendue. Un résultat OK dit ce qu'il garantit
 // (`anchored`, `keysPinned`, `uncovered`, src/audit/types.ts). Codes d'erreur des options :
 // AUDIT_VERIFY_OPTIONS.
+// Les signatures sont vérifiées à leur propre date : une clé d'audit expirée ou retirée depuis garde ses
+// points vérifiables ; une révocation forte (compromission, sans motif) les invalide tous, une révocation
+// « retirée » ou « remplacée » ne vaut qu'à partir de sa date (src/crypto/openpgp.ts).
 // Les tranches sont lues hors transaction : à lancer sur une connexion dédiée, sans purge concurrente.
 
 export interface VerifyAuditOptions {
@@ -33,7 +36,11 @@ export interface VerifyAuditOptions {
    * tenir après une purge, l'ancre doit être un point de contrôle exporté.
    */
   anchor?: AuditHead;
-  /** Écart permis entre la date de la signature et le `at` d'un point de contrôle (ms, 5 min). */
+  /**
+   * Écart permis entre la date de la signature et le `at` d'un point de contrôle (ms, 5 min par défaut).
+   * Au moins égal au `max_clock_skew` du signataire (5 min par défaut, jusqu'à 1 h) : sinon des points
+   * signés à bon droit seraient refusés. `lockmaster audit verify` le lira dans la configuration.
+   */
   toleranceMs?: number;
   /** Entrées lues par tranche (1 à 1000, 500 par défaut). */
   pageSize?: number;

@@ -479,13 +479,20 @@ fermée avant la fin fait échouer l'export (`AUDIT_EXPORT_DESTINATION`).
 par numéro croissant : `CHAIN_BROKEN` (hachage recalculé différent, ou `prev_hash` qui ne prolonge pas
 l'entrée précédente), `SEQ_GAP` (numéro manquant, ou première entrée sans genèse ni point de contrôle
 juste avant elle), `CHECKPOINT_MISMATCH` (point de contrôle différent de l'entrée couverte),
-`CHECKPOINT_SIGNATURE` (clé d'audit absente, signature invalide, ou date de signature à plus de 5 minutes
-du `at` du point de contrôle : un `at` antidaté est refusé), `TRUNCATED` (dernière entrée en deçà du dernier
+`CHECKPOINT_SIGNATURE` (clé d'audit absente, signature invalide, ou date de signature trop éloignée du
+`at` du point de contrôle : un `at` antidaté est refusé), `TRUNCATED` (dernière entrée en deçà du dernier
 point de contrôle), `ANCHOR_MISMATCH` (ancre exportée hors hôte jamais retrouvée, ou retrouvée avec un
 autre hachage). L'ancre est retrouvée comme entrée ou comme point de contrôle de son numéro : pour tenir
 après une purge, elle doit être un point de contrôle exporté (une entrée purgée sans point de contrôle à son
 numéro ne se vérifie plus). Les signatures sont vérifiées à leur propre date : une clé d'audit expirée ou
-retirée depuis garde ses points de contrôle vérifiables, une clé révoquée les invalide.
+retirée depuis garde ses points de contrôle vérifiables. Une révocation forte (compromission, ou sans
+motif, comme le certificat de révocation remis à la création) les invalide tous ; une révocation pour clé
+retirée (`retired`) ou remplacée (`superseded`) ne vaut qu'à partir de sa date. L'écart permis entre la
+date de signature et `at` (`toleranceMs`, 5 minutes par défaut) doit être au moins égal au
+`max_clock_skew` du signataire (`signer.toml`, 5 minutes par défaut, au plus 1 heure), sinon des points
+signés à bon droit sont refusés ; `lockmaster audit verify` le prendra dans la configuration de
+l'application. La vérification et l'export lisent la base par tranches, hors transaction : ils se lancent
+sur une connexion dédiée, sans purge concurrente (une purge pendant la lecture ferait croire à un trou).
 
 Un résultat valide dit ce qu'il garantit : `anchored` (ancre fournie et retrouvée), `keysPinned` (clés
 d'audit épinglées par des empreintes obtenues hors de la base, auprès du signataire ou de l'opérateur) et
