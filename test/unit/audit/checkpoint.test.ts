@@ -128,8 +128,8 @@ describe('createCheckpoint', () => {
   });
 
   it.each([
-    ['SIGNER_CHECK_CLOCK', 'horloge hors fenêtre'],
-    ['SIGNER_CHECK_SEQ', 'seq qui recule'],
+    ['SIGNER_CHECK_DATE', 'horloge hors fenêtre'],
+    ['SIGNER_CHECK_SEQUENCE', 'seq qui recule'],
     ['SIGNER_UNAVAILABLE', 'signataire injoignable'],
   ])('refus du signataire (%s) : erreur typée journalisée, rien écrit', async (code, message) => {
     record();

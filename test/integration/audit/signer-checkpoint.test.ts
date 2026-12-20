@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { SignerCheckpointSigner } from '../../../src/audit/signer-checkpoint.js';
 import type { SignerClient } from '../../../src/signer-client/client.js';
 import { describeCheckpointSignerContract } from '../../contracts/checkpoint-signer.contract.js';
@@ -6,24 +6,32 @@ import { startTestSigner, type TestSigner } from '../../helpers/test-signer.js';
 
 // Points de contrôle signés par le vrai signataire (socket Unix, ADR-0009) : l'implémentation passe la suite
 // de conformité, et refuse (fail closed) une réponse dont le contenu n'est pas le point de contrôle demandé.
+// Un signataire neuf par test : il refuse un numéro de point de contrôle qui recule (SEC-21), les tests
+// restent ainsi indépendants de leur ordre.
 
 const NOW = new Date('2026-11-22T10:00:00Z');
 const clock = { now: () => NOW };
-let running: TestSigner;
-let auditKey: { id: string; publicKey: string };
 
-beforeAll(async () => {
-  running = await startTestSigner(clock);
-  const { key } = await running.client.generateKey({ purpose: 'audit' });
-  auditKey = { id: key.id, publicKey: key.publicKey };
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-afterAll(() => running.stop());
 
-describeCheckpointSignerContract(async () => ({
-  signer: new SignerCheckpointSigner({ client: running.client, auditKeyId: () => auditKey.id }),
-  auditKey,
-  now: NOW.getTime(),
-}));
+async function signerWithAuditKey(): Promise<{ running: TestSigner; auditKey: { id: string; publicKey: string } }> {
+  const running = await startTestSigner(clock);
+  cleanups.push(() => running.stop());
+  const { key } = await running.client.generateKey({ purpose: 'audit' });
+  return { running, auditKey: { id: key.id, publicKey: key.publicKey } };
+}
+
+describeCheckpointSignerContract(async () => {
+  const { running, auditKey } = await signerWithAuditKey();
+  return {
+    signer: new SignerCheckpointSigner({ client: running.client, auditKeyId: () => auditKey.id }),
+    auditKey,
+    now: NOW.getTime(),
+  };
+});
 
 async function codeOf(action: () => Promise<unknown>): Promise<string> {
   try {
@@ -51,17 +59,17 @@ describe('SignerCheckpointSigner', () => {
   });
 
   it('contenu signé différent du point de contrôle demandé : AUDIT_CHECKPOINT_SIGNATURE_INVALID', async () => {
+    const { running, auditKey } = await signerWithAuditKey();
     const client: Pick<SignerClient, 'signAuditCheckpoint'> = {
-      signAuditCheckpoint: async (keyId, fields) => {
-        const signed = await running.client.signAuditCheckpoint(keyId, { ...fields, seq: fields.seq + 1 });
-        return signed;
-      },
+      signAuditCheckpoint: (keyId, fields) =>
+        running.client.signAuditCheckpoint(keyId, { ...fields, seq: fields.seq + 1 }),
     };
     const signer = new SignerCheckpointSigner({ client, auditKeyId: () => auditKey.id });
     expect(await codeOf(() => signer.sign(checkpoint))).toBe('AUDIT_CHECKPOINT_SIGNATURE_INVALID');
   });
 
   it("refus du signataire (clé qui n'est pas une clé d'audit) : code du signataire, typé", async () => {
+    const { running } = await signerWithAuditKey();
     const { key } = await running.client.generateKey({
       purpose: 'repo',
       kind: 'openpgp',
@@ -69,5 +77,12 @@ describe('SignerCheckpointSigner', () => {
     });
     const signer = new SignerCheckpointSigner({ client: running.client, auditKeyId: () => key.id });
     expect(await codeOf(() => signer.sign(checkpoint))).toBe('SIGNER_KEY_PURPOSE');
+  });
+
+  it("refus d'un numéro qui recule par le signataire : code du signataire, typé", async () => {
+    const { running, auditKey } = await signerWithAuditKey();
+    const signer = new SignerCheckpointSigner({ client: running.client, auditKeyId: () => auditKey.id });
+    await signer.sign({ ...checkpoint, seq: 5 });
+    expect(await codeOf(() => signer.sign({ ...checkpoint, seq: 4 }))).toBe('SIGNER_CHECK_SEQUENCE');
   });
 });

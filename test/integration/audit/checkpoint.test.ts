@@ -39,14 +39,14 @@ afterEach(async () => {
   db.close();
 });
 
-function deps(): CheckpointDeps {
+function deps(appClock = clock): CheckpointDeps {
   return {
     reader: audit,
     writer: audit,
     recorder: audit,
     signer: new SignerCheckpointSigner({ client: running.client, auditKeyId: () => activeAuditKey(db)?.id ?? null }),
     transaction: (fn) => audit.transaction(fn),
-    clock,
+    clock: appClock,
     auditKey: () => activeAuditKey(db),
     logger: createLogger(testConfig().log, logs),
   };
@@ -86,6 +86,16 @@ describe('points de contrôle signés par le vrai signataire', () => {
     expect(logs.lines.find((line) => line['event'] === 'audit.checkpoint.failed')).toMatchObject({
       code: 'AUDIT_CHECKPOINT_SIGN_FAILED',
       cause: 'KEY_NOT_FOUND',
+    });
+  });
+
+  it("horloge de l'application hors de la fenêtre du signataire : refus SIGNER_CHECK_DATE journalisé, rien écrit", async () => {
+    record();
+    const ahead = { now: () => new Date(NOW.getTime() + 2 * 3_600_000) };
+    await expect(createCheckpoint(deps(ahead))).rejects.toMatchObject({ code: 'AUDIT_CHECKPOINT_SIGN_FAILED' });
+    expect(audit.lastCheckpoint()).toBeNull();
+    expect(logs.lines.find((line) => line['event'] === 'audit.checkpoint.failed')).toMatchObject({
+      cause: 'SIGNER_CHECK_DATE',
     });
   });
 });
