@@ -25,9 +25,12 @@ function statements(sql: string): string[] {
     .filter((part) => part !== '');
 }
 
-function documentedSchema(): string {
+/** Premier bloc SQL qui suit le titre `heading` de docs/05. */
+function documentedSchema(heading = '## Tables'): string {
   const doc = readFileSync(join(REPO_ROOT, 'docs/05-modele-de-donnees.md'), 'utf8');
-  const start = doc.indexOf('```sql', doc.indexOf('## Tables'));
+  const title = doc.indexOf(heading);
+  if (title < 0) throw new Error(`titre absent de docs/05 : ${heading}`);
+  const start = doc.indexOf('```sql', title);
   return doc.slice(start + '```sql'.length, doc.indexOf('```', start + 1));
 }
 
@@ -70,6 +73,12 @@ describe("schéma de la base de l'application", () => {
     const migration = APP_MIGRATIONS[0];
     expect(migration?.name).toBe('init');
     expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema()));
+  });
+
+  it('0002_audit_chain.sql est identique à son bloc de docs/05', () => {
+    const migration = APP_MIGRATIONS[1];
+    expect(migration?.name).toBe('audit_chain');
+    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0002_audit_chain')));
   });
 
   it('une base neuve est intègre et sans référence pendante', () => {
@@ -122,12 +131,22 @@ describe("schéma de la base de l'application", () => {
     seedPackage('alice');
     humanDecision('rev');
     expect(() => run("UPDATE decision SET reason = 'x' WHERE id = 'd-rev'")).toThrow(/append-only/);
+    // Première entrée correctement chaînée (genèse), exigée depuis 0002_audit_chain.
     run(
-      "INSERT INTO audit_event (seq, at, actor, action, details, prev_hash, hash) VALUES (1, 0, 'system', 'x', '{}', 'a', 'b')",
+      "INSERT INTO audit_event (seq, at, actor, action, details, prev_hash, hash) VALUES (1, 0, 'system', 'x', '{}', ?, ?)",
+      '0'.repeat(64),
+      'b'.repeat(64),
     );
     expect(() => run("UPDATE audit_event SET actor = 'mallory'")).toThrow(/append-only/);
     expect(() => run('DELETE FROM audit_event')).toThrow(/append-only/);
     run("INSERT INTO setting (key, value, updated_at) VALUES ('audit.purge_in_progress', '1', 0)");
+    // Depuis 0002_audit_chain, seule une entrée couverte par un point de contrôle se purge.
+    expect(() => run('DELETE FROM audit_event')).toThrow(/append-only/);
+    run(
+      "INSERT INTO signing_key (id, kind, purpose, fingerprint, public_key, state, created_at) VALUES ('K', 'openpgp', 'audit', ?, 'p', 'active', 0)",
+      'a'.repeat(40),
+    );
+    run("INSERT INTO audit_checkpoint (seq, hash, signature, at, key_id) VALUES (1, ?, 's', 0, 'K')", 'b'.repeat(64));
     expect(run('DELETE FROM audit_event').changes).toBe(1);
   });
 

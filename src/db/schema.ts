@@ -391,6 +391,8 @@ export interface AuditCheckpointTable {
   hash: string;
   signature: string;
   at: number;
+  /** 0002_audit_chain : clé d'audit signataire (NULL seulement pour une ligne antérieure). */
+  key_id: string | null;
 }
 
 export interface JobTable {
