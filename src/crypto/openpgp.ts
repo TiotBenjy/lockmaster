@@ -182,6 +182,25 @@ export async function verifyClearsigned(publicKeys: string, signed: string, now:
   return result.data as string;
 }
 
+async function readDetached(signature: string): Promise<openpgp.Signature> {
+  try {
+    return await openpgp.readSignature({ armoredSignature: signature });
+  } catch {
+    throw signatureInvalid();
+  }
+}
+
+async function checkDetached(keys: openpgp.Key[], data: Uint8Array, parsed: openpgp.Signature, date: Date) {
+  let result: Verification;
+  try {
+    const message = await openpgp.createMessage({ binary: data });
+    result = await openpgp.verify({ message, signature: parsed, verificationKeys: keys, date });
+  } catch {
+    throw signatureInvalid();
+  }
+  await requireCurrentSignature(result, keys, date);
+}
+
 /** Vérifie une signature détachée en armure sur `data` ; lève OPENPGP_SIGNATURE_INVALID sinon. */
 export async function verifyDetached(
   publicKeys: string,
@@ -190,13 +209,27 @@ export async function verifyDetached(
   now: Date,
 ): Promise<void> {
   const verificationKeys = await readVerificationKeys(publicKeys);
-  let result: Verification;
-  try {
-    const message = await openpgp.createMessage({ binary: data });
-    const parsed = await openpgp.readSignature({ armoredSignature: signature });
-    result = await openpgp.verify({ message, signature: parsed, verificationKeys, date: now });
-  } catch {
-    throw signatureInvalid();
-  }
-  await requireCurrentSignature(result, verificationKeys, now);
+  await checkDetached(verificationKeys, data, await readDetached(signature), now);
+}
+
+/**
+ * Signature détachée unique, émise par la seule clé d'empreinte `fingerprint` (points de contrôle d'audit,
+ * SEC-21) : vérifiée à sa propre date de création, qui est rendue. La clé doit être valide à cette date :
+ * une clé d'audit expirée depuis garde ses anciens points de contrôle vérifiables, une révocation forte
+ * (certificat de révocation, compromission) les invalide tous. La date est choisie par le signataire :
+ * l'appelant la compare à l'horodatage qu'elle doit attester.
+ */
+export async function verifyDetachedSignedAt(
+  publicKey: string,
+  fingerprint: string,
+  data: Uint8Array,
+  signature: string,
+): Promise<Date> {
+  const keys = await readVerificationKeys(publicKey);
+  if (keys.length !== 1 || keys[0]?.getFingerprint() !== fingerprint) throw keyInvalid();
+  const parsed = await readDetached(signature);
+  const created = parsed.packets.length === 1 ? parsed.packets[0]?.created : null;
+  if (!(created instanceof Date)) throw signatureInvalid();
+  await checkDetached(keys, data, parsed, created);
+  return created;
 }
