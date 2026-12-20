@@ -140,6 +140,13 @@ describe("schéma de la base de l'application", () => {
     expect(() => run("UPDATE audit_event SET actor = 'mallory'")).toThrow(/append-only/);
     expect(() => run('DELETE FROM audit_event')).toThrow(/append-only/);
     run("INSERT INTO setting (key, value, updated_at) VALUES ('audit.purge_in_progress', '1', 0)");
+    // Depuis 0002_audit_chain, seule une entrée couverte par un point de contrôle se purge.
+    expect(() => run('DELETE FROM audit_event')).toThrow(/append-only/);
+    run(
+      "INSERT INTO signing_key (id, kind, purpose, fingerprint, public_key, state, created_at) VALUES ('K', 'openpgp', 'audit', ?, 'p', 'active', 0)",
+      'a'.repeat(40),
+    );
+    run("INSERT INTO audit_checkpoint (seq, hash, signature, at, key_id) VALUES (1, ?, 's', 0, 'K')", 'b'.repeat(64));
     expect(run('DELETE FROM audit_event').changes).toBe(1);
   });
 

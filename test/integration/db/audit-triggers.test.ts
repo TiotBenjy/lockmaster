@@ -100,6 +100,8 @@ describe("chaînage de l'audit imposé par la base", () => {
     const entry = row(1, AUDIT_GENESIS);
     expect(() => insert({ ...entry, hash: entry.hash.toUpperCase() })).toThrow(/audit chain mismatch/);
     expect(() => insert({ ...entry, hash: 'abc' })).toThrow(/audit chain mismatch/);
+    const blob = Buffer.from(entry.hash, 'ascii') as unknown as string;
+    expect(() => insert({ ...entry, hash: blob })).toThrow(/audit chain mismatch/);
   });
 
   it('refuse INSERT OR REPLACE sur une entrée existante, UPDATE et DELETE', () => {
@@ -145,6 +147,15 @@ describe("points de contrôle d'audit", () => {
     expect(() => checkpoint(1, last.hash, null)).toThrow(/audit checkpoint mismatch/);
     expect(() => checkpoint(1, last.hash, 'KREPO')).toThrow(/audit checkpoint mismatch/);
     expect(() => checkpoint(1, last.hash, 'INCONNUE')).toThrow(/audit checkpoint mismatch|FOREIGN KEY/);
+  });
+
+  it("refuse un point de contrôle signé par une clé d'audit retirée, ou au hachage non textuel", () => {
+    auditKey('KOLD', 'audit', 'retired');
+    const last = chain(1);
+    expect(() => checkpoint(1, last.hash, 'KOLD')).toThrow(/audit checkpoint mismatch/);
+    const blob = Buffer.from(last.hash, 'ascii') as unknown as string;
+    expect(() => checkpoint(1, blob)).toThrow(/audit checkpoint mismatch/);
+    expect(() => checkpoint(1, last.hash)).not.toThrow();
   });
 
   it('un point de contrôle ne se modifie, ne se remplace ni ne se supprime, même pendant une purge', () => {

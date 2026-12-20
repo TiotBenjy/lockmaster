@@ -139,3 +139,77 @@ describe('SEC-21 : audit, points de contrôle et décisions en ajout seul', () =
     expect(snapshot()).toEqual(before);
   });
 });
+
+describe('SEC-21 : la purge ne retire que les plus anciennes entrées couvertes par un point de contrôle', () => {
+  const hashes = [FIRST_HASH];
+
+  /** Ajoute les entrées 2..last, chaînées à la suite de l'entrée 1 du jeu de départ. */
+  function extend(last: number): void {
+    for (let seq = hashes.length + 1; seq <= last; seq++) {
+      const prevHash = hashes[seq - 2] ?? AUDIT_GENESIS;
+      const fields = { seq, at: NOW, actor: 'system', ip: null, action: 'test.event', target: null, details: '{}' };
+      const hash = auditHash({ ...fields, prevHash });
+      run(
+        `INSERT INTO audit_event (seq, at, actor, action, details, prev_hash, hash)
+         VALUES (?, ?, 'system', 'test.event', '{}', ?, ?)`,
+        seq,
+        NOW,
+        prevHash,
+        hash,
+      );
+      hashes.push(hash);
+    }
+  }
+
+  const checkpointAt = (seq: number) =>
+    run(
+      "INSERT INTO audit_checkpoint (seq, hash, signature, at, key_id) VALUES (?, ?, 'signature', ?, 'KAUDIT')",
+      seq,
+      hashes[seq - 1],
+      NOW,
+    );
+  const seqs = () =>
+    (db.prepare('SELECT seq FROM audit_event ORDER BY seq').all() as { seq: number }[]).map((r) => r.seq);
+
+  beforeEach(() => {
+    hashes.length = 1;
+    extend(4);
+    checkpointAt(2);
+    run("INSERT INTO setting (key, value, updated_at) VALUES ('audit.purge_in_progress', '1', 0)");
+  });
+
+  it('refuse de tronquer la fin de la chaîne, puis de la réécrire', () => {
+    expect(() => run('DELETE FROM audit_event WHERE seq >= 4')).toThrow(/append-only/);
+    expect(seqs()).toEqual([1, 2, 3, 4]);
+  });
+
+  it("refuse de purger une entrée qui n'est pas la plus ancienne", () => {
+    expect(() => run('DELETE FROM audit_event WHERE seq = 2')).toThrow(/append-only/);
+    expect(seqs()).toEqual([1, 2, 3, 4]);
+  });
+
+  it("refuse de purger l'entrée la plus ancienne si aucun point de contrôle ne la couvre", () => {
+    expect(() => run('DELETE FROM audit_event WHERE seq <= 2')).not.toThrow();
+    expect(() => run('DELETE FROM audit_event WHERE seq = 3')).toThrow(/append-only/);
+    expect(seqs()).toEqual([3, 4]);
+  });
+
+  it('aucun numéro réutilisé : une purge complète exige un point de contrôle sur la tête', () => {
+    expect(() => run('DELETE FROM audit_event')).toThrow(/append-only/);
+    checkpointAt(4);
+    expect(() => run('DELETE FROM audit_event')).not.toThrow();
+    expect(seqs()).toEqual([]);
+    const reuse = (seq: number, prevHash: string) =>
+      run(
+        `INSERT INTO audit_event (seq, at, actor, action, details, prev_hash, hash)
+         VALUES (?, ?, 'mallory', 'test.event', '{}', ?, ?)`,
+        seq,
+        NOW,
+        prevHash,
+        'e'.repeat(64),
+      );
+    expect(() => reuse(1, AUDIT_GENESIS)).toThrow(/audit chain mismatch/);
+    expect(() => reuse(4, hashes[2] ?? '')).toThrow(/audit chain mismatch/);
+    expect(() => reuse(5, hashes[3] ?? '')).not.toThrow();
+  });
+});

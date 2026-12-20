@@ -4,21 +4,32 @@
 -- Clé d'audit qui a signé le point de contrôle (NULL seulement pour une ligne antérieure à 0002).
 ALTER TABLE audit_checkpoint ADD COLUMN key_id TEXT REFERENCES signing_key(id);
 
--- Entrée suivante : seq = dernière + 1 et prev_hash = hash de la dernière ; table vide (ou purgée en
--- entier) : suite du dernier point de contrôle, sinon genèse. Bloque aussi INSERT OR REPLACE et un seq omis.
+-- Entrée suivante : seq = dernière + 1 et prev_hash = hash de la dernière ; table vide (purgée en entier) :
+-- suite du dernier point de contrôle, qui couvre alors la tête purgée (voir audit_event_purge), sinon
+-- genèse. Bloque aussi INSERT OR REPLACE, un seq omis et un hachage qui n'est pas du texte hexadécimal.
 CREATE TRIGGER audit_event_chain BEFORE INSERT ON audit_event
   WHEN NEW.seq IS NOT coalesce((SELECT max(seq) FROM audit_event), (SELECT max(seq) FROM audit_checkpoint), 0) + 1
     OR NEW.prev_hash IS NOT coalesce((SELECT hash FROM audit_event ORDER BY seq DESC LIMIT 1),
                                      (SELECT hash FROM audit_checkpoint ORDER BY seq DESC LIMIT 1),
                                      '0000000000000000000000000000000000000000000000000000000000000000')
-    OR length(NEW.hash) <> 64 OR NEW.hash GLOB '*[^0-9a-f]*'
+    OR typeof(NEW.hash) <> 'text' OR length(NEW.hash) <> 64 OR NEW.hash GLOB '*[^0-9a-f]*'
   BEGIN SELECT RAISE(ABORT, 'audit chain mismatch'); END;
 
--- Point de contrôle : hachage de l'entrée qu'il couvre, numéro encore libre, clé d'audit connue.
+-- Purge (seule suppression permise, avec audit.purge_in_progress, trigger audit_no_delete de 0001) : une à
+-- une, de la plus ancienne, et seulement sous un point de contrôle. La fin de la chaîne ne se tronque
+-- jamais, et après une purge complète la suite reprend après la tête purgée, sans réutiliser de numéro.
+CREATE TRIGGER audit_event_purge BEFORE DELETE ON audit_event
+  WHEN OLD.seq > coalesce((SELECT max(seq) FROM audit_checkpoint), 0)
+    OR OLD.seq <> (SELECT min(seq) FROM audit_event)
+  BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+
+-- Point de contrôle : hachage textuel de l'entrée qu'il couvre, numéro encore libre, clé d'audit connue et
+-- non retirée.
 CREATE TRIGGER audit_checkpoint_chain BEFORE INSERT ON audit_checkpoint
-  WHEN NEW.hash IS NOT (SELECT hash FROM audit_event WHERE seq = NEW.seq)
+  WHEN typeof(NEW.hash) <> 'text'
+    OR NEW.hash IS NOT (SELECT hash FROM audit_event WHERE seq = NEW.seq)
     OR EXISTS (SELECT 1 FROM audit_checkpoint WHERE seq = NEW.seq)
-    OR NOT EXISTS (SELECT 1 FROM signing_key WHERE id = NEW.key_id AND purpose = 'audit')
+    OR NOT EXISTS (SELECT 1 FROM signing_key WHERE id = NEW.key_id AND purpose = 'audit' AND state <> 'retired')
   BEGIN SELECT RAISE(ABORT, 'audit checkpoint mismatch'); END;
 CREATE TRIGGER audit_checkpoint_no_update BEFORE UPDATE ON audit_checkpoint
   BEGIN SELECT RAISE(ABORT, 'audit checkpoint is append-only'); END;
