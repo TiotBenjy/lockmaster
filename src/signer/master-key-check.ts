@@ -35,25 +35,42 @@ function storedWitness(db: SignerDb): Buffer | undefined {
 export function verifyMasterKey(db: SignerDb, masterKey: Buffer): void {
   const sealed = storedWitness(db);
   if (sealed !== undefined) {
-    let plain: Buffer;
-    try {
-      plain = unseal(masterKey, sealed, CONTEXT);
-    } catch {
-      throw mismatch();
-    }
-    if (plain.length !== WITNESS.length || !timingSafeEqual(plain, WITNESS)) throw mismatch();
+    checkWitness(sealed, masterKey);
     return;
   }
   if (!hasTable(db, 'key')) return;
   if (new SqliteKeyStore(db, masterKey).decryptsAnyKey() === false) throw mismatch();
 }
 
-/** Pose le témoin s'il manque (base migrée, clé maîtresse déjà vérifiée par verifyMasterKey). */
+function checkWitness(sealed: Buffer, masterKey: Buffer): void {
+  let plain: Buffer;
+  try {
+    plain = unseal(masterKey, sealed, CONTEXT);
+  } catch {
+    throw mismatch();
+  }
+  const same = plain.length === WITNESS.length && timingSafeEqual(plain, WITNESS);
+  plain.fill(0);
+  if (!same) throw mismatch();
+}
+
+/**
+ * Pose le témoin s'il manque, ou vérifie celui qu'un autre processus aurait posé entre-temps (lecture et
+ * écriture dans une même transaction BEGIN IMMEDIATE). Rend vrai si le témoin vient d'être posé.
+ */
 export function recordMasterKeyCheck(db: SignerDb, masterKey: Buffer, now: number): boolean {
-  if (storedWitness(db) !== undefined) return false;
-  db.prepare('INSERT INTO master_key_check (id, sealed, created_at) VALUES (1, ?, ?)').run(
-    seal(masterKey, WITNESS, CONTEXT),
-    now,
-  );
-  return true;
+  return db
+    .transaction(() => {
+      const sealed = storedWitness(db);
+      if (sealed !== undefined) {
+        checkWitness(sealed, masterKey);
+        return false;
+      }
+      db.prepare('INSERT INTO master_key_check (id, sealed, created_at) VALUES (1, ?, ?)').run(
+        seal(masterKey, WITNESS, CONTEXT),
+        now,
+      );
+      return true;
+    })
+    .immediate();
 }

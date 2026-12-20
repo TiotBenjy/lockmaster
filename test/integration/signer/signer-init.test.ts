@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -189,7 +189,10 @@ describe('lockmaster signer serve : initialisation au démarrage (ADR-0018)', ()
       expect(result.stderr).toContain('ne correspond pas');
       expect(result.code).toBe(78);
     }
+    // Garanti : fichier de base identique, aucune page en attente dans le journal WAL. La connexion en
+    // lecture seule peut laisser un -wal vide et un -shm (fichiers de SQLite, sans contenu de la base).
     expect(readFileSync(path).equals(before)).toBe(true);
+    if (existsSync(`${path}-wal`)) expect(statSync(`${path}-wal`).size).toBe(0);
     const reopened = new Database(path, { readonly: true });
     expect(reopened.pragma('application_id', { simple: true })).toBe(SIGNER_APPLICATION_ID);
     reopened.close();
@@ -247,6 +250,22 @@ describe('lockmaster signer init (dev, conteneurs ; ADR-0018)', () => {
     expect(existsSync(keyFile)).toBe(false);
     expect(existsSync(join(dataDir, 'signer.db'))).toBe(true);
     expect((await run(['init', '--config', config], env)).code).toBe(0);
+  });
+
+  // Une base existe déjà : la clé qui la chiffre a disparu. En créer une nouvelle rendrait toutes les clés
+  // de signature indéchiffrables ; init refuse et ne crée aucun fichier de clé.
+  it('base existante et clé absente : NOT_INITIALIZED (78), aucune clé générée', async () => {
+    const { root, config, keyFile, dataDir } = install();
+    const key = credential(root);
+    expect((await run(['init', '--config', config], { LOCKMASTER_SIGNER__SECURITY__MASTER_KEY_FILE: key })).code).toBe(
+      0,
+    );
+    expect(existsSync(join(dataDir, 'signer.db'))).toBe(true);
+    const result = await run(['init', '--config', config]);
+    expect(result.code).toBe(78);
+    expect(result.stderr).toContain('la base du signataire existe déjà');
+    expect(result.stderr).toContain(keyFile);
+    expect(existsSync(keyFile)).toBe(false);
   });
 
   it('à la main, sans clé ni droit de la créer : erreur 78 qui renvoie à « sudo lockmaster init »', async () => {

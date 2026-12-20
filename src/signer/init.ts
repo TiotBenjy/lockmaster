@@ -24,7 +24,7 @@ const PACKAGE_HINT_UNREADABLE =
   'la base est initialisée au démarrage de lockmaster-signer.service, inutile de lancer `signer init`';
 export const PACKAGE_HINT_MISSING = 'paquets : lancer « sudo lockmaster init » ; conteneurs : monter la clé en secret';
 
-function checkOrCreateKey(keyFile: string): { line: string; masterKey: Buffer } {
+function checkOrCreateKey(keyFile: string, databasePath: string): { line: string; masterKey: Buffer } {
   if (existsSync(keyFile)) {
     let content: Buffer;
     try {
@@ -36,6 +36,15 @@ function checkOrCreateKey(keyFile: string): { line: string; masterKey: Buffer } 
       throw error;
     }
     return { line: `clé maîtresse du signataire existante conservée : ${keyFile}`, masterKey: parseMasterKey(content) };
+  }
+  // Une base existe : la clé qui chiffre ses clés de signature a disparu. En générer une autre rendrait
+  // la base inutilisable ; il faut restaurer la clé d'origine (sauvegarde).
+  if (existsSync(databasePath)) {
+    throw new LockmasterError(
+      'NOT_INITIALIZED',
+      `clé maîtresse du signataire absente (${keyFile}) alors que la base du signataire existe déjà ` +
+        `(${databasePath}) : aucune clé créée ; restaurer la clé d'origine depuis la sauvegarde`,
+    );
   }
   const text = generateMasterKeyText();
   try {
@@ -53,7 +62,10 @@ function checkOrCreateKey(keyFile: string): { line: string; masterKey: Buffer } 
 }
 
 export function initSigner(config: SignerConfig, clock: Clock = signerSystemClock): string[] {
-  const { line, masterKey } = checkOrCreateKey(config.security.master_key_file);
+  const { line, masterKey } = checkOrCreateKey(
+    config.security.master_key_file,
+    signerDatabasePath(config.server.data_dir),
+  );
   return [line, ...prepareSignerDatabase(config, clock, masterKey)];
 }
 
@@ -76,8 +88,9 @@ export function prepareSignerDatabase(config: SignerConfig, clock: Clock, master
   }
   const path = signerDatabasePath(dir);
   const existed = existsSync(path);
-  // Contrôles en lecture seule d'abord (base étrangère, témoin) : un refus n'écrit rien, pas même le
-  // passage en WAL d'une base encore en journal classique.
+  // Contrôles en lecture seule d'abord (base étrangère, témoin) : sur un refus, le fichier de base reste
+  // inchangé, pas même passé en WAL s'il était en journal classique. SQLite peut laisser un -wal vide et
+  // un -shm à côté d'une base WAL ouverte en lecture seule.
   if (existed) {
     const readOnly = openSignerDatabaseReadOnly(path);
     try {

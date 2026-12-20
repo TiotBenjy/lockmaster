@@ -56,7 +56,8 @@ export function openSignerDatabase(path: string, options: { create: boolean }): 
 
 /**
  * Base existante en lecture seule, sans aucun réglage qui écrit (contrôles avant toute écriture, comme le
- * témoin de clé maîtresse). Base d'une autre application : SIGNER_DB_FOREIGN.
+ * témoin de clé maîtresse) : le fichier de base reste inchangé ; pour une base WAL, SQLite peut créer un
+ * -wal vide et un -shm à côté. Base d'une autre application : SIGNER_DB_FOREIGN.
  */
 export function openSignerDatabaseReadOnly(path: string): SignerDb {
   let db: SignerDb | undefined;

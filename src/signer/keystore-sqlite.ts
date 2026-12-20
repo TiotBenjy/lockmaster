@@ -154,7 +154,8 @@ export class SqliteKeyStore implements KeyStore {
     if (rows.length === 0) return null;
     return rows.some((row) => {
       try {
-        unseal(masterKey, row.private_key_enc, sealContext(toRecord(row)));
+        // Seul le succès du déchiffrement compte : la clé privée est effacée aussitôt.
+        unseal(masterKey, row.private_key_enc, sealContext(toRecord(row))).fill(0);
         return true;
       } catch {
         return false;
