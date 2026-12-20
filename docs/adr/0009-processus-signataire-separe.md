@@ -190,7 +190,9 @@ tout contrôle :
   `at` est sorti de la fenêtre est refusée. Un `at` égal à celui du dernier point est accepté. Une horloge
   de l'application qui recule fait refuser les points jusqu'à ce qu'elle dépasse le dernier `at` signé
   (le minuteur suivant réessaie) ; un `at` en avance est borné par la même fenêtre et ne peut pas bloquer
-  les points suivants plus de `max_clock_skew`.
+  les points suivants plus de `max_clock_skew`. Si c'est l'horloge du signataire qui recule de plus de
+  `max_clock_skew` (correction NTP), les points sont refusés jusqu'à ce qu'elle rattrape le dernier `at`
+  signé : le contrôle reste fermé (fail closed), il n'a pas de mode dégradé.
 
 L'état de référence est la dernière entrée `audit-checkpoint` signée du journal de signatures, dont le
 contexte journalisé porte désormais `{seq, hash, at}` (auparavant `{seq}` seul). Pas de table ni de
