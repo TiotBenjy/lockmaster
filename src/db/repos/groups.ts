@@ -34,11 +34,12 @@ export function ensureLocalGroup(db: Db, group: NewLocalGroup): string {
   return group.id;
 }
 
+/** Ajoute un membre ; rend faux s'il l'était déjà (rien n'est modifié). */
 export function addGroupMember(
   db: Db,
   member: { groupId: string; accountId: string; addedBy: string; now: number },
-): void {
-  run(
+): boolean {
+  const { changes } = run(
     db,
     qb
       .insertInto('local_group_member')
@@ -50,6 +51,7 @@ export function addGroupMember(
       })
       .onConflict((conflict) => conflict.doNothing()),
   );
+  return changes === 1;
 }
 
 export interface NewGroupRole {
@@ -61,8 +63,8 @@ export interface NewGroupRole {
   now: number;
 }
 
-/** Attribue un rôle à un groupe local, sans doublon. */
-export function ensureGroupRole(db: Db, grant: NewGroupRole): void {
+/** Attribue un rôle à un groupe local, sans doublon ; rend faux si l'attribution existait déjà. */
+export function ensureGroupRole(db: Db, grant: NewGroupRole): boolean {
   const query = qb
     .selectFrom('group_role')
     .select('id')
@@ -73,7 +75,7 @@ export function ensureGroupRole(db: Db, grant: NewGroupRole): void {
     db,
     grant.repoId === null ? query.where('repo_id', 'is', null) : query.where('repo_id', '=', grant.repoId),
   );
-  if (existing) return;
+  if (existing) return false;
   run(
     db,
     qb.insertInto('group_role').values({
@@ -87,6 +89,7 @@ export function ensureGroupRole(db: Db, grant: NewGroupRole): void {
       created_at: grant.now,
     }),
   );
+  return true;
 }
 
 export interface EffectiveRole {
@@ -108,4 +111,49 @@ export function effectiveRoles(db: Db, accountId: string): EffectiveRole[] {
     .where('account_directory_group.account_id', '=', accountId);
   const rows = all(db, local.union(directory).orderBy('role').orderBy('repo_id'));
   return rows.map((row) => ({ role: row.role, repoId: row.repo_id }));
+}
+
+export interface BreakGlassMember {
+  accountId: string;
+  username: string;
+  authSource: 'local' | 'directory';
+  totpEnabled: boolean;
+  groupId: string;
+  groupName: string;
+}
+
+/**
+ * Membres non désactivés des groupes de secours (`break_glass = 1`, ADR-0010 §4), triés par nom de
+ * compte puis de groupe : `lockmaster init` (relance), `lockmaster doctor` (au moins un compte de
+ * secours local actif avec MFA) et `security.disable_local_login` (M6). L'origine du compte est rendue :
+ * un compte d'annuaire ne peut pas se connecter quand l'annuaire est en panne.
+ */
+export function breakGlassMembers(db: Db): BreakGlassMember[] {
+  const rows = all(
+    db,
+    qb
+      .selectFrom('local_group_member')
+      .innerJoin('local_group', 'local_group.id', 'local_group_member.group_id')
+      .innerJoin('account', 'account.id', 'local_group_member.account_id')
+      .select([
+        'account.id as account_id',
+        'account.username as username',
+        'account.auth_source as auth_source',
+        'account.totp_enabled as totp_enabled',
+        'local_group.id as group_id',
+        'local_group.name as group_name',
+      ])
+      .where('local_group.break_glass', '=', 1)
+      .where('account.disabled', '=', 0)
+      .orderBy('account.username')
+      .orderBy('local_group.name'),
+  );
+  return rows.map((row) => ({
+    accountId: row.account_id,
+    username: row.username,
+    authSource: row.auth_source,
+    totpEnabled: row.totp_enabled === 1,
+    groupId: row.group_id,
+    groupName: row.group_name,
+  }));
 }

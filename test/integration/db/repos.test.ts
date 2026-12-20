@@ -4,6 +4,7 @@ import { migrateDatabase } from '../../../src/db/migrations.js';
 import { createLocalAccount, findAccountByUsername } from '../../../src/db/repos/accounts.js';
 import {
   addGroupMember,
+  breakGlassMembers,
   effectiveRoles,
   ensureGroupRole,
   ensureLocalGroup,
@@ -58,6 +59,59 @@ describe('groupes et rôles (ADR-0010)', () => {
     expect(effectiveRoles(db, 'A1')).toEqual([]);
     addGroupMember(db, { groupId: admins, accountId: 'A1', addedBy: 'system', now: NOW });
     expect(effectiveRoles(db, 'A1')).toEqual([{ role: 'admin', repoId: null }]);
+  });
+
+  it('ensureGroupRole et addGroupMember disent si une ligne a été ajoutée', () => {
+    const admins = ensureLocalGroup(db, { id: 'G1', name: 'admins-secours', breakGlass: true, now: NOW });
+    const grant = { localGroupId: admins, role: 'admin', repoId: null, createdBy: 'system', now: NOW } as const;
+    expect(ensureGroupRole(db, { ...grant, id: 'R1' })).toBe(true);
+    expect(ensureGroupRole(db, { ...grant, id: 'R2' })).toBe(false);
+    const member = { groupId: admins, accountId: 'A1', addedBy: 'system', now: NOW };
+    expect(addGroupMember(db, member)).toBe(true);
+    expect(addGroupMember(db, member)).toBe(false);
+  });
+});
+
+describe('membres des groupes de secours (ADR-0010 §4)', () => {
+  beforeEach(() => {
+    createLocalAccount(db, { id: 'A1', username: 'alice', passwordHash: 'h', now: NOW });
+    createLocalAccount(db, { id: 'A2', username: 'bob', passwordHash: 'h', now: NOW });
+    createLocalAccount(db, { id: 'A3', username: 'carol', passwordHash: 'h', now: NOW });
+    createLocalAccount(db, { id: 'A4', username: 'dave', passwordHash: 'h', now: NOW });
+    const rescue = ensureLocalGroup(db, { id: 'G1', name: 'admins-secours', breakGlass: true, now: NOW });
+    const ordinary = ensureLocalGroup(db, { id: 'G2', name: 'equipe', breakGlass: false, now: NOW });
+    for (const accountId of ['A2', 'A1', 'A3']) {
+      addGroupMember(db, { groupId: rescue, accountId, addedBy: 'system', now: NOW });
+    }
+    addGroupMember(db, { groupId: ordinary, accountId: 'A4', addedBy: 'system', now: NOW });
+    db.prepare("UPDATE account SET disabled = 1 WHERE id = 'A3'").run();
+    db.prepare("UPDATE account SET totp_enabled = 1 WHERE id = 'A2'").run();
+  });
+
+  it('rend les membres actifs des seuls groupes de secours, triés par nom, avec leur état MFA', () => {
+    expect(breakGlassMembers(db)).toEqual([
+      {
+        accountId: 'A1',
+        username: 'alice',
+        authSource: 'local',
+        totpEnabled: false,
+        groupId: 'G1',
+        groupName: 'admins-secours',
+      },
+      {
+        accountId: 'A2',
+        username: 'bob',
+        authSource: 'local',
+        totpEnabled: true,
+        groupId: 'G1',
+        groupName: 'admins-secours',
+      },
+    ]);
+  });
+
+  it('aucun membre : liste vide', () => {
+    db.prepare('DELETE FROM local_group_member').run();
+    expect(breakGlassMembers(db)).toEqual([]);
   });
 });
 
