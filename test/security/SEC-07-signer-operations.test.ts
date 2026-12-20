@@ -194,7 +194,7 @@ describe('SEC-07 : ni signature, ni ping, ni refus ne rendent une clé privée (
     const aptContext = { repo: 'debian-12', channel: 'stable', generation: 1 };
     const apkContext = { ...aptContext, repo: 'alpine-3', arch: 'x86_64' };
     const apkIndex = indexMember('lockmaster-agent').toString('base64');
-    const checkpoint = { seq: 1, hash: 'a'.repeat(64), at: 0 };
+    const checkpoint = { seq: 1, hash: 'a'.repeat(64), at: Date.now() };
 
     const signed = [
       await send({ op: 'sign', keyId: debKey, kind: 'apt-release', content: release(), context: aptContext }),
@@ -362,7 +362,7 @@ describe('SEC-07 : demande de signature non conforme refusée et journalisée', 
   it('au-delà de la limite de débit : refus journalisé avec la clé, sans signature', async () => {
     const { send, inspect } = await signer({ extra: '\n[limits]\nsignatures_per_minute_per_key = 1\n' });
     const keyId = (await send({ op: 'generate-key', purpose: 'audit' })).response.result.key.id as string;
-    const checkpoint = { seq: 1, hash: 'a'.repeat(64), at: 0 };
+    const checkpoint = { seq: 1, hash: 'a'.repeat(64), at: Date.now() };
     expect((await send({ op: 'sign', keyId, kind: 'audit-checkpoint', checkpoint })).response.ok).toBe(true);
     const refused = await send({ op: 'sign', keyId, kind: 'audit-checkpoint', checkpoint });
     expect(refused.response).toMatchObject({ ok: false, error: { code: 'SIGNER_RATE_LIMITED' } });

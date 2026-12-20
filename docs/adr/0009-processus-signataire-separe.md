@@ -172,3 +172,56 @@ arrivent avec la publication RPM (M5), où `rpm -K` et `dnf` (`gpgcheck=1`, `rep
 permettent de valider les signatures produites par un vrai client. D'ici là, le signataire les refuse
 comme un type inconnu et journalise le refus (type `unknown`). Leurs contrôles restent ceux du tableau :
 la décision d'origine n'est pas modifiée, seul son calendrier l'est.
+
+## Amendement (2026-12-19, suite) : points de contrôle d'audit monotones
+
+Constat de revue : le contrôle `audit-checkpoint` du tableau (« structure `{seq, hash, at}` uniquement »)
+laissait une application compromise faire signer des points de contrôle pour une chaîne d'audit
+réécrite (même `seq` avec un autre hachage, ou `seq` qui recule). Seuls le journal du signataire et
+l'export hors hôte le révélaient, après coup.
+
+Le contrôle s'ajoute à celui du tableau. Le signataire refuse, avec journalisation du refus comme pour
+tout contrôle :
+- un `seq` inférieur au dernier `seq` signé, ou égal avec un autre `hash` (`SIGNER_CHECK_SEQUENCE`).
+  Le même `seq` avec le même `hash` est accepté : c'est une relance ;
+- un `at` à plus de `max_clock_skew` de l'horloge du signataire, dans un sens ou dans l'autre, dès le
+  premier point (même règle que `Date` pour `apt-release`), ou antérieur au `at` du dernier point signé
+  (`SIGNER_CHECK_DATE`). La borne basse ne s'érode donc pas d'un point à l'autre : un point signé ne peut
+  pas être antidaté pour couvrir des événements forgés, et une relance (même `seq`, même `hash`) dont le
+  `at` est sorti de la fenêtre est refusée. Un `at` égal à celui du dernier point est accepté. Une horloge
+  de l'application qui recule fait refuser les points jusqu'à ce qu'elle dépasse le dernier `at` signé
+  (le minuteur suivant réessaie) ; un `at` en avance est borné par la même fenêtre et ne peut pas bloquer
+  les points suivants plus de `max_clock_skew`. Si c'est l'horloge du signataire qui recule de plus de
+  `max_clock_skew` (correction NTP), les points sont refusés jusqu'à ce qu'elle rattrape le dernier `at`
+  signé : le contrôle reste fermé (fail closed), il n'a pas de mode dégradé.
+
+L'état de référence est la dernière entrée `audit-checkpoint` signée du journal de signatures, dont le
+contexte journalisé porte désormais `{seq, hash, at}` (auparavant `{seq}` seul). Pas de table ni de
+migration : le journal est déjà append-only, chaîné et écrit dans la même base, donc l'état survit au
+redémarrage et ne vient jamais de la demande. Le contrôle est fait avant la signature, puis refait dans
+la transaction d'ajout au journal (après `BEGIN IMMEDIATE`) : deux demandes concurrentes, même venues de
+deux processus ouverts sur `signer.db`, ne sont pas signées contre le même état.
+
+Une entrée signée de l'ancienne forme `{seq}` rend l'état illisible : toute demande `audit-checkpoint` est
+alors refusée (`SIGNER_LOG_INVALID`, refus journalisé), définitivement. Ce refus est voulu (fail closed)
+et aucune base réelle n'est concernée : aucun module `audit/` n'a demandé de point de contrôle avant ce
+changement, et M2 n'est pas publié.
+
+`lockmaster audit verify` devra comparer le `at` de chaque point de contrôle à la date de création de sa
+signature OpenPGP (horloge du signataire) : un écart de plus de `max_clock_skew` signale un point qui
+n'a pas été signé par ce contrôle.
+
+La purge de l'audit (`docs/05`) s'appuie sur un point de contrôle déjà signé : elle ne supprime que les
+entrées couvertes par le dernier point existant et ne demande jamais de point de contrôle en arrière, qui
+serait refusé.
+
+Toutes les clés d'audit forment une seule lignée (une clé d'audit non retirée au plus, sans dépôt) :
+l'état ne dépend pas de la clé, il survit à une rotation comme à un retrait suivi d'une nouvelle clé
+d'audit. Aucune opération du socket ne le remet à zéro.
+
+Conséquences :
+- après une restauration de la base de l'application (M9), les points de contrôle sont refusés tant que
+  la chaîne restaurée n'a pas dépassé le dernier `seq` signé ; ce refus est exact (la chaîne a changé)
+  et la procédure de restauration devra le traiter ;
+- une application compromise peut encore faire signer un `seq` très grand et bloquer les points
+  suivants : c'est un déni de service, visible au journal, de la même classe que le retrait d'une clé.
