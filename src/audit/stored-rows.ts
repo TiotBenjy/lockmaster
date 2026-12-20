@@ -37,31 +37,37 @@ export function* storedEventPages(db: Db, pageSize: number): Generator<StoredEve
   }
 }
 
+/** Points de contrôle de numéro croissant, par tranches de `pageSize`. */
+export function* storedCheckpointPages(db: Db, pageSize: number): Generator<StoredCheckpoint[]> {
+  let afterSeq = 0;
+  for (;;) {
+    const query = qb
+      .selectFrom('audit_checkpoint')
+      .selectAll()
+      .where('seq', '>', afterSeq)
+      .orderBy('seq')
+      .limit(pageSize);
+    const rows = all(db, query);
+    const last = rows.at(-1);
+    if (last === undefined) return;
+    yield rows;
+    afterSeq = last.seq;
+  }
+}
+
 /** Points de contrôle de numéro croissant, lus par tranches, consultables un à un. */
 export class StoredCheckpointCursor {
-  readonly #db: Db;
-  readonly #pageSize: number;
+  readonly #pages: Generator<StoredCheckpoint[]>;
   #buffer: StoredCheckpoint[] = [];
-  #afterSeq = 0;
-  #exhausted = false;
 
   constructor(db: Db, pageSize: number) {
-    this.#db = db;
-    this.#pageSize = pageSize;
+    this.#pages = storedCheckpointPages(db, pageSize);
   }
 
   peek(): StoredCheckpoint | undefined {
-    if (this.#buffer.length === 0 && !this.#exhausted) {
-      const query = qb
-        .selectFrom('audit_checkpoint')
-        .selectAll()
-        .where('seq', '>', this.#afterSeq)
-        .orderBy('seq')
-        .limit(this.#pageSize);
-      this.#buffer = all(this.#db, query);
-      const last = this.#buffer.at(-1);
-      if (last === undefined) this.#exhausted = true;
-      else this.#afterSeq = last.seq;
+    if (this.#buffer.length === 0) {
+      const next = this.#pages.next();
+      if (next.done !== true) this.#buffer = next.value;
     }
     return this.#buffer[0];
   }

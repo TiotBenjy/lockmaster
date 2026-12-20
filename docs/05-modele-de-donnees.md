@@ -456,6 +456,32 @@ CREATE TRIGGER decision_no_delete BEFORE DELETE ON decision
 CREATE UNIQUE INDEX signing_key_one_active_audit ON signing_key(purpose) WHERE purpose = 'audit' AND state = 'active';
 ```
 
+## Export et vérification de l'audit
+
+`lockmaster audit export` et `GET /audit/export?format=jsonl` (`src/audit/export.ts`) écrivent une ligne
+JSON par entrée, telle que stockée et par numéro croissant, puis une ligne par point de contrôle :
+
+```
+{"type":"event","seq":1,"at":1800000000000,"actor":"system","ip":null,"action":"system.init","target":null,"details":"{}","prev_hash":"000...0","hash":"..."}
+{"type":"checkpoint","seq":1,"hash":"...","at":1800000000000,"key_id":"...","signature":"-----BEGIN PGP SIGNATURE-----\n..."}
+```
+
+`details` y reste le texte JSON canonique stocké (une chaîne) : un tiers recalcule `hash` avec la seule
+formule de 0002_audit_chain, `SHA-256(prev_hash + "\n" + JSON.stringify([seq, at, actor, ip, action,
+target, details]))`, et vérifie la signature d'un point de contrôle sur le JSON canonique de
+`{seq, hash, at}` avec la clé publique d'audit `key_id` obtenue hors bande. Après une purge, la première
+ligne `event` a pour `prev_hash` le `hash` du point de contrôle de numéro `seq - 1`.
+
+`lockmaster audit verify` (`src/audit/verify.ts`) relit la chaîne par tranches et rend la première anomalie,
+par numéro croissant : `CHAIN_BROKEN` (hachage recalculé différent, ou `prev_hash` qui ne prolonge pas
+l'entrée précédente), `SEQ_GAP` (numéro manquant, ou première entrée sans genèse ni point de contrôle
+juste avant elle), `CHECKPOINT_MISMATCH` (point de contrôle différent de l'entrée couverte),
+`CHECKPOINT_SIGNATURE` (clé d'audit absente, signature invalide, ou date de signature à plus de 5 minutes
+du `at` du point de contrôle : un `at` antidaté est refusé), `TRUNCATED` (dernière entrée en deçà du dernier
+point de contrôle), `ANCHOR_MISMATCH` (tête exportée hors hôte absente ou de hachage différent). Les
+signatures sont vérifiées à leur propre date : une clé d'audit expirée ou retirée depuis garde ses points
+de contrôle vérifiables, une clé révoquée les invalide.
+
 ## Base du service de signature (`/var/lib/lockmaster-signer/signer.db`, ADR-0009)
 
 Base SQLite **distincte**, lisible par le seul compte `lockmaster-signer`. L'application n'y a aucun accès.
