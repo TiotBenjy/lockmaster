@@ -22,6 +22,14 @@ export interface PasswordHasherOptions {
   maxQueue?: number;
 }
 
+declare const passwordHashBrand: unique symbol;
+
+/**
+ * Empreinte au format `scrypt$N$r$p$sel$hash`. Le marquage n'existe qu'au typage : une fonction qui
+ * stocke une empreinte l'exige, et un mot de passe en clair ne peut pas lui être passé par erreur.
+ */
+export type PasswordHash = string & { readonly [passwordHashBrand]: true };
+
 export interface PasswordCheck {
   valid: boolean;
   /** Vrai si l'empreinte a été calculée avec d'autres paramètres : la recalculer après connexion. */
@@ -57,6 +65,26 @@ function wellFormed({ N, r, p }: ScryptParams): boolean {
   return powerOfTwo && small && 128 * N * r <= MAX_MEMORY / 2;
 }
 
+/** Base64 canonique (relu puis réencodé à l'identique) de `bytes` octets exactement. */
+function base64Of(text: string, bytes: number): boolean {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return false;
+  const decoded = Buffer.from(text, 'base64');
+  return decoded.length === bytes && decoded.toString('base64') === text;
+}
+
+/**
+ * Vrai si `value` a la forme d'une empreinte produite par `PasswordHasher.hash` (paramètres dans les
+ * bornes, sel de 16 octets, sortie de 64 octets) : défense en profondeur contre un mot de passe en
+ * clair stocké à la place de son empreinte. Ne dit rien du coût, vérifié à la lecture par `verify`.
+ */
+export function isPasswordHash(value: string): value is PasswordHash {
+  const parts = value.split('$');
+  if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
+  const [N, r, p] = parts.slice(1, 4).map((part) => (/^[1-9][0-9]{0,8}$/.test(part) ? Number(part) : Number.NaN));
+  const params = { N: N ?? Number.NaN, r: r ?? Number.NaN, p: p ?? Number.NaN };
+  return wellFormed(params) && base64Of(parts[4] ?? '', SALT_BYTES) && base64Of(parts[5] ?? '', KEY_BYTES);
+}
+
 /** Longueur vérifiée sur la chaîne brute, avant la normalisation NFKC qui peut l'étendre (x18). */
 const validPassword = (password: string) => password.length > 0 && password.length <= MAX_PASSWORD_LENGTH;
 
@@ -87,7 +115,7 @@ export class PasswordHasher {
     }
   }
 
-  async hash(password: string, signal?: AbortSignal): Promise<string> {
+  async hash(password: string, signal?: AbortSignal): Promise<PasswordHash> {
     if (!validPassword(password)) {
       throw new LockmasterError(
         'PASSWORD_INVALID',
@@ -97,7 +125,7 @@ export class PasswordHasher {
     const salt = randomBytes(SALT_BYTES);
     const key = await this.#limited(() => derive(password, salt, this.#params), signal);
     const { N, r, p } = this.#params;
-    return `scrypt$${N}$${r}$${p}$${salt.toString('base64')}$${key.toString('base64')}`;
+    return `scrypt$${N}$${r}$${p}$${salt.toString('base64')}$${key.toString('base64')}` as PasswordHash;
   }
 
   /** Vérifie un mot de passe ; une empreinte stockée illisible ou hors bornes lève PASSWORD_HASH_INVALID. */

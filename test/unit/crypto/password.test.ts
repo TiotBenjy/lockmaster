@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PasswordHasher } from '../../../src/crypto/password.js';
+import { isPasswordHash, PasswordHasher } from '../../../src/crypto/password.js';
 
 // Paramètres réduits pour la vitesse des tests ; un test vérifie ceux de production (docs/02 §3.3).
 const FAST = { N: 2 ** 10, r: 8, p: 1 };
@@ -102,6 +102,29 @@ describe('PasswordHasher (scrypt, docs/02 §3.3)', () => {
     const next = hasher.hash('c');
     await expect(Promise.all([running, next])).resolves.toHaveLength(2);
     await expect(hasher.hash('d', AbortSignal.abort())).rejects.toMatchObject({ code: 'PASSWORD_ABORTED' });
+  });
+
+  it('isPasswordHash reconnaît une empreinte produite par hash, jamais un mot de passe ni une forme approchée', async () => {
+    const stored = await new PasswordHasher({ ...POOL, params: FAST }).hash('secret');
+    expect(isPasswordHash(stored)).toBe(true);
+    const salt = Buffer.alloc(16).toString('base64');
+    const hash = Buffer.alloc(64).toString('base64');
+    expect(isPasswordHash(`scrypt$131072$8$1$${salt}$${hash}`)).toBe(true);
+    for (const value of [
+      '',
+      'secret',
+      'correct horse battery staple',
+      `scrypt$131072$8$1$${salt}`,
+      `scrypt$131072$8$1$${salt}$${hash}$`,
+      `scrypt$1000$8$1$${salt}$${hash}`,
+      `scrypt$131072$0$1$${salt}$${hash}`,
+      `scrypt$131072$8$1$${Buffer.alloc(4).toString('base64')}$${hash}`,
+      `scrypt$131072$8$1$${salt}$${Buffer.alloc(16).toString('base64')}`,
+      `scrypt$131072$8$1$${salt}$${hash.replace('A', '*')}`,
+      `bcrypt$131072$8$1$${salt}$${hash}`,
+    ]) {
+      expect(isPasswordHash(value), value).toBe(false);
+    }
   });
 
   it('verifyDummy calcule un hachage complet et rend toujours faux (temps égalisé)', async () => {
