@@ -36,13 +36,18 @@ function etcDir(): string {
   return dir;
 }
 
-function codeOf(fn: () => unknown): string {
+function errorOf(fn: () => unknown): { code: string; message: string } {
   try {
     fn();
-    return 'aucune erreur';
+    return { code: 'aucune erreur', message: '' };
   } catch (error) {
-    return (error as { code?: string }).code ?? String(error);
+    const { code, message } = error as { code?: string; message?: string };
+    return { code: code ?? String(error), message: message ?? '' };
   }
+}
+
+function codeOf(fn: () => unknown): string {
+  return errorOf(fn).code;
 }
 
 describe('ensureSignerMasterKey', () => {
@@ -101,18 +106,50 @@ describe('ensureSignerMasterKey', () => {
     expect(codeOf(() => ensureSignerMasterKey(path, me))).toBe(code);
   });
 
-  // Le propriétaire de la clé elle-même (root seul) est contrôlé par readSecretFile (allowedUids) ;
-  // hors root, un fichier d'un autre compte ne peut pas être fabriqué : on vérifie ici les dossiers.
   it("refuse des dossiers parents qui n'appartiennent pas au superutilisateur, sans rien créer", () => {
     const path = join(etcDir(), 'master.key');
     expect(codeOf(() => ensureSignerMasterKey(path, { uid: me.uid + 1, gid: me.gid }))).toBe('KEY_PATH_UNSAFE');
     expect(existsSync(path)).toBe(false);
   });
 
-  it('refuse une clé existante au contenu invalide', () => {
+  // Le contenu n'est jamais lu par l'application (le signataire le valide au démarrage) : seule la taille
+  // d'une clé de 32 octets en base64, avec ou sans fin de ligne, est contrôlée.
+  it.each([44, 45])('conserve sans la lire une clé existante de %i octets', (size) => {
     const path = join(etcDir(), 'master.key');
-    writeFileSync(path, 'pas une clé\n', { mode: 0o400 });
+    writeFileSync(path, '!'.repeat(size), { mode: 0o400 });
+    expect(ensureSignerMasterKey(path, me)).toMatch(/conservée/);
+  });
+
+  it.each([0, 12, 43, 46])('refuse une clé existante de %i octets', (size) => {
+    const path = join(etcDir(), 'master.key');
+    writeFileSync(path, 'A'.repeat(size), { mode: 0o400 });
     expect(codeOf(() => ensureSignerMasterKey(path, me))).toBe('MASTER_KEY_INVALID');
+  });
+
+  it('refuse un dossier à la place de la clé', () => {
+    const path = join(etcDir(), 'master.key');
+    mkdirSync(path, { mode: 0o700 });
+    expect(codeOf(() => ensureSignerMasterKey(path, me))).toBe('SECRET_FILE_NOT_REGULAR');
+  });
+
+  // Ancien format (avant ADR-0018) : clé de lockmaster-signer en 0400, ou root:lockmaster-signer en 0440.
+  // Le propriétaire attendu est injectable : hors root, un fichier d'un autre compte ne se fabrique pas.
+  it("refuse une clé dont le propriétaire n'est pas root, et dit comment la corriger", () => {
+    const path = join(etcDir(), 'master.key');
+    writeFileSync(path, generateMasterKeyText(), { mode: 0o400 });
+    const error = errorOf(() => ensureSignerMasterKey(path, me, me.uid + 1));
+    expect(error.code).toBe('SECRET_FILE_OWNER');
+    expect(error.message).toContain(`chown root:root ${path}`);
+    expect(error.message).toContain(`chmod 0400 ${path}`);
+  });
+
+  it('refuse une clé lisible par le groupe (ancien format 0440), et dit comment la corriger', () => {
+    const path = join(etcDir(), 'master.key');
+    writeFileSync(path, generateMasterKeyText(), { mode: 0o440 });
+    const error = errorOf(() => ensureSignerMasterKey(path, me));
+    expect(error.code).toBe('SECRET_FILE_GROUP');
+    expect(error.message).toContain(`chown root:root ${path}`);
+    expect(error.message).toContain(`chmod 0400 ${path}`);
   });
 
   it('refuse un dossier parent modifiable par le groupe, sans rien créer', () => {

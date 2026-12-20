@@ -33,6 +33,8 @@ export interface InitDeps {
   accounts: SystemAccounts;
   privileges: Privileges;
   clock?: Clock;
+  /** Clé maîtresse du signataire : chemin fixe en production, injecté par les tests (aucune option CLI). */
+  signerMasterKeyFile?: string;
 }
 
 /** En root : identités en jeu. Hors root : l'init travaille sous le compte courant. */
@@ -133,7 +135,8 @@ export async function initCommand(
 ): Promise<number> {
   const config = loadContextConfig(ctx);
   const passwordFile = ctx.options['admin-password-file'];
-  // Contrôles d'abord, effets ensuite : un refus ne laisse aucune installation à moitié faite.
+  // Le mot de passe est contrôlé avant tout effet. Chaque étape suivante contrôle puis agit, et ne
+  // remplace rien d'existant : après un refus, une relance reprend là où l'init s'est arrêtée.
   if (typeof passwordFile === 'string') checkAdminPassword(passwordFile);
   const root: RootMode | undefined =
     ctx.runtime.uid === 0
@@ -144,13 +147,7 @@ export async function initCommand(
       : undefined;
   const lines = [ensureMasterKey(config, root)];
   if (root) {
-    const signerKey = ctx.options['signer-master-key'];
-    lines.push(
-      ensureSignerMasterKey(
-        typeof signerKey === 'string' ? signerKey : SIGNER_MASTER_KEY_FILE,
-        root.privileges.superuser,
-      ),
-    );
+    lines.push(ensureSignerMasterKey(deps.signerMasterKeyFile ?? SIGNER_MASTER_KEY_FILE, root.privileges.superuser));
   }
   ensureDataDir(config.server.data_dir, root);
   lines.push(...ensureDatabase(config, root, deps.clock ?? systemClock));

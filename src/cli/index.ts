@@ -26,8 +26,7 @@ const COMMANDS: readonly Command[] = [
   { words: ['serve'], options: ['config'], allowRoot: false, summary: 'démarre le service', run: serveCommand },
   {
     words: ['init'],
-    // --signer-master-key : chemin de la clé du signataire créée en root (tests ; défaut fixe, ADR-0018).
-    options: ['config', 'non-interactive', 'admin-password-file', 'signer-master-key'],
+    options: ['config', 'non-interactive', 'admin-password-file'],
     allowRoot: true,
     summary: 'initialise les clés maîtresses et la base (idempotent)',
     run: initCommand,
@@ -66,7 +65,6 @@ const OPTIONS = {
   config: { type: 'string' },
   'non-interactive': { type: 'boolean' },
   'admin-password-file': { type: 'string' },
-  'signer-master-key': { type: 'string' },
   out: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
