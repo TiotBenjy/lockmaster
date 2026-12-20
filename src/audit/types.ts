@@ -14,7 +14,9 @@ import type { AuditEventInput, CheckpointFields } from '../domain/audit.js';
 //   AuditVerification : résultat de `lockmaster audit verify`
 // Codes d'erreur stables : AUDIT_EVENT_INVALID, AUDIT_DETAILS_INVALID (src/domain/audit.ts), AUDIT_NO_TX
 // (Tx d'une transaction déjà close), AUDIT_PAGE_INVALID, AUDIT_CHECKPOINT_INVALID (forme),
-// AUDIT_CHECKPOINT_MISMATCH (hachage absent de la chaîne, numéro déjà pris, clé qui n'est pas d'audit).
+// AUDIT_CHECKPOINT_MISMATCH (hachage absent de la chaîne, numéro déjà pris, clé qui n'est pas d'audit),
+// AUDIT_CHAIN_MISMATCH (refus du chaînage par la base : base altérée), AUDIT_FILTER_INVALID (filtre de
+// `list`), AUDIT_WRITE_FAILED (autre échec d'écriture, cause gardée pour le journal de l'opérateur).
 
 export type { AuditEventInput, CheckpointFields } from '../domain/audit.js';
 
@@ -77,7 +79,11 @@ export interface AuditReader {
 }
 
 export interface CheckpointWriter {
-  /** Enregistre un point de contrôle signé ; son hachage doit être celui de l'entrée `seq`. */
+  /**
+   * Enregistre un point de contrôle signé ; son hachage doit être celui de l'entrée `seq`. La signature
+   * n'est PAS vérifiée ici : l'appelant vérifie, avant `append`, la signature (CheckpointVerifier, clé
+   * d'audit active) et l'écart entre sa date et `at`, comme le fera verifyAudit (src/audit/verify.ts).
+   */
   append(t: Tx, checkpoint: CheckpointRecord & { keyId: string }): void;
 }
 

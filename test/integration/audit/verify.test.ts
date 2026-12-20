@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type VerifyAuditOptions, verifyAudit } from '../../../src/audit/verify.js';
 import type { AuditEventTable } from '../../../src/db/schema.js';
+import { tx } from '../../../src/db/tx.js';
 import { auditHash, checkpointPayload } from '../../../src/domain/audit.js';
 import { FakeCheckpointKey, FakeCheckpointVerifier } from '../../fakes/checkpoint-verifier.js';
-import { AuditFixture, NOW } from './helpers.js';
+import { AUDIT_KEY_ID, AuditFixture, NOW } from './helpers.js';
 
 // `lockmaster audit verify` (SEC-21, docs/05) : chaque hachage recalculé depuis les colonnes stockées,
 // continuité des numéros, ancrage après purge, points de contrôle signés par une clé d'audit connue et
@@ -217,6 +218,18 @@ describe("empreintes de clés d'audit épinglées hors de la base", () => {
     audit.sql('UPDATE audit_checkpoint SET signature = ?', attacker.signSync(payload, new Date(at)));
     expect(await verify()).toMatchObject({ ok: true });
     expect(await verify({ trustedFingerprints: pinned })).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 2 });
+  });
+});
+
+describe('partage des contrôles avec CheckpointWriter.append', () => {
+  it("append n'examine pas la signature (à l'appelant de le faire) : verifyAudit refuse le point", async () => {
+    const [record] = audit.record(1);
+    if (!record) throw new Error('entrée attendue');
+    tx(audit.db, (t) =>
+      audit.log.append(t, { seq: 1, hash: record.hash, at: NOW, signature: 'non vérifiée', keyId: AUDIT_KEY_ID }),
+    );
+    expect(audit.log.lastCheckpoint()?.signature).toBe('non vérifiée');
+    expect(await verify()).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 1 });
   });
 });
 
