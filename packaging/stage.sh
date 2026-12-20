@@ -34,7 +34,8 @@ install -m 0644 "$repo_root/LICENSE" "$repo_root/README.md" "$stage/root/THIRD-P
 install -m 0644 "$work/$node_dir/LICENSE" "$stage/doc/LICENSE.nodejs"
 install -m 0644 "$work/grype/LICENSE" "$stage/doc/LICENSE.grype"
 mkdir -p "$stage/doc/adr" "$stage/doc/examples"
-install -m 0644 "$repo_root"/docs/adr/0009-*.md "$stage/doc/adr/"
-install -m 0644 "$packaging_dir/examples/master-key-credential.conf" "$stage/doc/examples/"
+install -m 0644 "$repo_root"/docs/adr/0009-*.md "$repo_root"/docs/adr/0018-*.md "$stage/doc/adr/"
+install -m 0644 "$packaging_dir/examples/master-key-credential.conf" \
+  "$packaging_dir/examples/signer-master-key-credential.conf" "$stage/doc/examples/"
 rm "$stage/root/LICENSE" "$stage/root/THIRD-PARTY-LICENSES.txt"
 echo "stage : $stage ($arch)"

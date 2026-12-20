@@ -13,7 +13,11 @@ import { isSignerDatabase, openSignerDatabase, type SignerDb, signerDatabasePath
 function openForInspection(config: SignerConfig): SignerDb {
   const path = signerDatabasePath(config.server.data_dir);
   const notReady = () =>
-    new LockmasterError('NOT_INITIALIZED', `base du signataire non prête (${path}) : exécuter lockmaster signer init`);
+    new LockmasterError(
+      'NOT_INITIALIZED',
+      `base du signataire non prête (${path}) : paquets : lancer « sudo lockmaster init » puis démarrer ` +
+        'lockmaster-signer.service (la base est créée à son démarrage) ; conteneurs : démarrer le signataire',
+    );
   if (!existsSync(path)) throw notReady();
   const db = openSignerDatabase(path, { create: false });
   if (!isSignerDatabase(db) || pendingMigrations(db, SIGNER_MIGRATIONS).length > 0) {

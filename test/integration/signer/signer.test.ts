@@ -34,12 +34,15 @@ async function running(socketTimeout = '30s') {
 }
 
 describe('lockmaster signer init / serve', () => {
-  it('serve sans init : code 78 et « exécuter lockmaster signer init »', async () => {
+  // serve s'initialise lui-même (ADR-0018), mais jamais sans clé maîtresse : ni clé ni base créées.
+  it('serve sans clé maîtresse : code 78, message explicite, aucune base créée', async () => {
     const install = signerInstallation();
     cleanups.push(install.cleanup);
     const result = await signerCli(['serve', '--config', install.config]);
     expect(result.code).toBe(78);
-    expect(result.stderr).toContain('exécuter lockmaster signer init');
+    expect(result.stderr).toContain('clé maîtresse du signataire absente');
+    expect(existsSync(install.keyFile)).toBe(false);
+    expect(existsSync(join(install.dataDir, 'signer.db'))).toBe(false);
   });
 
   it('init crée la clé maîtresse du signataire (0400) et sa base (dossier 0700), et est idempotent', async () => {
@@ -54,12 +57,16 @@ describe('lockmaster signer init / serve', () => {
     const install = await initialized();
     const db = openSignerDatabase(join(install.dataDir, 'signer.db'), { create: false });
     try {
-      expect(db.prepare('SELECT version, name FROM schema_migration').all()).toEqual([{ version: 1, name: 'signer' }]);
+      expect(db.prepare('SELECT version, name FROM schema_migration').all()).toEqual([
+        { version: 1, name: 'signer' },
+        { version: 2, name: 'master_key_check' },
+      ]);
       expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
       expect(db.pragma('recursive_triggers', { simple: true })).toBe(1);
       const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all();
       expect(tables).toEqual([
         { name: 'key' },
+        { name: 'master_key_check' },
         { name: 'rate_window' },
         { name: 'schema_migration' },
         { name: 'signature_log' },
@@ -75,21 +82,23 @@ describe('lockmaster signer init / serve', () => {
     expect((await signerCli(['init', '--config', install.config])).code).toBe(0);
     const path = join(install.dataDir, 'signer.db');
     const raw = new Database(path);
-    raw.exec('DROP TABLE signature_log; DROP TABLE rate_window; DROP TABLE key; DROP TABLE schema_migration;');
+    raw.exec(
+      'DROP TABLE master_key_check; DROP TABLE signature_log; DROP TABLE rate_window; DROP TABLE key; DROP TABLE schema_migration;',
+    );
     raw.close();
     const signer = await startSigner(loadSignerConfig({ path: install.config, env: {} }), {
       logDestination: new LogCapture(),
     });
     cleanups.push(() => signer.stop());
     const db = new Database(path, { readonly: true });
-    expect(db.prepare('SELECT count(*) AS n FROM schema_migration').get()).toEqual({ n: 1 });
+    expect(db.prepare('SELECT count(*) AS n FROM schema_migration').get()).toEqual({ n: 2 });
     db.close();
   });
 
   it('serve refuse de démarrer sur une base plus récente que le programme', async () => {
     const install = await initialized();
     const raw = new Database(join(install.dataDir, 'signer.db'));
-    raw.prepare("INSERT INTO schema_migration (version, name, sha256, applied_at) VALUES (2, 'future', 'x', 0)").run();
+    raw.prepare("INSERT INTO schema_migration (version, name, sha256, applied_at) VALUES (3, 'future', 'x', 0)").run();
     raw.close();
     await expect(
       startSigner(loadSignerConfig({ path: install.config, env: {} }), { logDestination: new LogCapture() }),
@@ -125,11 +134,12 @@ describe('lockmaster signer init / serve', () => {
     cleanups.push(install.cleanup);
     mkdirSync(install.dataDir, { mode: 0o750 });
     chmodSync(install.dataDir, 0o750);
-    expect((await signerCli(['init', '--config', install.config])).code).toBe(1);
+    // Erreur d'installation que le redémarrage ne corrige pas : 78 (RestartPreventExitStatus).
+    expect((await signerCli(['init', '--config', install.config])).code).toBe(78);
     rmSync(install.dataDir, { recursive: true });
     mkdirSync(join(install.root, 'ailleurs'), { mode: 0o700 });
     symlinkSync(join(install.root, 'ailleurs'), install.dataDir);
-    expect((await signerCli(['init', '--config', install.config])).code).toBe(1);
+    expect((await signerCli(['init', '--config', install.config])).code).toBe(78);
   });
 
   it("refuse une base existante qui n'est pas celle du signataire", async () => {
@@ -140,7 +150,7 @@ describe('lockmaster signer init / serve', () => {
     foreign.exec('CREATE TABLE autre (x)');
     foreign.close();
     const result = await signerCli(['init', '--config', install.config]);
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(78);
     expect(result.stderr).toContain('signataire');
   });
 

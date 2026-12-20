@@ -152,8 +152,8 @@ SELinux reporté en M10 (seconde dérogation).
 Exigences `docs/11` : SEC-21 (points de contrôle d'audit périodiques, clé d'audit dédiée, réglages réservés), SEC-06 (certificat de révocation généré avec chaque clé), SEC-05 (une clé par dépôt).
 
 Reporté de M0 (SEC-29) : la clé maîtresse de l'application est en `root:root` 0400 et transmise par
-`LoadCredential=` ; faire de même pour celle du signataire (`lockmaster-signer.service`), que son
-unité initialise (ADR-0018).
+`LoadCredential=` ; faire de même pour celle du signataire (`lockmaster-signer.service`), qui
+s'initialise au démarrage de son service (ADR-0018).
 
 - [ ] `db/` : connexion (pragmas), migrations embarquées, `0001_init.sql` (= `docs/05`), helper `tx`
       synchrone, repositories Kysely typés
@@ -171,9 +171,10 @@ unité initialise (ADR-0018).
       `Valid-Until` excessif, nom hors motifs) refusée **et journalisée** ; aucune opération n'exporte de
       clé privée ; le code de l'application n'importe jamais `src/signer/` (test de dépendances)
 - [ ] `audit/` : `record(tx, ...)` chaîné, triggers append-only, `verify`, export JSONL, checkpoints signés
-- [ ] CLI `lockmaster init` et `lockmaster audit verify`. Le signataire est initialisé par son unité
-      systemd (`ExecStartPre=lockmaster signer init`, clé maîtresse transmise par `LoadCredential=`,
-      socket activé avant `lockmaster init`, ADR-0018). `init` initialise ensuite l'application (clé
+- [ ] CLI `lockmaster init` et `lockmaster audit verify`. Le signataire s'initialise au démarrage de
+      son service (`signer serve` crée ou migre sa base, clé maîtresse `root:root` 0400 créée par
+      `lockmaster init` et transmise par `LoadCredential=`, socket activé avant `lockmaster init`,
+      ADR-0018). `init` initialise ensuite l'application (clé
       maîtresse, base), fait générer par le signataire **la seule clé d'audit** dédiée (SEC-21,
       certificat de révocation affiché une fois) et crée le premier admin **local**, membre du groupe
       local `admins-secours` lié au rôle `admin` global (ADR-0010) ; il échoue si le signataire est
@@ -189,7 +190,8 @@ révocation, RSA APK). Les autres cases restent ouvertes :
 - signataire et tests SEC-07 : clé maîtresse transmise par `LoadCredential=`, recherche d'une clé
   privée dans les réponses de `sign`, test des imports réels de `src/` ;
 - `audit/` : tout le module reste à écrire ;
-- `init` : initialisation du signataire par son unité, clé d'audit, admin de secours, `audit verify`.
+- `init` : clé d'audit, admin de secours, `audit verify` (le signataire s'initialise au démarrage de
+  son service, ADR-0018).
 
 ## M3 : Publication APT de bout en bout (sans scan)
 
@@ -381,6 +383,13 @@ Exigences `docs/11` : SEC-28 (statistiques syslog), SEC-30 (snapshots re-signés
 ## M9 : Exploitation
 
 Exigences `docs/11` : SEC-06 (rotation d'urgence + runbook + exercice e2e), SEC-16 (sauvegardes chiffrées et authentifiées, versionnement de la clé maîtresse), SEC-23 (bundles air-gap signés et épinglés), SEC-27 (migrations de schéma, rotation des clés importées). SEC-26 (S3) est reporté après la v1.
+
+Reporté de M2 (revue du signataire) : le signataire refuse tout point de contrôle d'audit qui recule
+(ADR-0009, amendement du 2026-12-19, suite). Écrire la procédure de reprise après un saut de `seq` signé
+par une application compromise (les points suivants sont refusés : déni de service persistant, qu'aucune
+opération du socket ne lève), et fixer le comportement de `backup/restore` face à une chaîne restaurée
+qui diverge à des `seq` déjà signés (points refusés tant que la chaîne n'a pas dépassé le dernier `seq`
+signé).
 
 - [ ] `lockmaster backup/restore` (+ `--verify`), sauvegarde pré-migration automatique
 - [ ] `lockmaster feeds export/import` et bundles de paquets (air-gap)

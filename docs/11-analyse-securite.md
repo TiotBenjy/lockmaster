@@ -315,7 +315,11 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
 - **Exigence** (M2/M9) : points de contrôle **périodiques** (horaires et tous les N événements) signés
   par la clé d'audit dédiée et **exportés hors hôte** (syslog, webhook, stockage WORM) : détecte la
   troncature de fin de chaîne ; la clé de réglage `audit.purge_in_progress` et tout réglage réservé sont
-  hors de portée de `PATCH /settings`.
+  hors de portée de `PATCH /settings`. Le signataire refuse et journalise un point de contrôle qui recule
+  ou qui est antidaté (`seq` inférieur au dernier signé, même `seq` avec un autre hachage, `at` à plus de
+  `max_clock_skew` de son horloge ou antérieur au dernier `at` signé), d'après son propre journal de
+  signatures ; `lockmaster audit verify` compare le `at` de chaque point à la date de sa signature OpenPGP
+  (ADR-0009, amendement du 2026-12-19, suite ; test : `test/security/SEC-21-signer-checkpoint-monotone.test.ts`).
 
 ### SEC-22 (M) : Épuisement de ressources
 - **Exigence** (M4/M7) : clés de configuration `limits.*` : uploads simultanés et octets par principal,
@@ -370,7 +374,11 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   `redact` pino pour `authorization`, `cookie`, `set-cookie`, `x-csrf-token`.
 - **Application** (ADR-0012, proposé) : paquets : clé `root:root` 0400 transmise par `LoadCredential=` ;
   `LoadCredentialEncrypted=` par un drop-in d'exemple que l'opérateur active (`lockmaster init` ne peut
-  pas lancer `systemd-creds`, invariant 3).
+  pas lancer `systemd-creds`, invariant 3). Clé du signataire (ADR-0018, M2) : même traitement,
+  `root:root` 0400 créée par `lockmaster init`, `LoadCredential=` de `lockmaster-signer.service`, drop-in
+  d'exemple `signer-master-key-credential.conf` ; l'application crée cette clé sans jamais la lire, et
+  `signer serve` s'initialise lui-même au démarrage. Tests : `test/security/SEC-29-signer-master-key.test.ts`,
+  `test/integration/signer/signer-init.test.ts`, `test/deliverables/packages.sh`.
 
 ### SEC-30 (M) : Snapshots
 - **Exigence** (M8) : `Release` d'un snapshot re-signé avec un `Valid-Until` frais à chaque
