@@ -83,6 +83,24 @@ export async function openPgpKeyType(publicKey: string): Promise<OpenPgpKeyType>
   throw keyInvalid();
 }
 
+/**
+ * Empreinte d'une clé publique OpenPGP seule (un seul bloc d'armure, une seule clé, aucune partie privée) :
+ * l'application vérifie ainsi la partie publique rendue par le signataire avant de la garder.
+ */
+export async function openPgpFingerprint(publicKey: string): Promise<string> {
+  const blocks = publicKey.match(/-----BEGIN PGP [A-Z ]+-----/g) ?? [];
+  if (blocks.length !== 1 || blocks[0] !== '-----BEGIN PGP PUBLIC KEY BLOCK-----') throw keyInvalid();
+  let keys: openpgp.Key[];
+  try {
+    keys = await openpgp.readKeys({ armoredKeys: publicKey });
+  } catch {
+    throw keyInvalid();
+  }
+  const [key] = keys;
+  if (keys.length !== 1 || key === undefined || key.isPrivate()) throw keyInvalid();
+  return key.getFingerprint();
+}
+
 async function readSigningKey(armoredKey: string): Promise<openpgp.PrivateKey> {
   let key: openpgp.PrivateKey;
   try {

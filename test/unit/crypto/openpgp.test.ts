@@ -6,6 +6,7 @@ import {
   type GeneratedOpenPgpKey,
   generateOpenPgpKey,
   OPENPGP_KEY_VALIDITY_DAYS,
+  openPgpFingerprint,
   openPgpKeyType,
   verifyClearsigned,
   verifyDetached,
@@ -82,6 +83,14 @@ describe('clés OpenPGP (docs/03 §5, docs/02 §3.3, SEC-06)', () => {
     expect(await openPgpKeyType(rsa.publicKey)).toBe('rsa4096');
     expect(await openPgpKeyType(ed.publicKey)).toBe('ed25519');
     expect(await codeOf(() => openPgpKeyType('pas une clé'))).toBe('OPENPGP_KEY_INVALID');
+  });
+
+  it("calcule l'empreinte d'une clé publique seule ; refuse une clé privée, plusieurs clés ou une clé illisible", async () => {
+    expect(await openPgpFingerprint(rsa.publicKey)).toBe(rsa.fingerprint);
+    expect(await openPgpFingerprint(ed.publicKey)).toBe(ed.fingerprint);
+    expect(await codeOf(() => openPgpFingerprint(ed.privateKey))).toBe('OPENPGP_KEY_INVALID');
+    expect(await codeOf(() => openPgpFingerprint(`${rsa.publicKey}${ed.publicKey}`))).toBe('OPENPGP_KEY_INVALID');
+    expect(await codeOf(() => openPgpFingerprint('pas une clé'))).toBe('OPENPGP_KEY_INVALID');
   });
 
   it('certificat de révocation généré avec la clé, qui révoque bien la clé publique', async () => {
