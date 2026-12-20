@@ -14,7 +14,13 @@ export function canonicalJson(value: unknown, maxDepth: number, depth = 0): stri
     if (!Number.isFinite(value)) throw invalid('nombre non fini');
     return JSON.stringify(value);
   }
-  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item, maxDepth, depth + 1)).join(',')}]`;
+  if (Array.isArray(value)) {
+    // Un tableau creux donnerait `[,1]`, qui n'est pas du JSON : `map` saute les trous.
+    for (let index = 0; index < value.length; index++) {
+      if (!Object.hasOwn(value, index)) throw invalid('tableau creux');
+    }
+    return `[${value.map((item) => canonicalJson(item, maxDepth, depth + 1)).join(',')}]`;
+  }
   if (typeof value === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(value))) {
     const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     const members = entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item, maxDepth, depth + 1)}`);

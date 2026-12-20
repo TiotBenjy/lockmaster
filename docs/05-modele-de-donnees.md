@@ -402,10 +402,12 @@ zéros. `details` y figure comme une chaîne : le texte JSON canonique stocké (
 sens de RFC 8785 (clés triées par unités de code UTF-16, nombres au format ECMAScript, aucun espace),
 où un demi-caractère UTF-16 isolé est échappé en `\udXXX` et tout autre caractère reste en UTF-8.
 `actor`, `action`, `ip` et `target` sont refusés à l'enregistrement s'ils contiennent un demi-caractère
-isolé ou un caractère de contrôle ou de format, comme les noms de clés de `details` ; les valeurs de
-`details` refusent les caractères de format et de contrôle autres que tabulation et fins de ligne. Aucune
-chaîne de `details` ni `target` ne peut contenir un jeton d'API (préfixe `lkm_`), et une clé de `details`
-dont le nom évoque un secret est refusée (`src/domain/audit.ts`). Un point de contrôle signe le JSON canonique de
+isolé ou un caractère invisible (contrôle, format, ignorable par défaut, séparateur de ligne ou de
+paragraphe), comme les noms de clés de `details` ; les valeurs de `details` refusent les mêmes caractères,
+sauf tabulation et fins de ligne. Aucune chaîne de `details` ni `target` ne peut contenir un jeton d'API
+(préfixe `lkm_`), une URI `otpauth:` ou une clé privée armurée, et une clé de `details` dont le nom évoque
+un secret est refusée. Ces contrôles portent sur le texte canonique relu, celui qui est stocké
+(`src/domain/audit.ts`). Un point de contrôle signe le JSON canonique de
 `{seq, hash, at}` avec la clé d'audit dédiée du signataire (`key_id`, non retirée). La purge ne retire
 que les plus anciennes entrées déjà couvertes par un point de contrôle. Les décisions deviennent aussi
 insupprimables.

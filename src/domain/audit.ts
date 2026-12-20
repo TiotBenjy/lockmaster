@@ -58,28 +58,30 @@ const MAX_DETAILS_BYTES = 16 * 1024;
 const MAX_TARGET_LENGTH = 256;
 // Noms de clés refusés dans `details`, après normalisation NFKC (pleine chasse...). Mots longs : cherchés
 // n'importe où dans le nom privé de ses séparateurs (`_`, `-`, `.`, espaces), donc `pass_word`,
-// `master-key` ou `sessionid` sont refusés, et aussi, à tort mais sans risque, `sessionCount`,
-// `cookieless` ou `possession` (renommer la clé). Mots courts (otp, totp, seed, pwd) : seulement comme mot
-// isolé, le nom étant découpé aux changements de casse (`apiPwd`, `MFAOtp`), aux séparateurs et aux
-// chiffres, pour ne pas refuser `rootPath` ni `footprint`. Les identifiants listés à part désignent un
-// secret sans le contenir ; leur valeur reste soumise au refus des jetons d'API.
+// `master-key`, `priv_key` ou `sessionid` sont refusés, et aussi, à tort mais sans risque, `sessionCount`,
+// `cookieless` ou `possession` (renommer la clé). Mots courts (otp, totp, seed, pwd, pass) : seulement
+// comme mot isolé, le nom étant découpé aux changements de casse (`apiPwd`, `MFAOtp`, `dbPass`), aux
+// séparateurs et aux chiffres, pour ne pas refuser `rootPath`, `footprint`, `passage` ni `bypass`. Les
+// identifiants listés à part désignent un secret sans le contenir ; leur valeur reste contrôlée.
 const SECRET_KEY =
-  /passw|passphrase|secret|token|private|credential|recovery|htpasswd|apikey|masterkey|session|cookie|csrf|authorization|bearer/i;
-const SECRET_WORDS = new Set(['otp', 'totp', 'seed', 'pwd']);
+  /passw|passphrase|secret|token|private|privkey|credential|recovery|htpasswd|apikey|masterkey|session|cookie|csrf|authorization|bearer|otpauth/i;
+const SECRET_WORDS = new Set(['otp', 'totp', 'seed', 'pwd', 'pass']);
 const SECRET_KEY_EXCEPTIONS = new Set(['tokenId', 'token_id', 'keyId', 'key_id']);
-// Préfixe des jetons d'API (src/crypto/tokens.ts) : refusé partout dans une chaîne de `details` ou dans
-// `target`, même derrière un nom de clé accepté.
-const API_TOKEN = 'lkm_';
-// Valeurs : les caractères de contrôle autres que tabulation et fins de ligne (DEL, C1, échappements de
-// terminal) et les caractères de format, invisibles ou trompeurs une fois le JSON relu et affiché.
-const VALUE_FORBIDDEN = /[\p{Cf}[\p{Cc}--[\t\n\r]]]/v;
+// Secrets reconnaissables à leur forme, refusés dans toute chaîne de `details` (nom de clé ou valeur, même
+// derrière un nom accepté) et dans `target` : jeton d'API (préfixe `lkm_`, src/crypto/tokens.ts), URI
+// d'inscription TOTP, clé privée PEM ou OpenPGP armurée.
+const SECRET_VALUE = /lkm_|otpauth:|-----BEGIN [A-Z0-9 ]*PRIVATE KEY/i;
+// Caractères invisibles ou trompeurs une fois le texte relu et affiché : contrôle, format, ignorables par
+// défaut (U+034F, sélecteurs de variante, U+3164...) et séparateurs de ligne et de paragraphe (U+2028 et
+// U+2029, laissés tels quels par JSON.stringify, coupent une ligne JSONL chez certains lecteurs).
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/u;
+// Valeurs : mêmes caractères, sauf tabulation et fins de ligne, qu'échappe JSON.stringify.
+const VALUE_FORBIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}[\p{Cc}--[\t\n\r]]]/v;
 const ACTION = /^[a-z]+(\.[a-z_-]+)+$/;
 const MAX_ACTION_LENGTH = 64;
 const CLI_USER = /^cli:[a-z_][a-z0-9_-]{0,31}$/;
 // Adresse IPv4 ou IPv6 textuelle (forme seulement : elle vient de la socket, jamais d'un en-tête libre).
 const IP = /^[0-9A-Fa-f.:]{2,45}$/;
-// Caractères de contrôle et de format (U+202E, U+200B...) : invisibles ou trompeurs à l'affichage.
-const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
 const SHA256 = /^[0-9a-f]{64}$/;
 
 const detailsInvalid = (reason: string) => new LockmasterError('AUDIT_DETAILS_INVALID', `détails d'audit : ${reason}`);
@@ -87,9 +89,9 @@ const eventInvalid = (reason: string) => new LockmasterError('AUDIT_EVENT_INVALI
 
 /**
  * Texte stockable tel quel : UTF-16 bien formé (SQLite remplacerait un demi-caractère isolé par U+FFFD,
- * et le hachage relu ne se recalculerait plus), sans caractère de contrôle ni de format.
+ * et le hachage relu ne se recalculerait plus), sans caractère invisible (`INVISIBLE`).
  */
-const plainText = (text: string) => text.isWellFormed() && !CONTROL_OR_FORMAT.test(text);
+const plainText = (text: string) => text.isWellFormed() && !INVISIBLE.test(text);
 
 function secretKey(key: string): boolean {
   if (SECRET_KEY_EXCEPTIONS.has(key)) return false;
@@ -101,27 +103,22 @@ function secretKey(key: string): boolean {
   return SECRET_KEY.test(normalized.replace(/[\s_.-]+/g, '')) || words.some((word) => SECRET_WORDS.has(word));
 }
 
-/** Rejette tout texte de `details` portant un jeton d'API ; `what` décrit le texte sans le recopier. */
-function rejectApiToken(text: string, what: string): void {
-  if (text.includes(API_TOKEN)) throw detailsInvalid(`${what} refusé (jeton d'API)`);
-}
-
 /**
- * Parcours de `details` : noms de clés sans caractère de contrôle ni de format, bien formés, sans nom de
- * secret ; chaînes sans caractère de format ni de contrôle invisible ; aucun jeton d'API nulle part.
+ * Parcours du texte canonique relu (et non de l'objet reçu, dont un accesseur pourrait changer entre deux
+ * lectures) : noms de clés bien formés, sans caractère invisible ni nom de secret ; chaînes sans caractère
+ * invisible ; aucun secret reconnaissable nulle part. Le message donne le niveau, jamais le nom refusé.
  */
-function rejectUnsafeDetails(value: unknown): void {
+function rejectUnsafeDetails(value: unknown, depth: number): void {
   if (typeof value === 'string') {
-    if (VALUE_FORBIDDEN.test(value)) throw detailsInvalid('valeur avec un caractère de contrôle ou de format');
-    rejectApiToken(value, 'valeur');
+    if (VALUE_FORBIDDEN.test(value)) throw detailsInvalid(`valeur avec un caractère invisible (niveau ${depth})`);
+    if (SECRET_VALUE.test(value)) throw detailsInvalid(`valeur en forme de secret (niveau ${depth})`);
   } else if (Array.isArray(value)) {
-    for (const item of value) rejectUnsafeDetails(item);
+    for (const item of value) rejectUnsafeDetails(item, depth + 1);
   } else if (typeof value === 'object' && value !== null) {
     for (const [key, item] of Object.entries(value)) {
-      if (!plainText(key)) throw detailsInvalid('nom de clé mal formé, de contrôle ou de format');
-      rejectApiToken(key, 'nom de clé');
-      if (secretKey(key)) throw detailsInvalid(`clé « ${key} » refusée (nom de secret)`);
-      rejectUnsafeDetails(item);
+      if (!plainText(key)) throw detailsInvalid(`nom de clé mal formé ou invisible (niveau ${depth})`);
+      if (SECRET_VALUE.test(key) || secretKey(key)) throw detailsInvalid(`nom de clé de secret (niveau ${depth})`);
+      rejectUnsafeDetails(item, depth + 1);
     }
   }
 }
@@ -141,7 +138,7 @@ export function canonicalDetails(value: unknown): string {
     throw detailsInvalid((error as Error).message);
   }
   // La profondeur est déjà bornée : ce parcours récursif ne peut pas déborder la pile.
-  rejectUnsafeDetails(value);
+  rejectUnsafeDetails(JSON.parse(text), 0);
   if (Buffer.byteLength(text, 'utf8') > MAX_DETAILS_BYTES) throw detailsInvalid('plus de 16 Kio');
   return text;
 }
@@ -160,7 +157,7 @@ export function validateAuditEvent(event: AuditEventInput): string {
   if (!actorValid(event.actor)) throw eventInvalid('acteur invalide');
   if (event.action.length > MAX_ACTION_LENGTH || !ACTION.test(event.action)) throw eventInvalid('action invalide');
   if (event.ip !== null && !IP.test(event.ip)) throw eventInvalid('adresse IP invalide');
-  if (event.target !== null && (event.target.length > MAX_TARGET_LENGTH || event.target.includes(API_TOKEN))) {
+  if (event.target !== null && (event.target.length > MAX_TARGET_LENGTH || SECRET_VALUE.test(event.target))) {
     throw eventInvalid('cible invalide');
   }
   return canonicalDetails(event.details);

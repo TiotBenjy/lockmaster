@@ -211,6 +211,85 @@ describe('canonicalDetails', () => {
     expect(codeOf(() => canonicalDetails({ v: ['ok', `a${char}b`] }))).toBe('AUDIT_DETAILS_INVALID');
   });
 
+  // Invisibles hors Cf : U+034F (CGJ), U+FE00 (sélecteur de variante), U+3164 (remplissage hangul),
+  // U+2028 (séparateur de ligne, laissé tel quel par JSON.stringify : coupe une ligne JSONL).
+  it.each([
+    ['U+034F', '\u034F'],
+    ['U+FE00', '\uFE00'],
+    ['U+3164', '\u3164'],
+    ['U+2028', '\u2028'],
+    ['U+2029', '\u2029'],
+  ])('refuse un caractère invisible hors Cf dans un nom de clé et dans une valeur : %s', (_label, char) => {
+    expect(codeOf(() => canonicalDetails({ [`a${char}b`]: 1 }))).toBe('AUDIT_DETAILS_INVALID');
+    expect(codeOf(() => canonicalDetails({ v: `a${char}b` }))).toBe('AUDIT_DETAILS_INVALID');
+    expect(codeOf(() => canonicalDetails({ v: [{ w: `a${char}b` }] }))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it("valide le texte stocké, pas une seconde lecture de l'objet", () => {
+    let reads = 0;
+    const details = {
+      get x() {
+        reads += 1;
+        return reads === 1 ? { password: 'p' } : { ok: 1 };
+      },
+    };
+    let stored = '';
+    const code = codeOf(() => {
+      stored = canonicalDetails(details);
+    });
+    expect(code === 'AUDIT_DETAILS_INVALID' || !stored.includes('password')).toBe(true);
+  });
+
+  it('ne recopie pas le nom de clé refusé dans le message', () => {
+    const messageOf = (fn: () => unknown) => {
+      try {
+        fn();
+        return '';
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    expect(messageOf(() => canonicalDetails({ n: { myPasswordField: 'x' } }))).not.toContain('myPasswordField');
+    expect(messageOf(() => canonicalDetails({ n: { myPasswordField: 'x' } }))).not.toBe('');
+  });
+
+  it.each([
+    ['priv_key', { priv_key: 'x' }],
+    ['privKey', { privKey: 'x' }],
+    ['private-key', { 'private-key': 'x' }],
+    ['otpauth', { otpauthUri: 'x' }],
+    ['pass isolé', { pass: 'x' }],
+    ['pass en camelCase', { dbPass: 'x' }],
+    ['pass séparé', { pass_hint: 'x' }],
+  ])('refuse les noms de secrets ajoutés : %s', (_label, value) => {
+    expect(codeOf(() => canonicalDetails(value))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it.each(['passage', 'compass', 'bypass', 'passenger'])('accepte « %s » (pass non isolé)', (key) => {
+    expect(() => canonicalDetails({ [key]: 'x' })).not.toThrow();
+  });
+
+  it.each([
+    ['URI TOTP', { uri: 'otpauth://totp/lockmaster:alice?secret=JBSWY3DPEHPK3PXP' }],
+    ['URI TOTP en majuscules', { uri: 'OTPAUTH://totp/x' }],
+    ['clé PKCS#8', { pem: '-----BEGIN PRIVATE KEY-----\nMIIE' }],
+    ['clé RSA', { v: ['ok', 'x -----BEGIN RSA PRIVATE KEY-----'] }],
+    ['clé OpenPGP', { v: '-----BEGIN PGP PRIVATE KEY BLOCK-----' }],
+    ['clé OpenSSH', { v: '-----BEGIN OPENSSH PRIVATE KEY-----' }],
+  ])('refuse une valeur qui porte un secret reconnaissable : %s', (_label, value) => {
+    expect(codeOf(() => canonicalDetails(value))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it('accepte une clé publique en valeur', () => {
+    expect(() => canonicalDetails({ v: '-----BEGIN PGP PUBLIC KEY BLOCK-----' })).not.toThrow();
+  });
+
+  it('refuse un tableau creux', () => {
+    const sparse: unknown[] = [];
+    sparse[1] = 1;
+    expect(codeOf(() => canonicalDetails({ a: sparse }))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
   it('accepte tabulation et sauts de ligne dans une valeur (échappés par JSON)', () => {
     expect(canonicalDetails({ v: 'a\tb\r\nc' })).toBe('{"v":"a\\tb\\r\\nc"}');
   });
@@ -301,6 +380,14 @@ describe('validateAuditEvent', () => {
     ['cible trop longue', { target: 'x'.repeat(257) }],
     ["cible qui est un jeton d'API", { target: 'lkm_AbCdEf' }],
     ["cible qui contient un jeton d'API", { target: 'jeton lkm_AbCdEf' }],
+    ['cible avec U+034F', { target: 'a\u034Fb' }],
+    ['cible avec U+FE00', { target: 'a\uFE00b' }],
+    ['cible avec U+3164', { target: 'a\u3164b' }],
+    ['cible avec U+2028', { target: 'a\u2028b' }],
+    ['acteur avec U+2028', { actor: 'system\u2028' }],
+    ['acteur avec U+3164', { actor: 'cli:root\u3164' }],
+    ['cible avec une URI TOTP', { target: 'otpauth://totp/x' }],
+    ['cible avec une clé privée', { target: '-----BEGIN PRIVATE KEY-----' }],
     ['action trop longue', { action: `a.${'b'.repeat(63)}` }],
   ])('refuse un événement mal formé : %s', (_label, change) => {
     expect(codeOf(() => validateAuditEvent({ ...event, ...change }))).toBe('AUDIT_EVENT_INVALID');
