@@ -10,7 +10,8 @@ import { isSignerDatabase, openSignerDatabase, type SignerDb, signerDatabasePath
 // Consultation locale de la base du signataire (CLI sous le compte lockmaster-signer) : parties publiques
 // des clés et journal de signatures, chaîne vérifiée avant affichage. Lecture seule, sans clé maîtresse.
 
-function openForInspection(config: SignerConfig): SignerDb {
+/** Base prête (marquée et migrée) ouverte le temps de `read`, sinon NOT_INITIALIZED. */
+function withDatabase<T>(config: SignerConfig, read: (db: SignerDb) => T): T {
   const path = signerDatabasePath(config.server.data_dir);
   const notReady = () =>
     new LockmasterError(
@@ -24,11 +25,6 @@ function openForInspection(config: SignerConfig): SignerDb {
     db.close();
     throw notReady();
   }
-  return db;
-}
-
-function withDatabase<T>(config: SignerConfig, read: (db: SignerDb) => T): T {
-  const db = openForInspection(config);
   try {
     return read(db);
   } finally {
