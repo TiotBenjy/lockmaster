@@ -26,9 +26,10 @@ afterEach(() => {
 const insertAudit = (verb: string, actor: string) =>
   db
     .prepare(
-      `${verb} INTO audit_event (seq, at, actor, action, details, prev_hash, hash) VALUES (1, 0, ?, 'x', '{}', 'a', 'b')`,
+      `${verb} INTO audit_event (seq, at, actor, action, details, prev_hash, hash) VALUES (1, 0, ?, 'x', '{}', ?, ?)`,
     )
-    .run(actor);
+    // Première entrée chaînée depuis la genèse, exigée depuis 0002_audit_chain.
+    .run(actor, '0'.repeat(64), 'b'.repeat(64));
 
 describe('openDatabase', () => {
   it('pose les pragmas exigés par ADR-0002 sur une base fichier', () => {
@@ -71,8 +72,9 @@ describe('openDatabase', () => {
   it("INSERT OR REPLACE ne remplace pas une entrée d'audit existante", () => {
     migrateDatabase(db, NOW);
     insertAudit('INSERT', 'system');
-    expect(() => insertAudit('INSERT OR REPLACE', 'mallory')).toThrow(/append-only/);
-    expect(() => insertAudit('REPLACE', 'mallory')).toThrow(/append-only/);
+    // Refusé par le chaînage (0002) avant même la suppression implicite que bloque recursive_triggers.
+    expect(() => insertAudit('INSERT OR REPLACE', 'mallory')).toThrow(/append-only|audit chain mismatch/);
+    expect(() => insertAudit('REPLACE', 'mallory')).toThrow(/append-only|audit chain mismatch/);
     expect(db.prepare('SELECT seq, actor FROM audit_event').all()).toEqual([{ seq: 1, actor: 'system' }]);
   });
 });

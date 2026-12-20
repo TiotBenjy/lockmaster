@@ -39,6 +39,21 @@ const WEB_RULES = [
   ],
 ];
 
+// Un remplacement SQL (INSERT OR REPLACE, REPLACE INTO, `orReplace()` de Kysely) supprime puis insère :
+// il contournerait les triggers d'ajout seul (audit, décisions). Les commentaires peuvent en parler.
+const REPLACE = /\bOR\s+REPLACE\b|\bREPLACE\s+INTO\b|\.orReplace\s*\(|\.replaceInto\s*\(/i;
+// `Tx` n'est qu'un marquage de type : seul src/db/tx.ts en fabrique un (invariant 9 tenu par le compilateur).
+const TX_CAST = /\bas\s+Tx\b/;
+
+/** Texte sans commentaires : `--` en SQL, lignes de commentaire (`//`, `/*`, `*`) ailleurs. */
+function withoutComments(text, sql) {
+  if (sql) return text.replace(/--[^\n]*/g, '');
+  return text
+    .split('\n')
+    .filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line))
+    .join('\n');
+}
+
 function* walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
@@ -58,7 +73,14 @@ for (const rel of walk(root)) {
   if (!TEXT_FILE.test(rel) && !isSource) continue;
   const text = readFileSync(join(root, rel), 'utf8');
   for (const finding of aiTypoFindings(text)) findings.push(`${rel} : caractère interdit ${finding}`);
+  const isSql = /^src\/.*\.sql$/.test(rel);
+  if ((isSource || isSql) && REPLACE.test(withoutComments(text, isSql))) {
+    findings.push(`${rel} : OR REPLACE / REPLACE INTO interdit, contourne les triggers d'ajout seul (invariant 9)`);
+  }
   if (!isSource) continue;
+  if (rel !== 'src/db/tx.ts' && TX_CAST.test(withoutComments(text, false))) {
+    findings.push(`${rel} : as Tx réservé à src/db/tx.ts (invariant 9)`);
+  }
   const rules = rel.startsWith('src/web/') ? [...SRC_RULES, ...WEB_RULES] : SRC_RULES;
   // Un gestionnaire 404 supplémentaire échapperait au contrôle d'accès (src/http/authorize.ts).
   if (rel !== 'src/http/errors.ts' && /\bsetNotFoundHandler\s*\(/.test(text)) {

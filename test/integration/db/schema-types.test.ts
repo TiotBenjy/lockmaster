@@ -189,7 +189,7 @@ const DECLARED = {
   ],
   password_reset: ['token_hash', 'user_id', 'expires_at', 'used_at'],
   audit_event: ['seq', 'at', 'actor', 'ip', 'action', 'target', 'details', 'prev_hash', 'hash'],
-  audit_checkpoint: ['seq', 'hash', 'signature', 'at'],
+  audit_checkpoint: ['seq', 'hash', 'signature', 'at', 'key_id'],
   job: [
     'id',
     'kind',

@@ -1,0 +1,299 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import {
+  AUDIT_GENESIS,
+  auditHash,
+  canonicalDetails,
+  checkpointDue,
+  checkpointPayload,
+  validateAuditEvent,
+} from '../../../src/domain/audit.js';
+import { parseRequest } from '../../../src/domain/signer-protocol.js';
+import { prepareSignature } from '../../../src/signer/checks.js';
+import type { KeyRecord } from '../../../src/signer/keystore.js';
+
+// Audit chaîné de l'application (docs/05, SEC-21) : règles pures, recalculables par un tiers depuis
+// l'export. Les vecteurs ont été calculés hors du code (printf | sha256sum).
+
+const codeOf = (fn: () => unknown): string => {
+  try {
+    fn();
+    return 'aucune erreur';
+  } catch (error) {
+    return (error as { code?: string }).code ?? `erreur sans code : ${(error as Error).message}`;
+  }
+};
+
+const ACCOUNT = '01J0000000000000000000000A';
+const H1 = '728729b47b8df5b8cf4bb20a60e177af96cb02b9feedc8e7ed4f177f518b21e0';
+
+describe('auditHash', () => {
+  it('reproduit les vecteurs calculés hors du code', () => {
+    expect(AUDIT_GENESIS).toBe('0'.repeat(64));
+    const first = {
+      prevHash: AUDIT_GENESIS,
+      seq: 1,
+      at: 1_800_000_000_000,
+      actor: 'system',
+      ip: null,
+      action: 'system.init',
+      target: null,
+      details: '{}',
+    };
+    expect(auditHash(first)).toBe(H1);
+    expect(
+      auditHash({
+        prevHash: H1,
+        seq: 2,
+        at: 1_800_000_000_500,
+        actor: 'cli:root',
+        ip: '192.0.2.7',
+        action: 'key.generate',
+        target: '01JKEY000000000000000AUDIT',
+        details: canonicalDetails({ purpose: 'audit', fingerprint: 'abc' }),
+      }),
+    ).toBe('6e3ce22dc9b629fad14c8eca1a7ea8b0d96fe4669de294bc49db03c266e4a58c');
+  });
+
+  it('change dès que le moindre champ ou le hachage précédent change', () => {
+    const base = {
+      prevHash: AUDIT_GENESIS,
+      seq: 1,
+      at: 0,
+      actor: 'system',
+      ip: null,
+      action: 'a.b',
+      target: null,
+      details: '{}',
+    };
+    const variants = [
+      { ...base, prevHash: H1 },
+      { ...base, seq: 2 },
+      { ...base, at: 1 },
+      { ...base, actor: 'cli:root' },
+      { ...base, ip: '::1' },
+      { ...base, action: 'a.c' },
+      { ...base, target: 'x' },
+      { ...base, details: '{"a":1}' },
+    ];
+    const hashes = new Set([base, ...variants].map(auditHash));
+    expect(hashes.size).toBe(variants.length + 1);
+  });
+});
+
+describe('canonicalDetails', () => {
+  it("ne dépend pas de l'ordre des clés", () => {
+    const entries = fc.dictionary(
+      fc.string({ minLength: 1, maxLength: 8 }).filter((key) => !/password|secret|token|private/i.test(key)),
+      fc.oneof(fc.integer(), fc.string({ maxLength: 16 }), fc.boolean(), fc.constant(null)),
+      { maxKeys: 12 },
+    );
+    fc.assert(
+      fc.property(entries, (value) => {
+        const reversed = Object.fromEntries(Object.entries(value).reverse());
+        expect(canonicalDetails(reversed)).toBe(canonicalDetails(value));
+        expect(JSON.parse(canonicalDetails(value))).toEqual(value);
+      }),
+    );
+  });
+
+  it('trie les clés à tous les niveaux', () => {
+    expect(canonicalDetails({ b: [{ d: 1, c: 2 }], a: null })).toBe('{"a":null,"b":[{"c":2,"d":1}]}');
+  });
+
+  it.each([
+    ['password', { password: 'x' }],
+    ['clé imbriquée', { user: { passwordHash: 'x' } }],
+    ['dans un tableau', { list: [{ apiToken: 'x' }] }],
+    ['casse quelconque', { ClientSecret: 'x' }],
+    ['private', { privateKey: 'x' }],
+    ['passphrase', { keyPassphrase: 'x' }],
+    ['credential', { repoCredential: 'x' }],
+    ['otp en mot isolé', { mfaOtp: '123456' }],
+    ['totp', { totp_secret: 'x' }],
+    ['totp seul', { totpStep: 1 }],
+    ['recovery', { recoveryCodes: ['x'] }],
+    ['htpasswd', { htpasswdLine: 'x' }],
+    ['apikey', { apikey: 'x' }],
+    ['api_key', { api_key: 'x' }],
+    ['seed', { seed: 'x' }],
+    ['seed en mot isolé', { rng_seed: 'x' }],
+  ])('refuse une clé dont le nom évoque un secret : %s', (_label, value) => {
+    expect(codeOf(() => canonicalDetails(value))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it.each(['tokenId', 'token_id', 'keyId', 'key_id', 'rootPath', 'footprint', 'exceeded'])(
+    "accepte l'identifiant ou le mot ordinaire « %s »",
+    (key) => {
+      expect(() => canonicalDetails({ [key]: 'x' })).not.toThrow();
+    },
+  );
+
+  it('échappe en ASCII un demi-caractère isolé, garde les caractères valides en UTF-8', () => {
+    expect(canonicalDetails({ v: 'x\uD800y' })).toBe('{"v":"x\\ud800y"}');
+    expect(canonicalDetails({ v: '\u00e9\u{1F600}' })).toBe('{"v":"\u00e9\u{1F600}"}');
+  });
+
+  it('refuse une profondeur de plus de 8 niveaux, sans dépassement de pile', () => {
+    let ok: Record<string, unknown> = { v: 1 };
+    for (let level = 0; level < 7; level++) ok = { n: ok };
+    expect(() => canonicalDetails(ok)).not.toThrow();
+    expect(codeOf(() => canonicalDetails({ n: ok }))).toBe('AUDIT_DETAILS_INVALID');
+    const deep = JSON.parse(`${'{"a":'.repeat(100_000)}1${'}'.repeat(100_000)}`);
+    expect(codeOf(() => canonicalDetails(deep))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it('refuse plus de 16 Kio une fois canonique', () => {
+    const fits = { text: 'x'.repeat(16 * 1024 - '{"text":""}'.length) };
+    expect(Buffer.byteLength(canonicalDetails(fits))).toBe(16 * 1024);
+    expect(codeOf(() => canonicalDetails({ text: `${fits.text}x` }))).toBe('AUDIT_DETAILS_INVALID');
+    expect(codeOf(() => canonicalDetails({ text: 'é'.repeat(8 * 1024) }))).toBe('AUDIT_DETAILS_INVALID');
+  });
+
+  it.each([
+    ['tableau', [1]],
+    ['chaîne', 'x'],
+    ['null', null],
+    ['valeur non JSON', { n: Number.NaN }],
+    ['objet non simple', { d: new Date(0) }],
+  ])("refuse ce qui n'est pas un objet JSON simple : %s", (_label, value) => {
+    expect(codeOf(() => canonicalDetails(value))).toBe('AUDIT_DETAILS_INVALID');
+  });
+});
+
+describe('validateAuditEvent', () => {
+  const event = {
+    at: 1_800_000_000_000,
+    actor: 'system',
+    ip: null,
+    action: 'package.upload',
+    target: null,
+    details: {},
+  };
+
+  it.each(['system', 'cli:root', 'cli:lockmaster', 'token:01J0000000000000000000000B', ACCOUNT])(
+    "accepte l'acteur %s",
+    (actor) => {
+      expect(validateAuditEvent({ ...event, actor })).toBe('{}');
+    },
+  );
+
+  it.each(['', 'System', 'cli:', 'cli:Root', 'cli:a b', 'token:abc', 'token:', '01J000000000000000000000IL', 'admin'])(
+    "refuse l'acteur « %s »",
+    (actor) => {
+      expect(codeOf(() => validateAuditEvent({ ...event, actor }))).toBe('AUDIT_EVENT_INVALID');
+    },
+  );
+
+  it.each(['package.upload', 'decision.human', 'key.rotate', 'settings.update_value', 'a.b.c-d'])(
+    "accepte l'action %s",
+    (action) => {
+      expect(() => validateAuditEvent({ ...event, action })).not.toThrow();
+    },
+  );
+
+  it.each(['', 'package', 'Package.upload', 'package.', '.upload', 'package..upload', 'package.up load', 'a1.b'])(
+    "refuse l'action « %s »",
+    (action) => {
+      expect(codeOf(() => validateAuditEvent({ ...event, action }))).toBe('AUDIT_EVENT_INVALID');
+    },
+  );
+
+  it.each([
+    ['horodatage négatif', { at: -1 }],
+    ['horodatage non entier', { at: 1.5 }],
+    ['adresse IP invalide', { ip: '10.0.0.1; DROP' }],
+    ['adresse IP trop longue', { ip: '1'.repeat(46) }],
+    ['cible avec caractère de contrôle', { target: 'a\nb' }],
+    ['cible avec demi-caractère isolé', { target: '\uD800' }],
+    ['cible avec demi-caractère isolé au milieu', { target: 'x\uD800y' }],
+    ['cible avec caractère de format (U+202E)', { target: 'a\u202Eb' }],
+    ['cible avec caractère de format (U+200B)', { target: 'a\u200Bb' }],
+    ['acteur avec caractère de format', { actor: 'system\u200D' }],
+    ['action avec demi-caractère isolé', { action: 'a.b\uDC00' }],
+    ['adresse IP avec caractère de format', { ip: '::1\uFEFF' }],
+    ['cible trop longue', { target: 'x'.repeat(257) }],
+    ['action trop longue', { action: `a.${'b'.repeat(63)}` }],
+  ])('refuse un événement mal formé : %s', (_label, change) => {
+    expect(codeOf(() => validateAuditEvent({ ...event, ...change }))).toBe('AUDIT_EVENT_INVALID');
+  });
+
+  it('accepte une cible aux caractères non ASCII valides', () => {
+    expect(() => validateAuditEvent({ ...event, target: 'd\u00e9p\u00f4t \u{1F600}' })).not.toThrow();
+  });
+
+  it('rend les détails canoniques et refuse ceux qui portent un secret', () => {
+    expect(validateAuditEvent({ ...event, ip: '2001:db8::1', details: { b: 1, a: 2 } })).toBe('{"a":2,"b":1}');
+    expect(codeOf(() => validateAuditEvent({ ...event, details: { token: 'x' } }))).toBe('AUDIT_DETAILS_INVALID');
+  });
+});
+
+describe('checkpointPayload', () => {
+  const checkpoint = { seq: 42, hash: H1, at: 1_800_000_000_000 };
+
+  it('produit le JSON canonique de {seq, hash, at}', () => {
+    expect(checkpointPayload(checkpoint)).toBe(`{"at":1800000000000,"hash":"${H1}","seq":42}`);
+  });
+
+  it('égale octet pour octet le contenu que le signataire signe', async () => {
+    const auditKey: KeyRecord = {
+      id: '01JKEY000000000000000AUDIT',
+      kind: 'openpgp',
+      purpose: 'audit',
+      fingerprint: 'b'.repeat(40),
+      publicKey: 'publique',
+      identity: null,
+      state: 'active',
+      createdAt: 0,
+      expiresAt: null,
+    };
+    const request = parseRequest({ op: 'sign', keyId: auditKey.id, kind: 'audit-checkpoint', checkpoint });
+    if (request.op !== 'sign') throw new Error('demande inattendue');
+    const prepared = await prepareSignature(request, auditKey, new Date(checkpoint.at), {
+      maxClockSkewMs: 0,
+      maxValidUntilDays: 7,
+    });
+    expect(Buffer.from(prepared.content).toString('utf8')).toBe(checkpointPayload(checkpoint));
+  });
+
+  it.each([
+    ['seq nul', { seq: 0 }],
+    ['seq non entier', { seq: 1.5 }],
+    ['hachage en majuscules', { hash: H1.toUpperCase() }],
+    ['hachage court', { hash: 'ab' }],
+    ['horodatage négatif', { at: -1 }],
+  ])('refuse un point de contrôle que le signataire refuserait : %s', (_label, change) => {
+    expect(codeOf(() => checkpointPayload({ ...checkpoint, ...change }))).toBe('AUDIT_CHECKPOINT_INVALID');
+  });
+});
+
+describe('checkpointDue', () => {
+  const policy = { everyEvents: 1000, everyMs: 3_600_000 };
+  const head = (seq: number) => ({ seq, hash: H1 });
+
+  it("rien à signer quand l'audit est vide ou déjà couvert", () => {
+    expect(checkpointDue(null, null, 0, policy)).toBe(false);
+    expect(checkpointDue(head(5), { seq: 5, at: 0 }, 10 * 3_600_000, policy)).toBe(false);
+  });
+
+  it('premier point de contrôle dès la première entrée', () => {
+    expect(checkpointDue(head(1), null, 0, policy)).toBe(true);
+  });
+
+  it('dû après N entrées ou après la durée, au premier des deux', () => {
+    const last = { seq: 10, at: 1_000_000 };
+    expect(checkpointDue(head(1009), last, 1_000_001, policy)).toBe(false);
+    expect(checkpointDue(head(1010), last, 1_000_001, policy)).toBe(true);
+    expect(checkpointDue(head(11), last, 1_000_000 + 3_599_999, policy)).toBe(false);
+    expect(checkpointDue(head(11), last, 1_000_000 + 3_600_000, policy)).toBe(true);
+  });
+
+  it('refuse une politique non strictement positive', () => {
+    expect(codeOf(() => checkpointDue(head(1), null, 0, { everyEvents: 0, everyMs: 1 }))).toBe(
+      'AUDIT_CHECKPOINT_POLICY',
+    );
+    expect(codeOf(() => checkpointDue(head(1), null, 0, { everyEvents: 1, everyMs: Number.NaN }))).toBe(
+      'AUDIT_CHECKPOINT_POLICY',
+    );
+  });
+});

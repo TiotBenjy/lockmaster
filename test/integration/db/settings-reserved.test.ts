@@ -40,8 +40,8 @@ describe('réglages réservés (SEC-21)', () => {
 
   it("la purge reste fermée : supprimer une entrée d'audit échoue après le refus", () => {
     db.prepare(
-      "INSERT INTO audit_event (seq, at, actor, action, details, prev_hash, hash) VALUES (1, 1, 'system', 'test', '{}', 'p', 'h')",
-    ).run();
+      "INSERT INTO audit_event (seq, at, actor, action, details, prev_hash, hash) VALUES (1, 1, 'system', 'test', '{}', ?, ?)",
+    ).run('0'.repeat(64), 'b'.repeat(64));
     expect(() => putSetting(db, { key: 'audit.purge_in_progress', value: '1', actor: 'A1', now: NOW })).toThrow(
       LockmasterError,
     );
