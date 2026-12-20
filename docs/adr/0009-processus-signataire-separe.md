@@ -183,15 +183,34 @@ Le contrôle s'ajoute à celui du tableau. Le signataire refuse, avec journalisa
 tout contrôle :
 - un `seq` inférieur au dernier `seq` signé, ou égal avec un autre `hash` (`SIGNER_CHECK_SEQUENCE`).
   Le même `seq` avec le même `hash` est accepté : c'est une relance ;
-- un `at` antérieur de plus de `max_clock_skew` au `at` du dernier point signé, ou en avance de plus de
-  `max_clock_skew` sur l'horloge du signataire (`SIGNER_CHECK_DATE`). Sans cette seconde borne, un `at`
-  lointain empêcherait de signer tout point suivant.
+- un `at` à plus de `max_clock_skew` de l'horloge du signataire, dans un sens ou dans l'autre, dès le
+  premier point (même règle que `Date` pour `apt-release`), ou antérieur au `at` du dernier point signé
+  (`SIGNER_CHECK_DATE`). La borne basse ne s'érode donc pas d'un point à l'autre : un point signé ne peut
+  pas être antidaté pour couvrir des événements forgés, et une relance (même `seq`, même `hash`) dont le
+  `at` est sorti de la fenêtre est refusée. Un `at` égal à celui du dernier point est accepté. Une horloge
+  de l'application qui recule fait refuser les points jusqu'à ce qu'elle dépasse le dernier `at` signé
+  (le minuteur suivant réessaie) ; un `at` en avance est borné par la même fenêtre et ne peut pas bloquer
+  les points suivants plus de `max_clock_skew`.
 
 L'état de référence est la dernière entrée `audit-checkpoint` signée du journal de signatures, dont le
 contexte journalisé porte désormais `{seq, hash, at}` (auparavant `{seq}` seul). Pas de table ni de
 migration : le journal est déjà append-only, chaîné et écrit dans la même base, donc l'état survit au
-redémarrage et ne vient jamais de la demande. Le contrôle est refait juste avant l'ajout au journal,
-après la signature : deux demandes concurrentes ne sont pas signées contre le même état.
+redémarrage et ne vient jamais de la demande. Le contrôle est fait avant la signature, puis refait dans
+la transaction d'ajout au journal (après `BEGIN IMMEDIATE`) : deux demandes concurrentes, même venues de
+deux processus ouverts sur `signer.db`, ne sont pas signées contre le même état.
+
+Une entrée signée de l'ancienne forme `{seq}` rend l'état illisible : toute demande `audit-checkpoint` est
+alors refusée (`SIGNER_LOG_INVALID`, refus journalisé), définitivement. Ce refus est voulu (fail closed)
+et aucune base réelle n'est concernée : aucun module `audit/` n'a demandé de point de contrôle avant ce
+changement, et M2 n'est pas publié.
+
+`lockmaster audit verify` devra comparer le `at` de chaque point de contrôle à la date de création de sa
+signature OpenPGP (horloge du signataire) : un écart de plus de `max_clock_skew` signale un point qui
+n'a pas été signé par ce contrôle.
+
+La purge de l'audit (`docs/05`) s'appuie sur un point de contrôle déjà signé : elle ne supprime que les
+entrées couvertes par le dernier point existant et ne demande jamais de point de contrôle en arrière, qui
+serait refusé.
 
 Toutes les clés d'audit forment une seule lignée (une clé d'audit non retirée au plus, sans dépôt) :
 l'état ne dépend pas de la clé, il survit à une rotation comme à un retrait suivi d'une nouvelle clé
