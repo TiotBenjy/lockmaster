@@ -220,6 +220,22 @@ describe("empreintes de clés d'audit épinglées hors de la base", () => {
   });
 });
 
+describe('empreintes épinglées : forme', () => {
+  it('une empreinte épinglée en majuscules donne une vérification OK', async () => {
+    audit.record(2);
+    audit.checkpoint(2);
+    const pinned = [audit.key.fingerprint.toUpperCase()];
+    expect(await verify({ trustedFingerprints: pinned })).toMatchObject({ ok: true, keysPinned: true, checkpoints: 1 });
+  });
+
+  it("refuse une empreinte qui n'en est pas une (AUDIT_VERIFY_OPTIONS)", async () => {
+    await expect(verify({ trustedFingerprints: ['abc'] })).rejects.toMatchObject({ code: 'AUDIT_VERIFY_OPTIONS' });
+    await expect(verify({ trustedFingerprints: [`${'d'.repeat(39)}g`] })).rejects.toMatchObject({
+      code: 'AUDIT_VERIFY_OPTIONS',
+    });
+  });
+});
+
 describe('ancre jamais rencontrée', () => {
   it("ancre d'une entrée purgée sans point de contrôle à son numéro : ANCHOR_MISMATCH", async () => {
     audit.record(5);

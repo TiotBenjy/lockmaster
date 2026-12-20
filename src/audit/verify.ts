@@ -2,6 +2,7 @@ import type { Db } from '../db/connection.js';
 import { auditPublicKeys, type SigningKeyRecord } from '../db/repos/signing-keys.js';
 import { AUDIT_GENESIS, auditHash, checkpointPayload } from '../domain/audit.js';
 import { LockmasterError } from '../domain/errors.js';
+import { KEY_FINGERPRINT } from '../domain/signing-key.js';
 import type { CheckpointVerifier } from './checkpoint-verifier.js';
 import {
   DEFAULT_PAGE_SIZE,
@@ -59,6 +60,16 @@ class VerifyFailure {
   ) {}
 }
 
+/** Empreintes épinglées en minuscules (forme de signing_key.fingerprint) ; null si non fournies. */
+function pinnedFingerprints(options: VerifyAuditOptions): Set<string> | null {
+  if (options.trustedFingerprints === undefined) return null;
+  const pinned = options.trustedFingerprints.map((fingerprint) => String(fingerprint).toLowerCase());
+  if (!pinned.every((fingerprint) => KEY_FINGERPRINT.test(fingerprint))) {
+    throw new LockmasterError('AUDIT_VERIFY_OPTIONS', "empreinte de clé d'audit épinglée invalide");
+  }
+  return new Set(pinned);
+}
+
 function validateOptions(options: VerifyAuditOptions): void {
   const { anchor, toleranceMs, pageSize } = options;
   const anchorValid =
@@ -99,7 +110,7 @@ class ChainWalk {
 
   constructor(db: Db, options: VerifyAuditOptions) {
     this.#options = options;
-    const trusted = options.trustedFingerprints === undefined ? null : new Set(options.trustedFingerprints);
+    const trusted = pinnedFingerprints(options);
     const keys = auditPublicKeys(db).filter((key) => trusted === null || trusted.has(key.fingerprint));
     this.#keys = new Map(keys.map((key) => [key.id, key]));
     this.#tolerance = options.toleranceMs ?? DEFAULT_CHECKPOINT_TOLERANCE_MS;
