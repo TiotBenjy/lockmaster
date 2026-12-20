@@ -509,13 +509,15 @@ CREATE TABLE rate_window (key_id TEXT NOT NULL, minute INTEGER NOT NULL, count I
 - Les noms de dépôts et de canaux servent dans des URL et des chemins publiés : la contrainte SQL
   est une seconde barrière, la validation zod (même regex `^[a-z0-9][a-z0-9.-]*$` sans `..`)
   reste la première.
-- La purge d'audit (rétention) est la **seule** suppression autorisée ; elle s'appuie sur un
-  `audit_checkpoint` signé par la clé d'audit dédiée du signataire qui couvre la dernière entrée purgée
-  (un point de contrôle existant de même numéro convient), afin que la chaîne restante reste
-  vérifiable. Depuis 0002_audit_chain, la base n'accepte de supprimer que l'entrée la plus ancienne et
-  seulement si un point de contrôle de numéro au moins égal existe : la fin de la chaîne ne se tronque
-  pas. Les points de contrôle eux-mêmes ne sont jamais purgés ; si toute la chaîne est purgée, l'entrée
-  suivante reprend après le dernier point de contrôle, qui couvre la tête purgée.
+- La purge d'audit (rétention) est la **seule** suppression autorisée. Elle ne crée aucun point de
+  contrôle : le signataire refuse tout point de contrôle dont le numéro recule. Elle s'appuie sur le
+  dernier point de contrôle déjà signé par la clé d'audit dédiée et ne supprime que des entrées qu'il
+  couvre, de la plus ancienne vers la plus récente (0002_audit_chain l'impose : entrée la plus ancienne
+  seulement, numéro au plus égal à celui du dernier point de contrôle). Elle s'arrête exactement au
+  numéro d'un point de contrôle existant : le `prev_hash` de la première entrée restante égale alors le
+  hachage de ce point de contrôle, ancre de la vérification. La fin de la chaîne ne se tronque jamais. Les points de contrôle
+  ne sont jamais purgés ; si toute la chaîne est purgée, c'est que le dernier point de contrôle couvrait
+  la tête, et l'entrée suivante reprend après lui sans réutiliser de numéro.
 - `download_stat` est alimenté par `src/stats/` : journaux d'accès JSON envoyés par nginx en syslog
   UDP (ADR-0008), filtrés (sources autorisées, statut 200/206, chemins de paquets uniquement),
   agrégés en mémoire et écrits toutes les 60 s. Facultatif : vide si nginx n'envoie rien.
