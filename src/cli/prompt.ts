@@ -1,0 +1,206 @@
+import { StringDecoder } from 'node:string_decoder';
+import { readSecretFile, type SecretFileOptions } from '../config/secret-file.js';
+import { LockmasterError } from '../domain/errors.js';
+import type { Output } from './context.js';
+
+// Mot de passe de l'admin de secours pour `lockmaster init` (docs/02 §3.4, ADR-0010 §4) : lu dans un
+// fichier secret (--admin-password-file, contrôles de readSecretFile) ou saisi deux fois sur un terminal
+// sans écho. Jamais par argument de ligne de commande (visible dans la liste des processus) ni par
+// variable d'environnement (héritée, lisible dans /proc) : aucune de ces voies n'est lue ici. Le mot de
+// passe n'apparaît dans aucun message ni journal. Entrée et sortie injectées (tests).
+
+export const MIN_ADMIN_PASSWORD_LENGTH = 12;
+/** Longueur brute maximale acceptée par PasswordHasher (src/crypto/password.ts). */
+export const MAX_ADMIN_PASSWORD_LENGTH = 1024;
+const MAX_ATTEMPTS = 3;
+
+/** Terminal capable d'une saisie sans écho. */
+export interface HiddenInput {
+  readonly isTTY: boolean;
+  /** Écrit l'invite puis lit une ligne sans l'afficher ; rejette ADMIN_PASSWORD_CANCELLED sur Ctrl-C. */
+  readHidden(prompt: string): Promise<string>;
+}
+
+export interface AdminPasswordSource {
+  /** --admin-password-file */
+  file?: string;
+  nonInteractive: boolean;
+  secretFile?: SecretFileOptions;
+}
+
+export interface PromptIo {
+  terminal: HiddenInput;
+  /** Messages destinés à l'opérateur (invites refusées) ; jamais le mot de passe. */
+  output: Output;
+}
+
+/** Longueur (en points de code) et caractères ; le message ne cite jamais le mot de passe. */
+export function checkAdminPassword(password: string): void {
+  if (password.length > MAX_ADMIN_PASSWORD_LENGTH) {
+    throw new LockmasterError(
+      'ADMIN_PASSWORD_INVALID',
+      `mot de passe administrateur trop long (au plus ${MAX_ADMIN_PASSWORD_LENGTH} caractères)`,
+    );
+  }
+  if (/\p{Cc}/u.test(password)) {
+    throw new LockmasterError(
+      'ADMIN_PASSWORD_INVALID',
+      'mot de passe administrateur avec un caractère de contrôle (saut de ligne, tabulation...)',
+    );
+  }
+  if ([...password].length < MIN_ADMIN_PASSWORD_LENGTH) {
+    throw new LockmasterError(
+      'ADMIN_PASSWORD_WEAK',
+      `mot de passe administrateur trop court (au moins ${MIN_ADMIN_PASSWORD_LENGTH} caractères)`,
+    );
+  }
+}
+
+/** Contenu d'un fichier de mot de passe : UTF-8 strict, un seul saut de ligne final retiré. */
+function decodePasswordFile(bytes: Buffer): string {
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new LockmasterError('ADMIN_PASSWORD_INVALID', 'fichier de mot de passe administrateur : UTF-8 invalide');
+  }
+  return text.replace(/\r?\n$/, '');
+}
+
+async function promptTwice(io: PromptIo): Promise<string> {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const password = await io.terminal.readHidden("Mot de passe de l'administrateur de secours : ");
+    try {
+      checkAdminPassword(password);
+    } catch (error) {
+      io.output.write(`${(error as Error).message}\n`);
+      continue;
+    }
+    if ((await io.terminal.readHidden('Confirmation du mot de passe : ')) === password) return password;
+    io.output.write('les deux saisies diffèrent\n');
+  }
+  throw new LockmasterError('ADMIN_PASSWORD_ATTEMPTS', `mot de passe administrateur : ${MAX_ATTEMPTS} essais manqués`);
+}
+
+/** Mot de passe de l'admin de secours, vérifié par checkAdminPassword. */
+export async function readAdminPassword(source: AdminPasswordSource, io: PromptIo): Promise<string> {
+  if (source.file !== undefined) {
+    const password = decodePasswordFile(readSecretFile(source.file, source.secretFile));
+    checkAdminPassword(password);
+    return password;
+  }
+  if (source.nonInteractive) {
+    throw new LockmasterError('ADMIN_PASSWORD_REQUIRED', '--non-interactive exige --admin-password-file <fichier>');
+  }
+  if (!io.terminal.isTTY) {
+    throw new LockmasterError(
+      'ADMIN_PASSWORD_NO_TTY',
+      'pas de terminal pour saisir le mot de passe administrateur : utiliser --admin-password-file <fichier>',
+    );
+  }
+  return promptTwice(io);
+}
+
+export type KeyResult = { kind: 'more'; text: string } | { kind: 'done'; text: string } | { kind: 'cancel' };
+
+const ESC = 0x1b;
+/** Position dans une séquence d'échappement : hors séquence, après ESC, dans CSI (`ESC [`), dans SS3 (`ESC O`). */
+type EscapeState = 'none' | 'start' | 'csi' | 'ss3';
+
+/** Nouvel état après un caractère d'une séquence d'échappement (flèches, touches de fonction). */
+function escapeStep(state: EscapeState, code: number, char: string): EscapeState {
+  if (state === 'start') {
+    if (char === '[') return 'csi';
+    return char === 'O' ? 'ss3' : 'none';
+  }
+  // CSI : paramètres puis un octet final entre 0x40 et 0x7e ; SS3 : un seul caractère.
+  if (state === 'csi' && (code < 0x40 || code > 0x7e)) return 'csi';
+  return 'none';
+}
+
+/**
+ * Touches reçues en mode brut : Entrée termine, Ctrl-C et Ctrl-D annulent, retour arrière efface un
+ * point de code, Ctrl-U vide la ligne ; séquences d'échappement et autres contrôles ignorés. Au-delà de
+ * MAX_ADMIN_PASSWORD_LENGTH + 1 unités, rien n'est ajouté (checkAdminPassword refusera).
+ */
+export function applyKeys(text: string, chunk: string): KeyResult {
+  let current = text;
+  let sequence: EscapeState = 'none';
+  for (const char of chunk) {
+    const code = char.codePointAt(0) ?? 0;
+    if (sequence !== 'none') {
+      sequence = escapeStep(sequence, code, char);
+    } else if (char === '\r' || char === '\n') {
+      return { kind: 'done', text: current };
+    } else if (code === 0x03 || code === 0x04) {
+      return { kind: 'cancel' };
+    } else if (code === 0x7f || code === 0x08) {
+      current = [...current].slice(0, -1).join('');
+    } else if (code === 0x15) {
+      current = '';
+    } else if (code === ESC) {
+      sequence = 'start';
+    } else if (!/\p{Cc}/u.test(char) && current.length <= MAX_ADMIN_PASSWORD_LENGTH) {
+      current += char;
+    }
+  }
+  return { kind: 'more', text: current };
+}
+
+/** Flux d'entrée d'un terminal (process.stdin). */
+export interface RawInput {
+  readonly isTTY?: boolean | undefined;
+  setRawMode?: ((mode: boolean) => unknown) | undefined;
+  on(event: 'data', listener: (chunk: Buffer | string) => void): unknown;
+  on(event: 'end', listener: () => void): unknown;
+  off(event: 'data', listener: (chunk: Buffer | string) => void): unknown;
+  off(event: 'end', listener: () => void): unknown;
+  resume(): unknown;
+  pause(): unknown;
+}
+
+/** Saisie sans écho sur un terminal : mode brut pendant la lecture, rétabli dans tous les cas. */
+export function ttyHiddenInput(input: RawInput, output: Output): HiddenInput {
+  return {
+    isTTY: input.isTTY === true && typeof input.setRawMode === 'function',
+    readHidden(prompt) {
+      output.write(prompt);
+      return new Promise((resolve, reject) => {
+        const decoder = new StringDecoder('utf8');
+        let text = '';
+        const finish = () => {
+          input.off('data', onData);
+          input.off('end', onEnd);
+          input.setRawMode?.(false);
+          input.pause();
+          output.write('\n');
+        };
+        const cancel = () => {
+          finish();
+          reject(new LockmasterError('ADMIN_PASSWORD_CANCELLED', 'saisie du mot de passe interrompue'));
+        };
+        const onData = (chunk: Buffer | string) => {
+          const result = applyKeys(text, typeof chunk === 'string' ? chunk : decoder.write(chunk));
+          if (result.kind === 'more') {
+            text = result.text;
+          } else if (result.kind === 'done') {
+            finish();
+            resolve(result.text);
+          } else {
+            cancel();
+          }
+        };
+        const onEnd = () => cancel();
+        input.setRawMode?.(true);
+        input.on('data', onData);
+        input.on('end', onEnd);
+        input.resume();
+      });
+    },
+  };
+}
+
+/** Terminal du processus : lecture sur stdin, invites sur stderr. */
+export function processTerminal(): HiddenInput {
+  return ttyHiddenInput(process.stdin, process.stderr);
+}
