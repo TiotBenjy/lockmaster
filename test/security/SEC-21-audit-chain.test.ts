@@ -61,12 +61,19 @@ afterEach(() => {
 const sql = (statement: string, ...params: unknown[]) => db.prepare(statement).run(...params);
 const hashOf = (seq: number) =>
   (db.prepare('SELECT hash FROM audit_event WHERE seq = ?').get(seq) as { hash: string }).hash;
-const verify = (anchor?: { seq: number; hash: string }) =>
+const verify = (anchor?: { seq: number; hash: string }, pinned = true) =>
   verifyAudit(db, {
     verifier: new OpenPgpCheckpointVerifier(),
-    trustedFingerprints: [auditKey.fingerprint],
+    ...(pinned ? { trustedFingerprints: [auditKey.fingerprint] } : {}),
     ...(anchor === undefined ? {} : { anchor }),
   });
+
+/** Purge conforme à docs/05 (seule suppression permise par les triggers). */
+function purge(upTo: number): void {
+  sql("INSERT INTO setting (key, value, updated_at) VALUES ('audit.purge_in_progress', '1', 0)");
+  sql('DELETE FROM audit_event WHERE seq <= ?', upTo);
+  sql("DELETE FROM setting WHERE key = 'audit.purge_in_progress'");
+}
 
 function record(count: number): void {
   for (let index = 0; index < count; index++) {
@@ -111,18 +118,92 @@ describe('SEC-21 : chaîne saine', () => {
       count: 6,
       head: { seq: 6, hash: hashOf(6) },
       checkpoints: 2,
+      anchored: true,
+      keysPinned: true,
+      uncovered: 0,
     });
   });
 
   it("une chaîne purgée selon docs/05 (jusqu'à un point de contrôle) puis prolongée est valide", async () => {
     record(6);
     await checkpoint(3);
-    sql("INSERT INTO setting (key, value, updated_at) VALUES ('audit.purge_in_progress', '1', 0)");
-    sql('DELETE FROM audit_event WHERE seq <= 3');
-    sql("DELETE FROM setting WHERE key = 'audit.purge_in_progress'");
+    const anchor = { seq: 3, hash: hashOf(3) };
+    purge(3);
     record(2);
     await checkpoint(8);
     expect(await verify()).toMatchObject({ ok: true, count: 5, checkpoints: 2 });
+    expect(await verify(anchor)).toMatchObject({ ok: true, anchored: true });
+  });
+
+  it('une queue non couverte est signalée par le résultat, pas tue', async () => {
+    record(6);
+    await checkpoint(4);
+    expect(await verify()).toMatchObject({ ok: true, anchored: false, keysPinned: true, uncovered: 2 });
+  });
+});
+
+describe('SEC-21 : ancre exportée hors hôte', () => {
+  beforeEach(async () => {
+    record(6);
+    await checkpoint(3);
+    await checkpoint(6);
+  });
+
+  it("ancre sous la purge, point de l'ancre supprimé : ANCHOR_MISMATCH", async () => {
+    const anchor = { seq: 3, hash: hashOf(3) };
+    dropTriggers();
+    sql('DELETE FROM audit_checkpoint WHERE seq = 3');
+    sql('DELETE FROM audit_event');
+    expect(await verify(anchor)).toEqual({ ok: false, code: 'ANCHOR_MISMATCH', at: 3 });
+  });
+
+  it('ancre de hachage faux sous la première entrée restante : ANCHOR_MISMATCH', async () => {
+    purge(3);
+    expect(await verify({ seq: 2, hash: 'f'.repeat(64) })).toEqual({ ok: false, code: 'ANCHOR_MISMATCH', at: 2 });
+  });
+
+  it("sans épinglage : tables vidées, clé substituée, point 7 forgé, entrée 8 : seule l'ancre le voit", async () => {
+    const anchor = { seq: 6, hash: hashOf(6) };
+    dropTriggers();
+    sql('DELETE FROM audit_checkpoint');
+    sql('DELETE FROM audit_event');
+    sql('UPDATE signing_key SET fingerprint = ?, public_key = ?', attackerKey.fingerprint, attackerKey.publicKey);
+    const forgedHash = 'a'.repeat(64);
+    const at = NOW + 7 * MINUTE;
+    const signature = await sign(attackerKey, 7, forgedHash, at);
+    sql(
+      'INSERT INTO audit_checkpoint (seq, hash, signature, at, key_id) VALUES (7, ?, ?, ?, ?)',
+      forgedHash,
+      signature,
+      at,
+      KEY_ID,
+    );
+    record(1);
+    expect(hashOf(8)).toMatch(/^[0-9a-f]{64}$/);
+    expect(await verify(undefined, false)).toMatchObject({
+      ok: true,
+      count: 1,
+      anchored: false,
+      keysPinned: false,
+    });
+    expect(await verify(anchor, false)).toEqual({ ok: false, code: 'ANCHOR_MISMATCH', at: 6 });
+    expect(await verify()).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 7 });
+  });
+
+  it('empreintes épinglées sans ancre, points supprimés, chaîne réécrite depuis la genèse : aucune garantie annoncée', async () => {
+    dropTriggers();
+    sql('DELETE FROM audit_checkpoint');
+    sql('DELETE FROM audit_event');
+    record(4);
+    expect(await verify()).toEqual({
+      ok: true,
+      count: 4,
+      head: { seq: 4, hash: hashOf(4) },
+      checkpoints: 0,
+      anchored: false,
+      keysPinned: true,
+      uncovered: 4,
+    });
   });
 });
 

@@ -19,21 +19,29 @@ import type { AuditHead, AuditVerification } from './types.js';
 // Chaque point de contrôle est signé par la clé d'audit qu'il désigne (clés retirées comprises), à une
 // date proche de son `at` (un `at` antidaté ne passe pas), et porte le hachage de l'entrée couverte si elle
 // existe encore. Une tête en deçà du dernier point de contrôle est une troncature ; une ancre exportée hors
-// hôte détecte aussi la troncature au-delà. La première anomalie rencontrée, dans l'ordre des numéros, est
-// rendue. Codes d'erreur des options : AUDIT_VERIFY_OPTIONS.
+// hôte (entrée ou point de contrôle, retrouvé avec son hachage) détecte aussi la troncature au-delà. La
+// première anomalie rencontrée, dans l'ordre des numéros, est rendue. Un résultat OK dit ce qu'il garantit
+// (`anchored`, `keysPinned`, `uncovered`, src/audit/types.ts). Codes d'erreur des options :
+// AUDIT_VERIFY_OPTIONS.
 // Les tranches sont lues hors transaction : à lancer sur une connexion dédiée, sans purge concurrente.
 
 export interface VerifyAuditOptions {
   verifier: CheckpointVerifier;
-  /** Tête exportée hors hôte : l'entrée `seq` doit exister (sauf purge) avec ce hachage. */
+  /**
+   * Tête exportée hors hôte : l'entrée ou le point de contrôle `seq` doit exister avec ce hachage. Pour
+   * tenir après une purge, l'ancre doit être un point de contrôle exporté.
+   */
   anchor?: AuditHead;
   /** Écart permis entre la date de la signature et le `at` d'un point de contrôle (ms, 5 min). */
   toleranceMs?: number;
   /** Entrées lues par tranche (1 à 1000, 500 par défaut). */
   pageSize?: number;
   /**
-   * Empreintes des clés d'audit obtenues hors de la base (signataire, opérateur). Sans elles, les clés
-   * publiques lues en base font foi : qui peut réécrire le fichier peut aussi y substituer sa clé.
+   * Empreintes des clés d'audit obtenues hors de la base (signataire, opérateur) : un point de contrôle
+   * signé par une autre clé est refusé. Sans elles (`keysPinned: false`), les clés lues en base font foi,
+   * et qui réécrit le fichier peut y substituer sa clé et re-signer des points de contrôle. Même avec
+   * elles, la suppression de tous les points de contrôle et la troncature de la queue ne se voient
+   * qu'avec une ancre.
    */
   trustedFingerprints?: readonly string[];
   signal?: AbortSignal;
@@ -82,6 +90,10 @@ class ChainWalk {
   head: AuditHead | null = null;
   /** Dernier point de contrôle vérifié : ancre de la première entrée après purge. */
   lastCheckpoint: StoredCheckpoint | null = null;
+  /** Numéro de la première entrée rencontrée. */
+  firstSeq: number | null = null;
+  /** L'ancre a été retrouvée, comme entrée ou comme point de contrôle, avec son hachage. */
+  anchorSeen = false;
   count = 0;
   checkpointCount = 0;
 
@@ -109,8 +121,8 @@ class ChainWalk {
       this.checkpoints.shift();
       if (covering.hash !== row.hash) throw new VerifyFailure('CHECKPOINT_MISMATCH', row.seq);
     }
-    const { anchor } = this.#options;
-    if (anchor?.seq === row.seq && anchor.hash !== row.hash) throw new VerifyFailure('ANCHOR_MISMATCH', row.seq);
+    this.#meetAnchor(row.seq, row.hash);
+    this.firstSeq ??= row.seq;
     this.head = { seq: row.seq, hash: row.hash };
     this.count++;
   }
@@ -144,21 +156,36 @@ class ChainWalk {
     if (signedAt === null || Math.abs(signedAt - row.at) > this.#tolerance) {
       throw new VerifyFailure('CHECKPOINT_SIGNATURE', row.seq);
     }
-    const { anchor } = this.#options;
-    if (anchor?.seq === row.seq && anchor.hash !== row.hash) throw new VerifyFailure('ANCHOR_MISMATCH', row.seq);
+    this.#meetAnchor(row.seq, row.hash);
     this.lastCheckpoint = row;
     this.checkpointCount++;
   }
 
-  /** Après la dernière entrée : points de contrôle restants (troncature si des entrées existent), ancre. */
+  /** Ligne de numéro `seq` (entrée ou point de contrôle) : si c'est celle de l'ancre, même hachage exigé. */
+  #meetAnchor(seq: number, hash: string): void {
+    const { anchor } = this.#options;
+    if (anchor?.seq !== seq) return;
+    if (anchor.hash !== hash) throw new VerifyFailure('ANCHOR_MISMATCH', seq);
+    this.anchorSeen = true;
+  }
+
+  /**
+   * Après la dernière entrée : points de contrôle restants (troncature si des entrées existent), puis
+   * ancre jamais retrouvée (entrée et point de contrôle disparus, ou entrée purgée sans point de contrôle).
+   */
   async finish(): Promise<void> {
     for (let cp = this.checkpoints.shift(); cp !== undefined; cp = this.checkpoints.shift()) {
       await this.checkpoint(cp);
       if (this.head !== null) throw new VerifyFailure('TRUNCATED', cp.seq);
     }
     const { anchor } = this.#options;
-    const reached = this.head?.seq ?? this.lastCheckpoint?.seq ?? 0;
-    if (anchor !== undefined && anchor.seq > reached) throw new VerifyFailure('ANCHOR_MISMATCH', anchor.seq);
+    if (anchor !== undefined && !this.anchorSeen) throw new VerifyFailure('ANCHOR_MISMATCH', anchor.seq);
+  }
+
+  /** Entrées après le dernier point de contrôle (toutes si aucun ne les couvre). */
+  uncovered(): number {
+    if (this.head === null || this.firstSeq === null) return 0;
+    return this.head.seq - Math.max(this.lastCheckpoint?.seq ?? 0, this.firstSeq - 1);
   }
 }
 
@@ -176,5 +203,13 @@ export async function verifyAudit(db: Db, options: VerifyAuditOptions): Promise<
     if (error instanceof VerifyFailure) return { ok: false, code: error.code, at: error.at };
     throw error;
   }
-  return { ok: true, count: walk.count, head: walk.head, checkpoints: walk.checkpointCount };
+  return {
+    ok: true,
+    count: walk.count,
+    head: walk.head,
+    checkpoints: walk.checkpointCount,
+    anchored: walk.anchorSeen,
+    keysPinned: options.trustedFingerprints !== undefined,
+    uncovered: walk.uncovered(),
+  };
 }

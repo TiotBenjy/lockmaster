@@ -478,9 +478,20 @@ l'entrée précédente), `SEQ_GAP` (numéro manquant, ou première entrée sans 
 juste avant elle), `CHECKPOINT_MISMATCH` (point de contrôle différent de l'entrée couverte),
 `CHECKPOINT_SIGNATURE` (clé d'audit absente, signature invalide, ou date de signature à plus de 5 minutes
 du `at` du point de contrôle : un `at` antidaté est refusé), `TRUNCATED` (dernière entrée en deçà du dernier
-point de contrôle), `ANCHOR_MISMATCH` (tête exportée hors hôte absente ou de hachage différent). Les
-signatures sont vérifiées à leur propre date : une clé d'audit expirée ou retirée depuis garde ses points
-de contrôle vérifiables, une clé révoquée les invalide.
+point de contrôle), `ANCHOR_MISMATCH` (ancre exportée hors hôte jamais retrouvée, ou retrouvée avec un
+autre hachage). L'ancre est retrouvée comme entrée ou comme point de contrôle de son numéro : pour tenir
+après une purge, elle doit être un point de contrôle exporté (une entrée purgée sans point de contrôle à son
+numéro ne se vérifie plus). Les signatures sont vérifiées à leur propre date : une clé d'audit expirée ou
+retirée depuis garde ses points de contrôle vérifiables, une clé révoquée les invalide.
+
+Un résultat valide dit ce qu'il garantit : `anchored` (ancre fournie et retrouvée), `keysPinned` (clés
+d'audit épinglées par des empreintes obtenues hors de la base, auprès du signataire ou de l'opérateur) et
+`uncovered` (entrées après le dernier point de contrôle, qu'aucune signature ne couvre). Sans ancre ni
+empreintes, seule la cohérence interne de la base est vérifiée : qui réécrit le fichier peut tronquer la
+queue, supprimer tous les points de contrôle et réécrire la chaîne depuis la genèse, ou substituer sa clé et
+re-signer, sans que la vérification échoue. Les empreintes seules ne détectent ni la troncature de la queue
+ni la suppression de tous les points : il faut l'ancre. La commande `lockmaster audit verify` exigera une
+ancre et les empreintes, ou affichera un avertissement explicite quand l'une manque.
 
 ## Base du service de signature (`/var/lib/lockmaster-signer/signer.db`, ADR-0009)
 

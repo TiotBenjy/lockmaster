@@ -89,9 +89,25 @@ export interface CheckpointSigner {
   sign(checkpoint: CheckpointFields): Promise<{ keyId: string; payload: string; signature: string }>;
 }
 
-/** Résultat d'une vérification complète ; `at` désigne le numéro d'entrée (ou de point de contrôle) fautif. */
+/**
+ * Résultat d'une vérification complète ; `at` désigne le numéro d'entrée (ou de point de contrôle) fautif.
+ * `anchored`, `keysPinned` et `uncovered` disent ce qu'un résultat OK garantit : sans ancre ni empreintes,
+ * seule la cohérence interne est vérifiée (troncature de la queue et suppression de tous les points de
+ * contrôle passent alors inaperçues).
+ */
 export type AuditVerification =
-  | { ok: true; count: number; head: AuditHead | null; checkpoints: number }
+  | {
+      ok: true;
+      count: number;
+      head: AuditHead | null;
+      checkpoints: number;
+      /** Une ancre exportée hors hôte a été fournie et retrouvée (entrée ou point de contrôle). */
+      anchored: boolean;
+      /** Les clés d'audit ont été épinglées par des empreintes obtenues hors de la base. */
+      keysPinned: boolean;
+      /** Entrées après le dernier point de contrôle : non couvertes par une signature. */
+      uncovered: number;
+    }
   | {
       ok: false;
       code:

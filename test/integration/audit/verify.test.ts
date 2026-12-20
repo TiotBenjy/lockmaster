@@ -21,7 +21,15 @@ const verify = (options: Partial<VerifyAuditOptions> = {}) =>
 
 describe('chaîne intacte', () => {
   it('une chaîne vide est valide', async () => {
-    expect(await verify()).toEqual({ ok: true, count: 0, head: null, checkpoints: 0 });
+    expect(await verify()).toEqual({
+      ok: true,
+      count: 0,
+      head: null,
+      checkpoints: 0,
+      anchored: false,
+      keysPinned: false,
+      uncovered: 0,
+    });
   });
 
   it('valide une chaîne et ses points de contrôle, par tranches', async () => {
@@ -30,9 +38,17 @@ describe('chaîne intacte', () => {
     audit.checkpoint(7);
     const head = { seq: 7, hash: records[6]?.hash };
     for (const pageSize of [1, 2, 3, 500]) {
-      expect(await verify({ pageSize })).toEqual({ ok: true, count: 7, head, checkpoints: 2 });
+      expect(await verify({ pageSize })).toEqual({
+        ok: true,
+        count: 7,
+        head,
+        checkpoints: 2,
+        anchored: false,
+        keysPinned: false,
+        uncovered: 0,
+      });
     }
-    expect(await verify({ anchor: { seq: 4, hash: audit.hashOf(4) } })).toMatchObject({ ok: true });
+    expect(await verify({ anchor: { seq: 4, hash: audit.hashOf(4) } })).toMatchObject({ ok: true, anchored: true });
   });
 
   it('accepte une chaîne purgée conformément, puis prolongée', async () => {
@@ -49,9 +65,17 @@ describe('chaîne intacte', () => {
     audit.checkpoint(3);
     const anchor = { seq: 3, hash: audit.hashOf(3) };
     audit.purge(3);
-    expect(await verify({ anchor })).toEqual({ ok: true, count: 0, head: null, checkpoints: 1 });
+    expect(await verify({ anchor })).toEqual({
+      ok: true,
+      count: 0,
+      head: null,
+      checkpoints: 1,
+      anchored: true,
+      keysPinned: false,
+      uncovered: 0,
+    });
     audit.record(1);
-    expect(await verify({ anchor })).toMatchObject({ ok: true, count: 1, head: { seq: 4 } });
+    expect(await verify({ anchor })).toMatchObject({ ok: true, count: 1, head: { seq: 4 }, uncovered: 1 });
   });
 
   it("accepte un point de contrôle d'une clé d'audit retirée depuis", async () => {
@@ -193,6 +217,30 @@ describe("empreintes de clés d'audit épinglées hors de la base", () => {
     audit.sql('UPDATE audit_checkpoint SET signature = ?', attacker.signSync(payload, new Date(at)));
     expect(await verify()).toMatchObject({ ok: true });
     expect(await verify({ trustedFingerprints: pinned })).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 2 });
+  });
+});
+
+describe('ancre jamais rencontrée', () => {
+  it("ancre d'une entrée purgée sans point de contrôle à son numéro : ANCHOR_MISMATCH", async () => {
+    audit.record(5);
+    audit.checkpoint(3);
+    const anchor = { seq: 2, hash: audit.hashOf(2) };
+    audit.purge(3);
+    expect(await verify({ anchor })).toEqual({ ok: false, code: 'ANCHOR_MISMATCH', at: 2 });
+  });
+
+  it("ancre dont l'entrée et le point de contrôle ont disparu, sous un point restant : ANCHOR_MISMATCH", async () => {
+    audit.record(6);
+    audit.checkpoint(3);
+    audit.checkpoint(6);
+    audit.dropTriggers();
+    audit.sql('DELETE FROM audit_checkpoint WHERE seq = 3');
+    audit.sql('DELETE FROM audit_event');
+    expect(await verify({ anchor: { seq: 3, hash: 'f'.repeat(64) } })).toEqual({
+      ok: false,
+      code: 'ANCHOR_MISMATCH',
+      at: 3,
+    });
   });
 });
 
