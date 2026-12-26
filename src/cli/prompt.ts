@@ -206,7 +206,10 @@ export function ttyHiddenInput(input: RawInput, output: Output): HiddenInput {
           reject(new LockmasterError('ADMIN_PASSWORD_CANCELLED', 'saisie du mot de passe interrompue'));
         };
         const onData = (chunk: Buffer | string) => {
-          const result = applyKeys(state, typeof chunk === 'string' ? chunk : decoder.write(chunk));
+          const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+          // Le paquet décodé n'est plus utile : effacé comme le tampon du fichier de mot de passe.
+          if (typeof chunk !== 'string') chunk.fill(0);
+          const result = applyKeys(state, text);
           if (result.kind === 'more') {
             state = result.state;
           } else if (result.kind === 'done') {

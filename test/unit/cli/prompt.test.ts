@@ -303,6 +303,15 @@ describe('ttyHiddenInput', () => {
     expect(await pending).toBe('ab');
   });
 
+  it('paquets lus sur le terminal remplis de zéros après décodage (comme le tampon du fichier)', async () => {
+    const tty = new FakeTty();
+    const pending = ttyHiddenInput(tty, output).readHidden('? ');
+    const chunks = [Buffer.from('mot-'), Buffer.from('de-passe\r')];
+    for (const chunk of chunks) tty.emit('data', chunk);
+    expect(await pending).toBe('mot-de-passe');
+    for (const chunk of chunks) expect(chunk.every((byte) => byte === 0)).toBe(true);
+  });
+
   it('Échap seul puis Ctrl-C dans un autre paquet : saisie annulée', async () => {
     const tty = new FakeTty();
     const pending = ttyHiddenInput(tty, output).readHidden('? ');
