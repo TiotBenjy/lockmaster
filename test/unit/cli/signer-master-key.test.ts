@@ -5,7 +5,6 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -16,6 +15,7 @@ import { ensureSignerMasterKey, SIGNER_MASTER_KEY_FILE } from '#cli/init/signer-
 import type { Identity } from '#cli/privileges.js';
 import { generateMasterKeyText } from '#crypto/master-key.js';
 import { signerConfigSchema } from '#signer/config.js';
+import { statAndRead } from '#test/helpers/read-file.js';
 
 // Clé maîtresse du signataire créée par `lockmaster init` en root (ADR-0018). Les tests ne tournent
 // pas en root : le superutilisateur est simulé par le compte courant, comme dans SEC-07-init-root.
@@ -59,11 +59,10 @@ describe('ensureSignerMasterKey', () => {
   it('crée la clé en 0400 au nom du superutilisateur, puis la conserve', () => {
     const path = join(etcDir(), 'master.key');
     expect(ensureSignerMasterKey(path, me)).toMatch(/créée/);
-    const stat = statSync(path);
+    const { stat, content: key } = statAndRead(path);
     expect(stat.mode & 0o777).toBe(0o400);
     expect(stat.uid).toBe(me.uid);
     expect(stat.gid).toBe(me.gid);
-    const key = readFileSync(path, 'utf8');
     expect(key).toMatch(/^[A-Za-z0-9+/]{43}=\n$/);
 
     expect(ensureSignerMasterKey(path, me)).toMatch(/conservée/);

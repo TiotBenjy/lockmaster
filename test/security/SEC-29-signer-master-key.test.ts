@@ -9,6 +9,7 @@ import type { Identity, Privileges } from '#cli/privileges.js';
 import { generateMasterKeyText } from '#crypto/master-key.js';
 import { freePort, installation } from '#test/helpers/cli.js';
 import { readyForInit } from '#test/helpers/init.js';
+import { statAndRead } from '#test/helpers/read-file.js';
 
 // SEC-29 / ADR-0018 : `lockmaster init` lancé en root (paquets) crée la clé maîtresse du signataire en
 // root:root 0400. Le compte lockmaster-signer ne la lit pas hors de son unité : systemd la lui
@@ -64,11 +65,11 @@ describe('SEC-29 : clé maîtresse du signataire créée par lockmaster init en 
   it("crée la clé du signataire en 0400, au nom de root, distincte de celle de l'application", async () => {
     const { ctx, deps, signerKey, keyFile, output } = await setup();
     expect(await initCommand(ctx, deps)).toBe(0);
-    const stat = statSync(signerKey);
+    const { stat, content } = statAndRead(signerKey);
     expect(stat.mode & 0o777).toBe(0o400);
     expect(stat.uid).toBe(me.uid);
     expect(stat.gid).toBe(me.gid);
-    expect(readFileSync(signerKey, 'utf8')).not.toBe(readFileSync(keyFile, 'utf8'));
+    expect(content).not.toBe(statAndRead(keyFile).content);
     expect(output()).toContain(`clé maîtresse du signataire créée : ${signerKey}`);
   });
 
@@ -103,8 +104,9 @@ describe('SEC-29 : clé maîtresse du signataire créée par lockmaster init en 
     writeFileSync(signerKey, key);
     chmodSync(signerKey, mode);
     expect(await codeOf(initCommand(ctx, deps))).toBe(code);
-    expect(statSync(signerKey).mode & 0o777).toBe(mode);
-    expect(readFileSync(signerKey, 'utf8')).toBe(key);
+    const { stat, content } = statAndRead(signerKey);
+    expect(stat.mode & 0o777).toBe(mode);
+    expect(content).toBe(key);
   });
 
   it.each([0, 1, 43, 46, 4096])('refuse une clé existante de %i octets, sans la modifier', async (size) => {
