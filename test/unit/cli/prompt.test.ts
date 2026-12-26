@@ -222,6 +222,36 @@ describe('applyKeys (terminal en mode brut)', () => {
     }
   });
 
+  it('un contrôle C0 termine la séquence en cours et garde son effet (ECMA-48), même entre deux paquets', () => {
+    for (const [head, tail, expected] of [
+      ['\x1b', '\x03', { kind: 'cancel' }],
+      ['\x1b[', '\x03', { kind: 'cancel' }],
+      ['\x1bO', '\x03', { kind: 'cancel' }],
+      ['\x1b', '\x04', { kind: 'cancel' }],
+      ['\x1b[1', '\x04', { kind: 'cancel' }],
+      ['\x1b[', '\r', { kind: 'done', text: 'a' }],
+      ['\x1b', '\n', { kind: 'done', text: 'a' }],
+      ['\x1bO', '\r', { kind: 'done', text: 'a' }],
+      ['\x1b[', '\x7f', more('')],
+      ['\x1b', '\x15', more('')],
+    ] as const) {
+      const first = applyKeys(typed('a'), head);
+      expect(first.kind, JSON.stringify(head)).toBe('more');
+      if (first.kind !== 'more') continue;
+      expect(applyKeys(first.state, tail), JSON.stringify([head, tail])).toEqual(expected);
+    }
+    expect(applyKeys(typed('a'), '\x1b[\x03')).toEqual({ kind: 'cancel' });
+    expect(applyKeys(typed('a'), '\x1b\x1b[Ab')).toEqual(more('ab'));
+  });
+
+  it("Échap seul puis une touche autre que « [ » ou « O » : la touche n'est pas avalée", () => {
+    const first = applyKeys(typed(''), '\x1b');
+    expect(first.kind).toBe('more');
+    if (first.kind !== 'more') return;
+    expect(applyKeys(first.state, 'ab')).toEqual(more('ab'));
+    expect(applyKeys(typed('a'), '\x1bxy')).toEqual(more('axy'));
+  });
+
   it('borne la longueur conservée (au-delà, la vérification refusera)', () => {
     const result = applyKeys(typed(''), 'x'.repeat(10_000));
     expect(result.kind === 'more' && result.state.text.length).toBe(1025);
@@ -271,6 +301,15 @@ describe('ttyHiddenInput', () => {
     tty.emit('data', '[A');
     tty.emit('data', 'b\r');
     expect(await pending).toBe('ab');
+  });
+
+  it('Échap seul puis Ctrl-C dans un autre paquet : saisie annulée', async () => {
+    const tty = new FakeTty();
+    const pending = ttyHiddenInput(tty, output).readHidden('? ');
+    tty.emit('data', 'a\x1b');
+    tty.emit('data', '\x03');
+    await expect(pending).rejects.toMatchObject({ code: 'ADMIN_PASSWORD_CANCELLED' });
+    expect(tty.rawModes).toEqual([true, false]);
   });
 
   it('Ctrl-C ou fin du flux : saisie annulée, terminal rétabli', async () => {

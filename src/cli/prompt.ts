@@ -119,11 +119,21 @@ export interface KeyState {
 
 export type KeyResult = { kind: 'more'; state: KeyState } | { kind: 'done'; text: string } | { kind: 'cancel' };
 
-/** Nouvel état après un caractère d'une séquence d'échappement (flèches, touches de fonction). */
-function escapeStep(state: EscapeState, code: number, char: string): EscapeState {
+/**
+ * Nouvel état si le caractère appartient à la séquence d'échappement en cours (flèches, touches de
+ * fonction), `undefined` s'il la termine sans en faire partie : il est alors traité comme une touche.
+ * - Un contrôle C0 termine toute séquence et garde son effet (ECMA-48) : Ctrl-C, Ctrl-D et Entrée
+ *   reçus après un Échap seul ne sont pas avalés. DEL (Retour arrière) est traité de même.
+ * - Après ESC, seuls `[` (CSI) et `O` (SS3) ouvrent une séquence ; toute autre touche suit un Échap
+ *   seul et compte dans le mot de passe (Alt+touche, qui envoie ESC puis la touche, la compte aussi).
+ *   Un Échap seul suivi de `[` ou `O` reste lu comme le début d'une séquence : la séquence pouvant
+ *   être coupée entre deux paquets, les deux cas ne se distinguent pas.
+ */
+function escapeStep(state: EscapeState, code: number, char: string): EscapeState | undefined {
+  if (code < 0x20 || code === 0x7f) return undefined;
   if (state === 'start') {
     if (char === '[') return 'csi';
-    return char === 'O' ? 'ss3' : 'none';
+    return char === 'O' ? 'ss3' : undefined;
   }
   // CSI : paramètres puis un octet final entre 0x40 et 0x7e ; SS3 : un seul caractère.
   if (state === 'csi' && (code < 0x40 || code > 0x7e)) return 'csi';
@@ -141,8 +151,11 @@ export function applyKeys(state: KeyState, chunk: string): KeyResult {
   for (const char of chunk) {
     const code = char.codePointAt(0) ?? 0;
     if (sequence !== 'none') {
-      sequence = escapeStep(sequence, code, char);
-    } else if (char === '\r' || char === '\n') {
+      const next = escapeStep(sequence, code, char);
+      sequence = next ?? 'none';
+      if (next !== undefined) continue;
+    }
+    if (char === '\r' || char === '\n') {
       return { kind: 'done', text: current };
     } else if (code === 0x03 || code === 0x04) {
       return { kind: 'cancel' };
