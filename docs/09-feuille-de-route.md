@@ -151,27 +151,27 @@ SELinux reporté en M10 (seconde dérogation).
 
 Exigences `docs/11` : SEC-21 (points de contrôle d'audit périodiques, clé d'audit dédiée, réglages réservés), SEC-06 (certificat de révocation généré avec chaque clé), SEC-05 (une clé par dépôt).
 
-Reporté de M0 (SEC-29) : la clé maîtresse de l'application est en `root:root` 0400 et transmise par
-`LoadCredential=` ; faire de même pour celle du signataire (`lockmaster-signer.service`), qui
+Reporté de M0 (SEC-29), fait : la clé maîtresse du signataire est, comme celle de l'application, en
+`root:root` 0400 et transmise par `LoadCredential=` (`lockmaster-signer.service`) ; le signataire
 s'initialise au démarrage de son service (ADR-0018).
 
-- [ ] `db/` : connexion (pragmas), migrations embarquées, `0001_init.sql` (= `docs/05`), helper `tx`
+- [x] `db/` : connexion (pragmas), migrations embarquées, `0001_init.sql` (= `docs/05`), helper `tx`
       synchrone, repositories Kysely typés
-- [ ] `storage/` : blobs adressés par contenu (tmp + fsync + rename), `paths.ts` validé et testé
+- [x] `storage/` : blobs adressés par contenu (tmp + fsync + rename), `paths.ts` validé et testé
 - [x] `crypto/` : `seal/unseal` AES-256-GCM avec AAD, scrypt, jetons, TOTP anti-rejeu, primitives
       OpenPGP (clearsign + détachée) et RSA APK
-- [ ] **Service de signature** `src/signer/` (ADR-0009) : protocole (préfixe de longueur, zod, 16 MiB,
+- [x] **Service de signature** `src/signer/` (ADR-0009) : protocole (préfixe de longueur, zod, 16 MiB,
       30 s), opérations `ping/status/list-keys/generate-key/rotate-key/retire-key/sign/log` et rien
       d'autre, contrôles par type de demande, identité liée à chaque clé, limites de débit, base
       `signer.db` (clés chiffrées, journal chaîné append-only), écoute par activation systemd ou socket
       créé (vérification 0660 + groupe), CLI `lockmaster signer ...` ; `src/signer-client/` côté application.
       Les types de demande `rpm-repomd` et `rpm-header` sont reportés en M5 (ADR-0009, amendement du
       2026-12-19) : en M2, `sign` couvre `apt-release`, `apk-index` et `audit-checkpoint`
-- [ ] Tests (`test/security/SEC-07*`) : demande non conforme (mauvais `Origin`, contenu arbitraire,
+- [x] Tests (`test/security/SEC-07*`) : demande non conforme (mauvais `Origin`, contenu arbitraire,
       `Valid-Until` excessif, nom hors motifs) refusée **et journalisée** ; aucune opération n'exporte de
       clé privée ; le code de l'application n'importe jamais `src/signer/` (test de dépendances)
-- [ ] `audit/` : `record(tx, ...)` chaîné, triggers append-only, `verify`, export JSONL, checkpoints signés
-- [ ] CLI `lockmaster init` et `lockmaster audit verify`. Le signataire s'initialise au démarrage de
+- [x] `audit/` : `record(tx, ...)` chaîné, triggers append-only, `verify`, export JSONL, checkpoints signés
+- [x] CLI `lockmaster init` et `lockmaster audit verify`. Le signataire s'initialise au démarrage de
       son service (`signer serve` crée ou migre sa base, clé maîtresse `root:root` 0400 créée par
       `lockmaster init` et transmise par `LoadCredential=`, socket activé avant `lockmaster init`,
       ADR-0018). `init` initialise ensuite l'application (clé
@@ -182,16 +182,39 @@ s'initialise au démarrage de son service (ADR-0018).
       (SEC-05) est générée à `lockmaster repo create` (M3). L'inscription MFA de l'admin est imposée à
       sa première connexion (M6, ADR-0010 §4 et §5)
 
-État au 2026-12-19 : la case `crypto/` est complète (`seal`/`unseal` AES-256-GCM avec AAD, scrypt
-N=2^17, jetons `lkm_`, TOTP anti-rejeu, OpenPGP en signature en clair et détachée avec certificat de
-révocation, RSA APK). Les autres cases restent ouvertes :
-- `db/` : réglages `recursive_triggers` et `trusted_schema`, repositories de l'audit et des clés ;
-- `storage/` : synchronisation (fsync) des dossiers créés ;
-- signataire et tests SEC-07 : clé maîtresse transmise par `LoadCredential=`, recherche d'une clé
-  privée dans les réponses de `sign`, test des imports réels de `src/` ;
-- `audit/` : tout le module reste à écrire ;
-- `init` : clé d'audit, admin de secours, `audit verify` (le signataire s'initialise au démarrage de
-  son service, ADR-0018).
+État au 2026-12-26 : toutes les cases de M2 sont cochées, **M2 est clos**. `pnpm check` et `pnpm test`
+verts (3166 tests) ; revues de sécurité au verdict OK pour le journal d'audit, les points de contrôle,
+l'admin de secours, `init` (clé d'audit et admin), `audit verify | export` et les points de contrôle
+périodiques de `serve` ; les constats bloquants et importants sont corrigés.
+- `db/` : réglages `recursive_triggers` et `trusted_schema`, repositories des comptes, groupes, réglages
+  et clés ; l'audit a le sien (`src/audit/sqlite-audit-log.ts`).
+- `storage/` : dossiers créés synchronisés sur disque (fsync).
+- Signataire et SEC-07 : clé maîtresse par `LoadCredential=` (SEC-29), aucune clé privée dans les
+  réponses (détecteur témoin), dépendances réelles de `src/` contrôlées par dependency-cruiser et esbuild.
+- `audit/` : chaîne par hachage imposée par la base (0002), vérification et export JSONL, clé d'audit
+  dédiée, points de contrôle signés par le signataire ; `serve` refuse de démarrer sans clé d'audit
+  active (code 78) et fait signer un point dès 1000 entrées ou 1 h, journalisé avec son hachage
+  (ancre exportée par journald).
+- `init` : attend le signataire, fait générer la clé d'audit (certificat affiché une fois, jamais perdu
+  par un refus de l'admin), crée l'admin de secours ; `audit verify` annonce ce qu'il garantit
+  (ancre, empreintes épinglées) et avertit sinon.
+
+Non vérifié localement : `test/deliverables/image.sh` (le signataire démarre avant `init`) et le
+conteneur d'init des quadlets (socket du signataire monté), changés en M2 ; à constater en CI.
+
+Constats mineurs restants, sans effet sur la sécurité ou reportés :
+- test de révocation douce d'une clé d'audit dans `openpgp.test.ts` ; `readOpenPgpPublicKey` accepte une
+  clé sans date d'expiration sans appeler `getSigningKey` ; le chemin « clé d'audit existante » d'`init`
+  ne compare pas l'état de la clé chez le signataire ; code d'erreur du signataire recopié dans le message ;
+- l'invite de mot de passe absorbe les caractères d'une séquence CSI incomplète ;
+- `audit verify` sort en 1 pour une option invalide comme pour une chaîne invalide (codes distincts
+  utiles à un cron d'alerte) ; `--anchor` et `--trusted-fingerprint` répétés gardent la dernière valeur ;
+- `toleranceMs` de la vérification fixé à 5 min alors que `max_clock_skew` du signataire peut aller à 1 h ;
+- test `test/security/SEC-21-*` de la cadence (1000 entrées ou 1 h, fausse horloge) appliquée par
+  `scheduleCheckpoints` ; métrique de l'âge du dernier point de contrôle (M8) ; `seq` et hachage dans
+  `signer log` pour recouper l'ancre (M9) ;
+- `init` annonce un admin de secours existant sans vérifier que son groupe a encore le rôle `admin`
+  (à couvrir par `lockmaster doctor`, M9).
 
 ## M3 : Publication APT de bout en bout (sans scan)
 
