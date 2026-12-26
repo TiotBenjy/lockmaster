@@ -57,8 +57,8 @@
   "dependencies": {
     "@fastify/helmet": "13.2.1",
     "better-sqlite3": "13.2.0",
-    "fastify": "5.12.9",
-    "kysely": "0.29.9",
+    "fastify": "5.12.10",
+    "kysely": "0.29.10",
     "openpgp": "6.3.3",
     "pino": "10.4.0",
     "smol-toml": "1.9.1",
