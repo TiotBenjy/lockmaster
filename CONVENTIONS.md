@@ -121,6 +121,7 @@ src/
   signer/        service de signature (ADR-0009) : serveur du socket, contrôles par type de demande,
                  base propre (clés chiffrées, journal de signatures), CLI `lockmaster signer ...`
   signer-client/ client du socket utilisé par l'application (publish/, audit/) : seule voie vers une signature
+  repos/         dépôts et canaux : création (clé du dépôt demandée au signataire), lecture
   storage/       blobs adressés par contenu, fichiers temporaires, quarantaine
   pipeline/      ingestion -> validation -> scans -> politique -> décision -> promotion ;
                  sandbox/ : pool de worker_threads qui analyse les paquets non fiables (docs/01 §4)

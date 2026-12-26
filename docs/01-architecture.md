@@ -96,6 +96,7 @@ Choix structurants, face aux pièges de `docs/00` :
 | `crypto/` | primitives OpenPGP / RSA APK, `seal`/`unseal` (AES-GCM), scrypt, TOTP, jetons | - |
 | `signer/` | **processus séparé** `lockmaster-signer` (ADR-0009) : socket Unix, contrôles par type de demande, base propre (clés chiffrées, journal de signatures chaîné), CLI locale | `crypto`, `formats` |
 | `signer-client/` | client du socket ; seule façon pour l'application d'obtenir une signature | - |
+| `repos/` | dépôts et canaux : création (clé générée par le signataire, SEC-05), lecture | `db`, `crypto`, `signer-client`, `audit` |
 | `storage/` | blobs (écriture atomique, lecture en flux), `tmp/`, `staging/`, chemins publiés validés | - |
 | `db/` | connexion, migrations, accès typés par agrégat | `domain` |
 | `audit/` | `record(tx, event)` chaîné, vérification, export, points de contrôle | `db`, `crypto` |

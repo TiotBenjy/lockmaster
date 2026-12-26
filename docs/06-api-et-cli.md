@@ -142,7 +142,14 @@ lockmaster healthcheck                   sonde pour le HEALTHCHECK conteneur (co
 lockmaster config check|show             valide / affiche la config effective sans secrets
 lockmaster user add|passwd|disable|mfa-reset|list
 lockmaster token create --user --scope --expires
-lockmaster repo create|list ; lockmaster source add|list
+lockmaster repo create --name N --format deb|rpm|apk --distro D --arch A[,A...] [--codename C]
+                     [--channels testing,stable] [--components main] [--origin-label O]
+                     [--allowed-names motif[,motif...]] [--private] [--key-algorithm rsa4096|ed25519]
+                                    clé du dépôt générée par le signataire avec son identité (SEC-05),
+                                    clé publique et certificat de révocation affichés une seule fois (SEC-06) ;
+                                    canaux dans l'ordre de promotion (le premier reçoit les uploads) ; Origin
+                                    par défaut lockmaster-<nom> ; dépôt public par défaut jusqu'à M6
+lockmaster repo list ; lockmaster source add|list
 lockmaster keys gen-master [--out F] | list | rotate | retire | export-public
                                     (rotate/retire : demandes au signataire via le socket, 4 yeux SEC-18)
 lockmaster keys rotate-master --new F    rechiffre les secrets de l'application avec une nouvelle clé maîtresse
