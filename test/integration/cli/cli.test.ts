@@ -14,11 +14,20 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cli, freePort, installation } from '../../helpers/cli.js';
+import { readyForInit } from '../../helpers/init.js';
 
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
+const cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
+
+/** Installation prête pour un `init` complet (signataire de test, fichier de mot de passe). */
+async function setupForInit() {
+  const install = await setup();
+  const ready = await readyForInit(install);
+  cleanups.push(ready.stop);
+  return { ...install, ...ready };
+}
 
 async function setup(extra = '') {
   const install = installation(await freePort(), extra);
@@ -175,8 +184,8 @@ describe('lockmaster serve sans init (code 78)', () => {
 
 describe('lockmaster init', () => {
   it('crée la clé maîtresse (0400), le dossier de données (0750) et la base ; idempotent', async () => {
-    const { config, keyFile, dataDir } = await setup();
-    const first = await cli(['init', '--non-interactive', '--config', config]);
+    const { keyFile, dataDir, initArgs } = await setupForInit();
+    const first = await cli(initArgs);
     expect(first.stderr).toBe('');
     expect(first.code).toBe(0);
     const { mode, content: key } = readWithMode(keyFile);
@@ -184,15 +193,13 @@ describe('lockmaster init', () => {
     expect(statSync(dataDir).mode & 0o777).toBe(0o750);
     expect(existsSync(join(dataDir, 'lockmaster.db'))).toBe(true);
 
-    const second = await cli(['init', '--non-interactive', '--config', config]);
+    const second = await cli(initArgs);
     expect(second.code).toBe(0);
     expect(readFileSync(keyFile, 'utf8')).toBe(key);
   });
 
   it('vérifie le fichier de mot de passe administrateur (droits, longueur)', async () => {
-    const { config, root } = await setup();
-    const password = join(root, 'admin_password');
-    writeFileSync(password, 'correct horse battery staple\n', { mode: 0o600 });
+    const { config, passwordFile: password } = await setupForInit();
     expect((await cli(['init', '--non-interactive', '--admin-password-file', password, '--config', config])).code).toBe(
       0,
     );
@@ -210,8 +217,8 @@ describe('lockmaster init', () => {
   });
 
   it('applique le schéma ; serve refuse (78) une base plus récente que le programme', async () => {
-    const { config, dataDir } = await setup();
-    expect((await cli(['init', '--non-interactive', '--config', config])).code).toBe(0);
+    const { config, dataDir, initArgs } = await setupForInit();
+    expect((await cli(initArgs)).code).toBe(0);
     const db = new Database(join(dataDir, 'lockmaster.db'));
     try {
       expect(db.prepare('SELECT version, name FROM schema_migration').all()).toEqual([

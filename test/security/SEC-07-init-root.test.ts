@@ -5,7 +5,9 @@ import type { SystemAccounts } from '../../src/cli/accounts.js';
 import { initCommand } from '../../src/cli/commands/init.js';
 import type { CommandContext } from '../../src/cli/context.js';
 import type { Identity, Privileges } from '../../src/cli/privileges.js';
+import type { SignerClient } from '../../src/signer-client/client.js';
 import { freePort, installation } from '../helpers/cli.js';
+import { readyForInit } from '../helpers/init.js';
 
 // SEC-07 / ADR-0009 : une compromission du compte de l'application (lockmaster) ne doit pas mener à
 // root, sinon la séparation du signataire tombe. Scénario : l'attaquant pose des liens dans data_dir,
@@ -44,10 +46,11 @@ function accounts(service: Identity = me): SystemAccounts {
 }
 
 let signerMasterKeyFile = '';
+let signer: SignerClient;
 
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
+const cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
 /** Installation de test ; `dataDirUnderRoot` remplace « data » comme chemin de data_dir. */
@@ -59,6 +62,10 @@ async function setup(dataDirUnderRoot?: string) {
     writeFileSync(install.config, text.replace(`${install.root}/data"`, `${install.root}/${dataDirUnderRoot}"`));
     install.dataDir = join(install.root, dataDirUnderRoot);
   }
+  // init va jusqu'à la clé d'audit et l'admin de secours : signataire de test et mot de passe (ADR-0018).
+  const ready = await readyForInit(install);
+  cleanups.push(ready.stop);
+  signer = ready.signer.client;
   let out = '';
   const ctx: CommandContext = {
     runtime: {
@@ -67,7 +74,7 @@ async function setup(dataDirUnderRoot?: string) {
       stdout: { write: (t: string) => (out += t) },
       stderr: { write: (t: string) => (out += t) },
     },
-    options: { config: install.config, 'non-interactive': true },
+    options: { config: install.config, 'non-interactive': true, 'admin-password-file': ready.passwordFile },
   };
   // Clé du signataire dans l'installation de test, et non dans /etc (SEC-29-signer-master-key) : chemin
   // injecté par InitDeps, aucune option de la CLI ne le change.
@@ -87,9 +94,18 @@ describe('SEC-07 : lockmaster init en root ne suit aucun lien de data_dir', () =
   it("crée la base sous l'identité du service, jamais en root ; la clé en root 0400 (SEC-29)", async () => {
     const { ctx, dataDir, keyFile, output } = await setup();
     const dbPath = join(dataDir, 'lockmaster.db');
-    const privileges = fakePrivileges(() => expect(existsSync(dbPath)).toBe(false));
-    expect(await initCommand(ctx, { accounts: accounts(), privileges, signerMasterKeyFile })).toBe(0);
-    expect(privileges.events).toEqual([`chown:${dataDir}:${me.uid}`, `enter:${me.uid}`, 'exit']);
+    let entries = 0;
+    const privileges = fakePrivileges(() => {
+      // La base est créée au premier passage sous l'identité du service, pas avant.
+      if (entries++ === 0) expect(existsSync(dbPath)).toBe(false);
+    });
+    expect(await initCommand(ctx, { accounts: accounts(), privileges, signerMasterKeyFile, signer })).toBe(0);
+    // Puis chaque accès à la base (clé d'audit, admin de secours, fermeture) repasse par l'identité du
+    // service : uniquement des paires entrée/sortie après le chown du dossier.
+    const [chown, ...rest] = privileges.events;
+    expect(chown).toBe(`chown:${dataDir}:${me.uid}`);
+    expect(rest.length).toBeGreaterThanOrEqual(4);
+    expect(rest).toEqual(rest.map((_, index) => (index % 2 === 0 ? `enter:${me.uid}` : 'exit')));
     expect(existsSync(dbPath)).toBe(true);
     // Illisible pour le compte du service hors de son unité : systemd la lui transmet (LoadCredential).
     expect(statSync(keyFile).mode & 0o777).toBe(0o400);
@@ -99,8 +115,12 @@ describe('SEC-07 : lockmaster init en root ne suit aucun lien de data_dir', () =
 
   it('se relance sans erreur sur la clé root 0400 créée la première fois', async () => {
     const { ctx } = await setup();
-    expect(await initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile })).toBe(0);
-    expect(await initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile })).toBe(0);
+    expect(
+      await initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile, signer }),
+    ).toBe(0);
+    expect(
+      await initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile, signer }),
+    ).toBe(0);
   });
 
   it.each(['lockmaster.db', 'lockmaster.db-wal', 'lockmaster.db-shm'])(
@@ -111,7 +131,7 @@ describe('SEC-07 : lockmaster init en root ne suit aucun lien de data_dir', () =
       const target = join(root, 'cible-systeme');
       symlinkSync(target, join(dataDir, name));
       const result = await codeOf(
-        initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile }),
+        initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile, signer }),
       );
       expect(result).toBe('DATA_DIR_UNSAFE');
       expect(existsSync(target)).toBe(false);
@@ -123,7 +143,9 @@ describe('SEC-07 : lockmaster init en root ne suit aucun lien de data_dir', () =
     mkdirSync(dataDir);
     chmodSync(dataDir, 0o770);
     expect(
-      await codeOf(initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile })),
+      await codeOf(
+        initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile, signer }),
+      ),
     ).toBe('DATA_DIR_UNSAFE');
   });
 
@@ -133,7 +155,12 @@ describe('SEC-07 : lockmaster init en root ne suit aucun lien de data_dir', () =
     const otherService = { uid: me.uid + 1, gid: me.gid };
     expect(
       await codeOf(
-        initCommand(ctx, { accounts: accounts(otherService), privileges: fakePrivileges(), signerMasterKeyFile }),
+        initCommand(ctx, {
+          accounts: accounts(otherService),
+          privileges: fakePrivileges(),
+          signerMasterKeyFile,
+          signer,
+        }),
       ),
     ).toBe('DATA_DIR_UNSAFE');
   });
@@ -143,7 +170,9 @@ describe('SEC-07 : lockmaster init en root ne suit aucun lien de data_dir', () =
     mkdirSync(join(root, 'ailleurs'));
     symlinkSync(join(root, 'ailleurs'), join(root, 'lien'));
     expect(
-      await codeOf(initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile })),
+      await codeOf(
+        initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile, signer }),
+      ),
     ).toBe('DATA_DIR_UNSAFE');
     expect(existsSync(join(root, 'ailleurs', 'data'))).toBe(false);
   });
@@ -153,7 +182,9 @@ describe('SEC-07 : lockmaster init en root ne suit aucun lien de data_dir', () =
     mkdirSync(join(root, 'ouvert'));
     chmodSync(join(root, 'ouvert'), 0o770);
     expect(
-      await codeOf(initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile })),
+      await codeOf(
+        initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile, signer }),
+      ),
     ).toBe('DATA_DIR_UNSAFE');
     expect(existsSync(join(root, 'ouvert', 'data'))).toBe(false);
   });
@@ -161,7 +192,9 @@ describe('SEC-07 : lockmaster init en root ne suit aucun lien de data_dir', () =
   it('ne crée pas de dossiers intermédiaires en root : le parent de data_dir doit exister', async () => {
     const { ctx, root } = await setup('absent/data');
     expect(
-      await codeOf(initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile })),
+      await codeOf(
+        initCommand(ctx, { accounts: accounts(), privileges: fakePrivileges(), signerMasterKeyFile, signer }),
+      ),
     ).toBe('DATA_DIR_UNSAFE');
     expect(existsSync(join(root, 'absent'))).toBe(false);
   });

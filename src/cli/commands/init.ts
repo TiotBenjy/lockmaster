@@ -8,25 +8,28 @@ import { databasePath, markInitialized, openDatabase } from '../../db/connection
 import { migrateDatabase } from '../../db/migrations.js';
 import { LockmasterError } from '../../domain/errors.js';
 import type { Clock } from '../../domain/ports.js';
+import type { SignerClient } from '../../signer-client/client.js';
 import { writeNewFile } from '../../system/files.js';
 import { type SystemAccounts, systemAccounts } from '../accounts.js';
 import { type CommandContext, loadContextConfig } from '../context.js';
 import { checkRootOwnedAncestors, unsafeInRoot } from '../init/ancestors.js';
+import { DEFAULT_ADMIN_USERNAME, ensureAuditKeyAndAdmin } from '../init/audit-and-admin.js';
 import { ensureSignerMasterKey, SIGNER_MASTER_KEY_FILE } from '../init/signer-master-key.js';
 import { type Identity, type Privileges, processPrivileges } from '../privileges.js';
+import { type HiddenInput, processTerminal, readAdminPassword } from '../prompt.js';
 
-// `lockmaster init` (version M0) : clé maîtresse de l'application et base initialisée. Idempotent :
+// `lockmaster init` : clé maîtresse de l'application, base initialisée, puis clé d'audit et admin de
+// secours (src/cli/init/audit-and-admin.ts, M2). Idempotent :
 // ne remplace jamais une clé ni une base existante. Lancé en root (paquets) : clés maîtresses de
 // l'application et du signataire en root:root 0400, que systemd transmet à chaque service
 // (LoadCredential=, SEC-29, ADR-0018) ; la base est créée sous l'identité du service
 // (src/cli/privileges.ts), jamais en root.
-// Initialisation du signataire et création du premier administrateur : jalon M2.
+// Le signataire s'initialise au démarrage de son service (ADR-0018) : son socket est activé avant init.
 
 const SERVICE_ACCOUNT = 'lockmaster';
 const CREDENTIAL_HINT =
   'clé transmise au service par systemd (LoadCredential) ; pour la chiffrer avec systemd-creds : ' +
   '/usr/share/doc/lockmaster/examples/master-key-credential.conf';
-const MIN_ADMIN_PASSWORD_LENGTH = 12;
 const DATABASE_FILES = ['', '-wal', '-shm', '-journal'];
 
 export interface InitDeps {
@@ -35,6 +38,10 @@ export interface InitDeps {
   clock?: Clock;
   /** Clé maîtresse du signataire : chemin fixe en production, injecté par les tests (aucune option CLI). */
   signerMasterKeyFile?: string;
+  /** Terminal de saisie du mot de passe (tests) ; le terminal du processus par défaut. */
+  terminal?: HiddenInput;
+  /** Client du signataire (tests) ; celui du socket configuré par défaut. */
+  signer?: SignerClient;
 }
 
 /** En root : identités en jeu. Hors root : l'init travaille sous le compte courant. */
@@ -45,16 +52,6 @@ interface RootMode {
 
 function unsafe(path: string, reason: string): LockmasterError {
   return unsafeInRoot('DATA_DIR_UNSAFE', path, reason);
-}
-
-function checkAdminPassword(path: string): void {
-  const password = readSecretFile(path).toString('utf8').replace(/\n$/, '');
-  if (password.length < MIN_ADMIN_PASSWORD_LENGTH) {
-    throw new LockmasterError(
-      'ADMIN_PASSWORD_WEAK',
-      `mot de passe administrateur trop court (au moins ${MIN_ADMIN_PASSWORD_LENGTH} caractères)`,
-    );
-  }
 }
 
 function ensureMasterKey(config: Config, root: RootMode | undefined): string {
@@ -135,9 +132,15 @@ export async function initCommand(
 ): Promise<number> {
   const config = loadContextConfig(ctx);
   const passwordFile = ctx.options['admin-password-file'];
-  // Le mot de passe est contrôlé avant tout effet. Chaque étape suivante contrôle puis agit, et ne
-  // remplace rien d'existant : après un refus, une relance reprend là où l'init s'est arrêtée.
-  if (typeof passwordFile === 'string') checkAdminPassword(passwordFile);
+  const username = ctx.options['admin-username'];
+  const source = {
+    nonInteractive: ctx.options['non-interactive'] === true,
+    ...(typeof passwordFile === 'string' ? { file: passwordFile } : {}),
+  };
+  const io = { terminal: deps.terminal ?? processTerminal(), output: ctx.runtime.stderr };
+  // Un fichier de mot de passe est contrôlé avant tout effet. Chaque étape suivante contrôle puis agit,
+  // et ne remplace rien d'existant : après un refus, une relance reprend là où l'init s'est arrêtée.
+  const presetPassword = source.file === undefined ? undefined : await readAdminPassword(source, io);
   const root: RootMode | undefined =
     ctx.runtime.uid === 0
       ? {
@@ -145,15 +148,25 @@ export async function initCommand(
           service: deps.accounts.userIds(SERVICE_ACCOUNT),
         }
       : undefined;
+  const clock = deps.clock ?? systemClock;
   const lines = [ensureMasterKey(config, root)];
   if (root) {
     lines.push(ensureSignerMasterKey(deps.signerMasterKeyFile ?? SIGNER_MASTER_KEY_FILE, root.privileges.superuser));
   }
   ensureDataDir(config.server.data_dir, root);
-  lines.push(...ensureDatabase(config, root, deps.clock ?? systemClock));
-  if (typeof passwordFile === 'string') {
-    lines.push('mot de passe administrateur vérifié ; le compte sera créé quand le schéma des comptes existera');
-  }
-  ctx.runtime.stdout.write(`${lines.join('\n')}\nInitialisation terminée.\n`);
+  lines.push(...ensureDatabase(config, root, clock));
+  ctx.runtime.stdout.write(`${lines.join('\n')}\n`);
+  const final = await ensureAuditKeyAndAdmin({
+    config,
+    clock,
+    asService: (fn) => (root ? root.privileges.asService(root.service, fn) : fn()),
+    password: source,
+    ...(presetPassword === undefined ? {} : { presetPassword }),
+    username: typeof username === 'string' ? username : DEFAULT_ADMIN_USERNAME,
+    io,
+    logOutput: ctx.runtime.stderr,
+    ...(deps.signer === undefined ? {} : { signer: deps.signer }),
+  });
+  ctx.runtime.stdout.write(`${final.join('\n')}\nInitialisation terminée.\n`);
   return 0;
 }

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startServer } from '../../../src/cli/commands/serve.js';
 import { loadConfig } from '../../../src/config/load.js';
 import { cli, freePort, installation } from '../../helpers/cli.js';
+import { readyForInit } from '../../helpers/init.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -13,7 +14,9 @@ describe('serveur démarré après init', () => {
   it('répond sur /healthz et /readyz, healthcheck renvoie 0, puis 1 une fois arrêté', async () => {
     const install = installation(await freePort());
     cleanups.push(install.cleanup);
-    expect((await cli(['init', '--non-interactive', '--config', install.config])).code).toBe(0);
+    const ready = await readyForInit(install);
+    cleanups.push(ready.stop);
+    expect((await cli(ready.initArgs)).code).toBe(0);
 
     const config = loadConfig({ path: install.config, env: {} });
     const running = await startServer(config);
@@ -24,8 +27,8 @@ describe('serveur démarré après init', () => {
 
     const base = `http://127.0.0.1:${config.http.listen.port}`;
     expect(await (await fetch(`${base}/healthz`)).text()).toBe('ok');
-    const ready = await fetch(`${base}/readyz`);
-    expect(ready.status).toBe(200);
+    const readyz = await fetch(`${base}/readyz`);
+    expect(readyz.status).toBe(200);
     expect((await cli(['healthcheck', '--config', install.config])).code).toBe(0);
 
     await running.stop();
@@ -38,7 +41,9 @@ describe('serveur démarré après init', () => {
   it('écoute sur toutes les interfaces sans énumérer les interfaces réseau', async () => {
     const install = installation(await freePort());
     cleanups.push(install.cleanup);
-    expect((await cli(['init', '--non-interactive', '--config', install.config])).code).toBe(0);
+    const ready = await readyForInit(install);
+    cleanups.push(ready.stop);
+    expect((await cli(ready.initArgs)).code).toBe(0);
     const port = await freePort();
     const config = loadConfig({ path: install.config, env: { LOCKMASTER__HTTP__LISTEN: `0.0.0.0:${port}` } });
     const interfaces = vi.spyOn(os, 'networkInterfaces').mockImplementation(() => {

@@ -26,7 +26,7 @@ const COMMANDS: readonly Command[] = [
   { words: ['serve'], options: ['config'], allowRoot: false, summary: 'démarre le service', run: serveCommand },
   {
     words: ['init'],
-    options: ['config', 'non-interactive', 'admin-password-file'],
+    options: ['config', 'non-interactive', 'admin-password-file', 'admin-username'],
     allowRoot: true,
     summary: 'initialise les clés maîtresses et la base (idempotent)',
     run: initCommand,
@@ -65,6 +65,7 @@ const OPTIONS = {
   config: { type: 'string' },
   'non-interactive': { type: 'boolean' },
   'admin-password-file': { type: 'string' },
+  'admin-username': { type: 'string' },
   out: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },

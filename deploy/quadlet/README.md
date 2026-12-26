@@ -52,10 +52,12 @@ sudo -u lockmaster-signer XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster-signer) s
 sudo -u lockmaster-signer XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster-signer) systemctl --user start lockmaster-signer
 sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --user daemon-reload
 # Initialisation de l'application : le mot de passe admin passe par un secret Podman temporaire,
-# monté dans ce seul conteneur jetable (jamais dans lockmaster.container), puis supprimé.
+# monté dans ce seul conteneur jetable (jamais dans lockmaster.container), puis supprimé. Le signataire
+# (démarré ci-dessus) génère la clé d'audit : socket monté et groupe lockmaster-sign conservé.
 sudo -u lockmaster bash -c 'read -rs -p "Mot de passe admin : " p && printf "%s\n" "$p" | podman secret create lockmaster-admin-password -'
-sudo -u lockmaster podman run --rm --network none --userns keep-id:uid=10001,gid=10101 \
+sudo -u lockmaster podman run --rm --network none --userns keep-id:uid=10001,gid=10101 --group-add keep-groups \
   -v lockmaster-data:/var/lib/lockmaster -v ~lockmaster/lockmaster.toml:/etc/lockmaster/lockmaster.toml:ro,z \
+  -v /run/lockmaster-sign:/run/lockmaster-sign -e LOCKMASTER__SIGNER__SOCKET=/run/lockmaster-sign/sign.sock \
   --secret lockmaster-master-key,type=mount,target=/run/secrets/master_key,uid=10001,gid=10101,mode=0400 \
   --secret lockmaster-admin-password,type=mount,target=/run/secrets/admin_password,uid=10001,gid=10101,mode=0400 \
   -e LOCKMASTER__SECURITY__MASTER_KEY_FILE=/run/secrets/master_key \

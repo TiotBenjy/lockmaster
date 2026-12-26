@@ -5,7 +5,7 @@
 # compte Linux, utiliser les quadlets Podman rootless (deploy/quadlet/) ou les paquets .deb/.rpm.
 # Voir ADR-0008 (serveur de dépôt), ADR-0009 (signataire), docs/08 §3.
 #
-# Avant le premier démarrage : docs/08 §3 (secrets, `signer init`, `init`).
+# Avant le premier démarrage : docs/08 §3 (secrets, `compose up -d signer`, puis `init`).
 #
 # Fichiers de l'hôte (configuration, clés, certificats) : montés en lecture seule, chacun dans le seul
 # service qui en a besoin, protégés par leurs droits (0400, UID du service). « z » : label SELinux

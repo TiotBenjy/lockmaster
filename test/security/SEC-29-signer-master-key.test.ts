@@ -8,6 +8,7 @@ import { runCli } from '../../src/cli/index.js';
 import type { Identity, Privileges } from '../../src/cli/privileges.js';
 import { generateMasterKeyText } from '../../src/crypto/master-key.js';
 import { freePort, installation } from '../helpers/cli.js';
+import { readyForInit } from '../helpers/init.js';
 
 // SEC-29 / ADR-0018 : `lockmaster init` lancé en root (paquets) crée la clé maîtresse du signataire en
 // root:root 0400. Le compte lockmaster-signer ne la lit pas hors de son unité : systemd la lui
@@ -24,14 +25,17 @@ const privileges: Privileges = {
 };
 const accounts: SystemAccounts = { userIds: () => me, groupId: () => me.gid };
 
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
+const cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
 async function setup(uid = 0) {
   const install = installation(await freePort());
   cleanups.push(install.cleanup);
+  // init va jusqu'à la clé d'audit et l'admin de secours : signataire de test et mot de passe (ADR-0018).
+  const ready = await readyForInit(install);
+  cleanups.push(ready.stop);
   const signerKey = join(install.root, 'etc', 'signer-master.key');
   let out = '';
   const ctx: CommandContext = {
@@ -41,10 +45,10 @@ async function setup(uid = 0) {
       stdout: { write: (t: string) => (out += t) },
       stderr: { write: (t: string) => (out += t) },
     },
-    options: { config: install.config, 'non-interactive': true },
+    options: { config: install.config, 'non-interactive': true, 'admin-password-file': ready.passwordFile },
   };
   // Chemin injecté par InitDeps (tests) : aucune option de la CLI ne le change.
-  const deps: InitDeps = { accounts, privileges, signerMasterKeyFile: signerKey };
+  const deps: InitDeps = { accounts, privileges, signerMasterKeyFile: signerKey, signer: ready.signer.client };
   return { ...install, ctx, deps, signerKey, output: () => out };
 }
 
