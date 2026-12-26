@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util';
 import packageJson from '../../package.json' with { type: 'json' };
 import { LockmasterError } from '../domain/errors.js';
 import { EXIT } from '../system/exit-codes.js';
+import { auditExportCommand, auditVerifyCommand } from './commands/audit.js';
 import { configCheckCommand, configShowCommand } from './commands/config.js';
 import { healthcheckCommand } from './commands/healthcheck.js';
 import { initCommand } from './commands/init.js';
@@ -59,6 +60,20 @@ const COMMANDS: readonly Command[] = [
     summary: 'génère une clé maîtresse',
     run: keysGenMasterCommand,
   },
+  {
+    words: ['audit', 'verify'],
+    options: ['config', 'anchor', 'trusted-fingerprint'],
+    allowRoot: false,
+    summary: "vérifie la chaîne d'audit et ses points de contrôle",
+    run: auditVerifyCommand,
+  },
+  {
+    words: ['audit', 'export'],
+    options: ['config'],
+    allowRoot: false,
+    summary: "exporte l'audit en JSONL sur la sortie standard",
+    run: auditExportCommand,
+  },
 ];
 
 const OPTIONS = {
@@ -66,6 +81,8 @@ const OPTIONS = {
   'non-interactive': { type: 'boolean' },
   'admin-password-file': { type: 'string' },
   'admin-username': { type: 'string' },
+  anchor: { type: 'string' },
+  'trusted-fingerprint': { type: 'string' },
   out: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },

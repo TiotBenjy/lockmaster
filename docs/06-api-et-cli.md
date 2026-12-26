@@ -146,6 +146,11 @@ lockmaster repo create|list ; lockmaster source add|list
 lockmaster keys gen-master [--out F] | list | rotate | retire | export-public
                                     (rotate/retire : demandes au signataire via le socket, 4 yeux SEC-18)
 lockmaster keys rotate-master --new F    rechiffre les secrets de l'application avec une nouvelle clé maîtresse
+lockmaster audit verify [--anchor SEQ:HACHAGE] [--trusted-fingerprint E[,E...]]
+                                    vérifie la chaîne d'audit et ses points de contrôle signés (SEC-21) ;
+                                    code 0 si valide, 1 sinon ; avertissement explicite sans ancre exportée
+                                    hors hôte ou sans empreintes de clés d'audit obtenues hors de la base
+lockmaster audit export                  audit en JSONL sur la sortie standard (entrées puis points de contrôle)
 
 Service de signature (exécuté sous le compte lockmaster-signer ; ADR-0009) :
 lockmaster signer init                   base du signataire, clé maîtresse du signataire si absente et créable
@@ -165,7 +170,6 @@ lockmaster signer rotate-master --new F                   M9 (SEC-16 : rotation 
 lockmaster publish --all | --repo R [--channel C] [--target T]
 lockmaster targets list | check [T]       état des cibles ; check = vérification HTTP et détection de dérive
 lockmaster targets keygen T | trust T     clé SSH dédiée à une cible rsync ; épinglage confirmé de la clé d'hôte
-lockmaster audit verify | export
 lockmaster backup --to F [--verify] ; lockmaster restore --from F
 lockmaster feeds update | export --out F | import F --trusted-key K
 lockmaster export --channel ... --out F ; lockmaster import-bundle F

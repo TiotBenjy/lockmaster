@@ -498,8 +498,8 @@ même empreinte. Face à lui, révoquer une clé épinglée, c'est retirer son e
 tous ses points de contrôle sont alors refusés, ce qui est voulu pour une clé compromise. L'écart permis entre la
 date de signature et `at` (`toleranceMs`, 5 minutes par défaut) doit être au moins égal au
 `max_clock_skew` du signataire (`signer.toml`, 5 minutes par défaut, au plus 1 heure), sinon des points
-signés à bon droit sont refusés ; `lockmaster audit verify` le prendra dans la configuration de
-l'application. La vérification et l'export lisent la base par tranches, hors transaction : ils se lancent
+signés à bon droit sont refusés ; `lockmaster audit verify` garde la valeur par défaut (aucun réglage à ce
+jour). La vérification et l'export lisent la base par tranches, hors transaction : ils se lancent
 sur une connexion dédiée, sans purge concurrente (une purge pendant la lecture ferait croire à un trou).
 
 Un résultat valide dit ce qu'il garantit : `anchored` (ancre fournie et retrouvée), `keysPinned` (clés
@@ -510,8 +510,9 @@ queue, supprimer tous les points de contrôle et réécrire la chaîne depuis la
 re-signer, sans que la vérification échoue. Les empreintes seules ne détectent ni la troncature de la queue
 ni la suppression de tous les points : il faut l'ancre. L'ancre seule ne suffit pas non plus : sans
 empreintes, un point de contrôle forgé au numéro de l'ancre, avec son hachage (lisible dans la base), la
-fait « retrouver » alors que l'historique a été effacé. Une liste d'empreintes vide est refusée. La commande `lockmaster audit verify` exigera une
-ancre et les empreintes, ou affichera un avertissement explicite quand l'une manque.
+fait « retrouver » alors que l'historique a été effacé. Une liste d'empreintes vide est refusée. `lockmaster audit verify --anchor <seq>:<hachage>
+--trusted-fingerprint <empreinte>[,<empreinte>...]` affiche un avertissement explicite quand l'une manque ;
+il sort avec le code 0 si la chaîne est valide, 1 sinon.
 
 ## Base du service de signature (`/var/lib/lockmaster-signer/signer.db`, ADR-0009)
 
