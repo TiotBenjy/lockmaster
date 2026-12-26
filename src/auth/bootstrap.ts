@@ -133,13 +133,18 @@ function createAccount(step: Step, input: BreakGlassInput): { id: string; userna
   return { id, username: input.username };
 }
 
-function checkInput(input: BreakGlassInput, passwords: PasswordHashPolicy): void {
-  if (!USERNAME.test(input.username)) {
+/** Nom du compte de secours ; exporté pour qu'init le contrôle avant tout effet. */
+export function checkBreakGlassUsername(username: string): void {
+  if (!USERNAME.test(username)) {
     throw fail(
       'BREAK_GLASS_USERNAME_INVALID',
       'nom de compte invalide (lettres, chiffres, « . », « _ », « - », au plus 64 caractères)',
     );
   }
+}
+
+function checkInput(input: BreakGlassInput, passwords: PasswordHashPolicy): void {
+  checkBreakGlassUsername(input.username);
   // Défense en profondeur : jamais un mot de passe en clair, ni une empreinte d'un coût plus faible que
   // celui du hacheur de l'application (docs/02 §3.3), stockés comme empreinte.
   if (!passwords.isCurrent(input.passwordHash)) {

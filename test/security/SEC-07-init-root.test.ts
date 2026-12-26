@@ -21,7 +21,7 @@ interface FakePrivileges extends Privileges {
   events: string[];
 }
 
-function fakePrivileges(onEnter: () => void = () => {}): FakePrivileges {
+function fakePrivileges(onEnter: () => void = () => {}, onExit: () => void = () => {}): FakePrivileges {
   const events: string[] = [];
   return {
     superuser: me,
@@ -33,6 +33,7 @@ function fakePrivileges(onEnter: () => void = () => {}): FakePrivileges {
         return fn();
       } finally {
         events.push('exit');
+        onExit();
       }
     },
     chownDirectory: (path, owner) => {
@@ -95,11 +96,20 @@ describe('SEC-07 : lockmaster init en root ne suit aucun lien de data_dir', () =
     const { ctx, dataDir, keyFile, output } = await setup();
     const dbPath = join(dataDir, 'lockmaster.db');
     let entries = 0;
-    const privileges = fakePrivileges(() => {
-      // La base est créée au premier passage sous l'identité du service, pas avant.
-      if (entries++ === 0) expect(existsSync(dbPath)).toBe(false);
-    });
-    expect(await initCommand(ctx, { accounts: accounts(), privileges, signerMasterKeyFile, signer })).toBe(0);
+    // Hors de l'identité du service, data_dir est fermé (000) : toute ouverture ou création d'un fichier de
+    // la base en « root » (base, -wal, -shm) échouerait.
+    const privileges = fakePrivileges(
+      () => {
+        // La base est créée au premier passage sous l'identité du service, pas avant.
+        if (entries++ === 0) expect(existsSync(dbPath)).toBe(false);
+        chmodSync(dataDir, 0o750);
+      },
+      () => chmodSync(dataDir, 0o000),
+    );
+    cleanups.push(() => chmodSync(dataDir, 0o750));
+    const code = await initCommand(ctx, { accounts: accounts(), privileges, signerMasterKeyFile, signer });
+    chmodSync(dataDir, 0o750);
+    expect(code).toBe(0);
     // Puis chaque accès à la base (clé d'audit, admin de secours, fermeture) repasse par l'identité du
     // service : uniquement des paires entrée/sortie après le chown du dossier.
     const [chown, ...rest] = privileges.events;

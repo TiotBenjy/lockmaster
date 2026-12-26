@@ -1,7 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { type AuditKeyResult, ensureAuditKey } from '../../audit/audit-key.js';
 import { SqliteAuditLog } from '../../audit/sqlite-audit-log.js';
-import { BREAK_GLASS_GROUP, type BreakGlassResult, ensureBreakGlassAdmin, INIT_ACTOR } from '../../auth/bootstrap.js';
+import {
+  BREAK_GLASS_GROUP,
+  type BreakGlassResult,
+  checkBreakGlassUsername,
+  ensureBreakGlassAdmin,
+  INIT_ACTOR,
+} from '../../auth/bootstrap.js';
 import type { Config } from '../../config/schema.js';
 import { PasswordHasher } from '../../crypto/password.js';
 import { type Db, databasePath, openDatabase } from '../../db/connection.js';
@@ -20,6 +26,8 @@ import { type AdminPasswordSource, type PromptIo, readAdminPassword } from '../p
 // - clé d'audit dédiée (SEC-21) générée par le signataire ; son certificat de révocation n'est écrit
 //   qu'une fois, sur la sortie standard, jamais dans un journal ni en base (SEC-06) ;
 // - admin de secours local du groupe admins-secours (ADR-0010), demandé seulement s'il n'existe pas.
+// Nom et mot de passe de l'admin sont obtenus avant tout appel au signataire, et le certificat est écrit
+// dès la génération de la clé : un refus de l'admin ne fait jamais perdre le certificat.
 // En root, chaque accès à la base se fait sous l'identité du service (src/cli/privileges.ts) ; les
 // échanges avec le signataire, asynchrones, se font hors de ce changement d'identité.
 
@@ -36,6 +44,8 @@ export interface AuditAndAdminInput {
   presetPassword?: string;
   username: string;
   io: PromptIo;
+  /** Sortie standard : lignes de compte rendu et certificat de révocation. */
+  output: Output;
   /** Journaux des services appelés (JSON pino) : sortie d'erreur, jamais la sortie standard. */
   logOutput: Output;
   signer?: SignerClient;
@@ -111,11 +121,18 @@ function adminLines(result: BreakGlassResult): string[] {
   ];
 }
 
-async function ensureAdmin(input: AuditAndAdminInput, db: Db, recorder: SqliteAuditLog): Promise<string[]> {
+/** Premier admin de secours local actif, ou undefined s'il faut le créer. */
+function existingAdmin(input: AuditAndAdminInput, db: Db): string | undefined {
   const holders = input.asService(() => breakGlassMembers(db)).filter((member) => member.authSource === 'local');
-  const holder = holders[0];
-  if (holder !== undefined) return [`admin de secours existant : ${holder.username}`];
-  const password = input.presetPassword ?? (await readAdminPassword(input.password, input.io));
+  return holders[0]?.username;
+}
+
+async function createAdmin(
+  input: AuditAndAdminInput,
+  db: Db,
+  recorder: SqliteAuditLog,
+  password: string,
+): Promise<string[]> {
   const threadPoolSize = Number(process.env['UV_THREADPOOL_SIZE']) || DEFAULT_THREAD_POOL;
   const passwords = new PasswordHasher({ threadPoolSize, concurrency: 1 });
   const passwordHash = await passwords.hash(password);
@@ -131,13 +148,17 @@ async function ensureAdmin(input: AuditAndAdminInput, db: Db, recorder: SqliteAu
   return adminLines(result);
 }
 
-export async function ensureAuditKeyAndAdmin(input: AuditAndAdminInput): Promise<string[]> {
+export async function ensureAuditKeyAndAdmin(input: AuditAndAdminInput): Promise<void> {
   const { config, clock } = input;
-  const signer =
-    input.signer ?? createSignerClient({ socketPath: config.signer.socket, timeoutMs: config.signer.timeout });
-  await reachableSigner(config, signer);
+  checkBreakGlassUsername(input.username);
   const db = input.asService(() => openDatabase(databasePath(config.server.data_dir), { create: false }));
   try {
+    const admin = existingAdmin(input, db);
+    const password =
+      admin === undefined ? (input.presetPassword ?? (await readAdminPassword(input.password, input.io))) : undefined;
+    const signer =
+      input.signer ?? createSignerClient({ socketPath: config.signer.socket, timeoutMs: config.signer.timeout });
+    await reachableSigner(config, signer);
     const recorder = new SqliteAuditLog(db);
     const key = await ensureAuditKey({
       signer,
@@ -147,7 +168,12 @@ export async function ensureAuditKeyAndAdmin(input: AuditAndAdminInput): Promise
       actor: INIT_ACTOR,
       logger: createLogger(config.log, input.logOutput),
     });
-    return [...auditKeyLines(key), ...(await ensureAdmin(input, db, recorder))];
+    input.output.write(`${auditKeyLines(key).join('\n')}\n`);
+    const lines =
+      password === undefined
+        ? [`admin de secours existant : ${admin}`]
+        : await createAdmin(input, db, recorder, password);
+    input.output.write(`${lines.join('\n')}\n`);
   } finally {
     input.asService(() => db.close());
   }

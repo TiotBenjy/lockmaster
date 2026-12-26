@@ -156,7 +156,7 @@ export async function initCommand(
   ensureDataDir(config.server.data_dir, root);
   lines.push(...ensureDatabase(config, root, clock));
   ctx.runtime.stdout.write(`${lines.join('\n')}\n`);
-  const final = await ensureAuditKeyAndAdmin({
+  await ensureAuditKeyAndAdmin({
     config,
     clock,
     asService: (fn) => (root ? root.privileges.asService(root.service, fn) : fn()),
@@ -164,9 +164,10 @@ export async function initCommand(
     ...(presetPassword === undefined ? {} : { presetPassword }),
     username: typeof username === 'string' ? username : DEFAULT_ADMIN_USERNAME,
     io,
+    output: ctx.runtime.stdout,
     logOutput: ctx.runtime.stderr,
     ...(deps.signer === undefined ? {} : { signer: deps.signer }),
   });
-  ctx.runtime.stdout.write(`${final.join('\n')}\nInitialisation terminée.\n`);
+  ctx.runtime.stdout.write('Initialisation terminée.\n');
   return 0;
 }

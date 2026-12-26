@@ -48,6 +48,10 @@ describe("lockmaster init : clé d'audit et admin de secours", () => {
     expect(first.code).toBe(0);
     expect(first.stdout).toContain(REVOCATION);
     expect(first.stdout).not.toContain(PASSWORD);
+    // Journaux pino sur stderr : ni certificat ni mot de passe.
+    expect(first.stderr).not.toContain(REVOCATION);
+    expect(first.stderr).not.toContain('PGP');
+    expect(first.stderr).not.toContain(PASSWORD);
     expect(query("SELECT purpose, state FROM signing_key WHERE purpose = 'audit'")).toEqual([
       { purpose: 'audit', state: 'active' },
     ]);
@@ -70,10 +74,12 @@ describe("lockmaster init : clé d'audit et admin de secours", () => {
   });
 
   it("relance sans fichier de mot de passe une fois l'admin créé ; avant, --non-interactive l'exige", async () => {
-    const { passwordFile, init } = await setup();
+    const { passwordFile, init, query } = await setup();
     const missing = await init();
     expect(missing.code).toBe(1);
     expect(missing.stderr).toContain('--admin-password-file');
+    // Refusé avant tout appel au signataire : aucune clé d'audit dont le certificat serait perdu.
+    expect(query('SELECT id FROM signing_key')).toEqual([]);
     expect((await init('--admin-password-file', passwordFile)).code).toBe(0);
     const again = await init();
     expect(again.code).toBe(0);
@@ -83,6 +89,32 @@ describe("lockmaster init : clé d'audit et admin de secours", () => {
     const { passwordFile, init, query } = await setup();
     expect((await init('--admin-password-file', passwordFile, '--admin-username', 'secours')).code).toBe(0);
     expect(query('SELECT username FROM account')).toEqual([{ username: 'secours' }]);
+  });
+
+  it("--admin-username invalide : refusé avant tout appel au signataire, aucune clé d'audit", async () => {
+    const { passwordFile, init, query } = await setup();
+    const result = await init('--admin-password-file', passwordFile, '--admin-username', 'a b');
+    expect(result.code).toBe(1);
+    expect(query('SELECT id FROM signing_key')).toEqual([]);
+  });
+
+  it('admin refusé après la génération de la clé : le certificat de révocation est quand même affiché', async () => {
+    const { install, passwordFile, init, query } = await setup();
+    // Premier passage arrêté avant le signataire : la base existe, sans clé d'audit.
+    expect((await init('--admin-password-file', passwordFile, '--admin-username', 'a b')).code).toBe(1);
+    const db = new Database(join(install.dataDir, 'lockmaster.db'));
+    try {
+      db.prepare(
+        "INSERT INTO account (id, username, password_hash, auth_source, created_at) VALUES ('X', 'admin', 'x', 'local', 0)",
+      ).run();
+    } finally {
+      db.close();
+    }
+    const result = await init('--admin-password-file', passwordFile);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('admin');
+    expect(result.stdout).toContain(REVOCATION);
+    expect(query("SELECT id FROM signing_key WHERE purpose = 'audit'")).toHaveLength(1);
   });
 
   it("échoue si le signataire est injoignable, sans clé d'audit ni compte", async () => {
