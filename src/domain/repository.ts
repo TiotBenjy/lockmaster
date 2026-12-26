@@ -1,0 +1,83 @@
+import { LockmasterError } from './errors.js';
+import type { RepoFormat } from './signing-key.js';
+
+// Dépôts et canaux (docs/03 §1, docs/05 repository/channel) : règles pures de validation, première
+// barrière avant les contraintes SQL. Les noms servent dans des URL et des chemins publiés (ADR-0003) :
+// regex stricte, jamais de nettoyage silencieux.
+
+export interface RepositoryDefinition {
+  name: string;
+  format: RepoFormat;
+  /** Identifiant de distribution pour le SBOM : debian-12, rocky-9, alpine-3.20. */
+  distro: string;
+  /** APT : nom de code de la distribution (bookworm), publié dans `Codename`. */
+  codename: string | null;
+  components: readonly string[];
+  archs: readonly string[];
+  /** Canaux dans l'ordre de promotion : le premier reçoit les uploads (M3), chacun promeut vers le suivant. */
+  channels: readonly string[];
+  /** Origin publiée dans Release ; Label = Origin suivie du canal (docs/03 §2.4, SEC-05). */
+  originLabel: string;
+  /** Motifs glob des noms que le dépôt possède (SEC-02) ; vide = aucun upload accepté. */
+  allowedNames: readonly string[];
+  /** Dépôt public : marqueur `private/public-repos/<repo>` publié (ADR-0008). */
+  public: boolean;
+}
+
+// docs/05 §Notes : `^[a-z0-9][a-z0-9.-]*$`, sans « .. », 64 caractères au plus.
+const REPO_NAME = /^[a-z0-9][a-z0-9.-]{0,63}$/;
+// Canal : sert de suite APT et de segment de chemin (CHECK SQL de la table channel).
+const CHANNEL_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+// Composant et architecture : segments de chemin publiés (`<comp>/binary-<arch>`).
+const COMPONENT = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const ARCH = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const DISTRO = /^[a-z0-9][a-z0-9.-]{0,31}$/;
+const CODENAME = /^[a-z0-9][a-z0-9.-]{0,31}$/;
+// Même règle que l'identité liée à la clé du signataire (src/domain/signing-key.ts), sans espace : la
+// valeur est recopiée dans les préférences apt (`Pin: release o=...`).
+const ORIGIN_LABEL = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
+const NAME_PATTERN = /^[A-Za-z0-9*+._-]{1,128}$/;
+const MAX_LIST = 32;
+
+const invalid = (reason: string) => new LockmasterError('REPO_INVALID', `dépôt : ${reason}`);
+
+export function isRepositoryName(value: string): boolean {
+  return REPO_NAME.test(value) && !value.includes('..');
+}
+
+export function isChannelName(value: string): boolean {
+  return CHANNEL_NAME.test(value);
+}
+
+function list(values: readonly string[], pattern: RegExp, what: string, allowEmpty = false): void {
+  if (!allowEmpty && values.length === 0) throw invalid(`${what} : au moins une valeur`);
+  if (values.length > MAX_LIST) throw invalid(`${what} : ${MAX_LIST} valeurs au plus`);
+  if (new Set(values).size !== values.length) throw invalid(`${what} : valeur en double`);
+  for (const value of values) {
+    if (!pattern.test(value)) throw invalid(`${what} non conforme (${JSON.stringify(value.slice(0, 64))})`);
+  }
+}
+
+/** Valide une définition de dépôt ; lève REPO_INVALID au premier écart. */
+export function validateRepositoryDefinition(definition: RepositoryDefinition): void {
+  if (!isRepositoryName(definition.name)) throw invalid('nom non conforme');
+  if (!['deb', 'rpm', 'apk'].includes(definition.format)) throw invalid('format inconnu');
+  if (!DISTRO.test(definition.distro)) throw invalid('distribution non conforme');
+  if (definition.codename !== null && !CODENAME.test(definition.codename)) throw invalid('nom de code non conforme');
+  if (definition.format !== 'deb' && definition.codename !== null) throw invalid('nom de code réservé à APT');
+  if (!ORIGIN_LABEL.test(definition.originLabel)) throw invalid('Origin non conforme');
+  list(definition.components, COMPONENT, 'composant');
+  if (definition.format !== 'deb' && definition.components.join() !== 'main') {
+    throw invalid('composants réservés à APT');
+  }
+  // `all` est un paquet listé dans chaque binary-<arch>, jamais une architecture de dépôt (docs/03 §2.2).
+  list(definition.archs, ARCH, 'architecture');
+  if (definition.archs.includes('all')) throw invalid("« all » n'est pas une architecture de dépôt");
+  list(definition.channels, CHANNEL_NAME, 'canal');
+  list(definition.allowedNames, NAME_PATTERN, 'motif de nom', true);
+}
+
+/** Origin par défaut : unique par dépôt, sans espace. */
+export function defaultOriginLabel(repoName: string): string {
+  return `lockmaster-${repoName}`;
+}
