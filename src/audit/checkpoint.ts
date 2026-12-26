@@ -112,6 +112,10 @@ function write(
   });
 }
 
+function anchorLogger(logger: Logger): Logger {
+  return logger.isLevelEnabled('info') ? logger : logger.child({}, { level: 'info' });
+}
+
 async function signAndWrite(deps: CheckpointDeps, head: CheckpointFields): Promise<CheckpointRecord> {
   const key = deps.auditKey();
   if (key === null) throw new LockmasterError('AUDIT_KEY_MISSING', "aucune clé d'audit active : lockmaster init");
@@ -120,8 +124,9 @@ async function signAndWrite(deps: CheckpointDeps, head: CheckpointFields): Promi
   await verifySigned(key, fields, signed, deps.clock.now());
   const { checkpoint, written } = write(deps, { ...fields, signature: signed.signature, keyId: key.id });
   if (written) {
-    // Le hachage (non secret) part dans le journal : exporté hors hôte par journald, il sert d'ancre.
-    deps.logger.info({
+    // Le hachage (non secret) part dans le journal : exporté hors hôte par journald, il sert d'ancre. La
+    // ligne est écrite même si le journal est réglé au-dessus de info (docs/08).
+    anchorLogger(deps.logger).info({
       event: 'audit.checkpoint.created',
       seq: checkpoint.seq,
       hash: checkpoint.hash,

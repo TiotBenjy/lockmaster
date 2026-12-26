@@ -90,14 +90,20 @@ export async function exportAuditJsonl(
   requirePageSize(pageSize, 'AUDIT_EXPORT_OPTIONS');
   const { signal } = options;
   let events = 0;
+  let lastSeq = 0;
   for (const page of storedEventPages(db, pageSize)) {
     await writeLines(out, page.map(eventLine), signal);
     events += page.length;
+    lastSeq = page.at(-1)?.seq ?? lastSeq;
   }
+  // Lecture hors transaction, pendant que serve écrit : un point de contrôle ajouté après la dernière
+  // entrée lue la couvre sans qu'elle soit dans l'export (fausse troncature pour un vérificateur tiers).
   let checkpoints = 0;
   for (const page of storedCheckpointPages(db, pageSize)) {
-    await writeLines(out, page.map(checkpointLine), signal);
-    checkpoints += page.length;
+    const covered = page.filter((checkpoint) => checkpoint.seq <= lastSeq);
+    if (covered.length > 0) await writeLines(out, covered.map(checkpointLine), signal);
+    checkpoints += covered.length;
+    if (covered.length < page.length) break;
   }
   signal?.throwIfAborted();
   return { events, checkpoints };

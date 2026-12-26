@@ -76,6 +76,17 @@ describe('points de contrôle signés par le vrai signataire', () => {
     });
   });
 
+  it('journal réglé en warn : la ligne audit.checkpoint.created (ancre) est quand même écrite', async () => {
+    const head = record();
+    const quiet = new LogCapture();
+    const warnOnly = createLogger({ ...testConfig().log, level: 'warn' }, quiet);
+    await createCheckpoint({ ...deps(), logger: warnOnly });
+    expect(quiet.lines.find((line) => line['event'] === 'audit.checkpoint.created')).toMatchObject({
+      seq: head.seq,
+      hash: head.hash,
+    });
+  });
+
   it("refus du signataire (clé d'audit qu'il ne connaît pas) : AUDIT_CHECKPOINT_SIGN_FAILED journalisé, rien écrit", async () => {
     record();
     await running.stop();

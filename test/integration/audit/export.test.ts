@@ -85,6 +85,32 @@ describe('export JSONL', () => {
     });
   });
 
+  it("point de contrôle écrit pendant l'export : jamais au-delà de la dernière entrée exportée", async () => {
+    audit.record(3);
+    audit.checkpoint(2);
+    audit.checkpoint(3);
+    // serve écrit une entrée et la couvre pendant que l'export sort les points de contrôle.
+    let injected = false;
+    const out = new (class extends Collector {
+      override _write(chunk: Buffer, encoding: BufferEncoding, done: (error?: Error) => void): void {
+        if (!injected && chunk.toString('utf8').includes('"checkpoint"')) {
+          injected = true;
+          audit.record(1);
+          audit.checkpoint(4);
+        }
+        super._write(chunk, encoding, done);
+      }
+    })();
+    expect(await exportAuditJsonl(audit.db, out, { pageSize: 1 })).toEqual({ events: 3, checkpoints: 2 });
+    expect(out.lines().map((line) => [line['type'], line['seq']])).toEqual([
+      ['event', 1],
+      ['event', 2],
+      ['event', 3],
+      ['checkpoint', 2],
+      ['checkpoint', 3],
+    ]);
+  });
+
   it("exporte une chaîne vide et une chaîne purgée telles qu'elles sont", async () => {
     const empty = new Collector();
     expect(await exportAuditJsonl(audit.db, empty)).toEqual({ events: 0, checkpoints: 0 });

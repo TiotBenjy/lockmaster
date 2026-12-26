@@ -1,3 +1,4 @@
+import { createServer, type Socket } from 'node:net';
 import os from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -105,5 +106,33 @@ describe("serve et l'audit (SEC-21)", () => {
     const verify = await cli(['audit', 'verify', '--config', install.config]);
     expect(verify.code).toBe(0);
     expect(verify.stdout).toContain('1 points de contrôle');
+  });
+
+  it("arrêt pendant une signature bloquée : la demande est annulée, l'arrêt tient dans son délai", async () => {
+    const { install, dbPath } = await initialized();
+    // Faux signataire qui accepte la connexion et ne répond jamais (signer.timeout = 10 s).
+    const socketPath = join(install.root, 'stuck.sock');
+    const clients: Socket[] = [];
+    const stuck = createServer((socket) => clients.push(socket));
+    await new Promise<void>((resolve) => stuck.listen(socketPath, resolve));
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          for (const client of clients) client.destroy();
+          stuck.close(() => resolve());
+        }),
+    );
+    const config = loadConfig({ path: install.config, env: { LOCKMASTER__SIGNER__SOCKET: socketPath } });
+    const running = await startServer(config);
+    await vi.waitFor(() => expect(clients).toHaveLength(1), { timeout: 5_000, interval: 50 });
+    const started = Date.now();
+    await running.stop();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      expect(db.prepare('SELECT seq FROM audit_checkpoint').all()).toEqual([]);
+    } finally {
+      db.close();
+    }
   });
 });

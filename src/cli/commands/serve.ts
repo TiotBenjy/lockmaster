@@ -74,7 +74,13 @@ export async function startServer(config: Config): Promise<RunningServer> {
   const db = preflight(config);
   const deps = createDeps(config);
   const monitor = new EventLoopMonitor({ thresholdMs: EVENT_LOOP_THRESHOLD_MS });
-  const signer = createSignerClient({ socketPath: config.signer.socket, timeoutMs: config.signer.timeout });
+  // Annule une demande de signature en cours à l'arrêt : sinon SIGTERM attendrait signer.timeout.
+  const stopping = new AbortController();
+  const signer = createSignerClient({
+    socketPath: config.signer.socket,
+    timeoutMs: config.signer.timeout,
+    signal: stopping.signal,
+  });
   const checkpoints = scheduleCheckpoints({ db, signer, clock: deps.clock, logger: deps.logger });
   monitor.start();
   try {
@@ -82,7 +88,7 @@ export async function startServer(config: Config): Promise<RunningServer> {
     await listen(app, config.http.listen);
     deps.logger.info({ event: 'server.listening', ...config.http.listen }, 'lockmaster listening');
     checkpoints.start();
-    // Premier passage tout de suite : les entrées écrites depuis le dernier point (init) sont couvertes.
+    // Premier passage tout de suite : il signe le premier point (après init) ou un point dû.
     void checkpoints.tick();
     return {
       logger: deps.logger,
@@ -91,12 +97,14 @@ export async function startServer(config: Config): Promise<RunningServer> {
         // Hors app.listen(), Fastify ne ferme pas lui-même les connexions keep-alive inactives.
         app.server.closeIdleConnections();
         await closing;
+        stopping.abort();
         await checkpoints.stop();
         monitor.stop();
         db.close();
       },
     };
   } catch (error) {
+    stopping.abort();
     await checkpoints.stop();
     monitor.stop();
     db.close();

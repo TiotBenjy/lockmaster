@@ -409,7 +409,8 @@ sauf tabulation et fins de ligne. Aucune chaîne de `details` ni `target` ne peu
 un secret est refusée. Ces contrôles portent sur le texte canonique relu, celui qui est stocké
 (`src/domain/audit.ts`). Un point de contrôle signe le JSON canonique de
 `{seq, hash, at}` avec la clé d'audit dédiée du signataire (`key_id`, non retirée). `lockmaster serve`
-en fait signer un au démarrage puis dès 1000 entrées non couvertes ou 1 h après le précédent
+fait signer le premier dès son premier démarrage, puis un dès 1000 entrées non couvertes ou 1 h après le
+précédent (vérifié à chaque minute et au démarrage)
 (`src/audit/checkpoint-schedule.ts`, non réglable) ; chacun est journalisé (`audit.checkpoint.created`,
 avec `seq` et `hash`) : exporté hors hôte par journald, ce journal fournit l'ancre de
 `audit verify --anchor`. La purge ne retire
@@ -482,7 +483,8 @@ target, details]))`, et vérifie la signature d'un point de contrôle sur le JSO
 ligne `event` a pour `prev_hash` le `hash` du point de contrôle de numéro `seq - 1`. Les caractères
 U+2028, U+2029 et U+0085, que certains lecteurs prennent pour une fin de ligne, sont toujours écrits en
 séquence d'échappement JSON (`\u2028`, `\u2029`, `\u0085`) : la valeur relue est identique. Une destination
-fermée avant la fin fait échouer l'export (`AUDIT_EXPORT_DESTINATION`).
+fermée avant la fin fait échouer l'export (`AUDIT_EXPORT_DESTINATION`). Un point de contrôle écrit pendant l'export, au-delà de la dernière
+entrée lue, n'est pas exporté (pas de fausse troncature).
 
 `lockmaster audit verify` (`src/audit/verify.ts`) relit la chaîne par tranches et rend la première anomalie,
 par numéro croissant : `CHAIN_BROKEN` (hachage recalculé différent, ou `prev_hash` qui ne prolonge pas

@@ -46,12 +46,20 @@ function report(result: AuditVerification, out: Output): number {
   const head = result.head === null ? 'aucune entrée' : `tête ${result.head.seq}:${result.head.hash}`;
   const lines = [`chaîne d'audit valide : ${result.count} entrées, ${result.checkpoints} points de contrôle, ${head}`];
   if (result.anchored) lines.push('ancre retrouvée');
-  if (result.keysPinned) lines.push("clés épinglées : chaque point de contrôle est signé par une clé d'audit attendue");
+  if (result.keysPinned && result.checkpoints > 0) {
+    lines.push("clés épinglées : chaque point de contrôle est signé par une clé d'audit attendue");
+  }
   lines.push(`${result.uncovered} entrées après le dernier point de contrôle, non couvertes par une signature`);
   if (!result.anchored) {
     lines.push(
       'AVERTISSEMENT : sans ancre exportée hors hôte (--anchor seq:hachage), une troncature de la queue ou la ' +
         'suppression de tous les points de contrôle passe inaperçue',
+    );
+  }
+  if (result.keysPinned && result.checkpoints === 0) {
+    lines.push(
+      "AVERTISSEMENT : aucun point de contrôle, les empreintes n'ont rien vérifié (le premier est signé par " +
+        'lockmaster serve)',
     );
   }
   if (!result.keysPinned) {
