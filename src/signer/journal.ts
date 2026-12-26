@@ -41,8 +41,7 @@ export interface JournalRecord extends JournalEntry {
 }
 
 export type JournalCheck =
-  | { ok: true; count: number; head: { seq: number; hash: string } | null }
-  | { ok: false; brokenAt: number };
+  { ok: true; count: number; head: { seq: number; hash: string } | null } | { ok: false; brokenAt: number };
 
 interface Row {
   seq: number;
