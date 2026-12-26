@@ -1,0 +1,113 @@
+import { createHash } from 'node:crypto';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { LocalTarget } from '#publish/targets/local.js';
+import { describePublishTargetContract } from '#test/contracts/publish-target.contract.js';
+
+// Cible locale (ADR-0003) : contrat commun, plus les protections propres au système de fichiers : aucun
+// lien planté sur la cible ne fait écrire, lire ni supprimer hors de la racine ; droits 0640/0750 ;
+// aucun fichier temporaire laissé.
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function newRoot(): string {
+  const root = mkdtempSync(join(tmpdir(), 'lockmaster-target-'));
+  roots.push(root);
+  return root;
+}
+
+describePublishTargetContract(() => new LocalTarget({ name: 'local', root: newRoot() }));
+
+const enc = (text: string) => new TextEncoder().encode(text);
+const file = (path: string, content: string) => {
+  const data = enc(content);
+  return {
+    path,
+    sha256: createHash('sha256').update(data).digest('hex'),
+    size: data.length,
+    open: async function* () {
+      yield data;
+    },
+  };
+};
+
+async function codeOf(action: () => Promise<unknown>): Promise<string> {
+  try {
+    await action();
+    return 'aucune erreur';
+  } catch (error) {
+    return (error as { code?: string }).code ?? (error as Error).message;
+  }
+}
+
+describe('cible locale : système de fichiers', () => {
+  it('crée les fichiers en 0640 et les dossiers en 0750, sans fichier temporaire restant', async () => {
+    const root = newRoot();
+    const target = new LocalTarget({ name: 'local', root });
+    await target.prepare();
+    await target.putPackage(file('apt/r/pool/main/a/a/a_1_amd64.deb', 'x'));
+    await target.putGeneration('apt/r/_gen/stable/000001', new Map([['InRelease', enc('g')]]));
+    await target.switchLink('apt/r/dists/stable', '../_gen/stable/000001');
+    expect(statSync(join(root, 'public/apt/r/pool/main/a/a/a_1_amd64.deb')).mode & 0o777).toBe(
+      0o640 & ~process.umask(),
+    );
+    expect(statSync(join(root, 'public/apt/r/pool')).mode & 0o777).toBe(0o750 & ~process.umask());
+    expect(lstatSync(join(root, 'public/apt/r/dists/stable')).isSymbolicLink()).toBe(true);
+    const all = readdirSync(root, { recursive: true }) as string[];
+    expect(all.filter((name) => name.includes('.tmp-'))).toEqual([]);
+  });
+
+  it("refuse d'écrire ou de supprimer à travers un dossier remplacé par un lien (TARGET_DRIFT)", async () => {
+    const root = newRoot();
+    const outside = newRoot();
+    writeFileSync(join(outside, 'precious'), 'à garder');
+    const target = new LocalTarget({ name: 'local', root });
+    await target.prepare();
+    mkdirSync(join(root, 'public/apt/r'), { recursive: true });
+    symlinkSync(outside, join(root, 'public/apt/r/pool'));
+    expect(await codeOf(() => target.putPackage(file('apt/r/pool/main/a/a/a_1_amd64.deb', 'x')))).toBe('TARGET_DRIFT');
+    expect(await codeOf(() => target.remove(['apt/r/pool/precious']))).toBe('TARGET_DRIFT');
+    expect(readdirSync(outside)).toEqual(['precious']);
+  });
+
+  it('ne lit pas un fichier hors de public/ à travers un lien planté', async () => {
+    const root = newRoot();
+    const outside = newRoot();
+    writeFileSync(join(outside, 'secret'), 'secret');
+    const target = new LocalTarget({ name: 'local', root });
+    await target.prepare();
+    mkdirSync(join(root, 'public/apt/r/dists'), { recursive: true });
+    symlinkSync(outside, join(root, 'public/apt/r/dists/stable'));
+    expect(await codeOf(() => target.readPublic('apt/r/dists/stable/secret'))).toBe('TARGET_DRIFT');
+  });
+
+  it('refuse de basculer un lien qui est devenu un dossier (dérive)', async () => {
+    const root = newRoot();
+    const target = new LocalTarget({ name: 'local', root });
+    await target.prepare();
+    mkdirSync(join(root, 'public/apt/r/dists/stable'), { recursive: true });
+    expect(await codeOf(() => target.switchLink('apt/r/dists/stable', '../_gen/stable/000001'))).toBe('TARGET_DRIFT');
+  });
+
+  it('signale un lien planté dans private/ et refuse un état qui serait un lien', async () => {
+    const root = newRoot();
+    const target = new LocalTarget({ name: 'local', root });
+    await target.prepare();
+    symlinkSync('/etc/hostname', join(root, 'private/evil'));
+    expect(await codeOf(() => target.readPrivate())).toBe('TARGET_DRIFT');
+    symlinkSync('/etc/hostname', join(root, '.lockmaster-target.json'));
+    expect(await codeOf(() => target.readState())).toBe('ELOOP');
+  });
+
+  it('prépare une racine existante et refuse une racine absente', async () => {
+    const root = newRoot();
+    await new LocalTarget({ name: 'local', root }).prepare();
+    expect(statSync(join(root, 'public')).isDirectory()).toBe(true);
+    expect(await codeOf(() => new LocalTarget({ name: 'x', root: join(root, 'absent') }).prepare())).toBe('ENOENT');
+  });
+});
