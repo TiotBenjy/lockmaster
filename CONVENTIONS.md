@@ -225,6 +225,11 @@ Détail et justification : `docs/02-securite.md`. Tout code qui en viole un est 
 - I/O annulable : toute opération longue accepte un `AbortSignal`.
 - Logs pino structurés, champ `event` stable ; jamais de données de paquet brutes dans les logs.
 - Fichiers <= ~400 lignes, fonctions <= ~50 lignes ; une page UI <= ~250 lignes (découper en composants).
+- Imports : un import qui sort de son module passe par un alias du champ `imports` de `package.json`
+  (`#auth/bootstrap.js`, `#db/connection.js`, `#log`, `#test/helpers/cli.js`) ; un import interne au
+  module (même dossier de premier niveau sous `src/` ou `test/`) reste relatif. Un nouveau module de
+  premier niveau ajoute son alias `#module/*` ; un alias absent fait échouer `pnpm check`
+  (règle `not-to-unresolvable`).
 - Nommage explicite, pas d'abréviations obscures ; pas de code mort ni de code commenté.
 - Commentaires et doc en français ; noms en anglais.
 
