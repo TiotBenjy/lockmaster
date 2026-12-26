@@ -8,6 +8,27 @@
   "engines": {
     "node": ">=24"
   },
+  "imports": {
+    "#app": "./src/app.ts",
+    "#log": "./src/log.ts",
+    "#audit/*": "./src/audit/*",
+    "#auth/*": "./src/auth/*",
+    "#cli/*": "./src/cli/*",
+    "#config/*": "./src/config/*",
+    "#crypto/*": "./src/crypto/*",
+    "#db/*": "./src/db/*",
+    "#domain/*": "./src/domain/*",
+    "#formats/*": "./src/formats/*",
+    "#http/*": "./src/http/*",
+    "#process/*": "./src/process/*",
+    "#signer/*": "./src/signer/*",
+    "#signer-client/*": "./src/signer-client/*",
+    "#storage/*": "./src/storage/*",
+    "#system/*": "./src/system/*",
+    "#types/*": "./src/types/*",
+    "#web/*": "./src/web/*",
+    "#test/*": "./test/*"
+  },
   "packageManager": "pnpm@12.14.0+sha512.c18ba6d87993d3d164cb5e8948f32b2c06ee854487e06cd8d86781342fb3e5bb4634367034711e86802baa9c37bea906ce1929ad08d70884c97d801df13389a6",
   "scripts": {
     "dev:init": "node scripts/dev-init.mjs",
@@ -21,23 +42,24 @@
     "image": "sh packaging/image.sh"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.15",
+    "@biomejs/biome": "2.6.11",
     "@types/better-sqlite3": "9.6.0",
-    "@types/node": "24.19.2",
-    "@vitest/coverage-v8": "5.0.5",
-    "dependency-cruiser": "18.6.0",
+    "@types/node": "24.19.5",
+    "@vitest/coverage-v8": "5.1.2",
+    "dependency-cruiser": "18.9.1",
     "esbuild": "0.28.2",
-    "fast-check": "4.10.2",
-    "node-gyp": "13.1.0",
-    "tsx": "4.23.15",
+    "fast-check": "4.11.0",
+    "node-gyp": "13.2.0",
+    "tsx": "4.23.16",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   },
   "dependencies": {
-    "@fastify/helmet": "13.2.0",
-    "better-sqlite3": "13.0.3",
-    "fastify": "5.12.7",
-    "kysely": "0.29.7",
+    "@fastify/helmet": "13.2.1",
+    "better-sqlite3": "13.2.0",
+    "fastify": "5.12.9",
+    "kysely": "0.29.9",
+    "openpgp": "6.3.3",
     "pino": "10.4.0",
     "smol-toml": "1.9.1",
     "zod": "4.6.7"

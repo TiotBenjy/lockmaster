@@ -1,19 +1,48 @@
-import { chmodSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cli, freePort, installation } from '../../helpers/cli.js';
+import { cli, freePort, installation } from '#test/helpers/cli.js';
+import { readyForInit } from '#test/helpers/init.js';
 
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
+const cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
+
+/** Installation prête pour un `init` complet (signataire de test, fichier de mot de passe). */
+async function setupForInit() {
+  const install = await setup();
+  const ready = await readyForInit(install);
+  cleanups.push(ready.stop);
+  return { ...install, ...ready };
+}
 
 async function setup(extra = '') {
   const install = installation(await freePort(), extra);
   cleanups.push(install.cleanup);
   return install;
+}
+
+/** Droits et contenu lus par un seul descripteur : pas de vérification par chemin puis lecture (CWE-367). */
+function readWithMode(path: string): { mode: number; content: string } {
+  const fd = openSync(path, 'r');
+  try {
+    return { mode: fstatSync(fd).mode & 0o777, content: readFileSync(fd, 'utf8') };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 describe('lockmaster : aide, usage, root', () => {
@@ -58,8 +87,8 @@ describe('lockmaster keys gen-master', () => {
     const { root } = await setup();
     const out = join(root, 'new.key');
     expect((await cli(['keys', 'gen-master', '--out', out])).code).toBe(0);
-    expect(statSync(out).mode & 0o777).toBe(0o400);
-    const before = readFileSync(out, 'utf8');
+    const { mode, content: before } = readWithMode(out);
+    expect(mode).toBe(0o400);
     const again = await cli(['keys', 'gen-master', '--out', out]);
     expect(again.code).toBe(1);
     expect(readFileSync(out, 'utf8')).toBe(before);
@@ -109,8 +138,8 @@ describe('lockmaster healthcheck', () => {
 
 describe('lockmaster : erreurs inattendues', () => {
   it("serve sur un port occupé : code 70 avec la cause (EADDRINUSE) sur la sortie d'erreur", async () => {
-    const { config } = await setup();
-    await cli(['init', '--non-interactive', '--config', config]);
+    const { config, initArgs } = await setupForInit();
+    expect((await cli(initArgs)).code).toBe(0);
     const port = Number(/listen = "127\.0\.0\.1:(\d+)"/.exec(readFileSync(config, 'utf8'))?.[1]);
     const blocker = createServer();
     await new Promise<void>((resolve) => blocker.listen(port, '127.0.0.1', resolve));
@@ -155,24 +184,22 @@ describe('lockmaster serve sans init (code 78)', () => {
 
 describe('lockmaster init', () => {
   it('crée la clé maîtresse (0400), le dossier de données (0750) et la base ; idempotent', async () => {
-    const { config, keyFile, dataDir } = await setup();
-    const first = await cli(['init', '--non-interactive', '--config', config]);
+    const { keyFile, dataDir, initArgs } = await setupForInit();
+    const first = await cli(initArgs);
     expect(first.stderr).toBe('');
     expect(first.code).toBe(0);
-    expect(statSync(keyFile).mode & 0o777).toBe(0o400);
+    const { mode, content: key } = readWithMode(keyFile);
+    expect(mode).toBe(0o400);
     expect(statSync(dataDir).mode & 0o777).toBe(0o750);
     expect(existsSync(join(dataDir, 'lockmaster.db'))).toBe(true);
 
-    const key = readFileSync(keyFile, 'utf8');
-    const second = await cli(['init', '--non-interactive', '--config', config]);
+    const second = await cli(initArgs);
     expect(second.code).toBe(0);
     expect(readFileSync(keyFile, 'utf8')).toBe(key);
   });
 
   it('vérifie le fichier de mot de passe administrateur (droits, longueur)', async () => {
-    const { config, root } = await setup();
-    const password = join(root, 'admin_password');
-    writeFileSync(password, 'correct horse battery staple\n', { mode: 0o600 });
+    const { config, passwordFile: password } = await setupForInit();
     expect((await cli(['init', '--non-interactive', '--admin-password-file', password, '--config', config])).code).toBe(
       0,
     );
@@ -190,11 +217,14 @@ describe('lockmaster init', () => {
   });
 
   it('applique le schéma ; serve refuse (78) une base plus récente que le programme', async () => {
-    const { config, dataDir } = await setup();
-    expect((await cli(['init', '--non-interactive', '--config', config])).code).toBe(0);
+    const { config, dataDir, initArgs } = await setupForInit();
+    expect((await cli(initArgs)).code).toBe(0);
     const db = new Database(join(dataDir, 'lockmaster.db'));
     try {
-      expect(db.prepare('SELECT version, name FROM schema_migration').all()).toEqual([{ version: 1, name: 'init' }]);
+      expect(db.prepare('SELECT version, name FROM schema_migration').all()).toEqual([
+        { version: 1, name: 'init' },
+        { version: 2, name: 'audit_chain' },
+      ]);
       db.prepare("INSERT INTO schema_migration (version, name, sha256, applied_at) VALUES (99, 'futur', 'x', 0)").run();
     } finally {
       db.close();

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Moteur de migrations SQLite commun à la base de l'application (src/db/) et à celle du signataire
 // (src/signer/), qui ne partagent rien d'autre (ADR-0009). Règles (ADR-0002, docs/05) :

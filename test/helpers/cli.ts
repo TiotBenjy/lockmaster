@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type CliRuntime, runCli } from '../../src/cli/index.js';
+import { type CliRuntime, runCli } from '#cli/index.js';
 
 export interface CliResult {
   code: number;

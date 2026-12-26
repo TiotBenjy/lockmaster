@@ -49,7 +49,7 @@ CREATE TABLE repository (
   distro      TEXT NOT NULL,          -- identifiant SBOM : debian-12, rocky-9, alpine-3.20
   codename    TEXT,                   -- APT : bookworm
   components  TEXT NOT NULL DEFAULT '["main"]' CHECK (json_valid(components)),
-  sign_mode   TEXT NOT NULL DEFAULT 'resign' CHECK (sign_mode IN ('preserve','resign')),
+  sign_mode   TEXT NOT NULL DEFAULT 'resign' CHECK (sign_mode IN ('preserve','resign')),  -- toujours preserve pour apk (ADR-0017 ; CHECK ajouté en M5)
   signing_key_id TEXT REFERENCES signing_key(id),
   require_auth INTEGER NOT NULL DEFAULT 1 CHECK (require_auth IN (0,1)),   -- privé par défaut
   allowed_names TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(allowed_names)), -- motifs glob des noms que ce dépôt possède (SEC-02) ; [] = aucun upload accepté avant configuration
@@ -365,6 +365,8 @@ CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_event BEGIN SELECT RAISE(A
 CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_event
   WHEN (SELECT value FROM setting WHERE key = 'audit.purge_in_progress') IS NOT '1'
   BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+-- Les clés `audit.*` sont réservées (SEC-21) : putSetting (et donc PATCH /settings) les refuse
+-- (SETTING_RESERVED) ; seule la fonction interne de purge (M9) écrira audit.purge_in_progress.
 CREATE TABLE audit_checkpoint (seq INTEGER PRIMARY KEY, hash TEXT NOT NULL, signature TEXT NOT NULL, at INTEGER NOT NULL);
 
 -- ─── Jobs, réglages, notifications, statistiques ───────────────────────
@@ -386,6 +388,138 @@ CREATE TABLE download_stat (day INTEGER NOT NULL, repo_id TEXT NOT NULL, package
   PRIMARY KEY (day, repo_id, package_name, arch));
 ```
 
+## Migrations suivantes
+
+Chaque migration ajoutée après `0001` est reproduite ici dans son propre bloc, comparé au fichier par
+`test/integration/db/schema.test.ts`.
+
+### 0002_audit_chain
+
+Chaînage de l'audit imposé par la base (SEC-21). Le hachage d'une entrée se recalcule depuis l'export :
+`hash = SHA-256(prev_hash + "\n" + JSON.stringify([seq, at, actor, ip, action, target, details]))`, en
+UTF-8, avec le `JSON.stringify` d'ECMAScript (sans espaces) ; `prev_hash` de la première entrée vaut 64
+zéros. `details` y figure comme une chaîne : le texte JSON canonique stocké (`src/domain/audit.ts`), au
+sens de RFC 8785 (clés triées par unités de code UTF-16, nombres au format ECMAScript, aucun espace),
+où un demi-caractère UTF-16 isolé est échappé en `\udXXX` et tout autre caractère reste en UTF-8.
+`actor`, `action`, `ip` et `target` sont refusés à l'enregistrement s'ils contiennent un demi-caractère
+isolé ou un caractère invisible (contrôle, format, ignorable par défaut, séparateur de ligne ou de
+paragraphe), comme les noms de clés de `details` ; les valeurs de `details` refusent les mêmes caractères,
+sauf tabulation et fins de ligne. Aucune chaîne de `details` ni `target` ne peut contenir un jeton d'API
+(préfixe `lkm_`), une URI `otpauth:` ou une clé privée armurée, et une clé de `details` dont le nom évoque
+un secret est refusée. Ces contrôles portent sur le texte canonique relu, celui qui est stocké
+(`src/domain/audit.ts`). Un point de contrôle signe le JSON canonique de
+`{seq, hash, at}` avec la clé d'audit dédiée du signataire (`key_id`, non retirée). `lockmaster serve`
+fait signer le premier dès son premier démarrage, puis un dès 1000 entrées non couvertes ou 1 h après le
+précédent (vérifié à chaque minute et au démarrage)
+(`src/audit/checkpoint-schedule.ts`, non réglable) ; chacun est journalisé (`audit.checkpoint.created`,
+avec `seq` et `hash`) : exporté hors hôte par journald, ce journal fournit l'ancre de
+`audit verify --anchor`. La purge ne retire
+que les plus anciennes entrées déjà couvertes par un point de contrôle. Les décisions deviennent aussi
+insupprimables.
+
+```sql
+-- Chaînage de l'audit imposé par la base et points de contrôle immuables (docs/05, SEC-21).
+-- Le hachage lui-même n'est pas recalculable en SQL : `lockmaster audit verify` le contrôle.
+
+-- Clé d'audit qui a signé le point de contrôle (NULL seulement pour une ligne antérieure à 0002).
+ALTER TABLE audit_checkpoint ADD COLUMN key_id TEXT REFERENCES signing_key(id);
+
+-- Entrée suivante : seq = dernière + 1 et prev_hash = hash de la dernière ; table vide (purgée en entier) :
+-- suite du dernier point de contrôle, qui couvre alors la tête purgée (voir audit_event_purge), sinon
+-- genèse. Bloque aussi INSERT OR REPLACE, un seq omis et un hachage qui n'est pas du texte hexadécimal.
+CREATE TRIGGER audit_event_chain BEFORE INSERT ON audit_event
+  WHEN NEW.seq IS NOT coalesce((SELECT max(seq) FROM audit_event), (SELECT max(seq) FROM audit_checkpoint), 0) + 1
+    OR NEW.prev_hash IS NOT coalesce((SELECT hash FROM audit_event ORDER BY seq DESC LIMIT 1),
+                                     (SELECT hash FROM audit_checkpoint ORDER BY seq DESC LIMIT 1),
+                                     '0000000000000000000000000000000000000000000000000000000000000000')
+    OR typeof(NEW.hash) <> 'text' OR length(NEW.hash) <> 64 OR NEW.hash GLOB '*[^0-9a-f]*'
+  BEGIN SELECT RAISE(ABORT, 'audit chain mismatch'); END;
+
+-- Purge (seule suppression permise, avec audit.purge_in_progress, trigger audit_no_delete de 0001) : une à
+-- une, de la plus ancienne, et seulement sous un point de contrôle. La fin de la chaîne ne se tronque
+-- jamais, et après une purge complète la suite reprend après la tête purgée, sans réutiliser de numéro.
+CREATE TRIGGER audit_event_purge BEFORE DELETE ON audit_event
+  WHEN OLD.seq > coalesce((SELECT max(seq) FROM audit_checkpoint), 0)
+    OR OLD.seq <> (SELECT min(seq) FROM audit_event)
+  BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+
+-- Point de contrôle : hachage textuel de l'entrée qu'il couvre, numéro encore libre, clé d'audit connue et
+-- non retirée.
+CREATE TRIGGER audit_checkpoint_chain BEFORE INSERT ON audit_checkpoint
+  WHEN typeof(NEW.hash) <> 'text'
+    OR NEW.hash IS NOT (SELECT hash FROM audit_event WHERE seq = NEW.seq)
+    OR EXISTS (SELECT 1 FROM audit_checkpoint WHERE seq = NEW.seq)
+    OR NOT EXISTS (SELECT 1 FROM signing_key WHERE id = NEW.key_id AND purpose = 'audit' AND state <> 'retired')
+  BEGIN SELECT RAISE(ABORT, 'audit checkpoint mismatch'); END;
+CREATE TRIGGER audit_checkpoint_no_update BEFORE UPDATE ON audit_checkpoint
+  BEGIN SELECT RAISE(ABORT, 'audit checkpoint is append-only'); END;
+CREATE TRIGGER audit_checkpoint_no_delete BEFORE DELETE ON audit_checkpoint
+  BEGIN SELECT RAISE(ABORT, 'audit checkpoint is append-only'); END;
+
+-- Décisions append-only aussi contre la suppression : avec recursive_triggers, un remplacement (OR REPLACE)
+-- passe par une suppression, donc ne peut plus changer un verdict. Un paquet supprimé garde sa ligne
+-- (état `deleted`) : la cascade depuis package_version est refusée elle aussi.
+CREATE TRIGGER decision_no_delete BEFORE DELETE ON decision
+  BEGIN SELECT RAISE(ABORT, 'decision is append-only'); END;
+
+-- Une seule clé d'audit active à la fois (les retirées restent pour vérifier les anciens points de contrôle).
+CREATE UNIQUE INDEX signing_key_one_active_audit ON signing_key(purpose) WHERE purpose = 'audit' AND state = 'active';
+```
+
+## Export et vérification de l'audit
+
+`lockmaster audit export` et `GET /audit/export?format=jsonl` (`src/audit/export.ts`) écrivent une ligne
+JSON par entrée, telle que stockée et par numéro croissant, puis une ligne par point de contrôle :
+
+```
+{"type":"event","seq":1,"at":1800000000000,"actor":"system","ip":null,"action":"system.init","target":null,"details":"{}","prev_hash":"000...0","hash":"..."}
+{"type":"checkpoint","seq":1,"hash":"...","at":1800000000000,"key_id":"...","signature":"-----BEGIN PGP SIGNATURE-----\n..."}
+```
+
+`details` y reste le texte JSON canonique stocké (une chaîne) : un tiers recalcule `hash` avec la seule
+formule de 0002_audit_chain, `SHA-256(prev_hash + "\n" + JSON.stringify([seq, at, actor, ip, action,
+target, details]))`, et vérifie la signature d'un point de contrôle sur le JSON canonique de
+`{seq, hash, at}` avec la clé publique d'audit `key_id` obtenue hors bande. Après une purge, la première
+ligne `event` a pour `prev_hash` le `hash` du point de contrôle de numéro `seq - 1`. Les caractères
+U+2028, U+2029 et U+0085, que certains lecteurs prennent pour une fin de ligne, sont toujours écrits en
+séquence d'échappement JSON (`\u2028`, `\u2029`, `\u0085`) : la valeur relue est identique. Une destination
+fermée avant la fin fait échouer l'export (`AUDIT_EXPORT_DESTINATION`). Un point de contrôle écrit pendant l'export, au-delà de la dernière
+entrée lue, n'est pas exporté (pas de fausse troncature).
+
+`lockmaster audit verify` (`src/audit/verify.ts`) relit la chaîne par tranches et rend la première anomalie,
+par numéro croissant : `CHAIN_BROKEN` (hachage recalculé différent, ou `prev_hash` qui ne prolonge pas
+l'entrée précédente), `SEQ_GAP` (numéro manquant, ou première entrée sans genèse ni point de contrôle
+juste avant elle), `CHECKPOINT_MISMATCH` (point de contrôle différent de l'entrée couverte),
+`CHECKPOINT_SIGNATURE` (clé d'audit absente, signature invalide, ou date de signature trop éloignée du
+`at` du point de contrôle : un `at` antidaté est refusé), `TRUNCATED` (dernière entrée en deçà du dernier
+point de contrôle), `ANCHOR_MISMATCH` (ancre exportée hors hôte jamais retrouvée, ou retrouvée avec un
+autre hachage). L'ancre est retrouvée comme entrée ou comme point de contrôle de son numéro : pour tenir
+après une purge, elle doit être un point de contrôle exporté (une entrée purgée sans point de contrôle à son
+numéro ne se vérifie plus). Les signatures sont vérifiées à leur propre date : une clé d'audit expirée ou
+retirée depuis garde ses points de contrôle vérifiables. Une révocation forte (compromission, ou sans
+motif, comme le certificat de révocation remis à la création) les invalide tous ; une révocation pour clé
+retirée (`retired`) ou remplacée (`superseded`) ne vaut qu'à partir de sa date. Ces révocations sont lues
+dans `signing_key.public_key` : qui réécrit le fichier peut y remettre la clé sans sa révocation, avec la
+même empreinte. Face à lui, révoquer une clé épinglée, c'est retirer son empreinte de la liste épinglée :
+tous ses points de contrôle sont alors refusés, ce qui est voulu pour une clé compromise. L'écart permis entre la
+date de signature et `at` (`toleranceMs`, 5 minutes par défaut) doit être au moins égal au
+`max_clock_skew` du signataire (`signer.toml`, 5 minutes par défaut, au plus 1 heure), sinon des points
+signés à bon droit sont refusés ; `lockmaster audit verify` garde la valeur par défaut (aucun réglage à ce
+jour). La vérification et l'export lisent la base par tranches, hors transaction : ils se lancent
+sur une connexion dédiée, sans purge concurrente (une purge pendant la lecture ferait croire à un trou).
+
+Un résultat valide dit ce qu'il garantit : `anchored` (ancre fournie et retrouvée), `keysPinned` (clés
+d'audit épinglées par des empreintes obtenues hors de la base, auprès du signataire ou de l'opérateur) et
+`uncovered` (entrées après le dernier point de contrôle, qu'aucune signature ne couvre). Sans ancre ni
+empreintes, seule la cohérence interne de la base est vérifiée : qui réécrit le fichier peut tronquer la
+queue, supprimer tous les points de contrôle et réécrire la chaîne depuis la genèse, ou substituer sa clé et
+re-signer, sans que la vérification échoue. Les empreintes seules ne détectent ni la troncature de la queue
+ni la suppression de tous les points : il faut l'ancre. L'ancre seule ne suffit pas non plus : sans
+empreintes, un point de contrôle forgé au numéro de l'ancre, avec son hachage (lisible dans la base), la
+fait « retrouver » alors que l'historique a été effacé. Une liste d'empreintes vide est refusée. `lockmaster audit verify --anchor <seq>:<hachage>
+--trusted-fingerprint <empreinte>[,<empreinte>...]` affiche un avertissement explicite quand l'une manque ;
+il sort avec le code 0 si la chaîne est valide, 1 sinon.
+
 ## Base du service de signature (`/var/lib/lockmaster-signer/signer.db`, ADR-0009)
 
 Base SQLite **distincte**, lisible par le seul compte `lockmaster-signer`. L'application n'y a aucun accès.
@@ -397,7 +531,8 @@ CREATE TABLE key (
   purpose     TEXT NOT NULL CHECK (purpose IN ('repo','audit')),
   fingerprint TEXT NOT NULL UNIQUE,
   public_key  TEXT NOT NULL,
-  private_key_enc BLOB NOT NULL,               -- AES-256-GCM(clé maîtresse du SIGNATAIRE), AAD = id
+  private_key_enc BLOB NOT NULL,               -- seal (clé maîtresse du SIGNATAIRE), AAD = table, colonne, id et
+                                               -- empreinte de l'identité : une identité modifiée rend la clé indéchiffrable
   -- Identité liée à la clé, fixée à la création/rotation, modifiable seulement par la CLI locale :
   repo_name   TEXT, repo_format TEXT, origin_label TEXT,
   allowed_names TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(allowed_names)),
@@ -407,20 +542,39 @@ CREATE TABLE key (
 );
 CREATE TABLE signature_log (                   -- journal chaîné, append-only
   seq        INTEGER PRIMARY KEY,
-  at         INTEGER NOT NULL,
-  key_id     TEXT NOT NULL REFERENCES key(id),
-  kind       TEXT NOT NULL,                    -- apt-release, rpm-repomd, rpm-header, apk-index, apk-package, audit-checkpoint
-  content_sha256 TEXT NOT NULL,
+  at         INTEGER NOT NULL,                 -- horloge du signataire, jamais une valeur reçue par le socket
+  key_id     TEXT REFERENCES key(id),          -- NULL seulement pour un refus qui ne désigne aucune clé connue
+  kind       TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 32),
+                                               -- apt-release, rpm-repomd, rpm-header, apk-index,
+                                               -- audit-checkpoint ; key-generate, key-rotate, key-retire ; unknown (refus)
+  content_sha256 TEXT NOT NULL,                -- contenu signé, clé publique (cycle de vie) ou demande refusée
   request    TEXT NOT NULL CHECK (json_valid(request)),   -- contexte déclaré : dépôt, canal, génération, paquet
-  outcome    TEXT NOT NULL CHECK (outcome IN ('signed','refused')),
+  outcome    TEXT NOT NULL CHECK (outcome IN ('signed','refused','done')),  -- done : cycle de vie d'une clé
   reason     TEXT,                             -- motif de refus
   prev_hash  TEXT NOT NULL,
-  hash       TEXT NOT NULL
+  hash       TEXT NOT NULL,
+  CHECK (outcome = 'refused' OR key_id IS NOT NULL)
 );
 CREATE TRIGGER signature_log_no_update BEFORE UPDATE ON signature_log BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 CREATE TRIGGER signature_log_no_delete BEFORE DELETE ON signature_log BEGIN SELECT RAISE(ABORT, 'append-only'); END;
+-- Chaînage imposé par la base : seq suivant et prev_hash = hash de la dernière entrée (bloque aussi
+-- INSERT OR REPLACE, avec recursive_triggers = ON à l'ouverture).
+CREATE TRIGGER signature_log_chain BEFORE INSERT ON signature_log
+  WHEN NEW.seq IS NOT (SELECT coalesce(max(seq), 0) + 1 FROM signature_log)
+    OR NEW.prev_hash IS NOT coalesce((SELECT hash FROM signature_log ORDER BY seq DESC LIMIT 1),
+                                     '0000000000000000000000000000000000000000000000000000000000000000')
+  BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 CREATE TABLE rate_window (key_id TEXT NOT NULL, minute INTEGER NOT NULL, count INTEGER NOT NULL,
   PRIMARY KEY (key_id, minute));
+-- Témoin de clé maîtresse (migration 0002, ADR-0018) : valeur fixe scellée avec la clé maîtresse du
+-- signataire ; au démarrage, une clé maîtresse qui ne la déchiffre pas est refusée avant toute écriture.
+CREATE TABLE master_key_check (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  sealed     BLOB NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TRIGGER master_key_check_no_update BEFORE UPDATE ON master_key_check BEGIN SELECT RAISE(ABORT, 'append-only'); END;
+CREATE TRIGGER master_key_check_no_delete BEFORE DELETE ON master_key_check BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 ```
 
 ## Notes
@@ -428,9 +582,17 @@ CREATE TABLE rate_window (key_id TEXT NOT NULL, minute INTEGER NOT NULL, count I
 - Les noms de dépôts et de canaux servent dans des URL et des chemins publiés : la contrainte SQL
   est une seconde barrière, la validation zod (même regex `^[a-z0-9][a-z0-9.-]*$` sans `..`)
   reste la première.
-- La purge d'audit (rétention) est la **seule** suppression autorisée ; elle crée d'abord un
-  `audit_checkpoint` signé par la clé OpenPGP de l'instance contenant le hash de la dernière
-  entrée purgée, afin que la chaîne restante reste vérifiable.
+- La purge d'audit (rétention) est la **seule** suppression autorisée. Elle ne crée aucun point de
+  contrôle : le signataire refuse tout point de contrôle dont le numéro recule. Elle s'appuie sur le
+  dernier point de contrôle déjà signé par la clé d'audit dédiée et ne supprime que des entrées qu'il
+  couvre, de la plus ancienne vers la plus récente (0002_audit_chain l'impose : entrée la plus ancienne
+  seulement, numéro au plus égal à celui du dernier point de contrôle). La base n'impose que cela : elle
+  accepterait un arrêt entre deux points de contrôle. C'est le service de purge (M8) qui s'arrête
+  exactement au numéro d'un point de contrôle existant, après avoir vérifié la signature de ce point de
+  contrôle avant toute suppression : le `prev_hash` de la première entrée restante égale alors le hachage
+  de ce point de contrôle, ancre de la vérification. La fin de la chaîne ne se tronque jamais. Les points de contrôle
+  ne sont jamais purgés ; si toute la chaîne est purgée, c'est que le dernier point de contrôle couvrait
+  la tête, et l'entrée suivante reprend après lui sans réutiliser de numéro.
 - `download_stat` est alimenté par `src/stats/` : journaux d'accès JSON envoyés par nginx en syslog
   UDP (ADR-0008), filtrés (sources autorisées, statut 200/206, chemins de paquets uniquement),
   agrégés en mémoire et écrits toutes les 60 s. Facultatif : vide si nginx n'envoie rien.

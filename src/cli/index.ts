@@ -1,7 +1,8 @@
 import { parseArgs } from 'node:util';
+import { LockmasterError } from '#domain/errors.js';
+import { EXIT } from '#system/exit-codes.js';
 import packageJson from '../../package.json' with { type: 'json' };
-import { LockmasterError } from '../domain/errors.js';
-import { EXIT } from '../system/exit-codes.js';
+import { auditExportCommand, auditVerifyCommand } from './commands/audit.js';
 import { configCheckCommand, configShowCommand } from './commands/config.js';
 import { healthcheckCommand } from './commands/healthcheck.js';
 import { initCommand } from './commands/init.js';
@@ -26,9 +27,9 @@ const COMMANDS: readonly Command[] = [
   { words: ['serve'], options: ['config'], allowRoot: false, summary: 'démarre le service', run: serveCommand },
   {
     words: ['init'],
-    options: ['config', 'non-interactive', 'admin-password-file'],
+    options: ['config', 'non-interactive', 'admin-password-file', 'admin-username'],
     allowRoot: true,
-    summary: 'initialise la clé maîtresse et la base (idempotent)',
+    summary: 'initialise les clés maîtresses et la base (idempotent)',
     run: initCommand,
   },
   {
@@ -59,12 +60,29 @@ const COMMANDS: readonly Command[] = [
     summary: 'génère une clé maîtresse',
     run: keysGenMasterCommand,
   },
+  {
+    words: ['audit', 'verify'],
+    options: ['config', 'anchor', 'trusted-fingerprint'],
+    allowRoot: false,
+    summary: "vérifie la chaîne d'audit et ses points de contrôle",
+    run: auditVerifyCommand,
+  },
+  {
+    words: ['audit', 'export'],
+    options: ['config'],
+    allowRoot: false,
+    summary: "exporte l'audit en JSONL sur la sortie standard",
+    run: auditExportCommand,
+  },
 ];
 
 const OPTIONS = {
   config: { type: 'string' },
   'non-interactive': { type: 'boolean' },
   'admin-password-file': { type: 'string' },
+  'admin-username': { type: 'string' },
+  anchor: { type: 'string' },
+  'trusted-fingerprint': { type: 'string' },
   out: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },

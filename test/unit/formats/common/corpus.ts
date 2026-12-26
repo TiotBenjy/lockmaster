@@ -1,8 +1,8 @@
 // Lecture du corpus de compression commité (test/fixtures/corpus-generate.ts).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PAYLOADS } from '../../../fixtures/builders/payloads.js';
-import type { CorpusEntry } from '../../../fixtures/corpus-generate.js';
+import { PAYLOADS } from '#test/fixtures/builders/payloads.js';
+import type { CorpusEntry } from '#test/fixtures/corpus-generate.js';
 
 const ROOT = join(import.meta.dirname, '../../../fixtures/corpus/compression');
 

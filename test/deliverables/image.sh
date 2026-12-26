@@ -1,6 +1,6 @@
 #!/bin/sh
 # Critère de sortie M0 « image » (docs/09), procédure de docs/08 §3.2 : avec Podman rootless ou Docker,
-#  - keys gen-master par `run --rm`, compose run --rm signer signer init, compose run --rm lockmaster init ;
+#  - keys gen-master par `run --rm`, compose up -d signer, compose run --rm lockmaster init ;
 #  - serve sans init : 78 ; compose up -d : /healthz OK ;
 #  - service repo en lecture seule, 404 sur / (configuration nginx chargée) ;
 #  - séparation du signataire : aucune interface réseau hors lo, données et volume inaccessibles à
@@ -72,7 +72,8 @@ output=$(
 expect_match "serve sans init : code 78" 'code=78' "$output"
 expect_match "serve sans init : « exécuter lockmaster init »" 'exécuter lockmaster init' "$output"
 
-check "compose run --rm signer signer init" compose run --rm signer signer init
+# Le signataire s'initialise seul au démarrage (ADR-0018) ; init lui fait générer la clé d'audit.
+check "compose up -d signer" compose up -d signer
 check "compose run --rm lockmaster init --non-interactive" compose run --rm \
   -v "$work/secrets/admin_password:/run/secrets/admin_password:ro,z" lockmaster \
   init --non-interactive --admin-password-file /run/secrets/admin_password

@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
-import { schemaLeaves } from '../../../src/config/introspect.js';
-import { signerConfigSchema } from '../../../src/signer/config.js';
-import { REPO_ROOT } from '../../helpers/run-script.js';
+import { schemaLeaves } from '#config/introspect.js';
+import { signerConfigSchema } from '#signer/config.js';
+import { REPO_ROOT } from '#test/helpers/run-script.js';
 
 // Le schéma du signataire et deploy/signer.example.toml décrivent exactement les mêmes clés, avec
 // les mêmes valeurs par défaut (même garantie que pour l'application).
@@ -41,6 +41,7 @@ describe('schéma du signataire = deploy/signer.example.toml', () => {
   it.each([
     ['message au-delà de 16 Mio', { server: { max_message_bytes: 16 * 1024 * 1024 + 1 } }],
     ['Valid-Until au-delà de 30 jours', { limits: { max_valid_until_days: 31 } }],
+    ["décalage d'horloge au-delà d'une heure", { limits: { max_clock_skew: '2h' } }],
     ['socket vide', { server: { socket: '' } }],
     ['groupe mal formé', { server: { socket_group: 'grp;rm' } }],
     ["clé de l'application", { http: { listen: ':8080' } }],

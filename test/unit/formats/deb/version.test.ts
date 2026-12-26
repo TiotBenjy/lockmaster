@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { compareDebVersion, parseDebVersion } from '../../../../src/formats/deb/version.js';
+import { compareDebVersion, parseDebVersion } from '#formats/deb/version.js';
 
 const VECTORS = readFileSync(join(import.meta.dirname, '../../../fixtures/upstream/dpkg/version.data'), 'utf8')
   .trim()

@@ -1,5 +1,5 @@
 import { closeSync, constants, fchownSync, openSync } from 'node:fs';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Changement d'identité de `lockmaster init` lancé en root. Toute opération dans data_dir, dossier
 // que le compte du service peut modifier, se fait sous l'identité du service (uid, gid et groupes

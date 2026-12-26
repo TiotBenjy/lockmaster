@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Clé maîtresse (docs/02 §3.3) : 32 octets aléatoires, stockés en base64 sur une ligne.
 

@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LockmasterError } from '../../../src/domain/errors.js';
-import {
-  encodeFrame,
-  FrameReader,
-  MAX_FRAME_BYTES,
-  parseRequest,
-  parseResponse,
-} from '../../../src/domain/signer-protocol.js';
+import { LockmasterError } from '#domain/errors.js';
+import { encodeFrame, FrameReader, MAX_FRAME_BYTES, parseRequest, parseResponse } from '#domain/signer-protocol.js';
 
 function codeOf(fn: () => unknown): string | undefined {
   try {
@@ -67,12 +61,121 @@ describe('trames du protocole du signataire (ADR-0009)', () => {
 });
 
 describe('requêtes et réponses', () => {
-  it("accepte ping et rien d'autre en M0", () => {
-    expect(parseRequest({ op: 'ping' })).toEqual({ op: 'ping' });
-    expect(codeOf(() => parseRequest({ op: 'sign', key: 'x' }))).toBe('SIGNER_UNKNOWN_OPERATION');
+  const identity = {
+    repoName: 'debian-12',
+    repoFormat: 'deb',
+    originLabel: 'lockmaster-debian-12',
+    allowedNames: ['*'],
+  };
+  const valid = [
+    { op: 'ping' },
+    { op: 'status' },
+    { op: 'list-keys' },
+    { op: 'generate-key', purpose: 'repo', kind: 'openpgp', identity },
+    { op: 'generate-key', purpose: 'repo', kind: 'openpgp', algorithm: 'ed25519', identity },
+    { op: 'generate-key', purpose: 'repo', kind: 'apk-rsa', identity: { ...identity, repoFormat: 'apk' } },
+    { op: 'generate-key', purpose: 'audit' },
+    { op: 'rotate-key', keyId: '01JKEY' },
+    { op: 'retire-key', keyId: '01JKEY' },
+    { op: 'log', afterSeq: 0, limit: 100 },
+    {
+      op: 'sign',
+      keyId: '01JKEY',
+      kind: 'apt-release',
+      content: 'Origin: x\n',
+      context: { repo: 'debian-12', channel: 'stable', generation: 42 },
+    },
+    { op: 'sign', keyId: '01JKEY', kind: 'audit-checkpoint', checkpoint: { seq: 7, hash: 'a'.repeat(64), at: 1 } },
+    {
+      op: 'sign',
+      keyId: '01JKEY',
+      kind: 'apk-index',
+      content: 'H4sIAAAAAAAAAw==',
+      context: { repo: 'alpine-3', channel: 'stable', generation: 4, arch: 'x86_64' },
+    },
+  ];
+
+  const apk = { repo: 'alpine-3' };
+  const apkIndex = { repo: 'alpine-3', channel: 'stable', generation: 4, arch: 'x86_64' };
+
+  it.each(valid)('accepte $op tel quel', (request) => {
+    expect(parseRequest(request)).toEqual(request);
+  });
+
+  it('refuse toute opération inconnue', () => {
     expect(codeOf(() => parseRequest({ op: 'export-key' }))).toBe('SIGNER_UNKNOWN_OPERATION');
-    expect(codeOf(() => parseRequest({ op: 'ping', extra: 1 }))).toBe('SIGNER_REQUEST_INVALID');
     expect(codeOf(() => parseRequest('ping'))).toBe('SIGNER_REQUEST_INVALID');
+  });
+
+  it.each([
+    ['type de signature inconnu', { op: 'sign', keyId: 'k', kind: 'raw', content: 'x' }],
+    [
+      'contenu vide',
+      { op: 'sign', keyId: 'k', kind: 'apt-release', content: '', context: { repo: 'r', channel: 'c', generation: 1 } },
+    ],
+    ['contexte incomplet', { op: 'sign', keyId: 'k', kind: 'apt-release', content: 'x', context: { repo: 'r' } }],
+    [
+      'point de contrôle avec champ en trop',
+      {
+        op: 'sign',
+        keyId: 'k',
+        kind: 'audit-checkpoint',
+        checkpoint: { seq: 1, hash: 'a'.repeat(64), at: 0, extra: 1 },
+      },
+    ],
+    [
+      'hachage de point de contrôle mal formé',
+      { op: 'sign', keyId: 'k', kind: 'audit-checkpoint', checkpoint: { seq: 1, hash: 'abc', at: 0 } },
+    ],
+    ['apk-package retiré (ADR-0017)', { op: 'sign', keyId: 'k', kind: 'apk-package', content: 'H4sI', context: apk }],
+    ['APK en base64 non canonique', { op: 'sign', keyId: 'k', kind: 'apk-index', content: 'H4sJ=', context: apkIndex }],
+    ['APK hors alphabet base64', { op: 'sign', keyId: 'k', kind: 'apk-index', content: 'H4s*', context: apkIndex }],
+    ['APK vide', { op: 'sign', keyId: 'k', kind: 'apk-index', content: '', context: apkIndex }],
+    [
+      'APKINDEX sans architecture',
+      {
+        op: 'sign',
+        keyId: 'k',
+        kind: 'apk-index',
+        content: 'H4sI',
+        context: { repo: 'r', channel: 'c', generation: 1 },
+      },
+    ],
+    [
+      'architecture mal formée',
+      {
+        op: 'sign',
+        keyId: 'k',
+        kind: 'apk-index',
+        content: 'H4sI',
+        context: { repo: 'r', channel: 'c', generation: 1, arch: '../x' },
+      },
+    ],
+  ])('refuse une demande de signature mal formée : %s', (_label, request) => {
+    expect(codeOf(() => parseRequest(request))).toBe('SIGNER_REQUEST_INVALID');
+  });
+
+  it.each([
+    ['champ en trop', { op: 'ping', extra: 1 }],
+    ['clé privée fournie', { op: 'generate-key', purpose: 'audit', privateKey: 'x' }],
+    ["identité pour la clé d'audit", { op: 'generate-key', purpose: 'audit', identity }],
+    ['clé de dépôt sans identité', { op: 'generate-key', purpose: 'repo', kind: 'openpgp' }],
+    ['type de clé inconnu', { op: 'generate-key', purpose: 'repo', kind: 'dsa', identity }],
+    ['identifiant de clé mal formé', { op: 'rotate-key', keyId: '../x' }],
+    ['identité modifiée par rotation', { op: 'rotate-key', keyId: 'k', identity }],
+    ['tranche de journal trop grande', { op: 'log', afterSeq: 0, limit: 1001 }],
+    ['numéro négatif', { op: 'log', afterSeq: -1, limit: 1 }],
+    [
+      'motifs de noms démesurés',
+      {
+        op: 'generate-key',
+        purpose: 'repo',
+        kind: 'openpgp',
+        identity: { ...identity, allowedNames: Array.from({ length: 300 }, () => 'a') },
+      },
+    ],
+  ])('refuse une requête mal formée : %s', (_label, request) => {
+    expect(codeOf(() => parseRequest(request))).toBe('SIGNER_REQUEST_INVALID');
   });
 
   it('valide les réponses côté client', () => {

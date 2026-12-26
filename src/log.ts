@@ -1,5 +1,5 @@
 import { type DestinationStream, type Logger, pino } from 'pino';
-import type { Config } from './config/schema.js';
+import type { Config } from '#config/schema.js';
 
 // Journaux JSON structurés sur stdout (journald, journaux du conteneur). Champ `event` stable.
 // En-têtes porteurs de secrets masqués (SEC-29) : jamais de jeton, de cookie ni de jeton CSRF.

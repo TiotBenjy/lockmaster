@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createIdGenerator, isId } from '../../../src/domain/id.js';
-import { FakeClock } from '../../fakes/clock.js';
-import { FakeRandom } from '../../fakes/random.js';
+import { createIdGenerator, isId } from '#domain/id.js';
+import { FakeClock } from '#test/fakes/clock.js';
+import { FakeRandom } from '#test/fakes/random.js';
 
 // Identifiants ULID (docs/05) : 26 caractères Crockford, triables par date de création.
 

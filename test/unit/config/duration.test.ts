@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseDuration } from '../../../src/config/duration.js';
-import { LockmasterError } from '../../../src/domain/errors.js';
+import { parseDuration } from '#config/duration.js';
+import { LockmasterError } from '#domain/errors.js';
 
 describe('parseDuration', () => {
   it.each([

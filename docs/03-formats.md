@@ -319,10 +319,30 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   `.SIGN.RSA256.<keyname>.rsa.pub` (signature RSA PKCS#1 v1.5 SHA-256 du flux gzip n°2) ;
   flux gzip n°2 = tar contenant `DESCRIPTION` et `APKINDEX`. Concaténer.
   Produire aussi `.SIGN.RSA.` (SHA-1) **seulement** si un client ancien l'exige (option, désactivée).
-- Paquets : apk vérifie aussi la signature des paquets avec les clés de `/etc/apk/keys`.
-  Modes `preserve` / `resign` comme pour RPM : `resign` remplace le membre signature d'un `.apk`
-  par une signature de la clé du dépôt (nouveau blob). Validé en e2e avec `apk add` sur Alpine
-  3.20+ (apk-tools 2.x). apk-tools 3 (format v3/ADB) : hors périmètre v1, documenter.
+- Le flux n°2 est un **tar canonique** (`src/formats/common/tar-canonical.ts`), le seul que le signataire
+  accepte (ADR-0009, précision du 2026-11-23). apk lit les deux flux comme un seul tar, et le flux n°1
+  n'est pas signé. Le tar canonique a donc des champs d'en-tête fixes, un bourrage nul, aucun en-tête
+  étendu, et le mot `ustar` n'y figure qu'aux en-têtes. Les noms `P:` et les `p:` versionnés hors espace
+  de noms doivent suivre les motifs de la clé ; les `r:` aussi, sans garantie propre (apk ne les lit pas
+  dans un index de dépôt).
+- Paquets : **non re-signés** (ADR-0017). apk vérifie la signature d'un `.apk` installé depuis un fichier
+  (`apk add ./x.apk`, `apk verify`) ; depuis un dépôt, il compare seulement le membre contrôle au `C:` de
+  l'index signé (lecture d'apk-tools 2.14, à confirmer en e2e). Les paquets sont donc publiés avec les
+  octets analysés, leur signature d'origine comprise, et `sign_mode` vaut toujours `preserve` pour un
+  dépôt `apk`.
+- `C:` ne couvre ni le membre de signature ni celui des données : une réécriture du fichier publié peut
+  décaler la lecture d'apk dans le membre contrôle. La validation (`docs/04` §2.2) refuse donc tout
+  `.apk` dont le membre contrôle pourrait être relu autrement après un décalage (ADR-0017,
+  décision 3) : `ustar` hors de la place d'un en-tête, ligne `clé = ` ou `X:` dans un script, octet nul
+  dans `.PKGINFO`, `datahash` absent, répété ou pas en dernière ligne (liste exacte fixée en M4).
+  Déjà en place dans le parseur : premier en-tête du membre contrôle strict, sans aucun octet libre
+  (noms exacts, nombres octaux, zéros ailleurs), là où commencerait un script forgé exécuté par
+  `execve` : ni `#!` ni en-tête ELF (ADR-0017, précision du 2026-12-19).
+- L'e2e de M5 sur Alpine 3.20+ (apk-tools 2.x) vérifie qu'un paquet dont la clé d'origine est inconnue
+  du client s'installe depuis le dépôt, qu'un paquet dont le membre contrôle ne correspond pas à `C:`
+  est refusé, qu'un paquet piégé par un tar caché dans un script est refusé à l'upload, et si apk exécute
+  un script forgé avant d'avoir vérifié `C:` (ADR-0017, décision 7). apk-tools 3
+  (format v3/ADB) : hors périmètre v1, documenter.
 
 ### 4.4 Configuration client
 

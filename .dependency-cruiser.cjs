@@ -8,6 +8,14 @@ const NODE_IO = '^(node:)?(fs|fs/promises|net|child_process|http|https|http2|dgr
 module.exports = {
   forbidden: [
     {
+      name: 'not-to-unresolvable',
+      comment:
+        "Un import non résolu échappe à toutes les autres règles (alias compris) : c'est une erreur, pas un oubli silencieux.",
+      severity: 'error',
+      from: {},
+      to: { couldNotResolve: true },
+    },
+    {
       name: 'no-circular',
       severity: 'error',
       comment: 'Aucun cycle de dépendances (docs/01 §6).',

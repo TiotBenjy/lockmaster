@@ -1,7 +1,7 @@
 // Erreurs des parseurs de formats : codes stables, messages sans donnée brute du paquet (un nom ou un
 // champ lu dans un fichier non fiable ne finit ni dans un message ni dans un journal).
 
-import { LockmasterError } from '../../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 export type FormatErrorCode =
   /** Les données s'arrêtent avant la longueur déclarée ou attendue. */

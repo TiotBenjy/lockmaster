@@ -1,9 +1,9 @@
 import { Writable } from 'node:stream';
-import type { Deps } from '../../src/app.js';
-import { type Config, configSchema } from '../../src/config/schema.js';
-import { createLogger } from '../../src/log.js';
-import { FakeClock } from '../fakes/clock.js';
-import { FakeRandom } from '../fakes/random.js';
+import type { Deps } from '#app';
+import { type Config, configSchema } from '#config/schema.js';
+import { createLogger } from '#log';
+import { FakeClock } from '#test/fakes/clock.js';
+import { FakeRandom } from '#test/fakes/random.js';
 
 export const MINIMAL_CONFIG_INPUT = {
   server: { public_url: 'https://lockmaster.example.com', data_dir: '/var/lib/lockmaster' },

@@ -4,7 +4,7 @@
 
 import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
-import { Crc64 } from '../../../src/formats/common/xz/crc64.js';
+import { Crc64 } from '#formats/common/xz/crc64.js';
 
 export function vli(value: number): number[] {
   const bytes: number[] = [];

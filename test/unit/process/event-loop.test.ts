@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EventLoopMonitor } from '../../../src/process/event-loop.js';
+import { EventLoopMonitor } from '#process/event-loop.js';
 
 /** Histogramme factice : p99 en nanosecondes, comme perf_hooks. */
 function histogram(p99Ms: number) {

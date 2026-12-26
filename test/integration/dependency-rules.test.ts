@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeTree, REPO_ROOT } from '../helpers/run-script.js';
+import { makeTree, REPO_ROOT } from '#test/helpers/run-script.js';
 
 // Les règles de couches (.dependency-cruiser.cjs, docs/01 §6) sont vérifiées sur des arborescences
 // minimales : chaque règle doit refuser l'import qu'elle interdit.
@@ -101,6 +101,43 @@ describe('règles de couches (dependency-cruiser)', () => {
     const result = cruise(files);
     expect(result.status).not.toBe(0);
     expect(result.output).toContain(rule);
+  });
+
+  // Alias `#module/*` (package.json "imports", CONVENTIONS.md) : la règle porte sur le chemin résolu, et
+  // un import que dependency-cruiser ne résout pas fait échouer la vérification au lieu de passer inaperçu.
+  const ALIASES = JSON.stringify({
+    type: 'module',
+    imports: { '#log': './src/log.ts', '#db/*': './src/db/*', '#signer/*': './src/signer/*' },
+  });
+
+  it.each([
+    [
+      'only-signer-imports-signer',
+      {
+        'src/publish/a.ts': "import { x } from '#signer/b.js';\nexport const a = x;\n",
+        'src/signer/b.ts': exporting,
+      },
+    ],
+    [
+      'http-web-no-db',
+      { 'src/http/a.ts': "import { x } from '#db/b.js';\nexport const a = x;\n", 'src/db/b.ts': exporting },
+    ],
+    ['not-to-unresolvable', { 'src/http/a.ts': "import { x } from '#nope/b.js';\nexport const a = x;\n" }],
+    ['not-to-unresolvable', { 'src/http/a.ts': "import { x } from './missing.js';\nexport const a = x;\n" }],
+  ])("par alias : la règle %s refuse l'import interdit", (rule, files) => {
+    const result = cruise({ 'package.json': ALIASES, ...files });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain(rule);
+  });
+
+  it('accepte un alias exact vers un fichier racine (#log)', () => {
+    const result = cruise({
+      'package.json': ALIASES,
+      'src/http/a.ts': "import { x } from '#log';\nexport const a = x;\n",
+      'src/log.ts': exporting,
+    });
+    expect(result.output).not.toContain('error');
+    expect(result.status).toBe(0);
   });
 
   it('accepte les imports autorisés', () => {

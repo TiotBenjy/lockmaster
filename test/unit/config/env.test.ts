@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { applyEnvOverrides } from '../../../src/config/env.js';
-import { configSchema } from '../../../src/config/schema.js';
-import { LockmasterError } from '../../../src/domain/errors.js';
+import { applyEnvOverrides } from '#config/env.js';
+import { configSchema } from '#config/schema.js';
+import { LockmasterError } from '#domain/errors.js';
 
 const PREFIX = 'LOCKMASTER__';
 const apply = (doc: Record<string, unknown>, env: Record<string, string>) =>

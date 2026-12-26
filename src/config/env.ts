@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 import { type LeafKind, schemaLeaves } from './introspect.js';
 
 // Surcharge clé par clé par variables d'environnement <PRÉFIXE><SECTION>__<CLE> (casse ignorée).

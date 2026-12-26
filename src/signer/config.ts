@@ -1,12 +1,12 @@
 import { lstatSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
-import { applyEnvOverrides } from '../config/env.js';
-import { duration, path } from '../config/fields.js';
-import { formatIssues, readTomlFile, resolveRelativePaths } from '../config/load.js';
-import { isInsideReally, realpathLenient } from '../config/real-path.js';
-import { LockmasterError } from '../domain/errors.js';
-import { MAX_FRAME_BYTES } from '../domain/signer-protocol.js';
+import { applyEnvOverrides } from '#config/env.js';
+import { duration, path } from '#config/fields.js';
+import { formatIssues, readTomlFile, resolveRelativePaths } from '#config/load.js';
+import { isInsideReally, realpathLenient } from '#config/real-path.js';
+import { LockmasterError } from '#domain/errors.js';
+import { MAX_FRAME_BYTES } from '#domain/signer-protocol.js';
 
 // Configuration du signataire (ADR-0009) : fichier propre, /etc/lockmaster-signer/signer.toml,
 // surchargeable par LOCKMASTER_SIGNER__SECTION__CLE. Aucune clé de l'application n'y est admise.
@@ -36,7 +36,8 @@ export const signerConfigSchema = z.strictObject({
     .strictObject({
       signatures_per_minute_per_key: z.number().int().positive().default(120),
       max_valid_until_days: z.number().int().min(1).max(30).default(30),
-      max_clock_skew: duration('5m'),
+      // Au plus 1 h : au-delà, le contrôle de Date d'un Release perdrait son sens (gel des clients).
+      max_clock_skew: duration('5m').refine((ms) => ms <= 3_600_000, { message: 'au plus 1 h' }),
     })
     .prefault({}),
   log: z
@@ -55,9 +56,8 @@ export function resolveSignerConfigPath(cliPath: string | undefined, env: Env): 
   return chosen ? { path: chosen, explicit: true } : { path: DEFAULT_SIGNER_CONFIG_PATH, explicit: false };
 }
 
-/** Seule l'absence du fichier PAR DÉFAUT est tolérée ; un fichier illisible n'est jamais ignoré. */
-function defaultFileAbsent(path: string, explicit: boolean): boolean {
-  if (explicit) return false;
+/** Vrai seulement si le chemin n'existe pas (ENOENT) : un fichier illisible n'est jamais pris pour absent. */
+export function isMissing(path: string): boolean {
   try {
     lstatSync(path);
     return false;
@@ -75,7 +75,8 @@ export interface SignerConfigOptions {
 }
 
 export function loadSignerConfig(options: SignerConfigOptions): SignerConfig {
-  const fileMissing = defaultFileAbsent(options.path, options.explicit ?? true);
+  // Seule l'absence du fichier PAR DÉFAUT est tolérée.
+  const fileMissing = options.explicit === false && isMissing(options.path);
   const fromFile = fileMissing ? {} : readTomlFile(options.path);
   const doc = applyEnvOverrides(fromFile, options.env, {
     prefix: 'LOCKMASTER_SIGNER__',

@@ -1,6 +1,6 @@
 import { closeSync, constants, fchmodSync, fchownSync, fsyncSync, openSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Création de fichiers sensibles (clés) : jamais de remplacement d'un fichier existant, jamais de
 // lien suivi (O_CREAT | O_EXCL | O_NOFOLLOW). Droits et propriétaire posés sur le descripteur ouvert,

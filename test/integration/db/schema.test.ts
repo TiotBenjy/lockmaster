@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { APP_MIGRATIONS, migrateDatabase } from '../../../src/db/migrations.js';
-import { REPO_ROOT } from '../../helpers/run-script.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { APP_MIGRATIONS, migrateDatabase } from '#db/migrations.js';
+import { REPO_ROOT } from '#test/helpers/run-script.js';
 
 // Schéma de l'application (docs/05) : 0001_init.sql reproduit exactement le document, et les
 // contraintes qui portent des invariants de sécurité (4 yeux, audit append-only, noms) tiennent.
@@ -25,9 +25,12 @@ function statements(sql: string): string[] {
     .filter((part) => part !== '');
 }
 
-function documentedSchema(): string {
+/** Premier bloc SQL qui suit le titre `heading` de docs/05. */
+function documentedSchema(heading = '## Tables'): string {
   const doc = readFileSync(join(REPO_ROOT, 'docs/05-modele-de-donnees.md'), 'utf8');
-  const start = doc.indexOf('```sql', doc.indexOf('## Tables'));
+  const title = doc.indexOf(heading);
+  if (title < 0) throw new Error(`titre absent de docs/05 : ${heading}`);
+  const start = doc.indexOf('```sql', title);
   return doc.slice(start + '```sql'.length, doc.indexOf('```', start + 1));
 }
 
@@ -72,6 +75,12 @@ describe("schéma de la base de l'application", () => {
     expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema()));
   });
 
+  it('0002_audit_chain.sql est identique à son bloc de docs/05', () => {
+    const migration = APP_MIGRATIONS[1];
+    expect(migration?.name).toBe('audit_chain');
+    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0002_audit_chain')));
+  });
+
   it('une base neuve est intègre et sans référence pendante', () => {
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(db.pragma('foreign_key_check')).toEqual([]);
@@ -84,6 +93,29 @@ describe("schéma de la base de l'application", () => {
     expect(() => humanDecision('rev')).not.toThrow();
     run("INSERT INTO setting (key, value, updated_at) VALUES ('review.allow_self_approval', '1', 0)");
     expect(() => humanDecision('alice')).not.toThrow();
+  });
+
+  it('4 yeux : le demandeur ne décide pas de sa propre promotion', () => {
+    seedPackage('alice');
+    run("INSERT INTO channel (id, repo_id, name) VALUES ('c-testing', 'r', 'testing'), ('c-stable', 'r', 'stable')");
+    const request = (id: string, decidedBy: string | null) =>
+      run(
+        `INSERT INTO promotion_request (id, package_id, from_channel, to_channel, requested_by, requested_at, state, decided_by)
+         VALUES (?, 'p', 'c-testing', 'c-stable', 'alice', 0, ?, ?)`,
+        id,
+        decidedBy === null ? 'pending' : 'approved',
+        decidedBy,
+      );
+    expect(() => request('auto', 'alice')).toThrow(/CHECK/);
+    expect(() => request('relue', 'rev')).not.toThrow();
+    request('en-attente', null);
+    const decide = (actor: string) =>
+      run(
+        "UPDATE promotion_request SET state = 'approved', decided_by = ?, decided_at = 1 WHERE id = 'en-attente'",
+        actor,
+      );
+    expect(() => decide('alice')).toThrow(/CHECK/);
+    expect(decide('rev').changes).toBe(1);
   });
 
   it('une décision humaine exige un acteur et une justification de 20 caractères', () => {
@@ -99,12 +131,22 @@ describe("schéma de la base de l'application", () => {
     seedPackage('alice');
     humanDecision('rev');
     expect(() => run("UPDATE decision SET reason = 'x' WHERE id = 'd-rev'")).toThrow(/append-only/);
+    // Première entrée correctement chaînée (genèse), exigée depuis 0002_audit_chain.
     run(
-      "INSERT INTO audit_event (seq, at, actor, action, details, prev_hash, hash) VALUES (1, 0, 'system', 'x', '{}', 'a', 'b')",
+      "INSERT INTO audit_event (seq, at, actor, action, details, prev_hash, hash) VALUES (1, 0, 'system', 'x', '{}', ?, ?)",
+      '0'.repeat(64),
+      'b'.repeat(64),
     );
     expect(() => run("UPDATE audit_event SET actor = 'mallory'")).toThrow(/append-only/);
     expect(() => run('DELETE FROM audit_event')).toThrow(/append-only/);
     run("INSERT INTO setting (key, value, updated_at) VALUES ('audit.purge_in_progress', '1', 0)");
+    // Depuis 0002_audit_chain, seule une entrée couverte par un point de contrôle se purge.
+    expect(() => run('DELETE FROM audit_event')).toThrow(/append-only/);
+    run(
+      "INSERT INTO signing_key (id, kind, purpose, fingerprint, public_key, state, created_at) VALUES ('K', 'openpgp', 'audit', ?, 'p', 'active', 0)",
+      'a'.repeat(40),
+    );
+    run("INSERT INTO audit_checkpoint (seq, hash, signature, at, key_id) VALUES (1, ?, 's', 0, 'K')", 'b'.repeat(64));
     expect(run('DELETE FROM audit_event').changes).toBe(1);
   });
 

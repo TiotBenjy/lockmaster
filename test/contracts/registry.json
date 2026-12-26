@@ -1,4 +1,12 @@
 {
+  "AuditReader": "describeAuditRecorderContract",
+  "AuditRecorder": "describeAuditRecorderContract",
+  "BlobStore": "describeBlobStoreContract",
+  "BlobWriter": "describeBlobStoreContract",
   "ByteSource": "describeByteSourceContract",
+  "CheckpointSigner": "describeCheckpointSignerContract",
+  "CheckpointVerifier": "describeCheckpointVerifierContract",
+  "CheckpointWriter": "describeAuditRecorderContract",
+  "KeyStore": "describeKeyStoreContract",
   "PackageFormat": "describePackageFormatContract"
 }

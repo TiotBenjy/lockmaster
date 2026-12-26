@@ -1,9 +1,9 @@
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
-// Base propre du signataire (signer.db, ADR-0009), distincte de celle de l'application. Au jalon M0
-// elle ne porte que son marqueur ; clés chiffrées et journal de signatures chaîné arrivent en M2.
+// Base propre du signataire (signer.db, ADR-0009), distincte de celle de l'application : marqueur
+// application_id, clés scellées (keystore-sqlite.ts) et journal de signatures chaîné (journal.ts).
 
 export type SignerDb = Database.Database;
 
@@ -12,15 +12,58 @@ const SIGNER_APPLICATION_ID = 0x4c4b5331;
 
 export const signerDatabasePath = (dataDir: string) => join(dataDir, 'signer.db');
 
-export function openSignerDatabase(path: string, options: { create: boolean }): SignerDb {
+const BUSY_TIMEOUT_MS = 5000;
+
+const foreign = () => new LockmasterError('SIGNER_DB_FOREIGN', "la base existante n'est pas une base du signataire");
+
+/** Ni base du signataire, ni base vide : une base d'une autre application (lecture seule). */
+function isForeign(db: SignerDb): boolean {
+  const id = db.pragma('application_id', { simple: true });
+  if (id === SIGNER_APPLICATION_ID) return false;
+  const tables = db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type = 'table'").get() as { n: number };
+  return id !== 0 || tables.n > 0;
+}
+
+/** Ouvre, refuse une base étrangère, puis règle ; sur erreur, la base est refermée (SIGNER_DB_UNAVAILABLE). */
+function open(path: string, options: Database.Options, configure: (db: SignerDb) => void): SignerDb {
+  let db: SignerDb | undefined;
   try {
-    const db = new Database(path, { fileMustExist: !options.create });
-    db.pragma('journal_mode = WAL');
-    db.pragma('busy_timeout = 5000');
+    db = new Database(path, { ...options, timeout: BUSY_TIMEOUT_MS });
+    // Délai d'attente explicite avant toute lecture et avant le passage en WAL, qui prend un verrou exclusif.
+    db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    if (isForeign(db)) throw foreign();
+    configure(db);
     return db;
   } catch (error) {
+    db?.close();
+    if (error instanceof LockmasterError) throw error;
     throw new LockmasterError('SIGNER_DB_UNAVAILABLE', `base ${path} inutilisable : ${(error as Error).message}`);
   }
+}
+
+/**
+ * Ouvre signer.db avec ses réglages. Une base d'une autre application est refusée (SIGNER_DB_FOREIGN)
+ * avant tout pragma qui écrit : elle reste intacte, ni marquée ni passée en WAL.
+ */
+export function openSignerDatabase(path: string, options: { create: boolean }): SignerDb {
+  return open(path, { fileMustExist: !options.create }, (db) => {
+    db.pragma('journal_mode = WAL');
+    db.pragma('foreign_keys = ON');
+    db.pragma('synchronous = NORMAL');
+    // Le schéma ne peut appeler que des fonctions SQL sans effet de bord.
+    db.pragma('trusted_schema = OFF');
+    // Sans lui, INSERT OR REPLACE supprime une ligne sans déclencher les triggers BEFORE DELETE.
+    db.pragma('recursive_triggers = ON');
+  });
+}
+
+/**
+ * Base existante en lecture seule, sans aucun réglage qui écrit (contrôles avant toute écriture, comme le
+ * témoin de clé maîtresse) : le fichier de base reste inchangé ; pour une base WAL, SQLite peut créer un
+ * -wal vide et un -shm à côté. Base d'une autre application : SIGNER_DB_FOREIGN.
+ */
+export function openSignerDatabaseReadOnly(path: string): SignerDb {
+  return open(path, { readonly: true, fileMustExist: true }, () => {});
 }
 
 export function isSignerDatabase(db: SignerDb): boolean {
@@ -30,9 +73,6 @@ export function isSignerDatabase(db: SignerDb): boolean {
 /** Marque une base vide ; refuse une base existante d'une autre application. */
 export function markSignerDatabase(db: SignerDb): void {
   if (isSignerDatabase(db)) return;
-  const tables = db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type = 'table'").get() as { n: number };
-  if (db.pragma('application_id', { simple: true }) !== 0 || tables.n > 0) {
-    throw new LockmasterError('SIGNER_DB_FOREIGN', "la base existante n'est pas une base du signataire");
-  }
+  if (isForeign(db)) throw foreign();
   db.pragma(`application_id = ${SIGNER_APPLICATION_ID}`);
 }

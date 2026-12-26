@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Crc64 } from '../../../../src/formats/common/xz/crc64.js';
+import { Crc64 } from '#formats/common/xz/crc64.js';
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).reverse().toString('hex');
 

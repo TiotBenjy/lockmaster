@@ -2,7 +2,7 @@
 // Architecture, Maintainer et Description obligatoires ; noms, versions et architectures validés par
 // les règles de la Policy avant tout usage (docs/02 §3.2) ; relations lues selon §7.1.
 
-import type { Relation, RelationGroup } from '../../domain/package.js';
+import type { Relation, RelationGroup } from '#domain/package.js';
 import { FormatError } from '../common/errors.js';
 import type { ControlStanza } from './control.js';
 import { parseDebRelations, type RelationRules } from './relations.js';

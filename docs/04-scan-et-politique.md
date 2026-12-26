@@ -49,6 +49,8 @@ stateDiagram-v2
   échappé, jamais exécuté).
 - Inventaire obligatoire du contenu, pendant la lecture faite pour l'antivirus (`docs/03` §2.1) :
   setuid/setgid, périphériques, world-writable, chemins sensibles exécutés en root sans script.
+- APK (upload, import et miroir) : membre contrôle non relisible après un décalage de lecture
+  (`docs/03` §4.3, ADR-0017) ; sinon refus de format, qu'aucune décision humaine ne lève.
 
 ### 2.3 ClamAV (`src/scan/clamd.ts`)
 
@@ -67,7 +69,8 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   décodeur). Compression inconnue ou limite atteinte -> `error` (jamais « propre »). Le format lzma
   historique (`data.tar.lzma`, payload rpm `lzdio`) n'est pas pris en charge en v1 (ADR-0015).
 - Le résultat est `FOUND` si **un** flux l'est ; `pass` seulement si **tous** les flux sont `OK`.
-- L'artefact re-signé (mode `resign`) est lui aussi analysé avant publication (SEC-25).
+- L'artefact re-signé (mode `resign`, RPM seulement : les APK ne sont pas re-signés, ADR-0017) est lui
+  aussi analysé avant publication (SEC-25).
 - `zINSTREAM\0`, morceaux `<uint32 BE longueur><données>` <= 64 KiB, terminé par `0x00000000` ;
   réponse `stream: OK` / `stream: <Signature> FOUND` / `INSTREAM size limit exceeded` / `ERROR`.
 - Taille > `max_stream_bytes` ou réponse « size limit » -> **error** (pas « propre »).

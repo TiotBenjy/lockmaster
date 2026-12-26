@@ -126,8 +126,16 @@ Option globale : `--config <fichier>` (sinon `LOCKMASTER_CONFIG`, sinon `/etc/lo
 lockmaster serve                         démarre le service (défaut de l'unité systemd et de l'image)
                                     ; sans clé maîtresse ou base initialisée, refuse de démarrer
                                     avec un message clair « exécuter lockmaster init » (code de sortie 78)
-lockmaster init [--non-interactive]      (root) initialise le signataire sous son compte, puis l'application :
-                                    clés maîtresses, bases, une clé de signature par dépôt, admin + MFA
+lockmaster init [--non-interactive] [--admin-password-file F] [--admin-username N]
+                                    (root, socket du signataire activé avant, ADR-0018) initialise
+                                    l'application : clé maîtresse, clé maîtresse du signataire (root:root 0400,
+                                    transmise par LoadCredential), base, clé d'audit générée par le signataire
+                                    (certificat de révocation affiché une fois), premier admin local du groupe
+                                    admins-secours ; init échoue si le signataire est injoignable ; aucune clé
+                                    de dépôt (générée à repo create) ; MFA de l'admin imposée à sa première
+                                    connexion (M6, ADR-0010 §4 et §5). Admin nommé « admin » par défaut ;
+                                    mot de passe lu dans F (contrôlé avant tout effet) ou saisi deux fois sur
+                                    le terminal, demandé seulement si aucun admin de secours n'existe
 lockmaster doctor                        diagnostic : config, permissions, clamd, grype, bases, clés, horloge, disque,
                                     séparation du signataire (socket 0660 lockmaster-sign, fichiers illisibles par lockmaster)
 lockmaster healthcheck                   sonde pour le HEALTHCHECK conteneur (code retour)
@@ -138,17 +146,30 @@ lockmaster repo create|list ; lockmaster source add|list
 lockmaster keys gen-master [--out F] | list | rotate | retire | export-public
                                     (rotate/retire : demandes au signataire via le socket, 4 yeux SEC-18)
 lockmaster keys rotate-master --new F    rechiffre les secrets de l'application avec une nouvelle clé maîtresse
+lockmaster audit verify [--anchor SEQ:HACHAGE] [--trusted-fingerprint E[,E...]]
+                                    vérifie la chaîne d'audit et ses points de contrôle signés (SEC-21) ;
+                                    code 0 si valide, 1 sinon ; avertissement explicite sans ancre exportée
+                                    hors hôte ou sans empreintes de clés d'audit obtenues hors de la base
+lockmaster audit export                  audit en JSONL sur la sortie standard (entrées puis points de contrôle)
 
 Service de signature (exécuté sous le compte lockmaster-signer ; ADR-0009) :
-lockmaster signer init                   base du signataire, clé maîtresse du signataire si absente
+lockmaster signer init                   base du signataire, clé maîtresse du signataire si absente et créable
+                                    (idempotent ; dev et conteneurs). Paquets : inutile, signer serve fait la
+                                    même initialisation au démarrage avec la clé transmise par systemd (ADR-0018)
 lockmaster signer serve [--socket P | --socket-activation]
-lockmaster signer keys list | import --openpgp|--apk --repo R | export-revocation K | emergency-rotate --repo R
-lockmaster signer log [--since ...]        journal de signatures (vérification de la chaîne incluse)
-lockmaster signer rotate-master --new F
+lockmaster signer keys list              clés (parties publiques seulement)
+lockmaster signer log [--after N] [--limit N]
+                                    journal de signatures : entrées de numéro supérieur à --after
+                                    (0 par défaut), --limit entrées au plus (1 à 1000, 100 par défaut) ;
+                                    chaîne vérifiée, code de sortie non nul si elle est rompue
+Prévues, absentes à ce jour (jalon d'arrivée) :
+lockmaster signer keys import --openpgp|--apk --repo R   M9 (SEC-27 : import suivi d'une rotation)
+lockmaster signer keys emergency-rotate --repo R          M9 (SEC-06 : rotation d'urgence)
+lockmaster signer rotate-master --new F                   M9 (SEC-16 : rotation de la clé maîtresse)
+
 lockmaster publish --all | --repo R [--channel C] [--target T]
 lockmaster targets list | check [T]       état des cibles ; check = vérification HTTP et détection de dérive
 lockmaster targets keygen T | trust T     clé SSH dédiée à une cible rsync ; épinglage confirmé de la clé d'hôte
-lockmaster audit verify | export
 lockmaster backup --to F [--verify] ; lockmaster restore --from F
 lockmaster feeds update | export --out F | import F --trusted-key K
 lockmaster export --channel ... --out F ; lockmaster import-bundle F

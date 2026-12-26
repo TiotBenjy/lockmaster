@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runSignerCli } from '../../src/signer/cli.js';
+import { runSignerCli } from '#signer/cli.js';
 
 /**
  * Installation de test du signataire : dossier du socket (2750), données, clé, signer.toml.

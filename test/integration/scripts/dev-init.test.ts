@@ -1,9 +1,9 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadConfig } from '../../../src/config/load.js';
-import { readSecretFile } from '../../../src/config/secret-file.js';
-import { makeTree, runScript } from '../../helpers/run-script.js';
+import { loadConfig } from '#config/load.js';
+import { readSecretFile } from '#config/secret-file.js';
+import { makeTree, runScript } from '#test/helpers/run-script.js';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {

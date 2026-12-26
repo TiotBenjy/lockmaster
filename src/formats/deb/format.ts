@@ -2,7 +2,7 @@
 // empreintes) et flux internes décompressés pour l'antivirus (SEC-01). data.tar n'est décompressé
 // que pour l'antivirus, jamais pour publier (docs/03 §2.1).
 
-import type { ParsedPackage } from '../../domain/package.js';
+import type { ParsedPackage } from '#domain/package.js';
 import { computeDigests } from '../common/digests.js';
 import { throwIfAborted } from '../common/errors.js';
 import type { ByteSource } from '../common/source.js';

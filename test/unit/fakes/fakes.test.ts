@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FakeClock } from '../../fakes/clock.js';
-import { FakeRandom } from '../../fakes/random.js';
+import { FakeClock } from '#test/fakes/clock.js';
+import { FakeRandom } from '#test/fakes/random.js';
 
 describe('FakeClock', () => {
   it("renvoie l'instant fixé, puis avance sur demande", () => {

@@ -1,4 +1,4 @@
-import type { Clock } from '../../src/domain/ports.js';
+import type { Clock } from '#domain/ports.js';
 
 /** Horloge de test : instant fixe, avancé explicitement par le test (jamais de `sleep`). */
 export class FakeClock implements Clock {

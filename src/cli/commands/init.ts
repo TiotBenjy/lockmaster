@@ -1,36 +1,47 @@
-import { existsSync, lstatSync, mkdirSync, type Stats } from 'node:fs';
-import { dirname } from 'node:path';
-import { systemClock } from '../../app.js';
-import { isInsideReally } from '../../config/real-path.js';
-import type { Config } from '../../config/schema.js';
-import { readSecretFile, type SecretFileOptions } from '../../config/secret-file.js';
-import { generateMasterKeyText, parseMasterKey } from '../../crypto/master-key.js';
-import { databasePath, markInitialized, openDatabase } from '../../db/connection.js';
-import { migrateDatabase } from '../../db/migrations.js';
-import { LockmasterError } from '../../domain/errors.js';
-import type { Clock } from '../../domain/ports.js';
-import { writeNewFile } from '../../system/files.js';
+import { existsSync, lstatSync, mkdirSync } from 'node:fs';
+import { systemClock } from '#app';
+import { isInsideReally } from '#config/real-path.js';
+import type { Config } from '#config/schema.js';
+import { readSecretFile, type SecretFileOptions } from '#config/secret-file.js';
+import { generateMasterKeyText, parseMasterKey } from '#crypto/master-key.js';
+import { databasePath, markInitialized, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { Clock } from '#domain/ports.js';
+import type { SignerClient } from '#signer-client/client.js';
+import { writeNewFile } from '#system/files.js';
 import { type SystemAccounts, systemAccounts } from '../accounts.js';
 import { type CommandContext, loadContextConfig } from '../context.js';
+import { checkRootOwnedAncestors, unsafeInRoot } from '../init/ancestors.js';
+import { DEFAULT_ADMIN_USERNAME, ensureAuditKeyAndAdmin } from '../init/audit-and-admin.js';
+import { ensureSignerMasterKey, SIGNER_MASTER_KEY_FILE } from '../init/signer-master-key.js';
 import { type Identity, type Privileges, processPrivileges } from '../privileges.js';
+import { type HiddenInput, processTerminal, readAdminPassword } from '../prompt.js';
 
-// `lockmaster init` (version M0) : clé maîtresse de l'application et base initialisée. Idempotent :
-// ne remplace jamais une clé ni une base existante. Lancé en root (paquets) : clé root:root 0400,
-// que systemd transmet au service (LoadCredential=, SEC-29) ; la base est créée sous l'identité du
-// service (src/cli/privileges.ts), jamais en root.
-// Initialisation du signataire et création du premier administrateur : jalon M2.
+// `lockmaster init` : clé maîtresse de l'application, base initialisée, puis clé d'audit et admin de
+// secours (src/cli/init/audit-and-admin.ts, M2). Idempotent :
+// ne remplace jamais une clé ni une base existante. Lancé en root (paquets) : clés maîtresses de
+// l'application et du signataire en root:root 0400, que systemd transmet à chaque service
+// (LoadCredential=, SEC-29, ADR-0018) ; la base est créée sous l'identité du service
+// (src/cli/privileges.ts), jamais en root.
+// Le signataire s'initialise au démarrage de son service (ADR-0018) : son socket est activé avant init.
 
 const SERVICE_ACCOUNT = 'lockmaster';
 const CREDENTIAL_HINT =
   'clé transmise au service par systemd (LoadCredential) ; pour la chiffrer avec systemd-creds : ' +
   '/usr/share/doc/lockmaster/examples/master-key-credential.conf';
-const MIN_ADMIN_PASSWORD_LENGTH = 12;
 const DATABASE_FILES = ['', '-wal', '-shm', '-journal'];
 
 export interface InitDeps {
   accounts: SystemAccounts;
   privileges: Privileges;
   clock?: Clock;
+  /** Clé maîtresse du signataire : chemin fixe en production, injecté par les tests (aucune option CLI). */
+  signerMasterKeyFile?: string;
+  /** Terminal de saisie du mot de passe (tests) ; le terminal du processus par défaut. */
+  terminal?: HiddenInput;
+  /** Client du signataire (tests) ; celui du socket configuré par défaut. */
+  signer?: SignerClient;
 }
 
 /** En root : identités en jeu. Hors root : l'init travaille sous le compte courant. */
@@ -40,17 +51,7 @@ interface RootMode {
 }
 
 function unsafe(path: string, reason: string): LockmasterError {
-  return new LockmasterError('DATA_DIR_UNSAFE', `${path} : ${reason} ; refus de continuer en root`);
-}
-
-function checkAdminPassword(path: string): void {
-  const password = readSecretFile(path).toString('utf8').replace(/\n$/, '');
-  if (password.length < MIN_ADMIN_PASSWORD_LENGTH) {
-    throw new LockmasterError(
-      'ADMIN_PASSWORD_WEAK',
-      `mot de passe administrateur trop court (au moins ${MIN_ADMIN_PASSWORD_LENGTH} caractères)`,
-    );
-  }
+  return unsafeInRoot('DATA_DIR_UNSAFE', path, reason);
 }
 
 function ensureMasterKey(config: Config, root: RootMode | undefined): string {
@@ -74,31 +75,9 @@ function ensureMasterKey(config: Config, root: RootMode | undefined): string {
   return root ? `clé maîtresse créée : ${path}\n${CREDENTIAL_HINT}` : `clé maîtresse créée : ${path}`;
 }
 
-/**
- * En root, chaque dossier parent de data_dir doit être sûr (à la manière d'OpenSSH) : vrai dossier,
- * appartenant à root, non modifiable par le groupe ni par « others » (sauf dossier à sticky bit).
- * Sinon le compte du service pourrait orienter la création faite par root.
- */
-function checkAncestors(dir: string, root: RootMode): void {
-  const rootUids = [0, root.privileges.superuser.uid];
-  for (let current = dirname(dir); ; current = dirname(current)) {
-    let stat: Stats;
-    try {
-      stat = lstatSync(current);
-    } catch {
-      throw unsafe(current, "dossier parent absent (aucun dossier intermédiaire n'est créé en root)");
-    }
-    if (!stat.isDirectory()) throw unsafe(current, 'dossier parent qui est un lien ou un fichier');
-    if (!rootUids.includes(stat.uid)) throw unsafe(current, `dossier parent appartenant à ${stat.uid} et non à root`);
-    if ((stat.mode & 0o022) !== 0 && (stat.mode & 0o1000) === 0) {
-      throw unsafe(current, 'dossier parent modifiable par le groupe ou par « others »');
-    }
-    if (current === dirname(current)) return;
-  }
-}
-
 function ensureDataDir(dir: string, root: RootMode | undefined): void {
-  if (root) checkAncestors(dir, root);
+  // En root, aucun dossier parent ne doit permettre au compte du service d'orienter la création.
+  if (root) checkRootOwnedAncestors(dir, root.privileges.superuser, 'DATA_DIR_UNSAFE');
   if (!existsSync(dir) && !isLink(dir)) {
     if (root) {
       // Dernier segment seulement, propriétaire posé sur le dossier ouvert sans suivre de lien.
@@ -153,8 +132,15 @@ export async function initCommand(
 ): Promise<number> {
   const config = loadContextConfig(ctx);
   const passwordFile = ctx.options['admin-password-file'];
-  // Contrôles d'abord, effets ensuite : un refus ne laisse aucune installation à moitié faite.
-  if (typeof passwordFile === 'string') checkAdminPassword(passwordFile);
+  const username = ctx.options['admin-username'];
+  const source = {
+    nonInteractive: ctx.options['non-interactive'] === true,
+    ...(typeof passwordFile === 'string' ? { file: passwordFile } : {}),
+  };
+  const io = { terminal: deps.terminal ?? processTerminal(), output: ctx.runtime.stderr };
+  // Un fichier de mot de passe est contrôlé avant tout effet. Chaque étape suivante contrôle puis agit,
+  // et ne remplace rien d'existant : après un refus, une relance reprend là où l'init s'est arrêtée.
+  const presetPassword = source.file === undefined ? undefined : await readAdminPassword(source, io);
   const root: RootMode | undefined =
     ctx.runtime.uid === 0
       ? {
@@ -162,12 +148,26 @@ export async function initCommand(
           service: deps.accounts.userIds(SERVICE_ACCOUNT),
         }
       : undefined;
+  const clock = deps.clock ?? systemClock;
   const lines = [ensureMasterKey(config, root)];
-  ensureDataDir(config.server.data_dir, root);
-  lines.push(...ensureDatabase(config, root, deps.clock ?? systemClock));
-  if (typeof passwordFile === 'string') {
-    lines.push('mot de passe administrateur vérifié ; le compte sera créé quand le schéma des comptes existera');
+  if (root) {
+    lines.push(ensureSignerMasterKey(deps.signerMasterKeyFile ?? SIGNER_MASTER_KEY_FILE, root.privileges.superuser));
   }
-  ctx.runtime.stdout.write(`${lines.join('\n')}\nInitialisation terminée.\n`);
+  ensureDataDir(config.server.data_dir, root);
+  lines.push(...ensureDatabase(config, root, clock));
+  ctx.runtime.stdout.write(`${lines.join('\n')}\n`);
+  await ensureAuditKeyAndAdmin({
+    config,
+    clock,
+    asService: (fn) => (root ? root.privileges.asService(root.service, fn) : fn()),
+    password: source,
+    ...(presetPassword === undefined ? {} : { presetPassword }),
+    username: typeof username === 'string' ? username : DEFAULT_ADMIN_USERNAME,
+    io,
+    output: ctx.runtime.stdout,
+    logOutput: ctx.runtime.stderr,
+    ...(deps.signer === undefined ? {} : { signer: deps.signer }),
+  });
+  ctx.runtime.stdout.write('Initialisation terminée.\n');
   return 0;
 }

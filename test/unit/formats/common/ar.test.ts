@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { readArMembers } from '../../../../src/formats/common/ar.js';
-import { BufferSource } from '../../../../src/formats/common/source.js';
-import { arHeader, buildAr } from '../../../fixtures/builders/ar.js';
+import { readArMembers } from '#formats/common/ar.js';
+import { BufferSource } from '#formats/common/source.js';
+import { arHeader, buildAr } from '#test/fixtures/builders/ar.js';
 
 const text = (value: string): Uint8Array => Buffer.from(value, 'latin1');
 const MAGIC = text('!<arch>\n');

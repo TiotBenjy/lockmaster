@@ -1,9 +1,9 @@
 // Structure d'un en-tête RPM : mêmes contrôles que hdrblobVerifyLengths, hdrblobVerifyRegion et
 // hdrblobVerifyInfo de rpm 4.19 (lib/header.c), chacun vérifié par un en-tête forgé.
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { parseRpmHeader } from '../../../../src/formats/rpm/header.js';
-import { buildHeader, type HeaderOptions, type RpmTag, TYPE } from '../../../fixtures/builders/rpm.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { parseRpmHeader } from '#formats/rpm/header.js';
+import { buildHeader, type HeaderOptions, type RpmTag, TYPE } from '#test/fixtures/builders/rpm.js';
 
 const TAGS: RpmTag[] = [
   { tag: 1000, type: TYPE.STRING, value: 'hello' },

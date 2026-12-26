@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeTree, runScript } from '../../helpers/run-script.js';
+import { makeTree, runScript } from '#test/helpers/run-script.js';
 
 const SCRIPT = 'scripts/check-licenses.mjs';
 const cleanups: Array<() => void> = [];
@@ -34,6 +34,13 @@ describe('scripts/check-licenses.mjs (CONVENTIONS.md §Licence)', () => {
   it('accepte openpgp en LGPL-3.0-or-later, et lui seul', () => {
     expect(check({ 'LGPL-3.0-or-later': [pkg('openpgp')] }).status).toBe(0);
     const result = check({ 'LGPL-3.0-or-later': [pkg('autre')] });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('autre');
+  });
+
+  it("accepte aussi l'identifiant SPDX déprécié LGPL-3.0+ (déclaré par openpgp 6), pour openpgp seul", () => {
+    expect(check({ 'LGPL-3.0+': [pkg('openpgp')] }).status).toBe(0);
+    const result = check({ 'LGPL-3.0+': [pkg('autre')] });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('autre');
   });

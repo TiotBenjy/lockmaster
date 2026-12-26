@@ -2,7 +2,7 @@
 // celle du payload, PAYLOADDIGEST) et flux internes pour l'antivirus (SEC-01) : l'en-tête, qui
 // contient les scriptlets, puis le payload cpio décompressé. Le payload n'est jamais extrait.
 
-import type { ParsedPackage } from '../../domain/package.js';
+import type { ParsedPackage } from '#domain/package.js';
 import { type Compression, decompress } from '../common/decompress.js';
 import { computeDigestsWithTail } from '../common/digests.js';
 import { FormatError } from '../common/errors.js';

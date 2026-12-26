@@ -1,12 +1,12 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { apkFormat } from '../../../../src/formats/apk/format.js';
-import { parseApkDependencies, parsePkgInfo } from '../../../../src/formats/apk/pkginfo.js';
-import { compareApkVersion } from '../../../../src/formats/apk/version.js';
-import { FormatError } from '../../../../src/formats/common/errors.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { BufferSource } from '../../../../src/formats/common/source.js';
-import { buildApk, signatureEntry } from '../../../fixtures/builders/apk.js';
+import { apkFormat } from '#formats/apk/format.js';
+import { parseApkDependencies, parsePkgInfo } from '#formats/apk/pkginfo.js';
+import { compareApkVersion } from '#formats/apk/version.js';
+import { FormatError } from '#formats/common/errors.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { buildApk, signatureEntry } from '#test/fixtures/builders/apk.js';
 
 const runs = Number(process.env['FC_NUM_RUNS'] ?? 300);
 const limits = DEFAULT_LIMITS;

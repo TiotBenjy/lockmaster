@@ -2,9 +2,9 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { signerConfigSchema } from '../../../src/signer/config.js';
-import { keyGroups } from '../../../src/signer/server.js';
-import { signerCli, signerInstallation } from '../../helpers/signer.js';
+import { signerConfigSchema } from '#signer/config.js';
+import { keyGroups } from '#signer/server.js';
+import { signerCli, signerInstallation } from '#test/helpers/signer.js';
 
 // La clé du signataire ne doit jamais être admise si elle est lisible par le groupe du socket
 // (lockmaster-sign, partagé avec l'application) : `server.socket_group`, ou, s'il est vide, le

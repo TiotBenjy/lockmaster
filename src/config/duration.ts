@@ -1,4 +1,4 @@
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Durées de la configuration : "<entier><unité>", unité ms|s|m|h|d (deploy/lockmaster.example.toml).
 const DURATION = /^(0|[1-9][0-9]{0,8})(ms|s|m|h|d)$/;

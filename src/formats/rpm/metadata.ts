@@ -3,7 +3,7 @@
 // fichiers (DIRNAMES, BASENAMES, DIRINDEXES), scriptlets, compression du payload. Tout champ
 // republié plus tard (primary.xml) est validé ici.
 
-import type { Relation, VersionOperator } from '../../domain/package.js';
+import type { Relation, VersionOperator } from '#domain/package.js';
 import { atNumber } from '../common/bytes.js';
 import { asCompression, type Compression } from '../common/decompress.js';
 import { FormatError } from '../common/errors.js';

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Transaction SQLite synchrone (docs/01 §4), commune à l'application et au signataire. better-sqlite3
 // est synchrone : une fonction async verrait ses écritures postérieures à un `await` échapper à la

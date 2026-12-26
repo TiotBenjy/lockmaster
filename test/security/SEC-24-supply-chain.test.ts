@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { makeTree, REPO_ROOT, runScript } from '#test/helpers/run-script.js';
 import packageJson from '../../package.json' with { type: 'json' };
-import { makeTree, REPO_ROOT, runScript } from '../helpers/run-script.js';
 
 // SEC-24 : chaîne d'approvisionnement de lockmaster lui-même. Tout binaire externe embarqué (Node.js,
 // Grype, nfpm) est vérifié par une somme tirée d'un fichier signé ; better-sqlite3 est compilé depuis
@@ -152,11 +152,12 @@ describe('SEC-24 : pnpm', () => {
   it('pnpm-workspace.yaml ne contient que les réglages autorisés, délai strict', () => {
     // Liste fermée : un réglage nouveau (cache distant, outils Rust, approbations...) exige de
     // modifier ce test, donc une revue explicite.
+    // minimumReleaseAgeExclude n'est présent que pendant une exception de sécurité en cours (CONVENTIONS.md
+    // §Contenu externe) ; sa forme est contrôlée par le test suivant.
     const keys = [...workspace.matchAll(/^([A-Za-z][\w-]*):/gm)].map(([, key]) => key);
-    expect(keys.sort()).toEqual([
+    expect(keys.filter((key) => key !== 'minimumReleaseAgeExclude').sort()).toEqual([
       'allowBuilds',
       'minimumReleaseAge',
-      'minimumReleaseAgeExclude',
       'minimumReleaseAgeStrict',
       'overrides',
     ]);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createLogger } from '../../src/log.js';
-import { LogCapture } from '../helpers/deps.js';
+import { createLogger } from '#log';
+import { LogCapture } from '#test/helpers/deps.js';
 
 describe('createLogger (SEC-29)', () => {
   it('écrit du JSON avec un horodatage ISO et le niveau en texte', () => {

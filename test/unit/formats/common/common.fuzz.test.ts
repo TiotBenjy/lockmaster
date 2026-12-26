@@ -1,14 +1,14 @@
 import { gzipSync } from 'node:zlib';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { readArMembers } from '../../../../src/formats/common/ar.js';
-import { decompressToBuffer } from '../../../../src/formats/common/decompress.js';
-import { FormatError } from '../../../../src/formats/common/errors.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { BufferSource } from '../../../../src/formats/common/source.js';
-import { parseTar } from '../../../../src/formats/common/tar.js';
-import { buildAr } from '../../../fixtures/builders/ar.js';
-import { buildTar } from '../../../fixtures/builders/tar.js';
+import { readArMembers } from '#formats/common/ar.js';
+import { decompressToBuffer } from '#formats/common/decompress.js';
+import { FormatError } from '#formats/common/errors.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { parseTar } from '#formats/common/tar.js';
+import { buildAr } from '#test/fixtures/builders/ar.js';
+import { buildTar } from '#test/fixtures/builders/tar.js';
 import { corpusFile } from './corpus.js';
 
 const runs = Number(process.env['FC_NUM_RUNS'] ?? 300);

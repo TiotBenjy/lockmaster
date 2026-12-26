@@ -2,14 +2,15 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cli, freePort, installation } from '../../helpers/cli.js';
-import { REPO_ROOT, TSX_IMPORTS } from '../../helpers/run-script.js';
+import { cli, freePort, installation } from '#test/helpers/cli.js';
+import { readyForInit } from '#test/helpers/init.js';
+import { REPO_ROOT, TSX_IMPORTS } from '#test/helpers/run-script.js';
 
 // Le vrai processus `lockmaster` (src/main.ts chargé par tsx) : codes de sortie et signaux.
 
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
+const cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
 function lockmaster(args: string[]): ChildProcess & { output: () => string } {
@@ -23,7 +24,9 @@ function lockmaster(args: string[]): ChildProcess & { output: () => string } {
   let output = '';
   child.stdout?.on('data', (chunk: Buffer) => (output += chunk.toString()));
   child.stderr?.on('data', (chunk: Buffer) => (output += chunk.toString()));
-  cleanups.push(() => child.kill('SIGKILL'));
+  cleanups.push(() => {
+    child.kill('SIGKILL');
+  });
   return Object.assign(child, { output: () => output });
 }
 
@@ -57,7 +60,9 @@ describe('processus lockmaster', () => {
     const port = await freePort();
     const install = installation(port);
     cleanups.push(install.cleanup);
-    expect((await cli(['init', '--non-interactive', '--config', install.config])).code).toBe(0);
+    const ready = await readyForInit(install);
+    cleanups.push(ready.stop);
+    expect((await cli(ready.initArgs)).code).toBe(0);
 
     const child = lockmaster(['serve', '--config', install.config]);
     const exited = exitOf(child);

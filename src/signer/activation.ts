@@ -1,4 +1,4 @@
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Activation par socket systemd (lockmaster-signer.socket) : protocole sd_listen_fds. Le socket
 // transmis est le descripteur 3 ; un seul est attendu, et seulement s'il est destiné à ce processus.

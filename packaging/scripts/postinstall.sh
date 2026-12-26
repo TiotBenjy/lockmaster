@@ -27,9 +27,10 @@ fi
 
 if [ -z "$upgrade" ]; then
   cat <<'MSG'
-lockmaster est installé mais pas démarré. Étapes suivantes :
+lockmaster est installé mais pas démarré. Étapes suivantes (le socket du signataire d'abord) :
+  sudo systemctl enable --now lockmaster-signer.socket
   sudo lockmaster init
-  sudo systemctl enable --now lockmaster-signer.socket lockmaster
+  sudo systemctl enable --now lockmaster
 Configuration : /etc/lockmaster/lockmaster.toml (application), /etc/lockmaster-signer/signer.toml
 (service de signature). Documentation : /usr/share/doc/lockmaster/.
 MSG
