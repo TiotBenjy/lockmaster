@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { PasswordHash } from '../../../src/crypto/password.js';
 import { type Db, openDatabase } from '../../../src/db/connection.js';
 import { migrateDatabase } from '../../../src/db/migrations.js';
-import { createLocalAccount, findAccountByUsername } from '../../../src/db/repos/accounts.js';
+import { createLocalAccount, findAccountByUsername, type NewLocalAccount } from '../../../src/db/repos/accounts.js';
 import {
   addGroupMember,
   breakGlassMembers,
@@ -22,10 +23,18 @@ beforeEach(() => {
 afterEach(() => db.close());
 
 const NOW = 1_800_000_000_000;
+/** Empreinte factice : ces tests portent sur la base, pas sur le hachage. */
+const hash = (value: string) => value as PasswordHash;
 
 describe('comptes', () => {
+  it("le typage refuse un mot de passe en clair à la place d'une empreinte (PasswordHash)", () => {
+    // @ts-expect-error : une chaîne quelconque n'est pas une empreinte produite par PasswordHasher
+    const account: NewLocalAccount = { id: 'A9', username: 'x', passwordHash: 'clair', now: NOW };
+    expect(account.id).toBe('A9');
+  });
+
   it('crée un compte local et le retrouve sans tenir compte de la casse', () => {
-    createLocalAccount(db, { id: 'A1', username: 'Alice', passwordHash: 'scrypt$x', now: NOW });
+    createLocalAccount(db, { id: 'A1', username: 'Alice', passwordHash: hash('scrypt$x'), now: NOW });
     expect(findAccountByUsername(db, 'alice')).toMatchObject({
       id: 'A1',
       username: 'Alice',
@@ -34,7 +43,7 @@ describe('comptes', () => {
       created_at: NOW,
     });
     expect(findAccountByUsername(db, 'bob')).toBeUndefined();
-    expect(() => createLocalAccount(db, { id: 'A2', username: 'ALICE', passwordHash: 'h', now: NOW })).toThrow(
+    expect(() => createLocalAccount(db, { id: 'A2', username: 'ALICE', passwordHash: hash('h'), now: NOW })).toThrow(
       /UNIQUE/,
     );
   });
@@ -42,7 +51,7 @@ describe('comptes', () => {
 
 describe('groupes et rôles (ADR-0010)', () => {
   beforeEach(() => {
-    createLocalAccount(db, { id: 'A1', username: 'alice', passwordHash: 'h', now: NOW });
+    createLocalAccount(db, { id: 'A1', username: 'alice', passwordHash: hash('h'), now: NOW });
   });
 
   it('ensureLocalGroup est idempotent', () => {
@@ -89,10 +98,10 @@ describe('groupes et rôles (ADR-0010)', () => {
 
 describe('membres des groupes de secours (ADR-0010 §4)', () => {
   beforeEach(() => {
-    createLocalAccount(db, { id: 'A1', username: 'alice', passwordHash: 'h', now: NOW });
-    createLocalAccount(db, { id: 'A2', username: 'bob', passwordHash: 'h', now: NOW });
-    createLocalAccount(db, { id: 'A3', username: 'carol', passwordHash: 'h', now: NOW });
-    createLocalAccount(db, { id: 'A4', username: 'dave', passwordHash: 'h', now: NOW });
+    createLocalAccount(db, { id: 'A1', username: 'alice', passwordHash: hash('h'), now: NOW });
+    createLocalAccount(db, { id: 'A2', username: 'bob', passwordHash: hash('h'), now: NOW });
+    createLocalAccount(db, { id: 'A3', username: 'carol', passwordHash: hash('h'), now: NOW });
+    createLocalAccount(db, { id: 'A4', username: 'dave', passwordHash: hash('h'), now: NOW });
     const rescue = ensureLocalGroup(db, { id: 'G1', name: 'admins-secours', breakGlass: true, now: NOW });
     const ordinary = ensureLocalGroup(db, { id: 'G2', name: 'equipe', breakGlass: false, now: NOW });
     for (const accountId of ['A2', 'A1', 'A3']) {

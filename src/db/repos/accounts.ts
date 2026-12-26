@@ -1,3 +1,4 @@
+import type { PasswordHash } from '../../crypto/password.js';
 import type { Db } from '../connection.js';
 import { first, qb, run } from '../query.js';
 
@@ -7,7 +8,8 @@ import { first, qb, run } from '../query.js';
 export interface NewLocalAccount {
   id: string;
   username: string;
-  passwordHash: string;
+  /** Empreinte de PasswordHasher, jamais un mot de passe en clair (le typage l'impose). */
+  passwordHash: PasswordHash;
   now: number;
 }
 
