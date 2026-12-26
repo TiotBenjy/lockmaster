@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { apkFromControl, codeOf, ELF, patchedControl } from './control-header.helpers.js';
 

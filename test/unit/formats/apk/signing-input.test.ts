@@ -1,5 +1,5 @@
 import { gzipSync } from 'node:zlib';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { readApkIndexArchive } from '#formats/apk/signing-input.js';
 import { FormatError } from '#formats/common/errors.js';

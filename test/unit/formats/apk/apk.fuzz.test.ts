@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { apkFormat } from '#formats/apk/format.js';
 import { parseApkDependencies, parsePkgInfo } from '#formats/apk/pkginfo.js';

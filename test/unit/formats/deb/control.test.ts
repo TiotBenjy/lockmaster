@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { type ControlField, parseControl, serializeControl } from '#formats/deb/control.js';

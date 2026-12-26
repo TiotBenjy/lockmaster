@@ -6,7 +6,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compareApkVersion, isValidApkVersion } from '#formats/apk/version.js';
 import { compareDebVersion, parseDebVersion } from '#formats/deb/version.js';
@@ -24,7 +24,7 @@ const lines = (file: string): string[][] =>
     .split('\n')
     .map((line) => line.replace(/#.*$/, '').trim().split(/\s+/));
 
-const pairs = (version: fc.Arbitrary<string>): [string, string][] =>
+const pairs = (version: fc.Arbitrary<string>): Promise<[string, string][]> =>
   fc.sample(fc.tuple(version, version), { numRuns: RANDOM_PAIRS, seed: SEED });
 
 const sign = (value: number): number => Math.sign(value) || 0;
@@ -88,13 +88,16 @@ describe.each(['DEBIAN_12', 'DEBIAN_13'])('dpkg (%s)', (image) => {
 
   it(`ordonne comme dpkg ${RANDOM_PAIRS} paires tirées au hasard`, async () => {
     const version = fc.stringMatching(/^([01]:)?[01][0a.+~]{0,5}(-[0a.+~]{1,3})?$/);
-    const input = pairs(version);
+    const input = await pairs(version);
     const tool = await compare(input);
     expect(disagreements(input, tool, (a, b) => String(sign(compareDebVersion(a, b))))).toEqual([]);
   });
 
   it("n'admet aucune version que dpkg refuse", async () => {
-    const candidates = fc.sample(fc.stringMatching(/^[0-9a-z.+~:-]{1,8}$/), { numRuns: RANDOM_PAIRS, seed: SEED });
+    const candidates = await fc.sample(fc.stringMatching(/^[0-9a-z.+~:-]{1,8}$/), {
+      numRuns: RANDOM_PAIRS,
+      seed: SEED,
+    });
     const tool = output(await container.get().sh(DPKG_VALID, candidates.map((v) => `${v}\n`).join('')));
     const accepted = candidates.filter((v, index) => isValidDeb(v) && tool[index] !== 'ok');
     expect(accepted).toEqual([]);
@@ -120,13 +123,13 @@ describe.each(['ROCKY_9', 'ROCKY_10'])('rpm (%s)', (image) => {
   });
 
   it(`compare comme rpmvercmp ${RANDOM_PAIRS} paires de versions`, async () => {
-    const input = pairs(fc.stringMatching(/^[01a.~^_+]{1,6}$/));
+    const input = await pairs(fc.stringMatching(/^[01a.~^_+]{1,6}$/));
     const tool = await compare(input);
     expect(disagreements(input, tool, (a, b) => String(rpmvercmp(a, b)))).toEqual([]);
   });
 
   it(`ordonne comme rpm ${RANDOM_PAIRS} paires epoch:version-release`, async () => {
-    const input = pairs(fc.stringMatching(/^([01]:)?[01a.~^]{1,4}-[01a.~^]{1,3}$/));
+    const input = await pairs(fc.stringMatching(/^([01]:)?[01a.~^]{1,4}-[01a.~^]{1,3}$/));
     const tool = await compare(input);
     expect(disagreements(input, tool, (a, b) => String(sign(compareRpmEvr(a, b))))).toEqual([]);
   });
@@ -149,13 +152,13 @@ describe.each(['ALPINE_3_20', 'ALPINE_3_22'])('apk (%s)', (image) => {
 
   it(`ordonne comme apk ${RANDOM_PAIRS} paires tirées au hasard`, async () => {
     const version = fc.stringMatching(/^[01](\.0?[0-9]){0,2}[ab]?(_(alpha|rc|p|git)[0-9]?){0,2}(-r[0-9])?$/);
-    const input = pairs(version);
+    const input = await pairs(version);
     const tool = await compare(input);
     expect(disagreements(input, tool, (a, b) => APK_SIGN[String(sign(compareApkVersion(a, b)))] ?? '?')).toEqual([]);
   });
 
   it("n'admet aucune version qu'apk refuse", async () => {
-    const candidates = fc.sample(fc.stringMatching(/^[0-9a-z._-]{1,8}$/), { numRuns: RANDOM_PAIRS, seed: SEED });
+    const candidates = await fc.sample(fc.stringMatching(/^[0-9a-z._-]{1,8}$/), { numRuns: RANDOM_PAIRS, seed: SEED });
     const tool = output(await container.get().sh(APK_VALID, candidates.map((v) => `${v}\n`).join('')));
     const accepted = candidates.filter((v, index) => isValidApkVersion(v) && tool[index] !== 'ok');
     expect(accepted).toEqual([]);
