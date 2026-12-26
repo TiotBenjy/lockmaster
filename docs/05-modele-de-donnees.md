@@ -408,7 +408,11 @@ sauf tabulation et fins de ligne. Aucune chaîne de `details` ni `target` ne peu
 (préfixe `lkm_`), une URI `otpauth:` ou une clé privée armurée, et une clé de `details` dont le nom évoque
 un secret est refusée. Ces contrôles portent sur le texte canonique relu, celui qui est stocké
 (`src/domain/audit.ts`). Un point de contrôle signe le JSON canonique de
-`{seq, hash, at}` avec la clé d'audit dédiée du signataire (`key_id`, non retirée). La purge ne retire
+`{seq, hash, at}` avec la clé d'audit dédiée du signataire (`key_id`, non retirée). `lockmaster serve`
+en fait signer un au démarrage puis dès 1000 entrées non couvertes ou 1 h après le précédent
+(`src/audit/checkpoint-schedule.ts`, non réglable) ; chacun est journalisé (`audit.checkpoint.created`,
+avec `seq` et `hash`) : exporté hors hôte par journald, ce journal fournit l'ancre de
+`audit verify --anchor`. La purge ne retire
 que les plus anciennes entrées déjà couvertes par un point de contrôle. Les décisions deviennent aussi
 insupprimables.
 

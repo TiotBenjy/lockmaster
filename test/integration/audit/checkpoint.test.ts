@@ -68,6 +68,12 @@ describe('points de contrôle signés par le vrai signataire', () => {
     await verifyDetached(key.publicKey, payload, checkpoint.signature, NOW);
     const { entries } = await running.client.log({ afterSeq: 0, limit: 100 });
     expect(entries.some((entry) => entry.kind === 'audit-checkpoint' && entry.outcome === 'signed')).toBe(true);
+    // Journalisé avec son hachage : journald l'exporte hors hôte, il sert d'ancre à `audit verify --anchor`.
+    expect(logs.lines.find((line) => line['event'] === 'audit.checkpoint.created')).toMatchObject({
+      seq: head.seq,
+      hash: head.hash,
+      keyId: key.id,
+    });
   });
 
   it("refus du signataire (clé d'audit qu'il ne connaît pas) : AUDIT_CHECKPOINT_SIGN_FAILED journalisé, rien écrit", async () => {

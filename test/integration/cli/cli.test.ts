@@ -138,8 +138,8 @@ describe('lockmaster healthcheck', () => {
 
 describe('lockmaster : erreurs inattendues', () => {
   it("serve sur un port occupé : code 70 avec la cause (EADDRINUSE) sur la sortie d'erreur", async () => {
-    const { config } = await setup();
-    await cli(['init', '--non-interactive', '--config', config]);
+    const { config, initArgs } = await setupForInit();
+    expect((await cli(initArgs)).code).toBe(0);
     const port = Number(/listen = "127\.0\.0\.1:(\d+)"/.exec(readFileSync(config, 'utf8'))?.[1]);
     const blocker = createServer();
     await new Promise<void>((resolve) => blocker.listen(port, '127.0.0.1', resolve));

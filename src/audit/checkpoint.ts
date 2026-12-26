@@ -120,7 +120,13 @@ async function signAndWrite(deps: CheckpointDeps, head: CheckpointFields): Promi
   await verifySigned(key, fields, signed, deps.clock.now());
   const { checkpoint, written } = write(deps, { ...fields, signature: signed.signature, keyId: key.id });
   if (written) {
-    deps.logger.info({ event: 'audit.checkpoint.created', seq: checkpoint.seq, keyId: checkpoint.keyId });
+    // Le hachage (non secret) part dans le journal : exporté hors hôte par journald, il sert d'ancre.
+    deps.logger.info({
+      event: 'audit.checkpoint.created',
+      seq: checkpoint.seq,
+      hash: checkpoint.hash,
+      keyId: checkpoint.keyId,
+    });
   } else {
     // Rien d'écrit : un point existant (son seq est journalisé) couvre déjà la tête signée.
     deps.logger.info({ event: 'audit.checkpoint.skipped', seq: checkpoint.seq, signedSeq: fields.seq });

@@ -1,20 +1,24 @@
 import { existsSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { createDeps, systemClock } from '../../app.js';
+import { scheduleCheckpoints } from '../../audit/checkpoint-schedule.js';
 import type { Config } from '../../config/schema.js';
 import { readSecretFile } from '../../config/secret-file.js';
 import { parseMasterKey } from '../../crypto/master-key.js';
 import { type Db, databasePath, isInitialized, openDatabase, ping } from '../../db/connection.js';
 import { migrateDatabase } from '../../db/migrations.js';
+import { activeAuditKey } from '../../db/repos/signing-keys.js';
 import { LockmasterError } from '../../domain/errors.js';
 import { buildServer } from '../../http/server.js';
 import type { Logger } from '../../log.js';
 import { EventLoopMonitor } from '../../process/event-loop.js';
 import { installProcessHandlers } from '../../process/lifecycle.js';
+import { createSignerClient } from '../../signer-client/client.js';
 import { type CommandContext, loadContextConfig } from '../context.js';
 
-// `lockmaster serve` : refuse de démarrer sans clé maîtresse valide ni base initialisée (code 78,
-// « exécuter lockmaster init »), puis sert l'API et les sondes jusqu'à SIGTERM.
+// `lockmaster serve` : refuse de démarrer sans clé maîtresse valide, base initialisée ni clé d'audit
+// active (code 78, « exécuter lockmaster init »), puis sert l'API et les sondes jusqu'à SIGTERM, en
+// faisant signer les points de contrôle de l'audit (SEC-21).
 
 const RUN_INIT = 'exécuter lockmaster init';
 const EVENT_LOOP_THRESHOLD_MS = 1_000;
@@ -25,7 +29,7 @@ function notInitialized(reason: string): LockmasterError {
   return new LockmasterError('NOT_INITIALIZED', `${reason} : ${RUN_INIT}`);
 }
 
-/** Contrôles avant démarrage : clé maîtresse lisible et valide, base lockmaster initialisée. */
+/** Contrôles avant démarrage : clé maîtresse lisible et valide, base initialisée, clé d'audit active. */
 export function preflight(config: Config): Db {
   const keyFile = config.security.master_key_file;
   if (!existsSync(keyFile)) throw notInitialized(`clé maîtresse absente (${keyFile})`);
@@ -37,6 +41,7 @@ export function preflight(config: Config): Db {
     if (!isInitialized(db)) throw notInitialized(`base non initialisée (${path})`);
     // Seul écrivain de la base : les migrations en attente s'appliquent au démarrage.
     migrateDatabase(db, systemClock.now().getTime());
+    if (activeAuditKey(db) === null) throw notInitialized("aucune clé d'audit active");
   } catch (error) {
     db.close();
     throw error;
@@ -69,11 +74,16 @@ export async function startServer(config: Config): Promise<RunningServer> {
   const db = preflight(config);
   const deps = createDeps(config);
   const monitor = new EventLoopMonitor({ thresholdMs: EVENT_LOOP_THRESHOLD_MS });
+  const signer = createSignerClient({ socketPath: config.signer.socket, timeoutMs: config.signer.timeout });
+  const checkpoints = scheduleCheckpoints({ db, signer, clock: deps.clock, logger: deps.logger });
   monitor.start();
   try {
     const app = await buildServer(deps, { readinessChecks: [() => monitor.healthy(), () => ping(db)] });
     await listen(app, config.http.listen);
     deps.logger.info({ event: 'server.listening', ...config.http.listen }, 'lockmaster listening');
+    checkpoints.start();
+    // Premier passage tout de suite : les entrées écrites depuis le dernier point (init) sont couvertes.
+    void checkpoints.tick();
     return {
       logger: deps.logger,
       stop: async () => {
@@ -81,11 +91,13 @@ export async function startServer(config: Config): Promise<RunningServer> {
         // Hors app.listen(), Fastify ne ferme pas lui-même les connexions keep-alive inactives.
         app.server.closeIdleConnections();
         await closing;
+        await checkpoints.stop();
         monitor.stop();
         db.close();
       },
     };
   } catch (error) {
+    await checkpoints.stop();
     monitor.stop();
     db.close();
     throw error;

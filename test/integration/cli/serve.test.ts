@@ -1,4 +1,6 @@
 import os from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startServer } from '../../../src/cli/commands/serve.js';
 import { loadConfig } from '../../../src/config/load.js';
@@ -55,5 +57,53 @@ describe('serveur démarré après init', () => {
     cleanups.push(() => running.stop());
     expect(await (await fetch(`http://127.0.0.1:${port}/healthz`)).text()).toBe('ok');
     expect(interfaces).not.toHaveBeenCalled();
+  });
+});
+
+describe("serve et l'audit (SEC-21)", () => {
+  async function initialized() {
+    const install = installation(await freePort());
+    cleanups.push(install.cleanup);
+    const ready = await readyForInit(install);
+    cleanups.push(ready.stop);
+    expect((await cli(ready.initArgs)).code).toBe(0);
+    return { install, dbPath: join(install.dataDir, 'lockmaster.db') };
+  }
+
+  it("refuse de démarrer sans clé d'audit active (code 78, « exécuter lockmaster init »)", async () => {
+    const { install, dbPath } = await initialized();
+    const db = new Database(dbPath);
+    try {
+      db.prepare("UPDATE signing_key SET state = 'retired' WHERE purpose = 'audit'").run();
+    } finally {
+      db.close();
+    }
+    const result = await cli(['serve', '--config', install.config]);
+    expect(result.code).toBe(78);
+    expect(result.stderr).toContain("clé d'audit");
+    expect(result.stderr).toContain('exécuter lockmaster init');
+  });
+
+  it('signe un premier point de contrôle au démarrage, vérifiable par audit verify', async () => {
+    const { install, dbPath } = await initialized();
+    const running = await startServer(loadConfig({ path: install.config, env: {} }));
+    let stopped = false;
+    cleanups.push(async () => {
+      if (!stopped) await running.stop();
+    });
+    const checkpoints = () => {
+      const db = new Database(dbPath, { readonly: true });
+      try {
+        return db.prepare('SELECT seq FROM audit_checkpoint').all() as Array<{ seq: number }>;
+      } finally {
+        db.close();
+      }
+    };
+    await vi.waitFor(() => expect(checkpoints()).toHaveLength(1), { timeout: 10_000, interval: 100 });
+    await running.stop();
+    stopped = true;
+    const verify = await cli(['audit', 'verify', '--config', install.config]);
+    expect(verify.code).toBe(0);
+    expect(verify.stdout).toContain('1 points de contrôle');
   });
 });
