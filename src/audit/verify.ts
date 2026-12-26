@@ -26,7 +26,9 @@ import type { AuditHead, AuditVerification } from './types.js';
 // AUDIT_VERIFY_OPTIONS.
 // Les signatures sont vérifiées à leur propre date : une clé d'audit expirée ou retirée depuis garde ses
 // points vérifiables ; une révocation forte (compromission, sans motif) les invalide tous, une révocation
-// « retirée » ou « remplacée » ne vaut qu'à partir de sa date (src/crypto/openpgp.ts).
+// « retirée » ou « remplacée » ne vaut qu'à partir de sa date (src/crypto/openpgp.ts). Ces révocations sont
+// lues dans signing_key, que réécrit qui accède au fichier : face à lui, révoquer une clé épinglée, c'est
+// retirer son empreinte de `trustedFingerprints` (tous ses points sont alors refusés).
 // Les tranches sont lues hors transaction : à lancer sur une connexion dédiée, sans purge concurrente.
 
 export interface VerifyAuditOptions {
@@ -49,7 +51,9 @@ export interface VerifyAuditOptions {
    * signé par une autre clé est refusé. Sans elles (`keysPinned: false`), les clés lues en base font foi,
    * et qui réécrit le fichier peut y substituer sa clé et re-signer des points de contrôle. Même avec
    * elles, la suppression de tous les points de contrôle et la troncature de la queue ne se voient
-   * qu'avec une ancre.
+   * qu'avec une ancre ; réciproquement, sans elles, une ancre qui désigne un point de contrôle peut être
+   * « retrouvée » dans un point forgé : ancre et empreintes vont ensemble. Liste vide refusée. Une clé
+   * compromise se révoque en retirant son empreinte : la révocation gardée en base ne lie pas l'attaquant.
    */
   trustedFingerprints?: readonly string[];
   signal?: AbortSignal;
@@ -71,7 +75,7 @@ class VerifyFailure {
 function pinnedFingerprints(options: VerifyAuditOptions): Set<string> | null {
   if (options.trustedFingerprints === undefined) return null;
   const pinned = options.trustedFingerprints.map((fingerprint) => String(fingerprint).toLowerCase());
-  if (!pinned.every((fingerprint) => KEY_FINGERPRINT.test(fingerprint))) {
+  if (pinned.length === 0 || !pinned.every((fingerprint) => KEY_FINGERPRINT.test(fingerprint))) {
     throw new LockmasterError('AUDIT_VERIFY_OPTIONS', "empreinte de clé d'audit épinglée invalide");
   }
   return new Set(pinned);

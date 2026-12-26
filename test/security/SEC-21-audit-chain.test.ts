@@ -22,15 +22,17 @@ const MINUTE = 60_000;
 const KEY_ID = 'KAUDITSEC21';
 let auditKey: GeneratedOpenPgpKey;
 let attackerKey: GeneratedOpenPgpKey;
+let replacementKey: GeneratedOpenPgpKey;
 let dir: string;
 let db: Db;
 let log: SqliteAuditLog;
 
 beforeAll(async () => {
   const date = new Date('2026-01-01T00:00:00Z');
-  [auditKey, attackerKey] = await Promise.all([
+  [auditKey, attackerKey, replacementKey] = await Promise.all([
     generateOpenPgpKey({ name: 'Audit', type: 'ed25519', date, validityDays: 730 }),
     generateOpenPgpKey({ name: 'Attaquant', type: 'ed25519', date, validityDays: 730 }),
+    generateOpenPgpKey({ name: 'Audit (remplaçante)', type: 'ed25519', date, validityDays: 730 }),
   ]);
 }, 60_000);
 
@@ -61,10 +63,10 @@ afterEach(() => {
 const sql = (statement: string, ...params: unknown[]) => db.prepare(statement).run(...params);
 const hashOf = (seq: number) =>
   (db.prepare('SELECT hash FROM audit_event WHERE seq = ?').get(seq) as { hash: string }).hash;
-const verify = (anchor?: { seq: number; hash: string }, pinned = true) =>
+const verify = (anchor?: { seq: number; hash: string }, pinned = true, fingerprints = [auditKey.fingerprint]) =>
   verifyAudit(db, {
     verifier: new OpenPgpCheckpointVerifier(),
-    ...(pinned ? { trustedFingerprints: [auditKey.fingerprint] } : {}),
+    ...(pinned ? { trustedFingerprints: fingerprints } : {}),
     ...(anchor === undefined ? {} : { anchor }),
   });
 
@@ -190,6 +192,27 @@ describe('SEC-21 : ancre exportée hors hôte', () => {
     expect(await verify()).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 7 });
   });
 
+  it("sans épinglage : point forgé au numéro même de l'ancre, avec son hachage : l'ancre seule ne suffit pas", async () => {
+    const anchor = { seq: 6, hash: hashOf(6) };
+    dropTriggers();
+    sql('DELETE FROM audit_checkpoint');
+    sql('DELETE FROM audit_event');
+    sql('UPDATE signing_key SET fingerprint = ?, public_key = ?', attackerKey.fingerprint, attackerKey.publicKey);
+    const at = NOW + 6 * MINUTE;
+    const signature = await sign(attackerKey, 6, anchor.hash, at);
+    sql(
+      'INSERT INTO audit_checkpoint (seq, hash, signature, at, key_id) VALUES (6, ?, ?, ?, ?)',
+      anchor.hash,
+      signature,
+      at,
+      KEY_ID,
+    );
+    record(1);
+    // Limite documentée (docs/05) : historique effacé, mais ancre « retrouvée » ; seul l'épinglage le voit.
+    expect(await verify(anchor, false)).toMatchObject({ ok: true, anchored: true, keysPinned: false });
+    expect(await verify(anchor)).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 6 });
+  });
+
   it('empreintes épinglées sans ancre, points supprimés, chaîne réécrite depuis la genèse : aucune garantie annoncée', async () => {
     dropTriggers();
     sql('DELETE FROM audit_checkpoint');
@@ -268,6 +291,41 @@ describe('SEC-21 : altérations par accès direct au fichier, triggers retirés'
     const at = NOW + 3 * MINUTE;
     sql('UPDATE audit_checkpoint SET signature = ? WHERE seq = 3', await sign(attackerKey, 3, hashOf(3), at));
     expect(await verify()).toEqual({ ok: false, code: 'CHECKPOINT_SIGNATURE', at: 3 });
+  });
+
+  it("clé d'audit compromise, révocation effacée de la base, points re-signés : refusés une fois son empreinte retirée", async () => {
+    // La révocation est lue dans signing_key.public_key, que l'attaquant réécrit sans changer l'empreinte :
+    // révoquer une clé épinglée, c'est retirer son empreinte de la liste (docs/05 §Export et vérification).
+    sql('UPDATE audit_event SET details = ? WHERE seq = 2', '{"forge":true}');
+    let prev = hashOf(1);
+    for (let seq = 2; seq <= 6; seq++) {
+      const row = db.prepare('SELECT * FROM audit_event WHERE seq = ?').get(seq) as {
+        at: number;
+        actor: string;
+        ip: string | null;
+        action: string;
+        target: string | null;
+        details: string;
+      };
+      const hash = auditHash({ prevHash: prev, seq, ...row });
+      sql('UPDATE audit_event SET prev_hash = ?, hash = ? WHERE seq = ?', prev, hash, seq);
+      prev = hash;
+    }
+    for (const seq of [3, 6]) {
+      const at = NOW + seq * MINUTE;
+      sql(
+        'UPDATE audit_checkpoint SET hash = ?, signature = ? WHERE seq = ?',
+        hashOf(seq),
+        await sign(auditKey, seq, hashOf(seq), at),
+        seq,
+      );
+    }
+    expect(await verify()).toMatchObject({ ok: true, keysPinned: true });
+    expect(await verify(undefined, true, [replacementKey.fingerprint])).toEqual({
+      ok: false,
+      code: 'CHECKPOINT_SIGNATURE',
+      at: 3,
+    });
   });
 
   it('point de contrôle antidaté (at une heure avant la signature) : CHECKPOINT_SIGNATURE', async () => {

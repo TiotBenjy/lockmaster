@@ -256,6 +256,10 @@ describe('empreintes épinglées : forme', () => {
       code: 'AUDIT_VERIFY_OPTIONS',
     });
   });
+
+  it("refuse une liste d'empreintes vide : rien ne serait épinglé (AUDIT_VERIFY_OPTIONS)", async () => {
+    await expect(verify({ trustedFingerprints: [] })).rejects.toMatchObject({ code: 'AUDIT_VERIFY_OPTIONS' });
+  });
 });
 
 describe('ancre jamais rencontrée', () => {
