@@ -51,7 +51,9 @@ export interface PublishTarget {
   /**
    * Fait pointer le lien symbolique public/<link> vers `target` (chemin relatif au dossier du lien, qui
    * doit rester sous public/) par création d'un lien temporaire puis renommage : un client voit l'ancienne
-   * ou la nouvelle cible, jamais un état intermédiaire.
+   * ou la nouvelle cible, jamais un état intermédiaire. La cible doit déjà exister, en vrai dossier ou vrai
+   * fichier atteint sans traverser de lien (sinon TARGET_LINK_TARGET_MISSING ou TARGET_DRIFT) : la
+   * génération est toujours envoyée avant la bascule.
    */
   switchLink(link: string, target: string, signal?: AbortSignal): Promise<void>;
 
@@ -59,8 +61,8 @@ export interface PublishTarget {
   readLink(link: string): Promise<string | null>;
 
   /**
-   * Écrit ou remplace de façon atomique un fichier de public/ qui n'est ni un paquet ni une génération
-   * (clés publiques sous keys/). Jamais utilisé pour un chemin de pool/ ni de _gen/.
+   * Écrit ou remplace de façon atomique un fichier de public/keys/ (clés publiques des dépôts). Tout
+   * autre chemin est refusé (TARGET_PATH_REFUSED) : paquets et générations ne sont jamais remplacés.
    */
   writePublic(path: string, data: Uint8Array, signal?: AbortSignal): Promise<void>;
 

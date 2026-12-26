@@ -90,6 +90,7 @@ describe('cible locale : système de fichiers', () => {
     const root = newRoot();
     const target = new LocalTarget({ name: 'local', root });
     await target.prepare();
+    await target.putGeneration('apt/r/_gen/stable/000001', new Map([['InRelease', enc('g')]]));
     mkdirSync(join(root, 'public/apt/r/dists/stable'), { recursive: true });
     expect(await codeOf(() => target.switchLink('apt/r/dists/stable', '../_gen/stable/000001'))).toBe('TARGET_DRIFT');
   });
@@ -109,5 +110,57 @@ describe('cible locale : système de fichiers', () => {
     await new LocalTarget({ name: 'local', root }).prepare();
     expect(statSync(join(root, 'public')).isDirectory()).toBe(true);
     expect(await codeOf(() => new LocalTarget({ name: 'x', root: join(root, 'absent') }).prepare())).toBe('ENOENT');
+  });
+
+  it('supprime les marqueurs publics retirés avant toute écriture : un échec laisse le dépôt fermé', async () => {
+    const root = newRoot();
+    const target = new LocalTarget({ name: 'local', root });
+    await target.prepare();
+    await target.writePrivate(new Map([['public-repos/x', enc('')]]));
+    // Dérive : le fichier htpasswd du dépôt est devenu un dossier, son écriture échouera.
+    mkdirSync(join(root, 'private/htpasswd/x.htpasswd'), { recursive: true });
+    expect(await codeOf(() => target.writePrivate(new Map([['htpasswd/x.htpasswd', enc('u:$6$h\n')]])))).not.toBe(
+      'aucune erreur',
+    );
+    expect(readdirSync(join(root, 'private/public-repos'))).toEqual([]);
+  });
+
+  it('refuse une zone privée remplacée par un lien, sans rien écrire ni supprimer hors de la racine', async () => {
+    const root = newRoot();
+    const outside = newRoot();
+    writeFileSync(join(outside, 'lockmaster.db'), 'base');
+    const target = new LocalTarget({ name: 'local', root });
+    await target.prepare();
+    rmSync(join(root, 'private'), { recursive: true });
+    symlinkSync(outside, join(root, 'private'));
+    expect(await codeOf(() => target.writePrivate(new Map([['public-repos/x', enc('')]])))).toBe('TARGET_DRIFT');
+    expect(await codeOf(() => target.readPrivate())).toBe('TARGET_DRIFT');
+    expect(readdirSync(outside)).toEqual(['lockmaster.db']);
+  });
+
+  it('refuse une zone publique remplacée par un lien, pour écrire, lire, inventorier ou supprimer', async () => {
+    const root = newRoot();
+    const outside = newRoot();
+    mkdirSync(join(outside, 'apt/r'), { recursive: true });
+    writeFileSync(join(outside, 'apt/r/precious'), 'à garder');
+    const target = new LocalTarget({ name: 'local', root });
+    await target.prepare();
+    rmSync(join(root, 'public'), { recursive: true });
+    symlinkSync(outside, join(root, 'public'));
+    expect(await codeOf(() => target.putPackage(file('apt/r/pool/main/a/a/a_1_amd64.deb', 'x')))).toBe('TARGET_DRIFT');
+    expect(await codeOf(() => target.remove(['apt/r/precious']))).toBe('TARGET_DRIFT');
+    expect(await codeOf(() => target.inventory('apt/r'))).toBe('TARGET_DRIFT');
+    expect(await codeOf(() => target.readPublic('apt/r/precious'))).toBe('TARGET_DRIFT');
+    expect(readdirSync(join(outside, 'apt/r'))).toEqual(['precious']);
+  });
+
+  it('refuse de basculer vers une génération qui est un lien planté', async () => {
+    const root = newRoot();
+    const outside = newRoot();
+    const target = new LocalTarget({ name: 'local', root });
+    await target.prepare();
+    mkdirSync(join(root, 'public/apt/r/_gen/stable'), { recursive: true });
+    symlinkSync(outside, join(root, 'public/apt/r/_gen/stable/000001'));
+    expect(await codeOf(() => target.switchLink('apt/r/dists/stable', '../_gen/stable/000001'))).toBe('TARGET_DRIFT');
   });
 });

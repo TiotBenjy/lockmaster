@@ -103,9 +103,20 @@ export function describePublishTargetContract(make: () => Promise<PublishTarget>
         await codeOf(() => target.putGeneration('apt/debian/_gen/stable/000001', new Map([['InRelease', enc('x')]]))),
       ).toBe('TARGET_GENERATION_EXISTS');
       expect(dec(await target.readPublic('apt/debian/_gen/stable/000001/InRelease'))).toBe('g1');
-      for (const bad of ['../../../../etc', '/etc', '../_gen/stable/../../../../..']) {
+      for (const bad of ['../../../../etc', '/etc', '../_gen/stable/../../../../..', '../_gen/x/../stable/000001']) {
         expect(await codeOf(() => target.switchLink('apt/debian/dists/stable', bad))).toBe('PUBLISHED_PATH_INVALID');
       }
+    });
+
+    it("refuse de basculer vers une génération absente, et le lien reste sur l'ancienne", async () => {
+      const target = await make();
+      await target.prepare();
+      await target.putGeneration('apt/debian/_gen/stable/000001', new Map([['InRelease', enc('g1')]]));
+      await target.switchLink('apt/debian/dists/stable', '../_gen/stable/000001');
+      expect(await codeOf(() => target.switchLink('apt/debian/dists/stable', '../_gen/stable/000002'))).toBe(
+        'TARGET_LINK_TARGET_MISSING',
+      );
+      expect(await target.readLink('apt/debian/dists/stable')).toBe('../_gen/stable/000001');
     });
 
     it('écrit et remplace un fichier public hors pool (clés publiques)', async () => {
@@ -115,6 +126,11 @@ export function describePublishTargetContract(make: () => Promise<PublishTarget>
       await target.writePublic('keys/lockmaster-debian.asc', enc('clé 2'));
       expect(dec(await target.readPublic('keys/lockmaster-debian.asc'))).toBe('clé 2');
       expect(await codeOf(() => target.writePublic('keys/../../x', enc('')))).toBe('PUBLISHED_PATH_INVALID');
+      // Hors de keys/ : jamais par cette voie, qui remplace (immuabilité des paquets et des générations).
+      expect(await codeOf(() => target.writePublic(POOL, enc('')))).toBe('TARGET_PATH_REFUSED');
+      expect(await codeOf(() => target.writePublic('apt/debian/_gen/stable/000001/InRelease', enc('')))).toBe(
+        'TARGET_PATH_REFUSED',
+      );
     });
 
     it('remplace toute la zone privée et la relit', async () => {

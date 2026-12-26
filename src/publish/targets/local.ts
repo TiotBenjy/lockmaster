@@ -7,7 +7,6 @@ import {
   mkdir,
   open,
   readdir,
-  readFile,
   readlink,
   realpath,
   rename,
@@ -70,6 +69,16 @@ async function writeReplacing(path: string, data: Uint8Array): Promise<void> {
   await rename(temporary, path);
 }
 
+/** Lit un fichier sans suivre de lien sur son dernier segment (TOCTOU après lstat ou realpath). */
+async function readNoFollow(path: string): Promise<Uint8Array> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    return new Uint8Array(await handle.readFile());
+  } finally {
+    await handle.close();
+  }
+}
+
 async function sha256OfFile(path: string): Promise<string> {
   const hash = createHash('sha256');
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -100,8 +109,17 @@ export class LocalTarget implements PublishTarget {
     this.#private = join(options.root, 'private');
   }
 
+  /** La zone (public/ ou private/) doit être un vrai dossier, revérifié à chaque opération. */
+  async #zone(base: string): Promise<void> {
+    const stats = await lstat(base).catch((error) =>
+      Promise.reject(errno(error) === 'ENOENT' ? drift(`${base} absent (prepare non fait ?)`) : error),
+    );
+    if (!stats.isDirectory()) throw drift(`${base} n'est pas un dossier`);
+  }
+
   /** Vérifie (et crée si `create`) chaque dossier de `relative` sous `base`, qui ne doit pas être un lien. */
   async #directories(base: string, relative: string, create: boolean): Promise<void> {
+    await this.#zone(base);
     let current = base;
     for (const segment of relative.split('/').slice(0, -1)) {
       current = join(current, segment);
@@ -224,7 +242,8 @@ export class LocalTarget implements PublishTarget {
   }
 
   async switchLink(linkPath: string, target: string): Promise<void> {
-    resolvePublishedLink(linkPath, target);
+    const resolved = resolvePublishedLink(linkPath, target);
+    await this.#requireRealTarget(resolved);
     await this.#directories(this.#public, linkPath, true);
     const final = join(this.#public, linkPath);
     if ((await this.readLink(linkPath)) === target) return;
@@ -239,8 +258,21 @@ export class LocalTarget implements PublishTarget {
     await fsyncDirectory(dirname(final));
   }
 
+  /** La cible d'un lien existe, en vrai dossier ou vrai fichier, sans lien sur le chemin (pas même elle). */
+  async #requireRealTarget(resolved: string): Promise<void> {
+    try {
+      await this.#directories(this.#public, resolved, false);
+      const stats = await lstat(join(this.#public, resolved));
+      if (!stats.isDirectory() && !stats.isFile()) throw drift(`${resolved} n'est ni un dossier ni un fichier`);
+    } catch (error) {
+      if (errno(error) !== 'ENOENT') throw error;
+      throw new LockmasterError('TARGET_LINK_TARGET_MISSING', `cible de lien absente : ${resolved}`);
+    }
+  }
+
   async writePublic(path: string, data: Uint8Array): Promise<void> {
     assertPublishedPath(path);
+    if (!path.startsWith('keys/')) throw new LockmasterError('TARGET_PATH_REFUSED', `hors de keys/ : ${path}`);
     await this.#directories(this.#public, path, true);
     const final = join(this.#public, path);
     const stats = await lstat(final).catch((error) => (errno(error) === 'ENOENT' ? null : Promise.reject(error)));
@@ -266,6 +298,7 @@ export class LocalTarget implements PublishTarget {
 
   async readPublic(path: string): Promise<Uint8Array | null> {
     assertPublishedPath(path);
+    await this.#zone(this.#public);
     let resolved: string;
     try {
       resolved = await realpath(join(this.#public, path));
@@ -276,19 +309,34 @@ export class LocalTarget implements PublishTarget {
     const root = await realpath(this.#public);
     if (!resolved.startsWith(root + sep)) throw drift(`${path} désigne un fichier hors de public/`);
     if (!(await lstat(resolved)).isFile()) return null;
-    return new Uint8Array(await readFile(resolved));
+    return readNoFollow(resolved);
   }
 
+  /**
+   * Ordre fail-closed (A17) : les marqueurs public-repos/* retirés disparaissent d'abord (le dépôt redevient
+   * privé même si la suite échoue), puis les htpasswd et autres fichiers sont écrits, puis les nouveaux
+   * marqueurs en dernier, enfin les fichiers obsolètes sont supprimés.
+   */
   async writePrivate(files: ReadonlyMap<string, Uint8Array>): Promise<void> {
     for (const path of files.keys()) assertPublishedPath(path);
-    for (const [path, data] of files) {
+    const isMarker = (path: string) => path.startsWith('public-repos/');
+    const stale = (await this.#walk(this.#private, ''))
+      .filter((entry) => entry.kind !== 'directory' && !files.has(entry.path))
+      .map((entry) => entry.path);
+    for (const path of stale.filter(isMarker)) await this.#removePrivate(path);
+    const ordered = [...files].sort(([a], [b]) => Number(isMarker(a)) - Number(isMarker(b)));
+    for (const [path, data] of ordered) {
       await this.#directories(this.#private, path, true);
       await writeReplacing(join(this.#private, path), data);
       await fsyncDirectory(dirname(join(this.#private, path)));
     }
-    for (const path of (await this.#walk(this.#private, '')).filter((entry) => entry.kind !== 'directory')) {
-      if (!files.has(path.path)) await rm(join(this.#private, path.path), { force: true });
-    }
+    for (const path of stale.filter((path) => !isMarker(path))) await this.#removePrivate(path);
+  }
+
+  async #removePrivate(path: string): Promise<void> {
+    await this.#directories(this.#private, path, false);
+    await rm(join(this.#private, path), { force: true });
+    await fsyncDirectory(dirname(join(this.#private, path)));
   }
 
   async readPrivate(): Promise<Map<string, Uint8Array>> {
@@ -296,7 +344,7 @@ export class LocalTarget implements PublishTarget {
     for (const entry of await this.#walk(this.#private, '')) {
       if (entry.kind === 'directory') continue;
       if (entry.kind !== 'file') throw drift(`entrée inattendue dans private/ : ${entry.path}`);
-      result.set(entry.path, new Uint8Array(await readFile(join(this.#private, entry.path), { flag: 'r' })));
+      result.set(entry.path, await readNoFollow(join(this.#private, entry.path)));
     }
     return result;
   }
@@ -346,6 +394,7 @@ export class LocalTarget implements PublishTarget {
 
   /** Parcours sans suivre les liens ; chemins relatifs à `base`. */
   async #walk(base: string, prefix: string): Promise<InventoryEntry[]> {
+    await this.#zone(base);
     const result: InventoryEntry[] = [];
     const pending = [prefix];
     while (pending.length > 0) {

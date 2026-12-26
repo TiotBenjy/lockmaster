@@ -155,6 +155,13 @@ describe('debPoolPath (docs/03 §2.2)', () => {
 });
 
 describe('resolvePublishedLink (liens relatifs internes à public/, ADR-0003)', () => {
+  it("n'accepte « .. » qu'en tête de la cible", () => {
+    expect(() => resolvePublishedLink('apt/debian/dists/stable', '../_gen/x/../stable/000001')).toThrow(
+      LockmasterError,
+    );
+    expect(() => resolvePublishedLink('apt/debian/dists/stable', '_gen/..')).toThrow(LockmasterError);
+  });
+
   it('résout une cible relative au dossier du lien', () => {
     expect(resolvePublishedLink('apt/debian/dists/stable', '../_gen/stable/000001')).toBe(
       'apt/debian/_gen/stable/000001',

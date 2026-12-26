@@ -96,8 +96,11 @@ export class MemoryTarget implements PublishTarget {
   }
 
   async switchLink(link: string, target: string): Promise<void> {
-    resolvePublishedLink(link, target);
+    const resolved = resolvePublishedLink(link, target);
     this.#enter('switchLink');
+    const pointed = this.public.get(resolved);
+    if (pointed === undefined) throw new LockmasterError('TARGET_LINK_TARGET_MISSING', `cible absente : ${resolved}`);
+    if (pointed.kind === 'link') throw new LockmasterError('TARGET_DRIFT', `${resolved} est un lien`);
     const existing = this.public.get(link);
     if (existing !== undefined && existing.kind !== 'link')
       throw new LockmasterError('TARGET_DRIFT', `${link} n'est pas un lien`);
@@ -107,6 +110,7 @@ export class MemoryTarget implements PublishTarget {
 
   async writePublic(path: string, data: Uint8Array): Promise<void> {
     assertPublishedPath(path);
+    if (!path.startsWith('keys/')) throw new LockmasterError('TARGET_PATH_REFUSED', `hors de keys/ : ${path}`);
     this.#enter('writePublic');
     const existing = this.public.get(path);
     if (existing !== undefined && existing.kind !== 'file')

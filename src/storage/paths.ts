@@ -69,11 +69,14 @@ export function resolvePublishedLink(link: string, target: string): string {
     throw invalidPath('cible de lien absolue ou vide');
   }
   const resolved = link.split('/').slice(0, -1);
+  let leading = true;
   for (const segment of target.split('/')) {
     if (segment === '..') {
-      if (resolved.length === 0) throw invalidPath('cible de lien hors de public/');
+      // « .. » seulement en tête : « x/.. » remonterait à travers un dossier qui pourrait être un lien.
+      if (!leading || resolved.length === 0) throw invalidPath('cible de lien hors de public/ ou non canonique');
       resolved.pop();
     } else {
+      leading = false;
       assertSegment(segment);
       resolved.push(segment);
     }
