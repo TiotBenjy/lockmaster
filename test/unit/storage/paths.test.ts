@@ -1,7 +1,13 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { LockmasterError } from '#domain/errors.js';
-import { assertPublishedPath, assertSha256, blobRelativePath, debPoolPath } from '#storage/paths.js';
+import {
+  assertPublishedPath,
+  assertSha256,
+  blobRelativePath,
+  debPoolPath,
+  resolvePublishedLink,
+} from '#storage/paths.js';
 
 const SHA = 'ab'.repeat(32);
 
@@ -144,6 +150,28 @@ describe('debPoolPath (docs/03 §2.2)', () => {
         expect(file.endsWith('.deb')).toBe(true);
         expect(file.slice(0, -'.deb'.length).split('_')).toEqual([fields.name, fields.version, fields.arch]);
       }),
+    );
+  });
+});
+
+describe('resolvePublishedLink (liens relatifs internes à public/, ADR-0003)', () => {
+  it('résout une cible relative au dossier du lien', () => {
+    expect(resolvePublishedLink('apt/debian/dists/stable', '../_gen/stable/000001')).toBe(
+      'apt/debian/_gen/stable/000001',
+    );
+    expect(resolvePublishedLink('rpm/r/stable/x86_64/repodata', '_gen/000002')).toBe('rpm/r/stable/x86_64/_gen/000002');
+  });
+
+  it.each([
+    ['absolue', '/etc'],
+    ['vide', ''],
+    ['hors de public/', '../../../../etc'],
+    ['vers la racine de public/', '../../..'],
+    ['segment caché', '../.hidden'],
+    ['segment vide', '..//x'],
+  ])('refuse une cible %s', (_label, target) => {
+    expect(() => resolvePublishedLink('apt/debian/dists/stable', target)).toThrow(
+      expect.objectContaining({ code: 'PUBLISHED_PATH_INVALID' }),
     );
   });
 });
