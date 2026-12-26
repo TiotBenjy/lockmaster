@@ -14,7 +14,9 @@ import type { AuditEventInput, CheckpointFields } from '../domain/audit.js';
 //   AuditVerification : résultat de `lockmaster audit verify`
 // Codes d'erreur stables : AUDIT_EVENT_INVALID, AUDIT_DETAILS_INVALID (src/domain/audit.ts), AUDIT_NO_TX
 // (Tx d'une transaction déjà close), AUDIT_PAGE_INVALID, AUDIT_CHECKPOINT_INVALID (forme),
-// AUDIT_CHECKPOINT_MISMATCH (hachage absent de la chaîne, numéro déjà pris, clé qui n'est pas d'audit).
+// AUDIT_CHECKPOINT_MISMATCH (hachage absent de la chaîne, numéro déjà pris, clé qui n'est pas d'audit),
+// AUDIT_CHAIN_MISMATCH (refus du chaînage par la base : base altérée), AUDIT_FILTER_INVALID (filtre de
+// `list`), AUDIT_WRITE_FAILED (autre échec d'écriture, cause gardée pour le journal de l'opérateur).
 
 export type { AuditEventInput, CheckpointFields } from '../domain/audit.js';
 
@@ -77,7 +79,11 @@ export interface AuditReader {
 }
 
 export interface CheckpointWriter {
-  /** Enregistre un point de contrôle signé ; son hachage doit être celui de l'entrée `seq`. */
+  /**
+   * Enregistre un point de contrôle signé ; son hachage doit être celui de l'entrée `seq`. La signature
+   * n'est PAS vérifiée ici : l'appelant vérifie, avant `append`, la signature (CheckpointVerifier, clé
+   * d'audit active) et l'écart entre sa date et `at`, comme le fera verifyAudit (src/audit/verify.ts).
+   */
   append(t: Tx, checkpoint: CheckpointRecord & { keyId: string }): void;
 }
 
@@ -89,9 +95,25 @@ export interface CheckpointSigner {
   sign(checkpoint: CheckpointFields): Promise<{ keyId: string; payload: string; signature: string }>;
 }
 
-/** Résultat d'une vérification complète ; `at` désigne le numéro d'entrée (ou de point de contrôle) fautif. */
+/**
+ * Résultat d'une vérification complète ; `at` désigne le numéro d'entrée (ou de point de contrôle) fautif.
+ * `anchored`, `keysPinned` et `uncovered` disent ce qu'un résultat OK garantit : sans ancre ni empreintes,
+ * seule la cohérence interne est vérifiée (troncature de la queue et suppression de tous les points de
+ * contrôle passent alors inaperçues).
+ */
 export type AuditVerification =
-  | { ok: true; count: number; head: AuditHead | null; checkpoints: number }
+  | {
+      ok: true;
+      count: number;
+      head: AuditHead | null;
+      checkpoints: number;
+      /** Une ancre exportée hors hôte a été fournie et retrouvée (entrée ou point de contrôle). */
+      anchored: boolean;
+      /** Les clés d'audit ont été épinglées par des empreintes obtenues hors de la base. */
+      keysPinned: boolean;
+      /** Entrées après le dernier point de contrôle : non couvertes par une signature. */
+      uncovered: number;
+    }
   | {
       ok: false;
       code:

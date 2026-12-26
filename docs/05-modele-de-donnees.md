@@ -402,7 +402,12 @@ zéros. `details` y figure comme une chaîne : le texte JSON canonique stocké (
 sens de RFC 8785 (clés triées par unités de code UTF-16, nombres au format ECMAScript, aucun espace),
 où un demi-caractère UTF-16 isolé est échappé en `\udXXX` et tout autre caractère reste en UTF-8.
 `actor`, `action`, `ip` et `target` sont refusés à l'enregistrement s'ils contiennent un demi-caractère
-isolé ou un caractère de contrôle ou de format. Un point de contrôle signe le JSON canonique de
+isolé ou un caractère invisible (contrôle, format, ignorable par défaut, séparateur de ligne ou de
+paragraphe), comme les noms de clés de `details` ; les valeurs de `details` refusent les mêmes caractères,
+sauf tabulation et fins de ligne. Aucune chaîne de `details` ni `target` ne peut contenir un jeton d'API
+(préfixe `lkm_`), une URI `otpauth:` ou une clé privée armurée, et une clé de `details` dont le nom évoque
+un secret est refusée. Ces contrôles portent sur le texte canonique relu, celui qui est stocké
+(`src/domain/audit.ts`). Un point de contrôle signe le JSON canonique de
 `{seq, hash, at}` avec la clé d'audit dédiée du signataire (`key_id`, non retirée). La purge ne retire
 que les plus anciennes entrées déjà couvertes par un point de contrôle. Les décisions deviennent aussi
 insupprimables.
@@ -455,6 +460,58 @@ CREATE TRIGGER decision_no_delete BEFORE DELETE ON decision
 -- Une seule clé d'audit active à la fois (les retirées restent pour vérifier les anciens points de contrôle).
 CREATE UNIQUE INDEX signing_key_one_active_audit ON signing_key(purpose) WHERE purpose = 'audit' AND state = 'active';
 ```
+
+## Export et vérification de l'audit
+
+`lockmaster audit export` et `GET /audit/export?format=jsonl` (`src/audit/export.ts`) écrivent une ligne
+JSON par entrée, telle que stockée et par numéro croissant, puis une ligne par point de contrôle :
+
+```
+{"type":"event","seq":1,"at":1800000000000,"actor":"system","ip":null,"action":"system.init","target":null,"details":"{}","prev_hash":"000...0","hash":"..."}
+{"type":"checkpoint","seq":1,"hash":"...","at":1800000000000,"key_id":"...","signature":"-----BEGIN PGP SIGNATURE-----\n..."}
+```
+
+`details` y reste le texte JSON canonique stocké (une chaîne) : un tiers recalcule `hash` avec la seule
+formule de 0002_audit_chain, `SHA-256(prev_hash + "\n" + JSON.stringify([seq, at, actor, ip, action,
+target, details]))`, et vérifie la signature d'un point de contrôle sur le JSON canonique de
+`{seq, hash, at}` avec la clé publique d'audit `key_id` obtenue hors bande. Après une purge, la première
+ligne `event` a pour `prev_hash` le `hash` du point de contrôle de numéro `seq - 1`. Les caractères
+U+2028, U+2029 et U+0085, que certains lecteurs prennent pour une fin de ligne, sont toujours écrits en
+séquence d'échappement JSON (`\u2028`, `\u2029`, `\u0085`) : la valeur relue est identique. Une destination
+fermée avant la fin fait échouer l'export (`AUDIT_EXPORT_DESTINATION`).
+
+`lockmaster audit verify` (`src/audit/verify.ts`) relit la chaîne par tranches et rend la première anomalie,
+par numéro croissant : `CHAIN_BROKEN` (hachage recalculé différent, ou `prev_hash` qui ne prolonge pas
+l'entrée précédente), `SEQ_GAP` (numéro manquant, ou première entrée sans genèse ni point de contrôle
+juste avant elle), `CHECKPOINT_MISMATCH` (point de contrôle différent de l'entrée couverte),
+`CHECKPOINT_SIGNATURE` (clé d'audit absente, signature invalide, ou date de signature trop éloignée du
+`at` du point de contrôle : un `at` antidaté est refusé), `TRUNCATED` (dernière entrée en deçà du dernier
+point de contrôle), `ANCHOR_MISMATCH` (ancre exportée hors hôte jamais retrouvée, ou retrouvée avec un
+autre hachage). L'ancre est retrouvée comme entrée ou comme point de contrôle de son numéro : pour tenir
+après une purge, elle doit être un point de contrôle exporté (une entrée purgée sans point de contrôle à son
+numéro ne se vérifie plus). Les signatures sont vérifiées à leur propre date : une clé d'audit expirée ou
+retirée depuis garde ses points de contrôle vérifiables. Une révocation forte (compromission, ou sans
+motif, comme le certificat de révocation remis à la création) les invalide tous ; une révocation pour clé
+retirée (`retired`) ou remplacée (`superseded`) ne vaut qu'à partir de sa date. Ces révocations sont lues
+dans `signing_key.public_key` : qui réécrit le fichier peut y remettre la clé sans sa révocation, avec la
+même empreinte. Face à lui, révoquer une clé épinglée, c'est retirer son empreinte de la liste épinglée :
+tous ses points de contrôle sont alors refusés, ce qui est voulu pour une clé compromise. L'écart permis entre la
+date de signature et `at` (`toleranceMs`, 5 minutes par défaut) doit être au moins égal au
+`max_clock_skew` du signataire (`signer.toml`, 5 minutes par défaut, au plus 1 heure), sinon des points
+signés à bon droit sont refusés ; `lockmaster audit verify` le prendra dans la configuration de
+l'application. La vérification et l'export lisent la base par tranches, hors transaction : ils se lancent
+sur une connexion dédiée, sans purge concurrente (une purge pendant la lecture ferait croire à un trou).
+
+Un résultat valide dit ce qu'il garantit : `anchored` (ancre fournie et retrouvée), `keysPinned` (clés
+d'audit épinglées par des empreintes obtenues hors de la base, auprès du signataire ou de l'opérateur) et
+`uncovered` (entrées après le dernier point de contrôle, qu'aucune signature ne couvre). Sans ancre ni
+empreintes, seule la cohérence interne de la base est vérifiée : qui réécrit le fichier peut tronquer la
+queue, supprimer tous les points de contrôle et réécrire la chaîne depuis la genèse, ou substituer sa clé et
+re-signer, sans que la vérification échoue. Les empreintes seules ne détectent ni la troncature de la queue
+ni la suppression de tous les points : il faut l'ancre. L'ancre seule ne suffit pas non plus : sans
+empreintes, un point de contrôle forgé au numéro de l'ancre, avec son hachage (lisible dans la base), la
+fait « retrouver » alors que l'historique a été effacé. Une liste d'empreintes vide est refusée. La commande `lockmaster audit verify` exigera une
+ancre et les empreintes, ou affichera un avertissement explicite quand l'une manque.
 
 ## Base du service de signature (`/var/lib/lockmaster-signer/signer.db`, ADR-0009)
 
@@ -522,9 +579,11 @@ CREATE TRIGGER master_key_check_no_delete BEFORE DELETE ON master_key_check BEGI
   contrôle : le signataire refuse tout point de contrôle dont le numéro recule. Elle s'appuie sur le
   dernier point de contrôle déjà signé par la clé d'audit dédiée et ne supprime que des entrées qu'il
   couvre, de la plus ancienne vers la plus récente (0002_audit_chain l'impose : entrée la plus ancienne
-  seulement, numéro au plus égal à celui du dernier point de contrôle). Elle s'arrête exactement au
-  numéro d'un point de contrôle existant : le `prev_hash` de la première entrée restante égale alors le
-  hachage de ce point de contrôle, ancre de la vérification. La fin de la chaîne ne se tronque jamais. Les points de contrôle
+  seulement, numéro au plus égal à celui du dernier point de contrôle). La base n'impose que cela : elle
+  accepterait un arrêt entre deux points de contrôle. C'est le service de purge (M8) qui s'arrête
+  exactement au numéro d'un point de contrôle existant, après avoir vérifié la signature de ce point de
+  contrôle avant toute suppression : le `prev_hash` de la première entrée restante égale alors le hachage
+  de ce point de contrôle, ancre de la vérification. La fin de la chaîne ne se tronque jamais. Les points de contrôle
   ne sont jamais purgés ; si toute la chaîne est purgée, c'est que le dernier point de contrôle couvrait
   la tête, et l'entrée suivante reprend après lui sans réutiliser de numéro.
 - `download_stat` est alimenté par `src/stats/` : journaux d'accès JSON envoyés par nginx en syslog

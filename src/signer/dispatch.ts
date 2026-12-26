@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import type { Clock } from '../domain/ports.js';
 import { parseRequest } from '../domain/signer-protocol.js';
+import { KEY_ID } from '../domain/signing-key.js';
 import type { Logger } from '../log.js';
-import { type JournalKind, SIGNATURE_KINDS, type SignatureJournal } from './journal.js';
+import { contentSha256, type JournalKind, SIGNATURE_KINDS, type SignatureJournal } from './journal.js';
 import type { KeyStore } from './keystore.js';
 import type { SignerOperations } from './operations.js';
 import type { SignerSigning } from './signing.js';
@@ -32,7 +32,6 @@ const REFUSAL_KINDS: Record<string, JournalKind> = {
   'rotate-key': 'key-rotate',
   'retire-key': 'key-retire',
 };
-const KEY_ID = /^[0-9A-Za-z_-]{1,64}$/;
 
 const field = (message: unknown, name: string): unknown =>
   typeof message === 'object' && message !== null ? (message as Record<string, unknown>)[name] : undefined;
@@ -79,9 +78,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
           at: deps.clock.now().getTime(),
           keyId: known ? keyId : null,
           kind: refusalKind(message),
-          contentSha256: createHash('sha256')
-            .update(JSON.stringify(message) ?? '', 'utf8')
-            .digest('hex'),
+          contentSha256: contentSha256(JSON.stringify(message) ?? ''),
           request: typeof op === 'string' ? { op: op.slice(0, 32) } : {},
           outcome: 'refused',
           reason: code.slice(0, 64),

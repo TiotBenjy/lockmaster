@@ -105,7 +105,8 @@ describe("SEC-07 : l'application n'importe jamais src/signer/", () => {
       .flatMap((module) => module.dependencies.map((dependency) => `${module.source} -> ${dependency.resolved}`))
       .filter((edge) => edge.includes('-> src/signer/'));
     expect(fromApplication).toEqual([]);
-  });
+    // Analyse de tout src/ : plusieurs secondes quand la suite complète charge la machine.
+  }, 60_000);
 
   it("le bundle de l'application (src/main.ts) n'embarque aucun fichier de src/signer/", async () => {
     const application = await bundledInputs(REPO_ROOT, 'src/main.ts');

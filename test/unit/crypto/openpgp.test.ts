@@ -11,6 +11,7 @@ import {
   readOpenPgpPublicKey,
   verifyClearsigned,
   verifyDetached,
+  verifyDetachedSignedAt,
 } from '../../../src/crypto/openpgp.js';
 
 const DATE = new Date('2026-11-22T10:00:00Z');
@@ -237,5 +238,59 @@ describe('signatures OpenPGP', () => {
       format: 'armored',
     });
     expect(await codeOf(() => clearsign(privateKey, RELEASE, DATE))).toBe('OPENPGP_KEY_INVALID');
+  });
+});
+
+describe("signature détachée datée d'une clé désignée (points de contrôle d'audit, SEC-21)", () => {
+  const HOUR = 3_600_000;
+
+  it('rend la date de création de la signature, vérifiée à cette date', async () => {
+    const signature = await detachSign(ed.privateKey, DATA, DATE);
+    expect(await verifyDetachedSignedAt(ed.publicKey, ed.fingerprint, DATA, signature)).toEqual(DATE);
+  });
+
+  it('une clé expirée depuis garde vérifiables les signatures faites pendant sa validité', async () => {
+    const during = new Date(DATE.getTime() + HOUR);
+    const signature = await detachSign(expired.privateKey, DATA, during);
+    expect(await verifyDetachedSignedAt(expired.publicKey, expired.fingerprint, DATA, signature)).toEqual(during);
+  });
+
+  it("refuse une clé dont l'empreinte n'est pas celle attendue, ou un trousseau de plusieurs clés", async () => {
+    const signature = await detachSign(ed.privateKey, DATA, DATE);
+    expect(await codeOf(() => verifyDetachedSignedAt(ed.publicKey, rsa.fingerprint, DATA, signature))).toBe(
+      'OPENPGP_KEY_INVALID',
+    );
+    const keyring = `${ed.publicKey}\n${rsa.publicKey}`;
+    expect(await codeOf(() => verifyDetachedSignedAt(keyring, ed.fingerprint, DATA, signature))).toBe(
+      'OPENPGP_KEY_INVALID',
+    );
+  });
+
+  it("refuse d'autres octets, la signature d'une autre clé, une signature illisible ou multiple", async () => {
+    const signature = await detachSign(ed.privateKey, DATA, DATE);
+    const changed = new TextEncoder().encode(`${RELEASE}x`);
+    const verify = (data: Uint8Array, armored: string) =>
+      codeOf(() => verifyDetachedSignedAt(ed.publicKey, ed.fingerprint, data, armored));
+    expect(await verify(changed, signature)).toBe('OPENPGP_SIGNATURE_INVALID');
+    expect(await verify(DATA, await detachSign(rsa.privateKey, DATA, DATE))).toBe('OPENPGP_SIGNATURE_INVALID');
+    expect(await verify(DATA, 'pas une signature')).toBe('OPENPGP_SIGNATURE_INVALID');
+    const signingKeys = await Promise.all(
+      [ed.privateKey, rsa.privateKey].map((armoredKey) => openpgp.readPrivateKey({ armoredKey })),
+    );
+    const message = await openpgp.createMessage({ binary: DATA });
+    const both = await openpgp.sign({ message, signingKeys, date: DATE, detached: true, format: 'armored' });
+    expect(await verify(DATA, both)).toBe('OPENPGP_SIGNATURE_INVALID');
+  });
+
+  it('refuse une clé révoquée, même pour une signature antérieure à la révocation', async () => {
+    const signature = await detachSign(ed.privateKey, DATA, DATE);
+    const { publicKey: revoked } = await openpgp.revokeKey({
+      key: await openpgp.readKey({ armoredKey: ed.publicKey }),
+      revocationCertificate: ed.revocationCertificate,
+      format: 'armored',
+    });
+    expect(await codeOf(() => verifyDetachedSignedAt(revoked, ed.fingerprint, DATA, signature))).toBe(
+      'OPENPGP_SIGNATURE_INVALID',
+    );
   });
 });
