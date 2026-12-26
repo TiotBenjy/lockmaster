@@ -7,6 +7,7 @@ import { configCheckCommand, configShowCommand } from './commands/config.js';
 import { healthcheckCommand } from './commands/healthcheck.js';
 import { initCommand } from './commands/init.js';
 import { keysGenMasterCommand } from './commands/keys.js';
+import { repoCreateCommand, repoListCommand } from './commands/repo.js';
 import { serveCommand } from './commands/serve.js';
 import type { CliRuntime, CommandContext } from './context.js';
 
@@ -74,6 +75,27 @@ const COMMANDS: readonly Command[] = [
     summary: "exporte l'audit en JSONL sur la sortie standard",
     run: auditExportCommand,
   },
+  {
+    words: ['repo', 'create'],
+    options: [
+      'config',
+      'name',
+      'format',
+      'distro',
+      'codename',
+      'arch',
+      'channels',
+      'components',
+      'origin-label',
+      'allowed-names',
+      'private',
+      'key-algorithm',
+    ],
+    allowRoot: false,
+    summary: 'crée un dépôt et fait générer sa clé par le signataire',
+    run: repoCreateCommand,
+  },
+  { words: ['repo', 'list'], options: ['config'], allowRoot: false, summary: 'liste les dépôts', run: repoListCommand },
 ];
 
 const OPTIONS = {
@@ -84,6 +106,17 @@ const OPTIONS = {
   anchor: { type: 'string' },
   'trusted-fingerprint': { type: 'string' },
   out: { type: 'string' },
+  name: { type: 'string' },
+  format: { type: 'string' },
+  distro: { type: 'string' },
+  codename: { type: 'string' },
+  arch: { type: 'string' },
+  channels: { type: 'string' },
+  components: { type: 'string' },
+  'origin-label': { type: 'string' },
+  'allowed-names': { type: 'string' },
+  private: { type: 'boolean' },
+  'key-algorithm': { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 } as const;
@@ -133,6 +166,7 @@ export async function runCli(argv: readonly string[], runtime: CliRuntime): Prom
       runtime.stderr.write(`erreur inattendue${code ? ` (${code})` : ''} : ${(error as Error).message}\n`);
       return EXIT.SOFTWARE;
     }
+    if (error.code === 'CLI_USAGE') return usageError(runtime, error.message);
     runtime.stderr.write(`${error.message}\n`);
     return CONFIG_ERROR.test(error.code) ? EXIT.CONFIG : EXIT.FAILURE;
   }
