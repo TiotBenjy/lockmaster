@@ -133,7 +133,6 @@ describe("SEC-06 et SEC-21 : clé d'audit unique, certificat de révocation jama
 
   const ensure = () =>
     ensureAuditKey({
-      db,
       signer: running.client,
       clock,
       actor: 'cli:root',

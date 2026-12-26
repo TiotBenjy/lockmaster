@@ -30,7 +30,7 @@ beforeEach(async () => {
   logs = new LogCapture();
   const logger = createLogger(testConfig().log, logs);
   const setup = sqliteWithMemoryAudit(db, new MemoryAudit());
-  const { key } = await ensureAuditKey({ db, signer: running.client, clock, actor: 'cli:root', logger, ...setup });
+  const { key } = await ensureAuditKey({ signer: running.client, clock, actor: 'cli:root', logger, ...setup });
   // L'audit en mémoire ne reconnaît que les clés d'audit connues à sa création.
   audit = new MemoryAudit([key.id]);
 });

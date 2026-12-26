@@ -43,7 +43,6 @@ beforeEach(() => {
 function deps(signer: KeyClient, recorder?: AuditRecorder): AuditKeyDeps {
   const shared = sqliteWithMemoryAudit(db, audit);
   return {
-    db,
     signer,
     recorder: recorder ?? shared.recorder,
     transaction: shared.transaction,

@@ -1,5 +1,4 @@
 import { readOpenPgpPublicKey } from '../crypto/openpgp.js';
-import type { Db } from '../db/connection.js';
 import { activeAuditKey, insertSigningKey, type SigningKeyRecord } from '../db/repos/signing-keys.js';
 import type { Tx } from '../db/tx.js';
 import { LockmasterError } from '../domain/errors.js';
@@ -23,7 +22,6 @@ import type { AuditRecorder } from './types.js';
 // révocation n'est rendu qu'à la génération : il n'est ni stocké, ni journalisé, ni audité.
 
 export interface AuditKeyDeps {
-  db: Db;
   signer: Pick<SignerClient, 'listKeys' | 'generateKey'>;
   recorder: AuditRecorder;
   /** Transaction de la base de l'application (`tx(db, fn)` en production). */
@@ -126,7 +124,9 @@ async function generate(deps: AuditKeyDeps): Promise<AuditKeyResult> {
 }
 
 export async function ensureAuditKey(deps: AuditKeyDeps): Promise<AuditKeyResult> {
-  const stored = activeAuditKey(deps.db);
+  // Lecture par la transaction fournie : en root, `lockmaster init` n'accède à la base que sous
+  // l'identité du service (src/cli/privileges.ts).
+  const stored = deps.transaction((t) => activeAuditKey(t));
   const remote = await auditKeysOf(deps.signer);
   if (stored !== null) {
     // L'empreinte lie la clé publique : la partie gardée est normalisée, le texte reçu peut différer.

@@ -31,7 +31,7 @@ beforeEach(async () => {
   running = await startTestSigner(clock);
   log = new SqliteAuditLog(db);
   const transaction = <T>(fn: Parameters<typeof tx<T>>[1]) => tx(db, fn);
-  await ensureAuditKey({ db, signer: running.client, recorder: log, transaction, clock, actor: 'cli:root', logger });
+  await ensureAuditKey({ signer: running.client, recorder: log, transaction, clock, actor: 'cli:root', logger });
 });
 afterEach(async () => {
   await running.stop();
