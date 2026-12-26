@@ -2,20 +2,20 @@ import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { apkKeyFingerprint, verifyApk } from '../../../src/crypto/apk-rsa.js';
-import { generateOpenPgpKey } from '../../../src/crypto/openpgp.js';
-import { createIdGenerator } from '../../../src/domain/id.js';
-import type { SignRequest } from '../../../src/domain/signer-protocol.js';
-import { writeCanonicalTar } from '../../../src/formats/common/tar-canonical.js';
-import { SignatureJournal } from '../../../src/signer/journal.js';
-import { SqliteKeyStore } from '../../../src/signer/keystore-sqlite.js';
-import { migrateSignerDatabase } from '../../../src/signer/migrations.js';
-import { type KeyGenerators, SignerOperations } from '../../../src/signer/operations.js';
-import { RateLimiter } from '../../../src/signer/rate-limit.js';
-import { SignerSigning } from '../../../src/signer/signing.js';
-import { runTransaction } from '../../../src/system/sqlite-tx.js';
-import { FakeRandom } from '../../fakes/random.js';
-import { DEFAULT_PKGINFO, pkginfoText } from '../../fixtures/builders/apk.js';
+import { apkKeyFingerprint, verifyApk } from '#crypto/apk-rsa.js';
+import { generateOpenPgpKey } from '#crypto/openpgp.js';
+import { createIdGenerator } from '#domain/id.js';
+import type { SignRequest } from '#domain/signer-protocol.js';
+import { writeCanonicalTar } from '#formats/common/tar-canonical.js';
+import { SignatureJournal } from '#signer/journal.js';
+import { SqliteKeyStore } from '#signer/keystore-sqlite.js';
+import { migrateSignerDatabase } from '#signer/migrations.js';
+import { type KeyGenerators, SignerOperations } from '#signer/operations.js';
+import { RateLimiter } from '#signer/rate-limit.js';
+import { SignerSigning } from '#signer/signing.js';
+import { runTransaction } from '#system/sqlite-tx.js';
+import { FakeRandom } from '#test/fakes/random.js';
+import { DEFAULT_PKGINFO, pkginfoText } from '#test/fixtures/builders/apk.js';
 
 // Demande `sign` RSA APK (ADR-0009) : apk-index (flux gzip n°2 d'APKINDEX.tar.gz, chaque P: conforme
 // aux motifs de la clé). Les paquets APK ne sont pas signés (ADR-0017). La signature rendue est celle d'abuild-sign : RSA PKCS#1 v1.5 SHA-256 des octets compressés.

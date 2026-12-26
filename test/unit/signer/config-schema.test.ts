@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
-import { schemaLeaves } from '../../../src/config/introspect.js';
-import { signerConfigSchema } from '../../../src/signer/config.js';
-import { REPO_ROOT } from '../../helpers/run-script.js';
+import { schemaLeaves } from '#config/introspect.js';
+import { signerConfigSchema } from '#signer/config.js';
+import { REPO_ROOT } from '#test/helpers/run-script.js';
 
 // Le schéma du signataire et deploy/signer.example.toml décrivent exactement les mêmes clés, avec
 // les mêmes valeurs par défaut (même garantie que pour l'application).

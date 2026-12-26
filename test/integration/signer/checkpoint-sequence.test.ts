@@ -2,17 +2,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { generateOpenPgpKey } from '../../../src/crypto/openpgp.js';
-import { createIdGenerator } from '../../../src/domain/id.js';
-import { SignatureJournal } from '../../../src/signer/journal.js';
-import { SqliteKeyStore } from '../../../src/signer/keystore-sqlite.js';
-import { migrateSignerDatabase } from '../../../src/signer/migrations.js';
-import { type KeyGenerators, SignerOperations } from '../../../src/signer/operations.js';
-import { RateLimiter } from '../../../src/signer/rate-limit.js';
-import { SignerSigning } from '../../../src/signer/signing.js';
-import { markSignerDatabase, openSignerDatabase, type SignerDb } from '../../../src/signer/store.js';
-import { runTransaction } from '../../../src/system/sqlite-tx.js';
-import { FakeRandom } from '../../fakes/random.js';
+import { generateOpenPgpKey } from '#crypto/openpgp.js';
+import { createIdGenerator } from '#domain/id.js';
+import { SignatureJournal } from '#signer/journal.js';
+import { SqliteKeyStore } from '#signer/keystore-sqlite.js';
+import { migrateSignerDatabase } from '#signer/migrations.js';
+import { type KeyGenerators, SignerOperations } from '#signer/operations.js';
+import { RateLimiter } from '#signer/rate-limit.js';
+import { SignerSigning } from '#signer/signing.js';
+import { markSignerDatabase, openSignerDatabase, type SignerDb } from '#signer/store.js';
+import { runTransaction } from '#system/sqlite-tx.js';
+import { FakeRandom } from '#test/fakes/random.js';
 
 // Points de contrôle d'audit monotones (SEC-21, ADR-0009 amendement du 2026-12-19, suite) : le signataire
 // refuse de signer un point de contrôle qui recule (seq ou at) ou qui donne un autre hachage pour un seq

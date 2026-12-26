@@ -1,9 +1,9 @@
-import { verifyDetached } from '../crypto/openpgp.js';
-import type { Tx } from '../db/tx.js';
-import { type CheckpointFields, type CheckpointPolicy, checkpointDue, checkpointPayload } from '../domain/audit.js';
-import { LockmasterError } from '../domain/errors.js';
-import type { Clock } from '../domain/ports.js';
-import type { Logger } from '../log.js';
+import { verifyDetached } from '#crypto/openpgp.js';
+import type { Tx } from '#db/tx.js';
+import { type CheckpointFields, type CheckpointPolicy, checkpointDue, checkpointPayload } from '#domain/audit.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { Clock } from '#domain/ports.js';
+import type { Logger } from '#log';
 import type { AuditReader, AuditRecorder, CheckpointRecord, CheckpointSigner, CheckpointWriter } from './types.js';
 
 // Points de contrôle signés de l'audit (docs/05 audit_checkpoint, SEC-21). Déroulé :

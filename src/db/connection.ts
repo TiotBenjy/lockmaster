@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Connexion SQLite (ADR-0002) : pragmas posés à chaque ouverture, marqueur d'initialisation
 // (PRAGMA application_id). Le schéma est appliqué par migrations.ts.

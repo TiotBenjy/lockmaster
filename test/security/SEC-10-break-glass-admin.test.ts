@@ -1,16 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { AuditRecorder } from '../../src/audit/types.js';
-import { BREAK_GLASS_GROUP, type BreakGlassDeps, ensureBreakGlassAdmin } from '../../src/auth/bootstrap.js';
-import { type PasswordHash, PasswordHasher } from '../../src/crypto/password.js';
-import { type Db, openDatabase } from '../../src/db/connection.js';
-import { migrateDatabase } from '../../src/db/migrations.js';
-import { createLocalAccount } from '../../src/db/repos/accounts.js';
-import { addGroupMember, breakGlassMembers, effectiveRoles, ensureLocalGroup } from '../../src/db/repos/groups.js';
-import { tx } from '../../src/db/tx.js';
-import { createIdGenerator } from '../../src/domain/id.js';
-import { FakeClock } from '../fakes/clock.js';
-import { FakeRandom } from '../fakes/random.js';
-import { auditTableRecorder } from '../helpers/audit-table.js';
+import type { AuditRecorder } from '#audit/types.js';
+import { BREAK_GLASS_GROUP, type BreakGlassDeps, ensureBreakGlassAdmin } from '#auth/bootstrap.js';
+import { type PasswordHash, PasswordHasher } from '#crypto/password.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { createLocalAccount } from '#db/repos/accounts.js';
+import { addGroupMember, breakGlassMembers, effectiveRoles, ensureLocalGroup } from '#db/repos/groups.js';
+import { tx } from '#db/tx.js';
+import { createIdGenerator } from '#domain/id.js';
+import { FakeClock } from '#test/fakes/clock.js';
+import { FakeRandom } from '#test/fakes/random.js';
+import { auditTableRecorder } from '#test/helpers/audit-table.js';
 
 // SEC-10 et ADR-0010 §4 (pièges A5, A8) : le premier admin, créé en local par `lockmaster init`, est un
 // compte local du groupe de secours `admins-secours` lié au rôle admin global, sans MFA inscrite (elle

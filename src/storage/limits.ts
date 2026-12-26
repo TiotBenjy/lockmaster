@@ -1,4 +1,4 @@
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 /**
  * Valide la limite de taille d'une écriture de blob : un entier positif sûr. Une limite NaN, infinie ou

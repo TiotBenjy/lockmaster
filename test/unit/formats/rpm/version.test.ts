@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { compareRpmEvr, formatRpmEvr, parseRpmEvr, rpmvercmp } from '../../../../src/formats/rpm/version.js';
+import { compareRpmEvr, formatRpmEvr, parseRpmEvr, rpmvercmp } from '#formats/rpm/version.js';
 
 const VECTORS = readFileSync(join(import.meta.dirname, '../../../fixtures/upstream/rpm/rpmvercmp.data'), 'utf8')
   .trim()

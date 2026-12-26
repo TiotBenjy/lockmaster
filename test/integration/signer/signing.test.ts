@@ -1,19 +1,19 @@
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { apkKeyFingerprint } from '../../../src/crypto/apk-rsa.js';
-import { generateOpenPgpKey, verifyClearsigned, verifyDetached } from '../../../src/crypto/openpgp.js';
-import { createIdGenerator } from '../../../src/domain/id.js';
-import type { SignRequest } from '../../../src/domain/signer-protocol.js';
-import { formatReleaseDate } from '../../../src/formats/deb/release.js';
-import { SignatureJournal } from '../../../src/signer/journal.js';
-import { SqliteKeyStore } from '../../../src/signer/keystore-sqlite.js';
-import { migrateSignerDatabase } from '../../../src/signer/migrations.js';
-import { type KeyGenerators, SignerOperations } from '../../../src/signer/operations.js';
-import { RateLimiter } from '../../../src/signer/rate-limit.js';
-import { SignerSigning } from '../../../src/signer/signing.js';
-import { runTransaction } from '../../../src/system/sqlite-tx.js';
-import { FakeRandom } from '../../fakes/random.js';
+import { apkKeyFingerprint } from '#crypto/apk-rsa.js';
+import { generateOpenPgpKey, verifyClearsigned, verifyDetached } from '#crypto/openpgp.js';
+import { createIdGenerator } from '#domain/id.js';
+import type { SignRequest } from '#domain/signer-protocol.js';
+import { formatReleaseDate } from '#formats/deb/release.js';
+import { SignatureJournal } from '#signer/journal.js';
+import { SqliteKeyStore } from '#signer/keystore-sqlite.js';
+import { migrateSignerDatabase } from '#signer/migrations.js';
+import { type KeyGenerators, SignerOperations } from '#signer/operations.js';
+import { RateLimiter } from '#signer/rate-limit.js';
+import { SignerSigning } from '#signer/signing.js';
+import { runTransaction } from '#system/sqlite-tx.js';
+import { FakeRandom } from '#test/fakes/random.js';
 
 // Demande `sign` (ADR-0009) : contrôles par type de demande avant toute signature, limite de débit par
 // clé, signature journalisée. Les refus sont journalisés par le routeur (socket-operations.test.ts).

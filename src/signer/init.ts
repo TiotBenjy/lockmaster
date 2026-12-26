@@ -1,9 +1,9 @@
 import { existsSync, lstatSync, mkdirSync, type Stats } from 'node:fs';
-import { readSecretFile } from '../config/secret-file.js';
-import { generateMasterKeyText, parseMasterKey } from '../crypto/master-key.js';
-import { LockmasterError } from '../domain/errors.js';
-import type { Clock } from '../domain/ports.js';
-import { writeNewFile } from '../system/files.js';
+import { readSecretFile } from '#config/secret-file.js';
+import { generateMasterKeyText, parseMasterKey } from '#crypto/master-key.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { Clock } from '#domain/ports.js';
+import { writeNewFile } from '#system/files.js';
 import { signerSystemClock } from './clock.js';
 import type { SignerConfig } from './config.js';
 import { recordMasterKeyCheck, verifyMasterKey } from './master-key-check.js';

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { seal, unseal } from '../crypto/seal.js';
-import { LockmasterError } from '../domain/errors.js';
-import { runTransaction } from '../system/sqlite-tx.js';
+import { seal, unseal } from '#crypto/seal.js';
+import { LockmasterError } from '#domain/errors.js';
+import { runTransaction } from '#system/sqlite-tx.js';
 import {
   type KeyIdentity,
   type KeyRecord,

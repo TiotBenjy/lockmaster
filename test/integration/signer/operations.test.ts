@@ -1,16 +1,16 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { apkKeyFingerprint } from '../../../src/crypto/apk-rsa.js';
-import { generateOpenPgpKey, type OpenPgpKeyType } from '../../../src/crypto/openpgp.js';
-import { createIdGenerator } from '../../../src/domain/id.js';
-import type { GenerateKeyRequest } from '../../../src/domain/signer-protocol.js';
-import { SignatureJournal } from '../../../src/signer/journal.js';
-import { SqliteKeyStore } from '../../../src/signer/keystore-sqlite.js';
-import { migrateSignerDatabase } from '../../../src/signer/migrations.js';
-import { type KeyGenerators, SignerOperations } from '../../../src/signer/operations.js';
-import { runTransaction } from '../../../src/system/sqlite-tx.js';
-import { FakeRandom } from '../../fakes/random.js';
+import { apkKeyFingerprint } from '#crypto/apk-rsa.js';
+import { generateOpenPgpKey, type OpenPgpKeyType } from '#crypto/openpgp.js';
+import { createIdGenerator } from '#domain/id.js';
+import type { GenerateKeyRequest } from '#domain/signer-protocol.js';
+import { SignatureJournal } from '#signer/journal.js';
+import { SqliteKeyStore } from '#signer/keystore-sqlite.js';
+import { migrateSignerDatabase } from '#signer/migrations.js';
+import { type KeyGenerators, SignerOperations } from '#signer/operations.js';
+import { runTransaction } from '#system/sqlite-tx.js';
+import { FakeRandom } from '#test/fakes/random.js';
 
 // Opérations de gestion des clés du signataire (ADR-0009) : génération, rotation, retrait, état et
 // journal. Générateurs rapides injectés (Ed25519, RSA 2048) ; la production utilise RSA 4096.

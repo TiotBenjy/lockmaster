@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeTree, runScript } from '../../helpers/run-script.js';
+import { makeTree, runScript } from '#test/helpers/run-script.js';
 
 const SCRIPT = 'scripts/check-licenses.mjs';
 const cleanups: Array<() => void> = [];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseTar, safeRelativePath, type TarOptions } from '../../../../src/formats/common/tar.js';
-import { buildTar, paxRecords, type TarSpec, tarEntry } from '../../../fixtures/builders/tar.js';
+import { parseTar, safeRelativePath, type TarOptions } from '#formats/common/tar.js';
+import { buildTar, paxRecords, type TarSpec, tarEntry } from '#test/fixtures/builders/tar.js';
 
 /** Chemin de plus de 100 octets : le champ ustar n'en garde que le début (comme GNU tar). */
 const LONG = `./${'dossier/'.repeat(14)}fichier`;

@@ -1,5 +1,5 @@
 import * as openpgp from 'openpgp';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Primitives OpenPGP (docs/02 §3.3, docs/03 §5) : clés de signature des dépôts APT/RPM et de l'audit,
 // signatures en clair (InRelease) et détachées en armure (Release.gpg, repomd.xml.asc), vérification

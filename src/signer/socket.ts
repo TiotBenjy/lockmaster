@@ -1,8 +1,8 @@
 import { lstatSync, type Stats, unlinkSync } from 'node:fs';
 import type { Server } from 'node:net';
 import { dirname } from 'node:path';
-import { LockmasterError } from '../domain/errors.js';
-import { resolveGroup } from '../system/groups.js';
+import { LockmasterError } from '#domain/errors.js';
+import { resolveGroup } from '#system/groups.js';
 import { assertUnixListener } from './activation.js';
 
 // Écoute sur un chemin (--socket, conteneurs). Garanties (ADR-0009, docs/02 §3.7 bis) :

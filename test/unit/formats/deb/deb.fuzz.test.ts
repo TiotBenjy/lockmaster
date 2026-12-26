@@ -1,13 +1,13 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { FormatError } from '../../../../src/formats/common/errors.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { BufferSource } from '../../../../src/formats/common/source.js';
-import { parseControl } from '../../../../src/formats/deb/control.js';
-import { debFormat } from '../../../../src/formats/deb/format.js';
-import { parseDebRelations } from '../../../../src/formats/deb/relations.js';
-import { compareDebVersion } from '../../../../src/formats/deb/version.js';
-import { buildDeb } from '../../../fixtures/builders/deb.js';
+import { FormatError } from '#formats/common/errors.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { parseControl } from '#formats/deb/control.js';
+import { debFormat } from '#formats/deb/format.js';
+import { parseDebRelations } from '#formats/deb/relations.js';
+import { compareDebVersion } from '#formats/deb/version.js';
+import { buildDeb } from '#test/fixtures/builders/deb.js';
 
 const runs = Number(process.env['FC_NUM_RUNS'] ?? 300);
 const limits = DEFAULT_LIMITS;

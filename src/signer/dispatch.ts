@@ -1,7 +1,7 @@
-import type { Clock } from '../domain/ports.js';
-import { parseRequest } from '../domain/signer-protocol.js';
-import { KEY_ID } from '../domain/signing-key.js';
-import type { Logger } from '../log.js';
+import type { Clock } from '#domain/ports.js';
+import { parseRequest } from '#domain/signer-protocol.js';
+import { KEY_ID } from '#domain/signing-key.js';
+import type { Logger } from '#log';
 import { contentSha256, type JournalKind, SIGNATURE_KINDS, type SignatureJournal } from './journal.js';
 import type { KeyStore } from './keystore.js';
 import type { SignerOperations } from './operations.js';

@@ -1,5 +1,5 @@
 import type { EventEmitter } from 'node:events';
-import type { Logger } from '../log.js';
+import type { Logger } from '#log';
 
 // Conception « crash-only » (docs/01 §4) :
 //  - exception ou rejet non géré : journalisation puis arrêt immédiat (code 70), jamais de poursuite

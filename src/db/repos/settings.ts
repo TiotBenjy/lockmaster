@@ -1,5 +1,5 @@
-import { LockmasterError } from '../../domain/errors.js';
-import { isReservedSetting } from '../../domain/settings.js';
+import { LockmasterError } from '#domain/errors.js';
+import { isReservedSetting } from '#domain/settings.js';
 import type { Db } from '../connection.js';
 import { first, qb, run } from '../query.js';
 

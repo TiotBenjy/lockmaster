@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
-import { LockmasterError } from '../domain/errors.js';
-import { runTransaction } from '../system/sqlite-tx.js';
+import { LockmasterError } from '#domain/errors.js';
+import { runTransaction } from '#system/sqlite-tx.js';
 
 // Limite de débit des signatures par clé et par minute (ADR-0009, table rate_window) : chaque demande
 // `sign` sur une clé connue compte, refus compris, dans sa propre transaction (un refus ultérieur ne

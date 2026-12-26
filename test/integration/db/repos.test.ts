@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { PasswordHash } from '../../../src/crypto/password.js';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import { createLocalAccount, findAccountByUsername, type NewLocalAccount } from '../../../src/db/repos/accounts.js';
+import type { PasswordHash } from '#crypto/password.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { createLocalAccount, findAccountByUsername, type NewLocalAccount } from '#db/repos/accounts.js';
 import {
   addGroupMember,
   breakGlassMembers,
@@ -12,8 +12,8 @@ import {
   ensureLocalGroup,
   findLocalGroup,
   hasGlobalGroupRole,
-} from '../../../src/db/repos/groups.js';
-import { getSetting, putSetting } from '../../../src/db/repos/settings.js';
+} from '#db/repos/groups.js';
+import { getSetting, putSetting } from '#db/repos/settings.js';
 
 let db: Db;
 beforeEach(() => {

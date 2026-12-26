@@ -3,22 +3,22 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { apkKeyFingerprint } from '../../src/crypto/apk-rsa.js';
-import { parseMasterKey } from '../../src/crypto/master-key.js';
-import { generateOpenPgpKey } from '../../src/crypto/openpgp.js';
-import { encodeFrame } from '../../src/domain/signer-protocol.js';
-import { writeCanonicalTar } from '../../src/formats/common/tar-canonical.js';
-import { formatReleaseDate } from '../../src/formats/deb/release.js';
-import { loadSignerConfig } from '../../src/signer/config.js';
-import { SignatureJournal } from '../../src/signer/journal.js';
-import { SqliteKeyStore } from '../../src/signer/keystore-sqlite.js';
-import type { KeyGenerators } from '../../src/signer/operations.js';
-import { startSigner } from '../../src/signer/server.js';
-import { openSignerDatabase } from '../../src/signer/store.js';
-import { DEFAULT_PKGINFO, pkginfoText } from '../fixtures/builders/apk.js';
-import { LogCapture } from '../helpers/deps.js';
-import { keyBytes, leakScanner, secretLines } from '../helpers/private-key-leaks.js';
-import { rawExchange, signerCli, signerInstallation } from '../helpers/signer.js';
+import { apkKeyFingerprint } from '#crypto/apk-rsa.js';
+import { parseMasterKey } from '#crypto/master-key.js';
+import { generateOpenPgpKey } from '#crypto/openpgp.js';
+import { encodeFrame } from '#domain/signer-protocol.js';
+import { writeCanonicalTar } from '#formats/common/tar-canonical.js';
+import { formatReleaseDate } from '#formats/deb/release.js';
+import { loadSignerConfig } from '#signer/config.js';
+import { SignatureJournal } from '#signer/journal.js';
+import { SqliteKeyStore } from '#signer/keystore-sqlite.js';
+import type { KeyGenerators } from '#signer/operations.js';
+import { startSigner } from '#signer/server.js';
+import { openSignerDatabase } from '#signer/store.js';
+import { DEFAULT_PKGINFO, pkginfoText } from '#test/fixtures/builders/apk.js';
+import { LogCapture } from '#test/helpers/deps.js';
+import { keyBytes, leakScanner, secretLines } from '#test/helpers/private-key-leaks.js';
+import { rawExchange, signerCli, signerInstallation } from '#test/helpers/signer.js';
 
 // SEC-07 (docs/11, ADR-0009) : les clés privées n'existent que dans le signataire. Aucune opération du
 // socket ne rend une clé privée ; une demande non conforme est refusée ET journalisée ; les opérations

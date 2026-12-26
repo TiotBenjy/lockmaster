@@ -1,11 +1,11 @@
-import { readOpenPgpPublicKey } from '../crypto/openpgp.js';
-import { activeAuditKey, insertSigningKey, type SigningKeyRecord } from '../db/repos/signing-keys.js';
-import type { Tx } from '../db/tx.js';
-import { LockmasterError } from '../domain/errors.js';
-import type { Clock } from '../domain/ports.js';
-import type { PublicSigningKey } from '../domain/signer-protocol.js';
-import type { Logger } from '../log.js';
-import type { SignerClient } from '../signer-client/client.js';
+import { readOpenPgpPublicKey } from '#crypto/openpgp.js';
+import { activeAuditKey, insertSigningKey, type SigningKeyRecord } from '#db/repos/signing-keys.js';
+import type { Tx } from '#db/tx.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { Clock } from '#domain/ports.js';
+import type { PublicSigningKey } from '#domain/signer-protocol.js';
+import type { Logger } from '#log';
+import type { SignerClient } from '#signer-client/client.js';
 import type { AuditRecorder } from './types.js';
 
 // Clé d'audit dédiée (SEC-21, SEC-06, ADR-0009), pour `lockmaster init`. Idempotent :

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasForbiddenCharacter } from '../../../../src/formats/common/text.js';
+import { hasForbiddenCharacter } from '#formats/common/text.js';
 
 describe('hasForbiddenCharacter', () => {
   it('accepte le texte ordinaire, y compris hors du plan de base', () => {

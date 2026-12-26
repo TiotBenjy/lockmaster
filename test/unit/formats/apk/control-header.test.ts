@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { paxRecords, type TarSpec } from '../../../fixtures/builders/tar.js';
+import { paxRecords, type TarSpec } from '#test/fixtures/builders/tar.js';
 import { apkWith, codeOf, ELF, patchedFirstHeader, pkginfo } from './control-header.helpers.js';
 
 // Script forgé (ADR-0017, précision du 2026-12-19) : le membre de signature d'un .apk n'est ni signé ni

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeTree, runScript } from '../../helpers/run-script.js';
+import { makeTree, runScript } from '#test/helpers/run-script.js';
 
 // scripts/security-exception.mjs : propose les exceptions au délai de 7 jours pour les avis de CVSS au
 // moins 8,5 ou présents dans KEV (CONVENTIONS.md §Contenu externe). Entrées fournies par fichiers ici ;

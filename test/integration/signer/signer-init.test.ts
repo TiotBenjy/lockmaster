@@ -2,16 +2,16 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, write
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateMasterKeyText, parseMasterKey } from '../../../src/crypto/master-key.js';
-import { runSignerCli } from '../../../src/signer/cli.js';
-import { loadSignerConfig } from '../../../src/signer/config.js';
-import { SqliteKeyStore } from '../../../src/signer/keystore-sqlite.js';
-import { SIGNER_MIGRATIONS } from '../../../src/signer/migrations.js';
-import { startSigner } from '../../../src/signer/server.js';
-import { createSignerClient } from '../../../src/signer-client/client.js';
-import { applyMigrations } from '../../../src/system/sqlite-migrations.js';
-import { LogCapture } from '../../helpers/deps.js';
-import { signerInstallation } from '../../helpers/signer.js';
+import { generateMasterKeyText, parseMasterKey } from '#crypto/master-key.js';
+import { runSignerCli } from '#signer/cli.js';
+import { loadSignerConfig } from '#signer/config.js';
+import { SqliteKeyStore } from '#signer/keystore-sqlite.js';
+import { SIGNER_MIGRATIONS } from '#signer/migrations.js';
+import { startSigner } from '#signer/server.js';
+import { createSignerClient } from '#signer-client/client.js';
+import { applyMigrations } from '#system/sqlite-migrations.js';
+import { LogCapture } from '#test/helpers/deps.js';
+import { signerInstallation } from '#test/helpers/signer.js';
 
 // Initialisation du signataire selon ADR-0018. Paquets : `signer serve` s'initialise lui-même au
 // démarrage de son unité (base créée ou migrée), avec la clé transmise par LoadCredential= dans le dossier

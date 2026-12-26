@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Db, databasePath, openDatabase } from '../../src/db/connection.js';
-import { migrateDatabase } from '../../src/db/migrations.js';
-import { AUDIT_GENESIS, auditHash } from '../../src/domain/audit.js';
+import { type Db, databasePath, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { AUDIT_GENESIS, auditHash } from '#domain/audit.js';
 
 // SEC-21 (piège A7) : l'audit, ses points de contrôle et les décisions sont en ajout seul. Aucune requête
 // ne modifie, ne supprime ni ne remplace une ligne existante, et la ligne d'origine reste intacte. La base

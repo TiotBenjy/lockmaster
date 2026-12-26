@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type VerifyAuditOptions, verifyAudit } from '../../../src/audit/verify.js';
-import type { AuditEventTable } from '../../../src/db/schema.js';
-import { tx } from '../../../src/db/tx.js';
-import { auditHash, checkpointPayload } from '../../../src/domain/audit.js';
-import { FakeCheckpointKey, FakeCheckpointVerifier } from '../../fakes/checkpoint-verifier.js';
+import { type VerifyAuditOptions, verifyAudit } from '#audit/verify.js';
+import type { AuditEventTable } from '#db/schema.js';
+import { tx } from '#db/tx.js';
+import { auditHash, checkpointPayload } from '#domain/audit.js';
+import { FakeCheckpointKey, FakeCheckpointVerifier } from '#test/fakes/checkpoint-verifier.js';
 import { AUDIT_KEY_ID, AuditFixture, NOW } from './helpers.js';
 
 // `lockmaster audit verify` (SEC-21, docs/05) : chaque hachage recalculé depuis les colonnes stockées,

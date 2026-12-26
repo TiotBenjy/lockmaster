@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { applyMigrations, type Migration } from '../system/sqlite-migrations.js';
+import { applyMigrations, type Migration } from '#system/sqlite-migrations.js';
 import signer from './migrations/0001_signer.sql';
 import masterKeyCheck from './migrations/0002_master_key_check.sql';
 

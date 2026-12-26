@@ -1,12 +1,12 @@
-import { signApk } from '../crypto/apk-rsa.js';
-import { clearsign, detachSign } from '../crypto/openpgp.js';
-import { canonicalJson } from '../domain/canonical-json.js';
-import { LockmasterError } from '../domain/errors.js';
-import type { SignRequest } from '../domain/signer-protocol.js';
-import { nameAllowed } from '../domain/signing-key.js';
-import { type ApkClaims, readApkIndexArchive } from '../formats/apk/signing-input.js';
-import { DEFAULT_LIMITS } from '../formats/common/limits.js';
-import { type ParsedRelease, parseRelease } from '../formats/deb/release.js';
+import { signApk } from '#crypto/apk-rsa.js';
+import { clearsign, detachSign } from '#crypto/openpgp.js';
+import { canonicalJson } from '#domain/canonical-json.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { SignRequest } from '#domain/signer-protocol.js';
+import { nameAllowed } from '#domain/signing-key.js';
+import { type ApkClaims, readApkIndexArchive } from '#formats/apk/signing-input.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { type ParsedRelease, parseRelease } from '#formats/deb/release.js';
 import type { KeyRecord } from './keystore.js';
 
 // Contrôles par type de demande, avant toute signature (ADR-0009, tableau « Ce que le signataire vérifie

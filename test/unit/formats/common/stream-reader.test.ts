@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FormatError } from '../../../../src/formats/common/errors.js';
-import { StreamReader } from '../../../../src/formats/common/stream-reader.js';
+import { FormatError } from '#formats/common/errors.js';
+import { StreamReader } from '#formats/common/stream-reader.js';
 
 async function* pieces(...parts: string[]): AsyncGenerator<Uint8Array> {
   for (const part of parts) yield Buffer.from(part, 'latin1');

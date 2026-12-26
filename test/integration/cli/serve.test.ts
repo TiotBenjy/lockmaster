@@ -3,10 +3,10 @@ import os from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startServer } from '../../../src/cli/commands/serve.js';
-import { loadConfig } from '../../../src/config/load.js';
-import { cli, freePort, installation } from '../../helpers/cli.js';
-import { readyForInit } from '../../helpers/init.js';
+import { startServer } from '#cli/commands/serve.js';
+import { loadConfig } from '#config/load.js';
+import { cli, freePort, installation } from '#test/helpers/cli.js';
+import { readyForInit } from '#test/helpers/init.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {

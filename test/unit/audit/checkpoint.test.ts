@@ -1,12 +1,12 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { type CheckpointDeps, checkpointIfDue, createCheckpoint } from '../../../src/audit/checkpoint.js';
-import type { CheckpointSigner } from '../../../src/audit/types.js';
-import { LockmasterError } from '../../../src/domain/errors.js';
-import { createLogger } from '../../../src/log.js';
-import { MemoryAudit } from '../../fakes/audit.js';
-import { FakeCheckpointSigner } from '../../fakes/checkpoint-signer.js';
-import { FakeClock } from '../../fakes/clock.js';
-import { LogCapture, testConfig } from '../../helpers/deps.js';
+import { type CheckpointDeps, checkpointIfDue, createCheckpoint } from '#audit/checkpoint.js';
+import type { CheckpointSigner } from '#audit/types.js';
+import { LockmasterError } from '#domain/errors.js';
+import { createLogger } from '#log';
+import { MemoryAudit } from '#test/fakes/audit.js';
+import { FakeCheckpointSigner } from '#test/fakes/checkpoint-signer.js';
+import { FakeClock } from '#test/fakes/clock.js';
+import { LogCapture, testConfig } from '#test/helpers/deps.js';
 
 // Service des points de contrôle (SEC-21) : signature demandée hors transaction, vérifiée avec la clé
 // publique d'audit, puis point de contrôle et entrée `audit.checkpoint` écrits dans la même transaction.

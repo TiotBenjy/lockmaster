@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { apkFormat } from '../../../../src/formats/apk/format.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { BufferSource } from '../../../../src/formats/common/source.js';
-import { buildApk, DEFAULT_DATA, DEFAULT_PKGINFO, pkginfoText } from '../../../fixtures/builders/apk.js';
-import { buildTar, type TarSpec } from '../../../fixtures/builders/tar.js';
+import { apkFormat } from '#formats/apk/format.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { buildApk, DEFAULT_DATA, DEFAULT_PKGINFO, pkginfoText } from '#test/fixtures/builders/apk.js';
+import { buildTar, type TarSpec } from '#test/fixtures/builders/tar.js';
 
 // Outils communs aux tests du premier en-tête du membre contrôle APK (script forgé, ADR-0017).
 

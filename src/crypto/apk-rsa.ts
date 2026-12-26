@@ -7,7 +7,7 @@ import {
   sign,
   verify,
 } from 'node:crypto';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Signature APK (docs/02 §3.3, docs/03 §4.3) : RSA 4096, PKCS#1 v1.5 avec SHA-256, la forme des
 // signatures `.SIGN.RSA256.<clé>.pub` d'apk-tools (équivalent de `openssl dgst -sha256 -sign`). La clé

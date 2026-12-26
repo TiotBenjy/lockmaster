@@ -6,13 +6,7 @@ import {
   type KeyPairKeyObjectResult,
 } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-  type ApkRsaKey,
-  apkKeyFingerprint,
-  generateApkRsaKey,
-  signApk,
-  verifyApk,
-} from '../../../src/crypto/apk-rsa.js';
+import { type ApkRsaKey, apkKeyFingerprint, generateApkRsaKey, signApk, verifyApk } from '#crypto/apk-rsa.js';
 
 let key: ApkRsaKey;
 let other: ApkRsaKey;

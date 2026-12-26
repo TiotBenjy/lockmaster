@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ensureAuditKey } from '../../../src/audit/audit-key.js';
-import { createCheckpoint } from '../../../src/audit/checkpoint.js';
-import { OpenPgpCheckpointVerifier } from '../../../src/audit/checkpoint-verifier.js';
-import { SignerCheckpointSigner } from '../../../src/audit/signer-checkpoint.js';
-import { SqliteAuditLog } from '../../../src/audit/sqlite-audit-log.js';
-import { verifyAudit } from '../../../src/audit/verify.js';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import { activeAuditKey } from '../../../src/db/repos/signing-keys.js';
-import { tx } from '../../../src/db/tx.js';
-import { createLogger } from '../../../src/log.js';
-import { LogCapture, testConfig } from '../../helpers/deps.js';
-import { startTestSigner, type TestSigner } from '../../helpers/test-signer.js';
+import { ensureAuditKey } from '#audit/audit-key.js';
+import { createCheckpoint } from '#audit/checkpoint.js';
+import { OpenPgpCheckpointVerifier } from '#audit/checkpoint-verifier.js';
+import { SignerCheckpointSigner } from '#audit/signer-checkpoint.js';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import { verifyAudit } from '#audit/verify.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { activeAuditKey } from '#db/repos/signing-keys.js';
+import { tx } from '#db/tx.js';
+import { createLogger } from '#log';
+import { LogCapture, testConfig } from '#test/helpers/deps.js';
+import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
 // Les deux moitiés de l'audit ensemble, sur la vraie base : clé d'audit créée par ensureAuditKey, entrées
 // et points de contrôle écrits par SqliteAuditLog, points signés par le vrai signataire ; verifyAudit les

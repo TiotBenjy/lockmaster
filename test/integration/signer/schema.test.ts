@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { migrateSignerDatabase, SIGNER_MIGRATIONS } from '../../../src/signer/migrations.js';
-import { REPO_ROOT } from '../../helpers/run-script.js';
+import { migrateSignerDatabase, SIGNER_MIGRATIONS } from '#signer/migrations.js';
+import { REPO_ROOT } from '#test/helpers/run-script.js';
 
 // Schéma de la base du signataire (docs/05 §Base du service de signature, ADR-0009) : 0001_signer.sql
 // reproduit exactement le document, et le journal de signatures est en ajout seul.

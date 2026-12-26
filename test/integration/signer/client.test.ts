@@ -3,9 +3,9 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LockmasterError } from '../../../src/domain/errors.js';
-import { encodeFrame, MAX_FRAME_BYTES } from '../../../src/domain/signer-protocol.js';
-import { createSignerClient, signerRequest } from '../../../src/signer-client/client.js';
+import { LockmasterError } from '#domain/errors.js';
+import { encodeFrame, MAX_FRAME_BYTES } from '#domain/signer-protocol.js';
+import { createSignerClient, signerRequest } from '#signer-client/client.js';
 
 // Le client ne doit jamais rester bloqué : signataire qui ferme sans répondre, qui répond goutte à
 // goutte, ou message trop gros. Chaque cas se termine par un rejet typé, jamais par une exception

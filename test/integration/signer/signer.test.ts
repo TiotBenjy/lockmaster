@@ -3,13 +3,13 @@ import { createConnection } from 'node:net';
 import { basename, dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { encodeFrame } from '../../../src/domain/signer-protocol.js';
-import { loadSignerConfig } from '../../../src/signer/config.js';
-import { startSigner } from '../../../src/signer/server.js';
-import { openSignerDatabase } from '../../../src/signer/store.js';
-import { createSignerClient } from '../../../src/signer-client/client.js';
-import { LogCapture } from '../../helpers/deps.js';
-import { decodeResponse, orphanSocket, rawExchange, signerCli, signerInstallation } from '../../helpers/signer.js';
+import { encodeFrame } from '#domain/signer-protocol.js';
+import { loadSignerConfig } from '#signer/config.js';
+import { startSigner } from '#signer/server.js';
+import { openSignerDatabase } from '#signer/store.js';
+import { createSignerClient } from '#signer-client/client.js';
+import { LogCapture } from '#test/helpers/deps.js';
+import { decodeResponse, orphanSocket, rawExchange, signerCli, signerInstallation } from '#test/helpers/signer.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {

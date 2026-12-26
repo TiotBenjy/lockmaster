@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { waitForSigner } from '../../../src/cli/init/audit-and-admin.js';
+import { waitForSigner } from '#cli/init/audit-and-admin.js';
 
 // Le signataire peut démarrer juste avant `lockmaster init` (compose up -d signer, activation du
 // socket) : init le relance quelques fois dans une fenêtre bornée, puis échoue (SIGNER_UNAVAILABLE).

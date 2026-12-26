@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { createLogger } from '../../../src/log.js';
-import { installProcessHandlers } from '../../../src/process/lifecycle.js';
-import { LogCapture } from '../../helpers/deps.js';
+import { createLogger } from '#log';
+import { installProcessHandlers } from '#process/lifecycle.js';
+import { LogCapture } from '#test/helpers/deps.js';
 
 function setup(onShutdown: () => Promise<void>, shutdownTimeoutMs = 1000) {
   const proc = new EventEmitter();

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { BufferSource } from '../../../../src/formats/common/source.js';
-import { debFormat } from '../../../../src/formats/deb/format.js';
-import { describePackageFormatContract } from '../../../contracts/package-format.contract.js';
-import type { ArEntry } from '../../../fixtures/builders/ar.js';
-import { buildDeb, DEFAULT_CONTROL, type DebSpec } from '../../../fixtures/builders/deb.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { debFormat } from '#formats/deb/format.js';
+import { describePackageFormatContract } from '#test/contracts/package-format.contract.js';
+import type { ArEntry } from '#test/fixtures/builders/ar.js';
+import { buildDeb, DEFAULT_CONTROL, type DebSpec } from '#test/fixtures/builders/deb.js';
 
 const SCRIPT = '#!/bin/sh\necho MARQUEUR-SEC01\n';
 

@@ -1,20 +1,20 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { ensureAuditKey } from '../../src/audit/audit-key.js';
-import { type CheckpointDeps, createCheckpoint } from '../../src/audit/checkpoint.js';
-import type { CheckpointSigner } from '../../src/audit/types.js';
-import { verifyDetached } from '../../src/crypto/openpgp.js';
-import { type Db, openDatabase } from '../../src/db/connection.js';
-import { migrateDatabase } from '../../src/db/migrations.js';
-import { activeAuditKey } from '../../src/db/repos/signing-keys.js';
-import { checkpointPayload } from '../../src/domain/audit.js';
-import { createLogger } from '../../src/log.js';
-import { MemoryAudit } from '../fakes/audit.js';
-import { FakeCheckpointSigner } from '../fakes/checkpoint-signer.js';
-import { FakeClock } from '../fakes/clock.js';
-import { sqliteWithMemoryAudit } from '../helpers/audit-tx.js';
-import { LogCapture, testConfig } from '../helpers/deps.js';
-import { keyBytes, secretLines } from '../helpers/private-key-leaks.js';
-import { startTestSigner, type TestSigner } from '../helpers/test-signer.js';
+import { ensureAuditKey } from '#audit/audit-key.js';
+import { type CheckpointDeps, createCheckpoint } from '#audit/checkpoint.js';
+import type { CheckpointSigner } from '#audit/types.js';
+import { verifyDetached } from '#crypto/openpgp.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { activeAuditKey } from '#db/repos/signing-keys.js';
+import { checkpointPayload } from '#domain/audit.js';
+import { createLogger } from '#log';
+import { MemoryAudit } from '#test/fakes/audit.js';
+import { FakeCheckpointSigner } from '#test/fakes/checkpoint-signer.js';
+import { FakeClock } from '#test/fakes/clock.js';
+import { sqliteWithMemoryAudit } from '#test/helpers/audit-tx.js';
+import { LogCapture, testConfig } from '#test/helpers/deps.js';
+import { keyBytes, secretLines } from '#test/helpers/private-key-leaks.js';
+import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
 // SEC-21 et SEC-06 (docs/11, ADR-0009) : un point de contrôle n'est écrit que si sa signature se vérifie
 // avec la clé publique d'audit gardée par l'application ; une signature d'une autre clé, un contenu signé

@@ -7,10 +7,10 @@ import {
   type KeyPurpose,
   type KeyState,
   validateKeyLine,
-} from '../domain/signing-key.js';
+} from '#domain/signing-key.js';
 
-export type { KeyIdentity, KeyKind, KeyPurpose, KeyState, RepoFormat } from '../domain/signing-key.js';
-export { validateKeyLine } from '../domain/signing-key.js';
+export type { KeyIdentity, KeyKind, KeyPurpose, KeyState, RepoFormat } from '#domain/signing-key.js';
+export { validateKeyLine } from '#domain/signing-key.js';
 
 // Interface KeyStore du signataire (docs/01 §6, ADR-0009) : stocker, lire la partie publique, déchiffrer
 // pour signer, changer l'état. L'identité liée à une clé (dépôt, format, Origin/Label, noms autorisés) est

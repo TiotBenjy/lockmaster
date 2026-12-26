@@ -1,5 +1,5 @@
-import type { Tx } from '../db/tx.js';
-import type { AuditEventInput, CheckpointFields } from '../domain/audit.js';
+import type { Tx } from '#db/tx.js';
+import type { AuditEventInput, CheckpointFields } from '#domain/audit.js';
 
 // Interfaces de l'audit chaîné (docs/05 audit_event et audit_checkpoint, invariant 9, SEC-21), petites et
 // orientées usage (CONVENTIONS.md §SOLID, I) : écrire une entrée, lire la chaîne, ajouter un point de
@@ -18,7 +18,7 @@ import type { AuditEventInput, CheckpointFields } from '../domain/audit.js';
 // AUDIT_CHAIN_MISMATCH (refus du chaînage par la base : base altérée), AUDIT_FILTER_INVALID (filtre de
 // `list`), AUDIT_WRITE_FAILED (autre échec d'écriture, cause gardée pour le journal de l'opérateur).
 
-export type { AuditEventInput, CheckpointFields } from '../domain/audit.js';
+export type { AuditEventInput, CheckpointFields } from '#domain/audit.js';
 
 /** Entrée enregistrée ; `details` sous sa forme canonique (clés triées). */
 export interface AuditRecord {

@@ -1,6 +1,6 @@
-import type { CheckpointSigner } from '../../src/audit/types.js';
-import { detachSign, generateOpenPgpKey } from '../../src/crypto/openpgp.js';
-import { type CheckpointFields, checkpointPayload } from '../../src/domain/audit.js';
+import type { CheckpointSigner } from '#audit/types.js';
+import { detachSign, generateOpenPgpKey } from '#crypto/openpgp.js';
+import { type CheckpointFields, checkpointPayload } from '#domain/audit.js';
 
 /**
  * Signataire de points de contrôle en mémoire, avec une vraie clé OpenPGP Ed25519 de test : les

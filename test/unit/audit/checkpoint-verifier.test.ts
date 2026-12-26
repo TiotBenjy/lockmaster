@@ -1,9 +1,9 @@
-import { OpenPgpCheckpointVerifier } from '../../../src/audit/checkpoint-verifier.js';
-import { detachSign, generateOpenPgpKey } from '../../../src/crypto/openpgp.js';
+import { OpenPgpCheckpointVerifier } from '#audit/checkpoint-verifier.js';
+import { detachSign, generateOpenPgpKey } from '#crypto/openpgp.js';
 import {
   type CheckpointTestKey,
   describeCheckpointVerifierContract,
-} from '../../contracts/checkpoint-verifier.contract.js';
+} from '#test/contracts/checkpoint-verifier.contract.js';
 
 // Vérification OpenPGP des points de contrôle d'audit (SEC-21) : clés Ed25519 créées avant la date signée.
 

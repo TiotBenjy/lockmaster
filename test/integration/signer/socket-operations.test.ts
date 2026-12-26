@@ -2,19 +2,19 @@ import { generateKeyPairSync } from 'node:crypto';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { apkKeyFingerprint, verifyApk } from '../../../src/crypto/apk-rsa.js';
-import { generateOpenPgpKey, verifyClearsigned, verifyDetached } from '../../../src/crypto/openpgp.js';
-import { encodeFrame } from '../../../src/domain/signer-protocol.js';
-import { writeCanonicalTar } from '../../../src/formats/common/tar-canonical.js';
-import { formatReleaseDate } from '../../../src/formats/deb/release.js';
-import { loadSignerConfig } from '../../../src/signer/config.js';
-import { SignatureJournal } from '../../../src/signer/journal.js';
-import type { KeyGenerators } from '../../../src/signer/operations.js';
-import { startSigner } from '../../../src/signer/server.js';
-import { openSignerDatabase } from '../../../src/signer/store.js';
-import { createSignerClient } from '../../../src/signer-client/client.js';
-import { LogCapture } from '../../helpers/deps.js';
-import { rawExchange, signerCli, signerInstallation } from '../../helpers/signer.js';
+import { apkKeyFingerprint, verifyApk } from '#crypto/apk-rsa.js';
+import { generateOpenPgpKey, verifyClearsigned, verifyDetached } from '#crypto/openpgp.js';
+import { encodeFrame } from '#domain/signer-protocol.js';
+import { writeCanonicalTar } from '#formats/common/tar-canonical.js';
+import { formatReleaseDate } from '#formats/deb/release.js';
+import { loadSignerConfig } from '#signer/config.js';
+import { SignatureJournal } from '#signer/journal.js';
+import type { KeyGenerators } from '#signer/operations.js';
+import { startSigner } from '#signer/server.js';
+import { openSignerDatabase } from '#signer/store.js';
+import { createSignerClient } from '#signer-client/client.js';
+import { LogCapture } from '#test/helpers/deps.js';
+import { rawExchange, signerCli, signerInstallation } from '#test/helpers/signer.js';
 
 // Opérations de gestion des clés sur le socket du signataire (ADR-0009) : réponses sans clé privée,
 // et tout refus d'une demande reçue en entier est journalisé, même sans clé connue.

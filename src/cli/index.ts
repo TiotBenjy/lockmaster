@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
+import { LockmasterError } from '#domain/errors.js';
+import { EXIT } from '#system/exit-codes.js';
 import packageJson from '../../package.json' with { type: 'json' };
-import { LockmasterError } from '../domain/errors.js';
-import { EXIT } from '../system/exit-codes.js';
 import { auditExportCommand, auditVerifyCommand } from './commands/audit.js';
 import { configCheckCommand, configShowCommand } from './commands/config.js';
 import { healthcheckCommand } from './commands/healthcheck.js';

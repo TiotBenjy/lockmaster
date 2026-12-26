@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { migrateSignerDatabase } from '../../../src/signer/migrations.js';
-import { openSignerDatabase, type SignerDb } from '../../../src/signer/store.js';
-import { holdExclusiveLock, isOpenInProcess, writeNotADatabase } from '../../helpers/sqlite-files.js';
+import { migrateSignerDatabase } from '#signer/migrations.js';
+import { openSignerDatabase, type SignerDb } from '#signer/store.js';
+import { holdExclusiveLock, isOpenInProcess, writeNotADatabase } from '#test/helpers/sqlite-files.js';
 
 // Réglages de connexion de signer.db (ADR-0002, ADR-0009), vérifiés sur une vraie base fichier
 // (le mode WAL n'existe pas en mémoire).

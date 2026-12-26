@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Résolution d'un groupe système (nom de /etc/group, ou numéro) sans outil externe.
 

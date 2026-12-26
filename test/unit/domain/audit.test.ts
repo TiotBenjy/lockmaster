@@ -7,10 +7,10 @@ import {
   checkpointDue,
   checkpointPayload,
   validateAuditEvent,
-} from '../../../src/domain/audit.js';
-import { parseRequest } from '../../../src/domain/signer-protocol.js';
-import { prepareSignature } from '../../../src/signer/checks.js';
-import type { KeyRecord } from '../../../src/signer/keystore.js';
+} from '#domain/audit.js';
+import { parseRequest } from '#domain/signer-protocol.js';
+import { prepareSignature } from '#signer/checks.js';
+import type { KeyRecord } from '#signer/keystore.js';
 
 // Audit chaîné de l'application (docs/05, SEC-21) : règles pures, recalculables par un tiers depuis
 // l'export. Les vecteurs ont été calculés hors du code (printf | sha256sum).

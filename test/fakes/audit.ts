@@ -9,10 +9,10 @@ import {
   type CheckpointRecord,
   type CheckpointWriter,
   MAX_AUDIT_PAGE,
-} from '../../src/audit/types.js';
-import type { Tx } from '../../src/db/tx.js';
-import { AUDIT_GENESIS, auditHash, checkpointPayload, validateAuditEvent } from '../../src/domain/audit.js';
-import { LockmasterError } from '../../src/domain/errors.js';
+} from '#audit/types.js';
+import type { Tx } from '#db/tx.js';
+import { AUDIT_GENESIS, auditHash, checkpointPayload, validateAuditEvent } from '#domain/audit.js';
+import { LockmasterError } from '#domain/errors.js';
 
 const copyRecord = (record: AuditRecord): AuditRecord => ({ ...record, details: structuredClone(record.details) });
 const MAX_SIGNATURE_LENGTH = 64 * 1024;

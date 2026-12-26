@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { LockmasterError } from '../../../src/domain/errors.js';
-import { assertPublishedPath, assertSha256, blobRelativePath, debPoolPath } from '../../../src/storage/paths.js';
+import { LockmasterError } from '#domain/errors.js';
+import { assertPublishedPath, assertSha256, blobRelativePath, debPoolPath } from '#storage/paths.js';
 
 const SHA = 'ab'.repeat(32);
 

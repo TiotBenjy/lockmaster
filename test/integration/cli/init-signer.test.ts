@@ -2,8 +2,8 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cli, freePort, installation } from '../../helpers/cli.js';
-import { startTestSigner } from '../../helpers/test-signer.js';
+import { cli, freePort, installation } from '#test/helpers/cli.js';
+import { startTestSigner } from '#test/helpers/test-signer.js';
 
 // `lockmaster init` avec le vrai signataire (ADR-0018, docs/06 §4) : clé d'audit générée par le signataire
 // (certificat de révocation affiché une seule fois, SEC-06), admin de secours du groupe admins-secours

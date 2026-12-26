@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { seal, unseal } from '../../../src/crypto/seal.js';
-import { LockmasterError } from '../../../src/domain/errors.js';
+import { seal, unseal } from '#crypto/seal.js';
+import { LockmasterError } from '#domain/errors.js';
 
 const KEY = randomBytes(32);
 const CONTEXT = { table: 'account', column: 'totp_secret_enc', id: '01JABCDEF' };

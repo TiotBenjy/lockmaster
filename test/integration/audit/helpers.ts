@@ -1,11 +1,11 @@
-import { SqliteAuditLog } from '../../../src/audit/sqlite-audit-log.js';
-import type { AuditEventInput, AuditRecord } from '../../../src/audit/types.js';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import { insertSigningKey } from '../../../src/db/repos/signing-keys.js';
-import { tx } from '../../../src/db/tx.js';
-import { checkpointPayload } from '../../../src/domain/audit.js';
-import { FakeCheckpointKey } from '../../fakes/checkpoint-verifier.js';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import type { AuditEventInput, AuditRecord } from '#audit/types.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { insertSigningKey } from '#db/repos/signing-keys.js';
+import { tx } from '#db/tx.js';
+import { checkpointPayload } from '#domain/audit.js';
+import { FakeCheckpointKey } from '#test/fakes/checkpoint-verifier.js';
 
 // Chaîne d'audit de test sur une base migrée, points de contrôle signés par une clé simulée
 // (test/fakes/checkpoint-verifier.ts). Les altérations passent par du SQL direct, triggers retirés,

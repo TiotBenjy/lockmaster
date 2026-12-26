@@ -1,12 +1,12 @@
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateOpenPgpKey } from '../../../src/crypto/openpgp.js';
-import { encodeFrame } from '../../../src/domain/signer-protocol.js';
-import { loadSignerConfig } from '../../../src/signer/config.js';
-import { startSigner } from '../../../src/signer/server.js';
-import { LogCapture } from '../../helpers/deps.js';
-import { rawExchange, signerCli, signerInstallation } from '../../helpers/signer.js';
+import { generateOpenPgpKey } from '#crypto/openpgp.js';
+import { encodeFrame } from '#domain/signer-protocol.js';
+import { loadSignerConfig } from '#signer/config.js';
+import { startSigner } from '#signer/server.js';
+import { LogCapture } from '#test/helpers/deps.js';
+import { rawExchange, signerCli, signerInstallation } from '#test/helpers/signer.js';
 
 // CLI locale du signataire (sous le compte lockmaster-signer) : `signer keys list` (parties publiques)
 // et `signer log` (journal, chaîne vérifiée avant affichage).

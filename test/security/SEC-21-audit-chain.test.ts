@@ -2,15 +2,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { OpenPgpCheckpointVerifier } from '../../src/audit/checkpoint-verifier.js';
-import { SqliteAuditLog } from '../../src/audit/sqlite-audit-log.js';
-import { verifyAudit } from '../../src/audit/verify.js';
-import { detachSign, type GeneratedOpenPgpKey, generateOpenPgpKey } from '../../src/crypto/openpgp.js';
-import { type Db, databasePath, openDatabase } from '../../src/db/connection.js';
-import { migrateDatabase } from '../../src/db/migrations.js';
-import { insertSigningKey } from '../../src/db/repos/signing-keys.js';
-import { tx } from '../../src/db/tx.js';
-import { auditHash, checkpointPayload } from '../../src/domain/audit.js';
+import { OpenPgpCheckpointVerifier } from '#audit/checkpoint-verifier.js';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import { verifyAudit } from '#audit/verify.js';
+import { detachSign, type GeneratedOpenPgpKey, generateOpenPgpKey } from '#crypto/openpgp.js';
+import { type Db, databasePath, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { insertSigningKey } from '#db/repos/signing-keys.js';
+import { tx } from '#db/tx.js';
+import { auditHash, checkpointPayload } from '#domain/audit.js';
 
 // SEC-21 (piège A7) : un attaquant qui a accès au fichier de la base retire les triggers d'ajout seul et
 // réécrit l'audit. `verifyAudit` détecte chaque altération avec le bon code, sur une vraie base fichier,

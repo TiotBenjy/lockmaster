@@ -5,7 +5,7 @@ import { cruise, type ICruiseOptions, type ICruiseResult, type IForbiddenRuleTyp
 import extractTSConfig from 'dependency-cruiser/config-utl/extract-ts-config';
 import { build } from 'esbuild';
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeTree, REPO_ROOT } from '../helpers/run-script.js';
+import { makeTree, REPO_ROOT } from '#test/helpers/run-script.js';
 
 // SEC-07 (docs/11, ADR-0009) : le code de l'application n'importe jamais src/signer/. Les clés privées
 // n'existent que dans le signataire : un import, même indirect ou dynamique, mettrait son code (accès à

@@ -1,6 +1,6 @@
-import { LockmasterError } from '../domain/errors.js';
-import type { Clock } from '../domain/ports.js';
-import type { SignRequest } from '../domain/signer-protocol.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { Clock } from '#domain/ports.js';
+import type { SignRequest } from '#domain/signer-protocol.js';
 import { type CheckLimits, prepareSignature } from './checks.js';
 import { contentSha256, type SignatureJournal } from './journal.js';
 import type { KeyRecord, KeyStore } from './keystore.js';

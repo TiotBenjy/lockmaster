@@ -10,7 +10,7 @@ import {
   type KeyState,
   readAdminPassword,
   ttyHiddenInput,
-} from '../../../src/cli/prompt.js';
+} from '#cli/prompt.js';
 
 // Saisie du mot de passe de l'admin de secours (`lockmaster init`) : fichier secret contrôlé
 // (--admin-password-file) ou terminal sans écho avec double saisie ; jamais d'argument ni de variable

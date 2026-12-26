@@ -12,10 +12,10 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ensureSignerMasterKey, SIGNER_MASTER_KEY_FILE } from '../../../src/cli/init/signer-master-key.js';
-import type { Identity } from '../../../src/cli/privileges.js';
-import { generateMasterKeyText } from '../../../src/crypto/master-key.js';
-import { signerConfigSchema } from '../../../src/signer/config.js';
+import { ensureSignerMasterKey, SIGNER_MASTER_KEY_FILE } from '#cli/init/signer-master-key.js';
+import type { Identity } from '#cli/privileges.js';
+import { generateMasterKeyText } from '#crypto/master-key.js';
+import { signerConfigSchema } from '#signer/config.js';
 
 // Clé maîtresse du signataire créée par `lockmaster init` en root (ADR-0018). Les tests ne tournent
 // pas en root : le superutilisateur est simulé par le compte courant, comme dans SEC-07-init-root.

@@ -1,6 +1,6 @@
-import type { AuditRecord, AuditRecorder } from '../../src/audit/types.js';
-import type { Tx } from '../../src/db/tx.js';
-import { AUDIT_GENESIS, auditHash, validateAuditEvent } from '../../src/domain/audit.js';
+import type { AuditRecord, AuditRecorder } from '#audit/types.js';
+import type { Tx } from '#db/tx.js';
+import { AUDIT_GENESIS, auditHash, validateAuditEvent } from '#domain/audit.js';
 
 // Enregistreur d'audit de test qui écrit dans la table audit_event de la base même (règles de
 // src/domain/audit.ts, triggers de chaînage des migrations) : il prouve qu'une entrée est annulée avec la

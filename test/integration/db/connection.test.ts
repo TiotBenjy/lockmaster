@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import { holdExclusiveLock, isOpenInProcess, writeNotADatabase } from '../../helpers/sqlite-files.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { holdExclusiveLock, isOpenInProcess, writeNotADatabase } from '#test/helpers/sqlite-files.js';
 
 // Réglages de connexion de la base de l'application (ADR-0002) : ils portent des invariants
 // (audit en ajout seul, schéma non fiable), d'où une vérification sur une vraie base fichier

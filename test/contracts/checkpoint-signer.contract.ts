@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { CheckpointSigner } from '../../src/audit/types.js';
-import { verifyDetached } from '../../src/crypto/openpgp.js';
-import { checkpointPayload } from '../../src/domain/audit.js';
+import type { CheckpointSigner } from '#audit/types.js';
+import { verifyDetached } from '#crypto/openpgp.js';
+import { checkpointPayload } from '#domain/audit.js';
 
 /** Ce que fournit la fabrique : le signataire de points de contrôle et la clé d'audit qu'il doit utiliser. */
 export interface CheckpointSignerHarness {

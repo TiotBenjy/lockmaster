@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalJson } from '../../../src/domain/canonical-json.js';
+import { canonicalJson } from '#domain/canonical-json.js';
 
 describe('canonicalJson', () => {
   it('trie les clés à tous les niveaux : même contenu, mêmes octets', () => {

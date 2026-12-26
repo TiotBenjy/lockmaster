@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CheckpointTimer } from '../../../src/audit/checkpoint-timer.js';
+import { CheckpointTimer } from '#audit/checkpoint-timer.js';
 
 // Minuteur des points de contrôle de `lockmaster serve` (SEC-21, décision du 2026-12-19 : 1000 entrées ou
 // 1 h) : un passage à la fois, une erreur journalisée ne l'arrête pas, stop() attend le passage en cours.

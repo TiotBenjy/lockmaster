@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import type { Database } from '../../../src/db/schema.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import type { Database } from '#db/schema.js';
 
 // Les types Kysely (src/db/schema.ts) suivent le SQL des migrations. La liste ci-dessous est liée
 // aux types par le compilateur (`pnpm check`) : une table ou une colonne inconnue des types est

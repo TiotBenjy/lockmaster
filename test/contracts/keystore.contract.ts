@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { KeyStore, NewKey } from '../../src/signer/keystore.js';
+import type { KeyStore, NewKey } from '#signer/keystore.js';
 
 const repoKey = (overrides: Partial<NewKey> = {}): NewKey => ({
   id: '01JKEY0000000000000000REPO',

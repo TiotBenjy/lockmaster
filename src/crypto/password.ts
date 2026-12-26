@@ -1,5 +1,5 @@
 import { randomBytes, type ScryptOptions, scrypt, timingSafeEqual } from 'node:crypto';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Hachage des mots de passe (docs/02 §3.3) : scrypt N=2^17, r=8, p=1 (environ 128 Mio, d'où maxmem
 // 256 Mio), sel de 16 octets, sortie de 64 octets, format `scrypt$N$r$p$sel$hash` (base64). Au plus

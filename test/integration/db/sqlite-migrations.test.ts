@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { applyMigrations, type Migration, pendingMigrations } from '../../../src/system/sqlite-migrations.js';
+import { applyMigrations, type Migration, pendingMigrations } from '#system/sqlite-migrations.js';
 
 // Moteur de migrations commun à la base de l'application et à celle du signataire : une transaction
 // par migration, empreinte de chaque migration appliquée, refus d'une base plus récente ou d'une

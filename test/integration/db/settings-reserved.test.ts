@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import { all, qb } from '../../../src/db/query.js';
-import { getSetting, putSetting } from '../../../src/db/repos/settings.js';
-import { LockmasterError } from '../../../src/domain/errors.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { all, qb } from '#db/query.js';
+import { getSetting, putSetting } from '#db/repos/settings.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // SEC-21 : putSetting est le chemin ordinaire des réglages (futur PATCH /settings). Il ne doit pas
 // pouvoir ouvrir la purge de l'audit (audit.purge_in_progress lève le trigger audit_no_delete) ni

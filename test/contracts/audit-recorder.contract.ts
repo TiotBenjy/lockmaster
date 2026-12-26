@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type {
-  AuditEventInput,
-  AuditReader,
-  AuditRecorder,
-  CheckpointRecord,
-  CheckpointWriter,
-} from '../../src/audit/types.js';
-import type { Tx } from '../../src/db/tx.js';
-import { AUDIT_GENESIS, auditHash, canonicalDetails } from '../../src/domain/audit.js';
+import type { AuditEventInput, AuditReader, AuditRecorder, CheckpointRecord, CheckpointWriter } from '#audit/types.js';
+import type { Tx } from '#db/tx.js';
+import { AUDIT_GENESIS, auditHash, canonicalDetails } from '#domain/audit.js';
 
 /** Identifiant de la clé d'audit que la fabrique doit rendre connue (point de contrôle accepté). */
 export const CONTRACT_AUDIT_KEY_ID = 'KAUDITCONTRACT';

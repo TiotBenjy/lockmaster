@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
-import { LockmasterError } from '../domain/errors.js';
-import { pendingMigrations } from '../system/sqlite-migrations.js';
+import { LockmasterError } from '#domain/errors.js';
+import { pendingMigrations } from '#system/sqlite-migrations.js';
 import type { SignerConfig } from './config.js';
 import { type JournalRecord, SignatureJournal } from './journal.js';
 import { SqliteKeyStore } from './keystore-sqlite.js';

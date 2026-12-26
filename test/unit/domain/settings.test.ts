@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isReservedSetting } from '../../../src/domain/settings.js';
+import { isReservedSetting } from '#domain/settings.js';
 
 // Réglages réservés (SEC-21) : les clés `audit.*` pilotent l'audit (audit.purge_in_progress lève le
 // trigger audit_no_delete) et ne s'écrivent jamais par le chemin ordinaire des réglages.

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
-import { seal, unseal } from '../crypto/seal.js';
-import { LockmasterError } from '../domain/errors.js';
+import { seal, unseal } from '#crypto/seal.js';
+import { LockmasterError } from '#domain/errors.js';
 import { SqliteKeyStore } from './keystore-sqlite.js';
 import type { SignerDb } from './store.js';
 

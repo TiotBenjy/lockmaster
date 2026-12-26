@@ -2,9 +2,9 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cli, freePort, installation } from '../../helpers/cli.js';
-import { readyForInit } from '../../helpers/init.js';
-import { REPO_ROOT, TSX_IMPORTS } from '../../helpers/run-script.js';
+import { cli, freePort, installation } from '#test/helpers/cli.js';
+import { readyForInit } from '#test/helpers/init.js';
+import { REPO_ROOT, TSX_IMPORTS } from '#test/helpers/run-script.js';
 
 // Le vrai processus `lockmaster` (src/main.ts chargé par tsx) : codes de sortie et signaux.
 

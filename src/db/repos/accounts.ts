@@ -1,4 +1,4 @@
-import type { PasswordHash } from '../../crypto/password.js';
+import type { PasswordHash } from '#crypto/password.js';
 import type { Db } from '../connection.js';
 import { first, qb, run } from '../query.js';
 

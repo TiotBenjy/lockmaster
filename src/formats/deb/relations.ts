@@ -3,7 +3,7 @@
 // `>` sont obsolètes et refusés), qualificatif d'architecture `:nom`. Les restrictions `[arch]` et
 // les profils `<...>` n'existent que dans les paquets source : refusés dans un paquet binaire.
 
-import type { Relation, RelationGroup, VersionOperator } from '../../domain/package.js';
+import type { Relation, RelationGroup, VersionOperator } from '#domain/package.js';
 import { FormatError } from '../common/errors.js';
 import { parseDebVersion } from './version.js';
 

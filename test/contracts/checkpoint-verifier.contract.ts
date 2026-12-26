@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { CheckpointVerifier } from '../../src/audit/checkpoint-verifier.js';
+import type { CheckpointVerifier } from '#audit/checkpoint-verifier.js';
 
 /** Clé d'audit de test : partie publique, empreinte, et signature détachée datée d'une charge. */
 export interface CheckpointTestKey {

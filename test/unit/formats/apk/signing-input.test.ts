@@ -1,11 +1,11 @@
 import { gzipSync } from 'node:zlib';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { readApkIndexArchive } from '../../../../src/formats/apk/signing-input.js';
-import { FormatError } from '../../../../src/formats/common/errors.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { writeCanonicalTar } from '../../../../src/formats/common/tar-canonical.js';
-import { buildTar } from '../../../fixtures/builders/tar.js';
+import { readApkIndexArchive } from '#formats/apk/signing-input.js';
+import { FormatError } from '#formats/common/errors.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { writeCanonicalTar } from '#formats/common/tar-canonical.js';
+import { buildTar } from '#test/fixtures/builders/tar.js';
 
 // Contenu présenté au signataire pour une signature RSA APK (ADR-0009, docs/03 §4.3) : le flux gzip n°2
 // d'APKINDEX.tar.gz (apk-index ; les paquets APK ne sont pas signés, ADR-0017). Le lecteur exige un seul

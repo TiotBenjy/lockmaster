@@ -1,4 +1,4 @@
-import { runTransaction } from '../system/sqlite-tx.js';
+import { runTransaction } from '#system/sqlite-tx.js';
 import type { Db } from './connection.js';
 
 declare const inTransaction: unique symbol;

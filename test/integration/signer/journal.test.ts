@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type JournalEntry, SignatureJournal } from '../../../src/signer/journal.js';
-import { migrateSignerDatabase } from '../../../src/signer/migrations.js';
+import { type JournalEntry, SignatureJournal } from '#signer/journal.js';
+import { migrateSignerDatabase } from '#signer/migrations.js';
 
 // Journal de signatures du signataire (ADR-0009) : chaîné par hachage, en ajout seul, vérifiable ; il
 // trace aussi les refus (même sans clé connue) et le cycle de vie des clés.

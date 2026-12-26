@@ -1,13 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import {
-  activeAuditKey,
-  auditPublicKeys,
-  insertSigningKey,
-  type NewSigningKey,
-} from '../../../src/db/repos/signing-keys.js';
-import { tx } from '../../../src/db/tx.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { activeAuditKey, auditPublicKeys, insertSigningKey, type NewSigningKey } from '#db/repos/signing-keys.js';
+import { tx } from '#db/tx.js';
 
 // Partie publique des clés de signature côté application (docs/05 signing_key) : la clé privée n'existe
 // que dans le signataire (invariant 6). La clé d'audit active signe les points de contrôle ; les clés

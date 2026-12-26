@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { compareApkVersion, isValidApkVersion } from '../../../../src/formats/apk/version.js';
+import { compareApkVersion, isValidApkVersion } from '#formats/apk/version.js';
 
 const LINES = readFileSync(join(import.meta.dirname, '../../../fixtures/upstream/apk-tools/version.data'), 'utf8')
   .trim()

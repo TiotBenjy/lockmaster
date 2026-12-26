@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expectSameBytes } from '../../helpers/bytes.js';
+import { expectSameBytes } from '#test/helpers/bytes.js';
 
 describe('expectSameBytes', () => {
   const data = Uint8Array.from({ length: 1000 }, (_, index) => index % 256);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ByteSource } from '../../src/formats/common/source.js';
-import { expectSameBytes } from '../helpers/bytes.js';
+import type { ByteSource } from '#formats/common/source.js';
+import { expectSameBytes } from '#test/helpers/bytes.js';
 
 /** Contenu de test : octets distincts pour repérer tout décalage. */
 const CONTENT = Uint8Array.from({ length: 200_000 }, (_, index) => (index * 7 + 3) % 251);

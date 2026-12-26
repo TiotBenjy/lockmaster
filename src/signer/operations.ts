@@ -1,14 +1,9 @@
-import { apkKeyFingerprint, generateApkRsaKey } from '../crypto/apk-rsa.js';
-import {
-  generateOpenPgpKey,
-  OPENPGP_KEY_VALIDITY_DAYS,
-  type OpenPgpKeyType,
-  openPgpKeyType,
-} from '../crypto/openpgp.js';
-import { LockmasterError } from '../domain/errors.js';
-import type { IdGenerator } from '../domain/id.js';
-import type { Clock } from '../domain/ports.js';
-import type { GenerateKeyRequest, PublicSigningKey } from '../domain/signer-protocol.js';
+import { apkKeyFingerprint, generateApkRsaKey } from '#crypto/apk-rsa.js';
+import { generateOpenPgpKey, OPENPGP_KEY_VALIDITY_DAYS, type OpenPgpKeyType, openPgpKeyType } from '#crypto/openpgp.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { IdGenerator } from '#domain/id.js';
+import type { Clock } from '#domain/ports.js';
+import type { GenerateKeyRequest, PublicSigningKey } from '#domain/signer-protocol.js';
 import { contentSha256, type KeyEventKind, type SignatureJournal } from './journal.js';
 import { type KeyRecord, type KeyState, type KeyStore, validateKeyLine } from './keystore.js';
 

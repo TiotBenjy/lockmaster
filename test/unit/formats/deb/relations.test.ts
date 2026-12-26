@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDebRelations } from '../../../../src/formats/deb/relations.js';
+import { parseDebRelations } from '#formats/deb/relations.js';
 
 const groups = { alternatives: true } as const;
 const single = { alternatives: false } as const;

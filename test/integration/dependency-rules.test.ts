@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeTree, REPO_ROOT } from '../helpers/run-script.js';
+import { makeTree, REPO_ROOT } from '#test/helpers/run-script.js';
 
 // Les règles de couches (.dependency-cruiser.cjs, docs/01 §6) sont vérifiées sur des arborescences
 // minimales : chaque règle doit refuser l'import qu'elle interdit.

@@ -1,5 +1,5 @@
-import { describeCheckpointVerifierContract } from '../../contracts/checkpoint-verifier.contract.js';
-import { FakeCheckpointKey, FakeCheckpointVerifier } from '../../fakes/checkpoint-verifier.js';
+import { describeCheckpointVerifierContract } from '#test/contracts/checkpoint-verifier.contract.js';
+import { FakeCheckpointKey, FakeCheckpointVerifier } from '#test/fakes/checkpoint-verifier.js';
 
 describeCheckpointVerifierContract(async () => ({
   verifier: new FakeCheckpointVerifier(),

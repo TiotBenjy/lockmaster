@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
-import { schemaLeaves } from '../../../src/config/introspect.js';
-import { configSchema } from '../../../src/config/schema.js';
-import { REPO_ROOT } from '../../helpers/run-script.js';
+import { schemaLeaves } from '#config/introspect.js';
+import { configSchema } from '#config/schema.js';
+import { REPO_ROOT } from '#test/helpers/run-script.js';
 
 const example = parseToml(readFileSync(join(REPO_ROOT, 'deploy/lockmaster.example.toml'), 'utf8'));
 

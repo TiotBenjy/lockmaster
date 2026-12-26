@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SqliteKeyStore } from '../../../src/signer/keystore-sqlite.js';
-import { migrateSignerDatabase } from '../../../src/signer/migrations.js';
-import { describeKeyStoreContract } from '../../contracts/keystore.contract.js';
+import { SqliteKeyStore } from '#signer/keystore-sqlite.js';
+import { migrateSignerDatabase } from '#signer/migrations.js';
+import { describeKeyStoreContract } from '#test/contracts/keystore.contract.js';
 
 const databases: Database.Database[] = [];
 afterEach(() => {

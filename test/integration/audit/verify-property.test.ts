@@ -1,9 +1,9 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import type { AuditEventInput } from '../../../src/audit/types.js';
-import { verifyAudit } from '../../../src/audit/verify.js';
-import { tx } from '../../../src/db/tx.js';
-import { FakeCheckpointVerifier } from '../../fakes/checkpoint-verifier.js';
+import type { AuditEventInput } from '#audit/types.js';
+import { verifyAudit } from '#audit/verify.js';
+import { tx } from '#db/tx.js';
+import { FakeCheckpointVerifier } from '#test/fakes/checkpoint-verifier.js';
 import { AuditFixture, NOW } from './helpers.js';
 
 // Propriétés de la chaîne d'audit (SEC-21) : toute suite d'événements enregistrée se vérifie, avec ou sans

@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Tx, tx } from '../../../src/db/tx.js';
+import { type Tx, tx } from '#db/tx.js';
 
 // docs/01 §4 : une transaction est courte et synchrone ; une fonction async (ou qui rend une
 // promesse) est refusée, car ses écritures après un `await` échapperaient à la transaction.

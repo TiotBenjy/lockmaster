@@ -1,8 +1,8 @@
-import type { AuditRecorder } from '../../src/audit/types.js';
-import type { Db } from '../../src/db/connection.js';
-import { type Tx, tx } from '../../src/db/tx.js';
-import { LockmasterError } from '../../src/domain/errors.js';
-import type { MemoryAudit } from '../fakes/audit.js';
+import type { AuditRecorder } from '#audit/types.js';
+import type { Db } from '#db/connection.js';
+import { type Tx, tx } from '#db/tx.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { MemoryAudit } from '#test/fakes/audit.js';
 
 /**
  * Transaction commune à une base SQLite de test (signing_key...) et à l'audit en mémoire, en attendant

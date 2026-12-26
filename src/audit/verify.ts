@@ -1,8 +1,8 @@
-import type { Db } from '../db/connection.js';
-import { auditPublicKeys, type SigningKeyRecord } from '../db/repos/signing-keys.js';
-import { AUDIT_GENESIS, auditHash, checkpointPayload } from '../domain/audit.js';
-import { LockmasterError } from '../domain/errors.js';
-import { KEY_FINGERPRINT } from '../domain/signing-key.js';
+import type { Db } from '#db/connection.js';
+import { auditPublicKeys, type SigningKeyRecord } from '#db/repos/signing-keys.js';
+import { AUDIT_GENESIS, auditHash, checkpointPayload } from '#domain/audit.js';
+import { LockmasterError } from '#domain/errors.js';
+import { KEY_FINGERPRINT } from '#domain/signing-key.js';
 import type { CheckpointVerifier } from './checkpoint-verifier.js';
 import {
   DEFAULT_PAGE_SIZE,

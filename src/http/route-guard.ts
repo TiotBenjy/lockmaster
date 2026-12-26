@@ -1,5 +1,5 @@
-import { isPermission, type Permission } from '../auth/permissions.js';
-import { LockmasterError } from '../domain/errors.js';
+import { isPermission, type Permission } from '#auth/permissions.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Autorisation refusée par défaut (CONVENTIONS.md, invariant 7) : chaque route déclare `config.perm`
 // (+ `repoParam` pour une portée dépôt) ou `config.public: true`. Appelée par le hook `onRoute` :

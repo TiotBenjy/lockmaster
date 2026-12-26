@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { generateApiToken, generateSecretToken, hashToken, tokenHashesEqual } from '../../../src/crypto/tokens.js';
+import { generateApiToken, generateSecretToken, hashToken, tokenHashesEqual } from '#crypto/tokens.js';
 
 describe('jetons (docs/02 §3.3)', () => {
   it('jeton secret : 32 octets aléatoires en base64url, stocké en SHA-256', () => {

@@ -1,9 +1,9 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { FormatError } from '../../../../src/formats/common/errors.js';
-import { parseTar } from '../../../../src/formats/common/tar.js';
-import { isCanonicalTar, writeCanonicalTar } from '../../../../src/formats/common/tar-canonical.js';
-import { buildTar } from '../../../fixtures/builders/tar.js';
+import { FormatError } from '#formats/common/errors.js';
+import { parseTar } from '#formats/common/tar.js';
+import { isCanonicalTar, writeCanonicalTar } from '#formats/common/tar-canonical.js';
+import { buildTar } from '#test/fixtures/builders/tar.js';
 
 // Tar canonique (contenus présentés au signataire, publication APK) : en-têtes ustar aux champs fixes,
 // bourrage nul, aucun en-tête étendu, et la magie « ustar » nulle part ailleurs qu'aux en-têtes. apk lit

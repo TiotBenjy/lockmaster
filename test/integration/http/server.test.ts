@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildServer } from '../../../src/http/server.js';
-import { testConfig, testDeps } from '../../helpers/deps.js';
+import { buildServer } from '#http/server.js';
+import { testConfig, testDeps } from '#test/helpers/deps.js';
 
 // CSP d'ADR-0004 (amendée par ADR-0011 : font-src 'self'), à l'identique.
 const ADR_0004_CSP =

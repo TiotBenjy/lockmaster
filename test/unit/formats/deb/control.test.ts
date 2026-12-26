@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { type ControlField, parseControl, serializeControl } from '../../../../src/formats/deb/control.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { type ControlField, parseControl, serializeControl } from '#formats/deb/control.js';
 
 const bytes = (text: string): Uint8Array => Buffer.from(text, 'utf8');
 const parse = (text: string) => parseControl(bytes(text), DEFAULT_LIMITS);

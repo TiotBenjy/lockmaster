@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Base propre du signataire (signer.db, ADR-0009), distincte de celle de l'application : marqueur
 // application_id, clés scellées (keystore-sqlite.ts) et journal de signatures chaîné (journal.ts).

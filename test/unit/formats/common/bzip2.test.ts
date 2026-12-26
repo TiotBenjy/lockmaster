@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { decompressToBuffer } from '../../../../src/formats/common/decompress.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { PAYLOADS } from '../../../fixtures/builders/payloads.js';
+import { decompressToBuffer } from '#formats/common/decompress.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { PAYLOADS } from '#test/fixtures/builders/payloads.js';
 import { chunked, corpusEntries, corpusFile, expectedOutput } from './corpus.js';
 
 const MiB = 1024 * 1024;

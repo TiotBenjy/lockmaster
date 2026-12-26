@@ -1,4 +1,4 @@
-import { describeKeyStoreContract } from '../../contracts/keystore.contract.js';
-import { MemoryKeyStore } from '../../fakes/keystore.js';
+import { describeKeyStoreContract } from '#test/contracts/keystore.contract.js';
+import { MemoryKeyStore } from '#test/fakes/keystore.js';
 
 describeKeyStoreContract(() => new MemoryKeyStore());

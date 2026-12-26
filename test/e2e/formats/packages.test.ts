@@ -7,12 +7,12 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { apkFormat } from '../../../src/formats/apk/format.js';
-import { DEFAULT_LIMITS } from '../../../src/formats/common/limits.js';
-import { BufferSource } from '../../../src/formats/common/source.js';
-import { debFormat } from '../../../src/formats/deb/format.js';
-import type { PackageFormat } from '../../../src/formats/package-format.js';
-import { rpmFormat } from '../../../src/formats/rpm/format.js';
+import { apkFormat } from '#formats/apk/format.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { debFormat } from '#formats/deb/format.js';
+import type { PackageFormat } from '#formats/package-format.js';
+import { rpmFormat } from '#formats/rpm/format.js';
 import { type Container, pinnedImage, startContainer } from '../support/containers.js';
 
 const SETUP_TIMEOUT = 540_000;

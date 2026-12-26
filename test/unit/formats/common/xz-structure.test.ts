@@ -1,9 +1,9 @@
 // Chemins d'erreur structurels du décodeur xz, sur des flux forgés (CRC recalculés) : chaque champ
 // invalide est refusé avec le bon code.
 import { describe, expect, it } from 'vitest';
-import { decompressToBuffer } from '../../../../src/formats/common/decompress.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { PAYLOADS } from '../../../fixtures/builders/payloads.js';
+import { decompressToBuffer } from '#formats/common/decompress.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { PAYLOADS } from '#test/fixtures/builders/payloads.js';
 import {
   buildXz,
   firstLzmaChunk,
@@ -11,7 +11,7 @@ import {
   lzmaChunkBytes,
   type XzBlockSpec,
   type XzStreamSpec,
-} from '../../../fixtures/builders/xz.js';
+} from '#test/fixtures/builders/xz.js';
 import { chunked, corpusFile } from './corpus.js';
 
 const OPTIONS = { maxOutputBytes: 8 * 1024 * 1024, limits: DEFAULT_LIMITS };

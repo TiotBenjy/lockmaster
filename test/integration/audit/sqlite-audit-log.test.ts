@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { SqliteAuditLog } from '../../../src/audit/sqlite-audit-log.js';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import { insertSigningKey } from '../../../src/db/repos/signing-keys.js';
-import { tx } from '../../../src/db/tx.js';
-import { CONTRACT_AUDIT_KEY_ID, describeAuditRecorderContract } from '../../contracts/audit-recorder.contract.js';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { insertSigningKey } from '#db/repos/signing-keys.js';
+import { tx } from '#db/tx.js';
+import { CONTRACT_AUDIT_KEY_ID, describeAuditRecorderContract } from '#test/contracts/audit-recorder.contract.js';
 
 // Audit chaîné en SQLite (docs/05 audit_event, invariant 9, SEC-21) : même contrat que le faux, sur une
 // base migrée réelle dont les triggers de 0002_audit_chain sont actifs.

@@ -1,5 +1,5 @@
-import { loadConfig, resolveConfigPath } from '../config/load.js';
-import type { Config } from '../config/schema.js';
+import { loadConfig, resolveConfigPath } from '#config/load.js';
+import type { Config } from '#config/schema.js';
 
 // Contexte passé à chaque commande : environnement, identité du processus, sorties, options.
 

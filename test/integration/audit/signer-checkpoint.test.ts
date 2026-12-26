@@ -3,11 +3,11 @@ import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SignerCheckpointSigner } from '../../../src/audit/signer-checkpoint.js';
-import { encodeFrame } from '../../../src/domain/signer-protocol.js';
-import { createSignerClient, type SignerClient } from '../../../src/signer-client/client.js';
-import { describeCheckpointSignerContract } from '../../contracts/checkpoint-signer.contract.js';
-import { startTestSigner, type TestSigner } from '../../helpers/test-signer.js';
+import { SignerCheckpointSigner } from '#audit/signer-checkpoint.js';
+import { encodeFrame } from '#domain/signer-protocol.js';
+import { createSignerClient, type SignerClient } from '#signer-client/client.js';
+import { describeCheckpointSignerContract } from '#test/contracts/checkpoint-signer.contract.js';
+import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
 // Points de contrôle signés par le vrai signataire (socket Unix, ADR-0009) : l'implémentation passe la suite
 // de conformité, et refuse (fail closed) une réponse dont le contenu n'est pas le point de contrôle demandé.

@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { FormatError } from '../../../../src/formats/common/errors.js';
-import { formatReleaseDate, parseRelease } from '../../../../src/formats/deb/release.js';
+import { FormatError } from '#formats/common/errors.js';
+import { formatReleaseDate, parseRelease } from '#formats/deb/release.js';
 
 // Fichier Release d'un dépôt APT (docs/03 §2.4) : uniquement les champs que Lockmaster génère, sommes de
 // contrôle bien formées, dates au format RFC 2822 en UTC. Sert au signataire (contrôle apt-release,

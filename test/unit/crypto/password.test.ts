@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPasswordHash, PasswordHasher } from '../../../src/crypto/password.js';
+import { isPasswordHash, PasswordHasher } from '#crypto/password.js';
 
 // Paramètres réduits pour la vitesse des tests ; un test vérifie ceux de production (docs/02 §3.3).
 const FAST = { N: 2 ** 10, r: 8, p: 1 };

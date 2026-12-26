@@ -3,9 +3,9 @@ import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createSignerClient } from '../../../src/signer-client/client.js';
-import { REPO_ROOT, TSX_IMPORTS } from '../../helpers/run-script.js';
-import { signerCli, signerInstallation } from '../../helpers/signer.js';
+import { createSignerClient } from '#signer-client/client.js';
+import { REPO_ROOT, TSX_IMPORTS } from '#test/helpers/run-script.js';
+import { signerCli, signerInstallation } from '#test/helpers/signer.js';
 
 // Activation par socket (lockmaster-signer.socket) : le signataire reçoit un socket Unix déjà à
 // l'écoute en descripteur 3. Il doit le servir ; un descripteur TCP doit être refusé.

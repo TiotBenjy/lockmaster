@@ -1,6 +1,6 @@
-import { type CheckpointFields, checkpointPayload } from '../domain/audit.js';
-import { LockmasterError } from '../domain/errors.js';
-import type { SignerClient } from '../signer-client/client.js';
+import { type CheckpointFields, checkpointPayload } from '#domain/audit.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { SignerClient } from '#signer-client/client.js';
 import type { CheckpointSigner } from './types.js';
 
 // Points de contrôle d'audit signés par le signataire (ADR-0009, demande `audit-checkpoint`, SEC-21), par

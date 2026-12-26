@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type IdentityProcess, processPrivileges } from '../../../src/cli/privileges.js';
+import { type IdentityProcess, processPrivileges } from '#cli/privileges.js';
 
 // Implémentation réelle de asService, sur un « process » simulé : ordre des changements d'identité,
 // retour à root même après une erreur, et refus (jamais de repli en root) si le changement échoue.

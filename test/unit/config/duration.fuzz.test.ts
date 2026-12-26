@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { parseDuration } from '../../../src/config/duration.js';
-import { LockmasterError } from '../../../src/domain/errors.js';
+import { parseDuration } from '#config/duration.js';
+import { LockmasterError } from '#domain/errors.js';
 
 const runs = Number(process.env['FC_NUM_RUNS'] ?? 1000);
 const FACTORS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;

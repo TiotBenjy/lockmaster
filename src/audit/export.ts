@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import type { Writable } from 'node:stream';
-import type { Db } from '../db/connection.js';
-import { LockmasterError } from '../domain/errors.js';
+import type { Db } from '#db/connection.js';
+import { LockmasterError } from '#domain/errors.js';
 import {
   DEFAULT_PAGE_SIZE,
   requirePageSize,

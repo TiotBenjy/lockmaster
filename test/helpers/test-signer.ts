@@ -1,11 +1,11 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { apkKeyFingerprint } from '../../src/crypto/apk-rsa.js';
-import { generateOpenPgpKey } from '../../src/crypto/openpgp.js';
-import type { Clock } from '../../src/domain/ports.js';
-import { loadSignerConfig } from '../../src/signer/config.js';
-import type { KeyGenerators } from '../../src/signer/operations.js';
-import { startSigner } from '../../src/signer/server.js';
-import { createSignerClient, type SignerClient } from '../../src/signer-client/client.js';
+import { apkKeyFingerprint } from '#crypto/apk-rsa.js';
+import { generateOpenPgpKey } from '#crypto/openpgp.js';
+import type { Clock } from '#domain/ports.js';
+import { loadSignerConfig } from '#signer/config.js';
+import type { KeyGenerators } from '#signer/operations.js';
+import { startSigner } from '#signer/server.js';
+import { createSignerClient, type SignerClient } from '#signer-client/client.js';
 import { LogCapture } from './deps.js';
 import { signerCli, signerInstallation } from './signer.js';
 

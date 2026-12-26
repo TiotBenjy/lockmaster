@@ -2,9 +2,9 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { freePort, installation } from '../../helpers/cli.js';
-import { readyForInit } from '../../helpers/init.js';
-import { REPO_ROOT, TSX_IMPORTS } from '../../helpers/run-script.js';
+import { freePort, installation } from '#test/helpers/cli.js';
+import { readyForInit } from '#test/helpers/init.js';
+import { REPO_ROOT, TSX_IMPORTS } from '#test/helpers/run-script.js';
 
 // Le masque hérité n'est pas sûr partout (022 dans un conteneur, où le groupe principal 10101 est
 // partagé avec nginx) : l'application fixe le sien (027), comme UMask= de lockmaster.service.

@@ -1,10 +1,10 @@
 import { Writable } from 'node:stream';
-import { OpenPgpCheckpointVerifier } from '../../audit/checkpoint-verifier.js';
-import { exportAuditJsonl } from '../../audit/export.js';
-import type { AuditHead, AuditVerification } from '../../audit/types.js';
-import { verifyAudit } from '../../audit/verify.js';
-import { type Db, databasePath, openDatabase } from '../../db/connection.js';
-import { LockmasterError } from '../../domain/errors.js';
+import { OpenPgpCheckpointVerifier } from '#audit/checkpoint-verifier.js';
+import { exportAuditJsonl } from '#audit/export.js';
+import type { AuditHead, AuditVerification } from '#audit/types.js';
+import { verifyAudit } from '#audit/verify.js';
+import { type Db, databasePath, openDatabase } from '#db/connection.js';
+import { LockmasterError } from '#domain/errors.js';
 import { type CommandContext, loadContextConfig, type Output } from '../context.js';
 
 // `lockmaster audit verify` et `lockmaster audit export` (SEC-21, docs/05 §Export et vérification).

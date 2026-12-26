@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import { all, first, qb, run } from '../../../src/db/query.js';
-import { tx } from '../../../src/db/tx.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { all, first, qb, run } from '#db/query.js';
+import { tx } from '#db/tx.js';
 
 // Kysely construit les requêtes (typées, paramétrées : invariant 5), better-sqlite3 les exécute de
 // façon synchrone, donc utilisables dans une transaction `tx` sans await (docs/01 §4).

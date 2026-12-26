@@ -1,12 +1,12 @@
 import { lstatSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
-import { applyEnvOverrides } from '../config/env.js';
-import { duration, path } from '../config/fields.js';
-import { formatIssues, readTomlFile, resolveRelativePaths } from '../config/load.js';
-import { isInsideReally, realpathLenient } from '../config/real-path.js';
-import { LockmasterError } from '../domain/errors.js';
-import { MAX_FRAME_BYTES } from '../domain/signer-protocol.js';
+import { applyEnvOverrides } from '#config/env.js';
+import { duration, path } from '#config/fields.js';
+import { formatIssues, readTomlFile, resolveRelativePaths } from '#config/load.js';
+import { isInsideReally, realpathLenient } from '#config/real-path.js';
+import { LockmasterError } from '#domain/errors.js';
+import { MAX_FRAME_BYTES } from '#domain/signer-protocol.js';
 
 // Configuration du signataire (ADR-0009) : fichier propre, /etc/lockmaster-signer/signer.toml,
 // surchargeable par LOCKMASTER_SIGNER__SECTION__CLE. Aucune clé de l'application n'y est admise.

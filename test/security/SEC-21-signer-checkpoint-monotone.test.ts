@@ -1,14 +1,14 @@
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateOpenPgpKey } from '../../src/crypto/openpgp.js';
-import { encodeFrame } from '../../src/domain/signer-protocol.js';
-import { loadSignerConfig } from '../../src/signer/config.js';
-import { type JournalEntry, SignatureJournal } from '../../src/signer/journal.js';
-import type { KeyGenerators } from '../../src/signer/operations.js';
-import { startSigner } from '../../src/signer/server.js';
-import { openSignerDatabase } from '../../src/signer/store.js';
-import { LogCapture } from '../helpers/deps.js';
-import { rawExchange, signerCli, signerInstallation } from '../helpers/signer.js';
+import { generateOpenPgpKey } from '#crypto/openpgp.js';
+import { encodeFrame } from '#domain/signer-protocol.js';
+import { loadSignerConfig } from '#signer/config.js';
+import { type JournalEntry, SignatureJournal } from '#signer/journal.js';
+import type { KeyGenerators } from '#signer/operations.js';
+import { startSigner } from '#signer/server.js';
+import { openSignerDatabase } from '#signer/store.js';
+import { LogCapture } from '#test/helpers/deps.js';
+import { rawExchange, signerCli, signerInstallation } from '#test/helpers/signer.js';
 
 // SEC-21 (docs/11, ADR-0009 amendement du 2026-12-19, suite) : une application compromise ne peut pas
 // faire signer un point de contrôle d'audit pour une chaîne réécrite. Par le socket, le signataire refuse

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseListenAddress } from '../../../src/config/address.js';
-import { LockmasterError } from '../../../src/domain/errors.js';
+import { parseListenAddress } from '#config/address.js';
+import { LockmasterError } from '#domain/errors.js';
 
 describe('parseListenAddress', () => {
   it.each([

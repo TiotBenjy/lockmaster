@@ -12,10 +12,10 @@ import {
 import { type FileHandle, open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FsBlobs } from '../../../src/storage/fs-blobs.js';
-import { describeBlobStoreContract } from '../../contracts/blob-store.contract.js';
-import { FakeRandom } from '../../fakes/random.js';
-import { makeTree } from '../../helpers/run-script.js';
+import { FsBlobs } from '#storage/fs-blobs.js';
+import { describeBlobStoreContract } from '#test/contracts/blob-store.contract.js';
+import { FakeRandom } from '#test/fakes/random.js';
+import { makeTree } from '#test/helpers/run-script.js';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {

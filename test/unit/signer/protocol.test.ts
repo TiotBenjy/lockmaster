@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LockmasterError } from '../../../src/domain/errors.js';
-import {
-  encodeFrame,
-  FrameReader,
-  MAX_FRAME_BYTES,
-  parseRequest,
-  parseResponse,
-} from '../../../src/domain/signer-protocol.js';
+import { LockmasterError } from '#domain/errors.js';
+import { encodeFrame, FrameReader, MAX_FRAME_BYTES, parseRequest, parseResponse } from '#domain/signer-protocol.js';
 
 function codeOf(fn: () => unknown): string | undefined {
   try {

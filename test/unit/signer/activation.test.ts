@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LockmasterError } from '../../../src/domain/errors.js';
-import { activationFd, assertUnixListener } from '../../../src/signer/activation.js';
+import { LockmasterError } from '#domain/errors.js';
+import { activationFd, assertUnixListener } from '#signer/activation.js';
 
 // Activation par socket systemd (sd_listen_fds) : le socket est le descripteur 3.
 

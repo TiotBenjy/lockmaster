@@ -1,4 +1,4 @@
-import { applyMigrations, type Migration } from '../system/sqlite-migrations.js';
+import { applyMigrations, type Migration } from '#system/sqlite-migrations.js';
 import type { Db } from './connection.js';
 import init from './migrations/0001_init.sql';
 import auditChain from './migrations/0002_audit_chain.sql';

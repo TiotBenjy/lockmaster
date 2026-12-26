@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { resolveGroup } from '../../../src/system/groups.js';
+import { resolveGroup } from '#system/groups.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'lockmaster-groups-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

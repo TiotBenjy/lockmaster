@@ -3,7 +3,7 @@
 // et laisse une clé répétée écraser la précédente : ici, ces deux cas sont refusés pour qu'aucune
 // lecture ne diffère. Dépendances : `[!]nom[@étiquette][op version]` (apk_blob_pull_dep).
 
-import type { Relation, VersionOperator } from '../../domain/package.js';
+import type { Relation, VersionOperator } from '#domain/package.js';
 import { FormatError } from '../common/errors.js';
 import type { FormatLimits } from '../common/limits.js';
 import { hasForbiddenCharacter } from '../common/text.js';

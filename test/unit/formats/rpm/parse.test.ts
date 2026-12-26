@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { BufferSource } from '../../../../src/formats/common/source.js';
-import { rpmFormat } from '../../../../src/formats/rpm/format.js';
-import { describePackageFormatContract } from '../../../contracts/package-format.contract.js';
-import { buildRpm, type RpmSpec, TYPE } from '../../../fixtures/builders/rpm.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { rpmFormat } from '#formats/rpm/format.js';
+import { describePackageFormatContract } from '#test/contracts/package-format.contract.js';
+import { buildRpm, type RpmSpec, TYPE } from '#test/fixtures/builders/rpm.js';
 
 const SCRIPT = 'echo MARQUEUR-SEC01';
 

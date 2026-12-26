@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { base32Encode, generateTotpSecret, totpCode, totpStep, verifyTotp } from '../../../src/crypto/totp.js';
+import { base32Encode, generateTotpSecret, totpCode, totpStep, verifyTotp } from '#crypto/totp.js';
 
 // RFC 6238, annexe B : secret ASCII « 12345678901234567890 », SHA-1 ; codes à 8 chiffres réduits ici
 // aux 6 derniers (même troncature dynamique, modulo 10^6).

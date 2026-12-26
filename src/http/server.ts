@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import helmet from '@fastify/helmet';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
-import type { Deps } from '../app.js';
+import type { Deps } from '#app';
 import { registerAuthorization } from './authorize.js';
 import { registerErrorHandlers, sendError } from './errors.js';
 import { assertRouteDeclared, type RouteDeclaration } from './route-guard.js';

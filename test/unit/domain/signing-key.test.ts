@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { nameAllowed } from '../../../src/domain/signing-key.js';
+import { nameAllowed } from '#domain/signing-key.js';
 
 // Motifs de noms liés à une clé de dépôt (ADR-0009, docs/05 repository.allowed_names) : glob dont seul
 // `*` est spécial (zéro caractère ou plus), ancré aux deux bouts, sensible à la casse.

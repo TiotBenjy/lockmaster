@@ -1,8 +1,8 @@
-import { LockmasterError } from '../../src/domain/errors.js';
-import { DigestAccumulator } from '../../src/formats/common/digests.js';
-import { assertMaxBytes } from '../../src/storage/limits.js';
-import { assertSha256 } from '../../src/storage/paths.js';
-import type { BlobStore, BlobWriteOptions, BlobWriter, StoredBlob } from '../../src/storage/types.js';
+import { LockmasterError } from '#domain/errors.js';
+import { DigestAccumulator } from '#formats/common/digests.js';
+import { assertMaxBytes } from '#storage/limits.js';
+import { assertSha256 } from '#storage/paths.js';
+import type { BlobStore, BlobWriteOptions, BlobWriter, StoredBlob } from '#storage/types.js';
 
 /** Blobs en mémoire, mêmes règles que le stockage sur disque (suite blob-store.contract.ts). */
 export class MemoryBlobs implements BlobStore, BlobWriter {

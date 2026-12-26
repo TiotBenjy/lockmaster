@@ -1,6 +1,6 @@
 import type { Selectable } from 'kysely';
-import { LockmasterError } from '../../domain/errors.js';
-import { KEY_FINGERPRINT, KEY_ID, type KeyKind, type KeyPurpose, type KeyState } from '../../domain/signing-key.js';
+import { LockmasterError } from '#domain/errors.js';
+import { KEY_FINGERPRINT, KEY_ID, type KeyKind, type KeyPurpose, type KeyState } from '#domain/signing-key.js';
 import type { Db } from '../connection.js';
 import { all, first, qb, run } from '../query.js';
 import type { SigningKeyTable } from '../schema.js';

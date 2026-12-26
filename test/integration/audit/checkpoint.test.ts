@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ensureAuditKey } from '../../../src/audit/audit-key.js';
-import { type CheckpointDeps, createCheckpoint } from '../../../src/audit/checkpoint.js';
-import { SignerCheckpointSigner } from '../../../src/audit/signer-checkpoint.js';
-import { verifyDetached } from '../../../src/crypto/openpgp.js';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import { activeAuditKey } from '../../../src/db/repos/signing-keys.js';
-import { checkpointPayload } from '../../../src/domain/audit.js';
-import { createLogger } from '../../../src/log.js';
-import { MemoryAudit } from '../../fakes/audit.js';
-import { sqliteWithMemoryAudit } from '../../helpers/audit-tx.js';
-import { LogCapture, testConfig } from '../../helpers/deps.js';
-import { startTestSigner, type TestSigner } from '../../helpers/test-signer.js';
+import { ensureAuditKey } from '#audit/audit-key.js';
+import { type CheckpointDeps, createCheckpoint } from '#audit/checkpoint.js';
+import { SignerCheckpointSigner } from '#audit/signer-checkpoint.js';
+import { verifyDetached } from '#crypto/openpgp.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { activeAuditKey } from '#db/repos/signing-keys.js';
+import { checkpointPayload } from '#domain/audit.js';
+import { createLogger } from '#log';
+import { MemoryAudit } from '#test/fakes/audit.js';
+import { sqliteWithMemoryAudit } from '#test/helpers/audit-tx.js';
+import { LogCapture, testConfig } from '#test/helpers/deps.js';
+import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
 // De bout en bout avec le vrai signataire : clé d'audit créée par ensureAuditKey, point de contrôle signé
 // par le socket, vérifié avec la partie publique gardée dans signing_key, journalisé par le signataire.

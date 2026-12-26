@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { constants, createZstdCompress, gzipSync, zstdCompressSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { asCompression, decompress, decompressToBuffer } from '../../../../src/formats/common/decompress.js';
-import { FormatError } from '../../../../src/formats/common/errors.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { expectSameBytes } from '../../../helpers/bytes.js';
+import { asCompression, decompress, decompressToBuffer } from '#formats/common/decompress.js';
+import { FormatError } from '#formats/common/errors.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { expectSameBytes } from '#test/helpers/bytes.js';
 import { corpusFile } from './corpus.js';
 
 const MiB = 1024 * 1024;

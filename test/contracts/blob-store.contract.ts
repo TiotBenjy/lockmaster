@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import type { BlobStore, BlobWriter } from '../../src/storage/types.js';
-import { expectSameBytes } from '../helpers/bytes.js';
+import type { BlobStore, BlobWriter } from '#storage/types.js';
+import { expectSameBytes } from '#test/helpers/bytes.js';
 
 export interface BlobStorage {
   store: BlobStore;

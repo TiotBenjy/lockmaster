@@ -1,6 +1,6 @@
 import { StringDecoder } from 'node:string_decoder';
-import { readSecretFile, type SecretFileOptions } from '../config/secret-file.js';
-import { LockmasterError } from '../domain/errors.js';
+import { readSecretFile, type SecretFileOptions } from '#config/secret-file.js';
+import { LockmasterError } from '#domain/errors.js';
 import type { Output } from './context.js';
 
 // Mot de passe de l'admin de secours pour `lockmaster init` (docs/02 §3.4, ADR-0010 §4) : lu dans un

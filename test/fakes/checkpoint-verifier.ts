@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { CheckpointSignatureInput, CheckpointVerifier } from '../../src/audit/checkpoint-verifier.js';
+import type { CheckpointSignatureInput, CheckpointVerifier } from '#audit/checkpoint-verifier.js';
 
 // Signatures de points de contrôle simulées, sans OpenPGP (tests rapides de la vérification de l'audit).
 // Une « signature » porte sa date de création et une empreinte SHA-256 de (empreinte de clé, charge) :

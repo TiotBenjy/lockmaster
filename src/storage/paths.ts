@@ -1,4 +1,4 @@
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Chemins calculés à partir de données de paquets (CONVENTIONS.md, invariant 4 ; piège S9) : un blob est
 // nommé par son sha256, un chemin publié est construit puis validé ici, et nulle part ailleurs. Tout

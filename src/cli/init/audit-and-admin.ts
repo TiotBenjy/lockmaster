@@ -1,23 +1,23 @@
 import { randomBytes } from 'node:crypto';
-import { type AuditKeyResult, ensureAuditKey } from '../../audit/audit-key.js';
-import { SqliteAuditLog } from '../../audit/sqlite-audit-log.js';
+import { type AuditKeyResult, ensureAuditKey } from '#audit/audit-key.js';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import {
   BREAK_GLASS_GROUP,
   type BreakGlassResult,
   checkBreakGlassUsername,
   ensureBreakGlassAdmin,
   INIT_ACTOR,
-} from '../../auth/bootstrap.js';
-import type { Config } from '../../config/schema.js';
-import { PasswordHasher } from '../../crypto/password.js';
-import { type Db, databasePath, openDatabase } from '../../db/connection.js';
-import { breakGlassMembers } from '../../db/repos/groups.js';
-import { type Tx, tx } from '../../db/tx.js';
-import { LockmasterError } from '../../domain/errors.js';
-import { createIdGenerator } from '../../domain/id.js';
-import type { Clock } from '../../domain/ports.js';
-import { createLogger } from '../../log.js';
-import { createSignerClient, type SignerClient } from '../../signer-client/client.js';
+} from '#auth/bootstrap.js';
+import type { Config } from '#config/schema.js';
+import { PasswordHasher } from '#crypto/password.js';
+import { type Db, databasePath, openDatabase } from '#db/connection.js';
+import { breakGlassMembers } from '#db/repos/groups.js';
+import { type Tx, tx } from '#db/tx.js';
+import { LockmasterError } from '#domain/errors.js';
+import { createIdGenerator } from '#domain/id.js';
+import type { Clock } from '#domain/ports.js';
+import { createLogger } from '#log';
+import { createSignerClient, type SignerClient } from '#signer-client/client.js';
 import type { Output } from '../context.js';
 import { type AdminPasswordSource, type PromptIo, readAdminPassword } from '../prompt.js';
 

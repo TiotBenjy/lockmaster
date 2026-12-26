@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FormatError } from '../../../../src/formats/common/errors.js';
-import { DEFAULT_LIMITS, decompressionBudget, OutputMeter } from '../../../../src/formats/common/limits.js';
+import { FormatError } from '#formats/common/errors.js';
+import { DEFAULT_LIMITS, decompressionBudget, OutputMeter } from '#formats/common/limits.js';
 
 const MiB = 1024 * 1024;
 

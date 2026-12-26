@@ -1,8 +1,8 @@
 import type { Selectable } from 'kysely';
-import type { Db } from '../db/connection.js';
-import { all, qb } from '../db/query.js';
-import type { AuditCheckpointTable, AuditEventTable } from '../db/schema.js';
-import { LockmasterError } from '../domain/errors.js';
+import type { Db } from '#db/connection.js';
+import { all, qb } from '#db/query.js';
+import type { AuditCheckpointTable, AuditEventTable } from '#db/schema.js';
+import { LockmasterError } from '#domain/errors.js';
 import { MAX_AUDIT_PAGE } from './types.js';
 
 // Lecture par tranches des lignes d'audit TELLES QUE STOCKÉES (vérification, export) : aucune conversion,

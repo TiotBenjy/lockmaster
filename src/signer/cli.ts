@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
-import { LockmasterError } from '../domain/errors.js';
-import { installProcessHandlers } from '../process/lifecycle.js';
-import { EXIT } from '../system/exit-codes.js';
+import { LockmasterError } from '#domain/errors.js';
+import { installProcessHandlers } from '#process/lifecycle.js';
+import { EXIT } from '#system/exit-codes.js';
 import { activationFd } from './activation.js';
 import { loadSignerConfig, resolveSignerConfigPath, type SignerConfig } from './config.js';
 import { initSigner } from './init.js';

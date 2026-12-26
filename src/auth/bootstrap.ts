@@ -1,6 +1,6 @@
-import type { AuditRecorder } from '../audit/types.js';
-import type { PasswordHash, PasswordHashPolicy } from '../crypto/password.js';
-import { createLocalAccount, findAccountByUsername } from '../db/repos/accounts.js';
+import type { AuditRecorder } from '#audit/types.js';
+import type { PasswordHash, PasswordHashPolicy } from '#crypto/password.js';
+import { createLocalAccount, findAccountByUsername } from '#db/repos/accounts.js';
 import {
   addGroupMember,
   type BreakGlassMember,
@@ -10,11 +10,11 @@ import {
   ensureLocalGroup,
   findLocalGroup,
   hasGlobalGroupRole,
-} from '../db/repos/groups.js';
-import type { Tx } from '../db/tx.js';
-import { LockmasterError } from '../domain/errors.js';
-import type { IdGenerator } from '../domain/id.js';
-import type { Clock } from '../domain/ports.js';
+} from '#db/repos/groups.js';
+import type { Tx } from '#db/tx.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { IdGenerator } from '#domain/id.js';
+import type { Clock } from '#domain/ports.js';
 
 // Premier administrateur, créé par `lockmaster init` (ADR-0010 §4, docs/02 §3.4) : compte LOCAL, membre
 // du groupe local de secours `admins-secours` lié au rôle `admin` global. Idempotent : une relance ne

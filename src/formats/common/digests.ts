@@ -3,7 +3,7 @@
 // décalage (payload RPM). `node:crypto` n'est pas une API d'entrée-sortie.
 
 import { createHash } from 'node:crypto';
-import type { PackageDigests } from '../../domain/package.js';
+import type { PackageDigests } from '#domain/package.js';
 import type { ByteSource } from './source.js';
 
 export interface DigestsWithTail {

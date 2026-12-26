@@ -1,6 +1,6 @@
 import { lstatSync, readlinkSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Résolution des chemins comme le noyau, pour vérifier qu'un fichier (la clé maîtresse) n'est pas
 // sous un dossier (data_dir) : docs/02 §3.3. Les segments sont parcourus dans l'ordre : « .. »

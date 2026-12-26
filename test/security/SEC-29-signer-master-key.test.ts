@@ -1,14 +1,14 @@
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { SystemAccounts } from '../../src/cli/accounts.js';
-import { type InitDeps, initCommand } from '../../src/cli/commands/init.js';
-import type { CommandContext } from '../../src/cli/context.js';
-import { runCli } from '../../src/cli/index.js';
-import type { Identity, Privileges } from '../../src/cli/privileges.js';
-import { generateMasterKeyText } from '../../src/crypto/master-key.js';
-import { freePort, installation } from '../helpers/cli.js';
-import { readyForInit } from '../helpers/init.js';
+import type { SystemAccounts } from '#cli/accounts.js';
+import { type InitDeps, initCommand } from '#cli/commands/init.js';
+import type { CommandContext } from '#cli/context.js';
+import { runCli } from '#cli/index.js';
+import type { Identity, Privileges } from '#cli/privileges.js';
+import { generateMasterKeyText } from '#crypto/master-key.js';
+import { freePort, installation } from '#test/helpers/cli.js';
+import { readyForInit } from '#test/helpers/init.js';
 
 // SEC-29 / ADR-0018 : `lockmaster init` lancé en root (paquets) crée la clé maîtresse du signataire en
 // root:root 0400. Le compte lockmaster-signer ne la lit pas hors de son unité : systemd la lui

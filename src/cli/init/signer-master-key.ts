@@ -1,7 +1,7 @@
 import { lstatSync, type Stats } from 'node:fs';
-import { generateMasterKeyText } from '../../crypto/master-key.js';
-import { LockmasterError } from '../../domain/errors.js';
-import { writeNewFile } from '../../system/files.js';
+import { generateMasterKeyText } from '#crypto/master-key.js';
+import { LockmasterError } from '#domain/errors.js';
+import { writeNewFile } from '#system/files.js';
 import type { Identity } from '../privileges.js';
 import { checkRootOwnedAncestors } from './ancestors.js';
 

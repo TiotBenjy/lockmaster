@@ -1,13 +1,13 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { SystemAccounts } from '../../src/cli/accounts.js';
-import { initCommand } from '../../src/cli/commands/init.js';
-import type { CommandContext } from '../../src/cli/context.js';
-import type { Identity, Privileges } from '../../src/cli/privileges.js';
-import type { SignerClient } from '../../src/signer-client/client.js';
-import { freePort, installation } from '../helpers/cli.js';
-import { readyForInit } from '../helpers/init.js';
+import type { SystemAccounts } from '#cli/accounts.js';
+import { initCommand } from '#cli/commands/init.js';
+import type { CommandContext } from '#cli/context.js';
+import type { Identity, Privileges } from '#cli/privileges.js';
+import type { SignerClient } from '#signer-client/client.js';
+import { freePort, installation } from '#test/helpers/cli.js';
+import { readyForInit } from '#test/helpers/init.js';
 
 // SEC-07 / ADR-0009 : une compromission du compte de l'application (lockmaster) ne doit pas mener à
 // root, sinon la séparation du signataire tombe. Scénario : l'attaquant pose des liens dans data_dir,

@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type AuditKeyDeps, ensureAuditKey } from '../../../src/audit/audit-key.js';
-import type { AuditRecorder } from '../../../src/audit/types.js';
-import { generateOpenPgpKey } from '../../../src/crypto/openpgp.js';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { migrateDatabase } from '../../../src/db/migrations.js';
-import { activeAuditKey, auditPublicKeys, insertSigningKey } from '../../../src/db/repos/signing-keys.js';
-import { tx } from '../../../src/db/tx.js';
-import { LockmasterError } from '../../../src/domain/errors.js';
-import type { PublicSigningKey } from '../../../src/domain/signer-protocol.js';
-import { createLogger } from '../../../src/log.js';
-import type { SignerClient } from '../../../src/signer-client/client.js';
-import { MemoryAudit } from '../../fakes/audit.js';
-import { sqliteWithMemoryAudit } from '../../helpers/audit-tx.js';
-import { LogCapture, testConfig } from '../../helpers/deps.js';
-import { startTestSigner, type TestSigner } from '../../helpers/test-signer.js';
+import { type AuditKeyDeps, ensureAuditKey } from '#audit/audit-key.js';
+import type { AuditRecorder } from '#audit/types.js';
+import { generateOpenPgpKey } from '#crypto/openpgp.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { activeAuditKey, auditPublicKeys, insertSigningKey } from '#db/repos/signing-keys.js';
+import { tx } from '#db/tx.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { PublicSigningKey } from '#domain/signer-protocol.js';
+import { createLogger } from '#log';
+import type { SignerClient } from '#signer-client/client.js';
+import { MemoryAudit } from '#test/fakes/audit.js';
+import { sqliteWithMemoryAudit } from '#test/helpers/audit-tx.js';
+import { LogCapture, testConfig } from '#test/helpers/deps.js';
+import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
 // Clé d'audit de l'application (SEC-21, SEC-06, ADR-0009) : générée par le signataire à `lockmaster init`,
 // adoptée si une génération précédente a été interrompue, jamais remplacée en silence.

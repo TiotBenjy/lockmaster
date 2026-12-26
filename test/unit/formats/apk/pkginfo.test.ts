@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseApkDependencies, parsePkgInfo } from '../../../../src/formats/apk/pkginfo.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
+import { parseApkDependencies, parsePkgInfo } from '#formats/apk/pkginfo.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 
 const parse = (text: string) => parsePkgInfo(Buffer.from(text, 'utf8'), DEFAULT_LIMITS);
 

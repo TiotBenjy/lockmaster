@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { exportAuditJsonl } from '../../../src/audit/export.js';
-import { auditHash } from '../../../src/domain/audit.js';
+import { exportAuditJsonl } from '#audit/export.js';
+import { auditHash } from '#domain/audit.js';
 import { AuditFixture } from './helpers.js';
 
 // Export JSONL de l'audit (docs/05 §Export de l'audit, SEC-21) : une ligne par entrée telle que stockée,

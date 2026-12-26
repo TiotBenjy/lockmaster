@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { APP_MIGRATIONS, migrateDatabase } from '../../../src/db/migrations.js';
-import { AUDIT_GENESIS, auditHash, canonicalDetails, validateAuditEvent } from '../../../src/domain/audit.js';
-import { applyMigrations } from '../../../src/system/sqlite-migrations.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { APP_MIGRATIONS, migrateDatabase } from '#db/migrations.js';
+import { AUDIT_GENESIS, auditHash, canonicalDetails, validateAuditEvent } from '#domain/audit.js';
+import { applyMigrations } from '#system/sqlite-migrations.js';
 
 // Migration 0002 (docs/05, SEC-21) : la base impose le chaînage de l'audit (numéro suivant, hachage
 // précédent) et l'immuabilité des points de contrôle, liés à une clé d'audit connue.

@@ -3,8 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { REPO_ROOT, runScript } from '#test/helpers/run-script.js';
 import packageJson from '../../package.json' with { type: 'json' };
-import { REPO_ROOT, runScript } from '../helpers/run-script.js';
 
 // `pnpm build` (scripts/build.mjs) : deux bundles distincts (application, signataire, ADR-0009),
 // better-sqlite3 externe copié avec son module natif, openpgp externe copié tel quel (exception LGPL),

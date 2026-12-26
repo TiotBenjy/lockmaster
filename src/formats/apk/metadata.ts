@@ -2,7 +2,7 @@
 // source), relations (depend, provides, replaces), datahash. Les champs republiés plus tard dans
 // l'APKINDEX (M5) sont validés ici.
 
-import type { Relation } from '../../domain/package.js';
+import type { Relation } from '#domain/package.js';
 import { FormatError } from '../common/errors.js';
 import { type PkgInfo, parseApkDependencies } from './pkginfo.js';
 import { isValidApkVersion } from './version.js';

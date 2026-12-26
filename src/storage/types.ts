@@ -1,4 +1,4 @@
-import type { PackageDigests } from '../domain/package.js';
+import type { PackageDigests } from '#domain/package.js';
 
 // Interfaces du stockage des paquets (docs/01 §6, principe I) : lire un blob et en écrire un sont deux
 // interfaces distinctes. Un blob est nommé par le sha256 de son contenu (CONVENTIONS.md, invariant 4) :

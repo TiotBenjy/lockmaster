@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { crc32, gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { readGzipMember } from '../../../../src/formats/common/gzip-member.js';
-import { BufferSource } from '../../../../src/formats/common/source.js';
+import { readGzipMember } from '#formats/common/gzip-member.js';
+import { BufferSource } from '#formats/common/source.js';
 
 const options = { maxOutputBytes: 1024 * 1024 };
 

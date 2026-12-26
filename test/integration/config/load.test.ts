@@ -1,8 +1,8 @@
 import { symlinkSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { loadConfig, resolveConfigPath } from '../../../src/config/load.js';
-import { LockmasterError } from '../../../src/domain/errors.js';
-import { makeTree } from '../../helpers/run-script.js';
+import { loadConfig, resolveConfigPath } from '#config/load.js';
+import { LockmasterError } from '#domain/errors.js';
+import { makeTree } from '#test/helpers/run-script.js';
 
 const MINIMAL_TOML = `
 [server]

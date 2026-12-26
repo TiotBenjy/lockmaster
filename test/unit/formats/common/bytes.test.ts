@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { at, at16, at32, atInt32, atNumber } from '../../../../src/formats/common/bytes.js';
+import { at, at16, at32, atInt32, atNumber } from '#formats/common/bytes.js';
 
 describe('accesseurs vérifiés', () => {
   const cases = [

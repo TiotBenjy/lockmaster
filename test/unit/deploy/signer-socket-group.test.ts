@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadSignerConfig } from '../../../src/signer/config.js';
+import { loadSignerConfig } from '#signer/config.js';
 
 // Le signataire refuse de démarrer si le socket n'a pas le groupe attendu (server.socket_group).
 // Chaque livrable conteneur doit donc poser ce groupe d'une façon que l'image sait résoudre :

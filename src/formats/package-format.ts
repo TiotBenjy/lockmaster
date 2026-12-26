@@ -2,7 +2,7 @@
 // format, c'est ajouter une implémentation de `PackageFormat`, sans toucher aux appelants. Chaque
 // implémentation passe test/contracts/package-format.contract.ts.
 
-import type { PackageFormatName, ParsedPackage } from '../domain/package.js';
+import type { PackageFormatName, ParsedPackage } from '#domain/package.js';
 import type { FormatLimits } from './common/limits.js';
 import type { ByteSource } from './common/source.js';
 

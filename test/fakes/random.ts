@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { RandomSource } from '../../src/domain/ports.js';
+import type { RandomSource } from '#domain/ports.js';
 
 /** Aléa de test déterministe : SHA-256(graine || compteur), reproductible d'une exécution à l'autre. */
 export class FakeRandom implements RandomSource {

@@ -1,11 +1,5 @@
-import { LockmasterError } from '../../src/domain/errors.js';
-import {
-  type KeyRecord,
-  type KeyState,
-  type KeyStore,
-  type NewKey,
-  validateNewKey,
-} from '../../src/signer/keystore.js';
+import { LockmasterError } from '#domain/errors.js';
+import { type KeyRecord, type KeyState, type KeyStore, type NewKey, validateNewKey } from '#signer/keystore.js';
 
 const copy = (record: KeyRecord): KeyRecord => ({
   ...record,

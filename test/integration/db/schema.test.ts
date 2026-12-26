@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Db, openDatabase } from '../../../src/db/connection.js';
-import { APP_MIGRATIONS, migrateDatabase } from '../../../src/db/migrations.js';
-import { REPO_ROOT } from '../../helpers/run-script.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { APP_MIGRATIONS, migrateDatabase } from '#db/migrations.js';
+import { REPO_ROOT } from '#test/helpers/run-script.js';
 
 // Schéma de l'application (docs/05) : 0001_init.sql reproduit exactement le document, et les
 // contraintes qui portent des invariants de sécurité (4 yeux, audit append-only, noms) tiennent.

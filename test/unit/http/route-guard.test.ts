@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LockmasterError } from '../../../src/domain/errors.js';
-import { assertRouteDeclared } from '../../../src/http/route-guard.js';
+import { LockmasterError } from '#domain/errors.js';
+import { assertRouteDeclared } from '#http/route-guard.js';
 
 function codeOf(fn: () => unknown): string | undefined {
   try {

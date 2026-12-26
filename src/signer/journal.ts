@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
-import { canonicalJson } from '../domain/canonical-json.js';
-import { LockmasterError } from '../domain/errors.js';
-import { KEY_ID } from '../domain/signing-key.js';
-import { runTransaction } from '../system/sqlite-tx.js';
+import { canonicalJson } from '#domain/canonical-json.js';
+import { LockmasterError } from '#domain/errors.js';
+import { KEY_ID } from '#domain/signing-key.js';
+import { runTransaction } from '#system/sqlite-tx.js';
 
 // Journal de signatures du signataire (ADR-0009, docs/05 signature_log) : chaque signature ou refus est
 // ajouté avec le hachage de l'entrée précédente ; les triggers interdisent modification et suppression.

@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { FormatError } from '../../src/formats/common/errors.js';
-import { DEFAULT_LIMITS } from '../../src/formats/common/limits.js';
-import { BufferSource } from '../../src/formats/common/source.js';
-import type { PackageFormat } from '../../src/formats/package-format.js';
+import { FormatError } from '#formats/common/errors.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import type { PackageFormat } from '#formats/package-format.js';
 
 export interface PackageFormatFixtures {
   /** Paquet valide sans script mainteneur. */

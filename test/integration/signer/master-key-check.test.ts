@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { recordMasterKeyCheck, verifyMasterKey } from '../../../src/signer/master-key-check.js';
-import { migrateSignerDatabase } from '../../../src/signer/migrations.js';
-import { markSignerDatabase, openSignerDatabase, type SignerDb } from '../../../src/signer/store.js';
+import { recordMasterKeyCheck, verifyMasterKey } from '#signer/master-key-check.js';
+import { migrateSignerDatabase } from '#signer/migrations.js';
+import { markSignerDatabase, openSignerDatabase, type SignerDb } from '#signer/store.js';
 
 // Témoin de clé maîtresse (ADR-0018) : la pose vérifie un témoin déjà présent au lieu de l'ignorer.
 // Cas de course : un autre processus pose le témoin avec une autre clé entre le contrôle en lecture

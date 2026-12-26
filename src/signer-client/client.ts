@@ -1,6 +1,6 @@
 import { createConnection } from 'node:net';
 import { z } from 'zod';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 import {
   apkSignatureSchema,
   aptReleaseSignatureSchema,
@@ -16,7 +16,7 @@ import {
   type SignerResponse,
   type SignRequest,
   statusSchema,
-} from '../domain/signer-protocol.js';
+} from '#domain/signer-protocol.js';
 
 // Client du socket du signataire : seule voie de l'application vers une signature (ADR-0009).
 // Une requête par connexion, échéance TOTALE (pas un délai d'inactivité), réponse validée. Toute

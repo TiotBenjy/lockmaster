@@ -2,7 +2,7 @@
 // identifiant C:) et flux internes pour l'antivirus (SEC-01) : contrôle puis données décompressés.
 
 import { createHash } from 'node:crypto';
-import type { ParsedPackage } from '../../domain/package.js';
+import type { ParsedPackage } from '#domain/package.js';
 import { decompress } from '../common/decompress.js';
 import { computeDigestsWithTail } from '../common/digests.js';
 import { FormatError } from '../common/errors.js';

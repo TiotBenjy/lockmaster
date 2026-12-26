@@ -1,19 +1,13 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { apkFormat } from '../../../../src/formats/apk/format.js';
-import { readGzipMember } from '../../../../src/formats/common/gzip-member.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { BufferSource } from '../../../../src/formats/common/source.js';
-import { describePackageFormatContract } from '../../../contracts/package-format.contract.js';
-import {
-  type ApkSpec,
-  buildApk,
-  DEFAULT_DATA,
-  DEFAULT_PKGINFO,
-  signatureEntry,
-} from '../../../fixtures/builders/apk.js';
-import { buildTar } from '../../../fixtures/builders/tar.js';
+import { apkFormat } from '#formats/apk/format.js';
+import { readGzipMember } from '#formats/common/gzip-member.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { describePackageFormatContract } from '#test/contracts/package-format.contract.js';
+import { type ApkSpec, buildApk, DEFAULT_DATA, DEFAULT_PKGINFO, signatureEntry } from '#test/fixtures/builders/apk.js';
+import { buildTar } from '#test/fixtures/builders/tar.js';
 
 const SCRIPT = '#!/bin/sh\necho MARQUEUR-SEC01\n';
 

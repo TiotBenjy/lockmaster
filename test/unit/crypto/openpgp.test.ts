@@ -12,7 +12,7 @@ import {
   verifyClearsigned,
   verifyDetached,
   verifyDetachedSignedAt,
-} from '../../../src/crypto/openpgp.js';
+} from '#crypto/openpgp.js';
 
 const DATE = new Date('2026-11-22T10:00:00Z');
 const LATER = new Date('2026-12-01T10:00:00Z');

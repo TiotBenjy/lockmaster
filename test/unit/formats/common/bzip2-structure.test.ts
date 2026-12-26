@@ -1,8 +1,8 @@
 // Chemins d'erreur structurels du décodeur bzip2, sur des blocs forgés par l'encodeur de test.
 import { describe, expect, it } from 'vitest';
-import { decompressToBuffer } from '../../../../src/formats/common/decompress.js';
-import { DEFAULT_LIMITS } from '../../../../src/formats/common/limits.js';
-import { type Bzip2BlockSpec, buildBzip2 } from '../../../fixtures/builders/bzip2.js';
+import { decompressToBuffer } from '#formats/common/decompress.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { type Bzip2BlockSpec, buildBzip2 } from '#test/fixtures/builders/bzip2.js';
 import { chunked } from './corpus.js';
 
 const OPTIONS = { maxOutputBytes: 8 * 1024 * 1024, limits: DEFAULT_LIMITS };

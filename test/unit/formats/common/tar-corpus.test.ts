@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseTar } from '../../../../src/formats/common/tar.js';
+import { parseTar } from '#formats/common/tar.js';
 
 const ROOT = join(import.meta.dirname, '../../../fixtures/corpus/tar');
 const LONG_DIR = `./${'d'.repeat(60)}/${'e'.repeat(60)}`;

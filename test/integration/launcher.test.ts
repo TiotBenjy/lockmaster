@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { REPO_ROOT } from '../helpers/run-script.js';
+import { REPO_ROOT } from '#test/helpers/run-script.js';
 
 // Lanceur packaging/bin/lockmaster (paquets : /usr/bin/lockmaster -> /usr/lib/lockmaster/bin/lockmaster ;
 // image : /app/bin/lockmaster). Il exécute le Node embarqué sur l'un des deux bundles.

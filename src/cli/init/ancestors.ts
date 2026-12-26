@@ -1,6 +1,6 @@
 import { lstatSync, type Stats } from 'node:fs';
 import { dirname } from 'node:path';
-import { LockmasterError } from '../../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 import type { Identity } from '../privileges.js';
 
 // Chemins où `lockmaster init` crée quelque chose en root (data_dir, clé maîtresse du signataire).

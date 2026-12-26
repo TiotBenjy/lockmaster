@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // Chiffrement au repos des secrets (colonnes *_enc, docs/02 §3.3, docs/05 §Notes) : AES-256-GCM, nonce
 // aléatoire de 12 octets, étiquette de 16 octets. L'AAD lie le chiffré à sa place (table, colonne, clé

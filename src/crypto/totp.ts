@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { LockmasterError } from '../domain/errors.js';
+import { LockmasterError } from '#domain/errors.js';
 
 // TOTP (docs/02 §3.3) : RFC 6238 avec HMAC-SHA-1 (RFC 4226 §5.3, troncature dynamique), 6 chiffres,
 // pas de 30 s, fenêtre de ±1 pas. Anti-rejeu : un code n'est accepté que si son pas est strictement
