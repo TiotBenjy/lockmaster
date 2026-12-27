@@ -13,7 +13,8 @@ import { BufferSource } from '#formats/common/source.js';
 import { debFormat } from '#formats/deb/format.js';
 import type { PackageFormat } from '#formats/package-format.js';
 import { rpmFormat } from '#formats/rpm/format.js';
-import { type Container, pinnedImage, startContainer } from '../support/containers.js';
+import { pinnedImage, startContainer } from '../support/containers.js';
+import type { Container } from '../support/containers.types.js';
 
 const SETUP_TIMEOUT = 540_000;
 const options = { limits: DEFAULT_LIMITS };
