@@ -150,9 +150,34 @@ for (const rel of walk(root)) {
   if (rel !== 'src/storage/fs-blobs.ts' && /\bsyncDirectory\b/.test(text)) {
     findings.push(`${rel} : syncDirectory réservé à src/storage/fs-blobs.ts et aux tests (piège A9)`);
   }
+  // Drapeau de test de M3 (approbation sans scan, supprimé en M4) : seuls les tests le posent, en appelant
+  // startServer. Aucun code de src/ ne peut l'activer ni le relier à la CLI, la configuration ou l'environnement.
+  const flagFindings = approvalFlagFindings(rel, code);
+  for (const finding of flagFindings) findings.push(`${rel} : ${finding}`);
   for (const [pattern, message] of rules) {
     if (pattern.test(text)) findings.push(`${rel} : ${message}`);
   }
+}
+
+function approvalFlagFindings(rel, code) {
+  const FLAG_FILES = new Set([
+    'src/pipeline/ingest.ts',
+    'src/pipeline/ingest.types.ts',
+    'src/cli/commands/serve-services.ts',
+    'src/cli/commands/serve-services.types.ts',
+  ]);
+  if (!/\bapproveWithoutScanForTests\b/.test(code)) return [];
+  if (!FLAG_FILES.has(rel)) return ['approveWithoutScanForTests réservé à la réception et à serve (piège A9)'];
+  const uses = code.match(/\bapproveWithoutScanForTests\b[^;\n]*/g) ?? [];
+  const isAllowedUse = (use) =>
+    /^approveWithoutScanForTests\??\s*:\s*boolean;?$/.test(use.trim()) ||
+    use === "approveWithoutScanForTests) state = 'approved'" ||
+    use === 'approveWithoutScanForTests) {' ||
+    use === 'approveWithoutScanForTests: options.approveWithoutScanForTests === true,';
+  const forbidden = uses.filter((use) => !isAllowedUse(use));
+  return forbidden.map(
+    (use) => `usage non autorisé de approveWithoutScanForTests : « ${use.slice(0, 80)} » (piège A9)`,
+  );
 }
 
 if (findings.length > 0) {

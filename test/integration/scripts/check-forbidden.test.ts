@@ -42,6 +42,18 @@ describe('scripts/check-forbidden.mjs', () => {
     ['src/web/client/a.ts', "import Alpine from 'alpinejs';\n", 'alpinejs'],
     ['src/http/routes/x.ts', 'app.setNotFoundHandler(() => {});\n', 'setNotFoundHandler'],
     ['src/app.ts', 'new FsBlobs({ blobsDir, tmpDir, random, syncDirectory: async () => {} });\n', 'syncDirectory'],
+    [
+      'src/cli/commands/serve.ts',
+      'await startServer(config, { approveWithoutScanForTests: true });\n',
+      'approveWithoutScanForTests',
+    ],
+    ['src/cli/commands/serve-services.ts', 'approveWithoutScanForTests: true,\n', 'approveWithoutScanForTests'],
+    [
+      'src/cli/commands/serve-services.ts',
+      "approveWithoutScanForTests: env['LKM_TEST'] === '1',\n",
+      'approveWithoutScanForTests',
+    ],
+    ['src/pipeline/ingest.ts', 'deps.approveWithoutScanForTests = true;\n', 'approveWithoutScanForTests'],
   ])('refuse %s contenant un motif interdit (%#)', (path, content, label) => {
     const root = tree({ [path]: content });
     const result = runScript(SCRIPT, [root]);
@@ -182,6 +194,21 @@ describe('scripts/check-forbidden.mjs', () => {
     const root = tree({
       'src/storage/fs-blobs.ts': 'const sync = this.#options.syncDirectory ?? fsyncDirectory;\n',
       'test/integration/storage/fs-blobs.test.ts': 'new FsBlobs({ syncDirectory: async () => {} });\n',
+    });
+    const result = runScript(SCRIPT, [root]);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+
+  it('accepte les seuls usages prévus du drapeau de test de M3, et les tests qui le posent', () => {
+    const root = tree({
+      'src/pipeline/ingest.types.ts': 'interface D {\n  approveWithoutScanForTests: boolean;\n}\n',
+      'src/pipeline/ingest.ts':
+        "if (deps.approveWithoutScanForTests) state = 'approved';\nif (deps.approveWithoutScanForTests) {\n}\n",
+      'src/cli/commands/serve-services.types.ts': 'interface O {\n  approveWithoutScanForTests?: boolean;\n}\n',
+      'src/cli/commands/serve-services.ts':
+        'const d = {\n  approveWithoutScanForTests: options.approveWithoutScanForTests === true,\n};\n',
+      'test/integration/cli/serve-upload.test.ts': 'await startServer(config, { approveWithoutScanForTests: true });\n',
     });
     const result = runScript(SCRIPT, [root]);
     expect(result.stderr).toBe('');
