@@ -170,15 +170,8 @@ describe('droits : portées du jeton intersectées avec les rôles relus en base
   });
 });
 
-describe('compte de secours, révocation, usage', () => {
-  it('refuse un jeton pour un membre d un groupe de secours, sans rien enregistrer', () => {
-    const groupId = ensureLocalGroup(db, { id: ids(), name: 'admins-secours', breakGlass: true, now: NOW });
-    addGroupMember(db, { groupId, accountId: accountId(), addedBy: 'system', now: NOW });
-    expect(() => create()).toThrow(expect.objectContaining({ code: 'TOKEN_BREAK_GLASS' }));
-    expect(db.prepare('SELECT count(*) AS n FROM api_token').get()).toEqual({ n: 0 });
-    expect(db.prepare("SELECT count(*) AS n FROM audit_event WHERE action LIKE 'token.%'").get()).toEqual({ n: 0 });
-  });
-
+// Le refus des comptes de secours est couvert par test/security/SEC-10-break-glass-token.test.ts.
+describe('révocation et usage', () => {
   it('révoque un jeton avec son entrée d audit ; il est aussitôt refusé ; une seconde révocation échoue', () => {
     const { token, id } = create();
     tx(db, (t) => revokeToken(t, administrationDeps(), id));

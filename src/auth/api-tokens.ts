@@ -125,6 +125,8 @@ export function authenticateApiToken(
   // La recherche par index a déjà trouvé l'empreinte ; la comparaison en temps constant reste la règle.
   if (!tokenHashesEqual(owner.tokenHash, hash)) return null;
   if (!tokenUsable(owner, options)) return null;
+  // Relu à chaque requête : un compte entré dans un groupe de secours après la création du jeton le perd.
+  if (isBreakGlassMember(db, owner.userId)) return null;
 
   // Au plus une écriture par minute et par jeton : SQLite n'a qu'un écrivain à la fois.
   const lastUseIsStale = owner.lastUsedAt === null || options.now - owner.lastUsedAt >= TOUCH_INTERVAL_MS;
