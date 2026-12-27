@@ -1,16 +1,15 @@
 import { randomBytes } from 'node:crypto';
-import { userInfo } from 'node:os';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { type Db, databasePath, openDatabase } from '#db/connection.js';
 import { listChannels, listRepositories } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
-import { LockmasterError } from '#domain/errors.js';
 import { createIdGenerator } from '#domain/id.js';
 import { defaultOriginLabel, type RepositoryDefinition } from '#domain/repository.js';
 import { createLogger } from '#log';
 import { createRepository } from '#repos/create.js';
 import { createSignerClient } from '#signer-client/client.js';
 import { type CommandContext, loadContextConfig } from '../context.js';
+import { cliActor, optionList, optionText, requiredOptionText, usage } from '../options.js';
 
 // `lockmaster repo create` et `lockmaster repo list` (docs/06 §4, M3). create fait générer la clé du dépôt
 // par le signataire (SEC-05) et affiche une seule fois son certificat de révocation (SEC-06) sur la sortie
@@ -20,34 +19,14 @@ import { type CommandContext, loadContextConfig } from '../context.js';
 const FORMATS = ['deb', 'rpm', 'apk'] as const;
 const ALGORITHMS = ['rsa4096', 'ed25519'] as const;
 
-const usage = (message: string) => new LockmasterError('CLI_USAGE', message);
-
-function text(ctx: CommandContext, name: string): string | undefined {
-  const value = ctx.options[name];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string' || value === '') throw usage(`--${name} attend une valeur`);
-  return value;
-}
-
-function requiredText(ctx: CommandContext, name: string): string {
-  const value = text(ctx, name);
-  if (value === undefined) throw usage(`--${name} est obligatoire`);
-  return value;
-}
-
-const csv = (value: string | undefined, fallback: string[]): string[] =>
-  value === undefined ? fallback : value.split(',').map((item) => item.trim());
+const text = optionText;
+const requiredText = requiredOptionText;
+const csv = optionList;
 
 function oneOf<T extends string>(value: string | undefined, allowed: readonly T[], name: string): T | undefined {
   if (value === undefined) return undefined;
   if (!(allowed as readonly string[]).includes(value)) throw usage(`--${name} : ${allowed.join(', ')}`);
   return value as T;
-}
-
-/** Acteur de l'audit : `cli:<utilisateur système>` (docs/06 §4). */
-export function cliActor(): string {
-  const name = userInfo().username;
-  return /^[A-Za-z0-9._-]{1,64}$/.test(name) ? `cli:${name}` : `cli:uid-${process.getuid?.() ?? 'inconnu'}`;
 }
 
 function definitionOf(ctx: CommandContext): RepositoryDefinition & { keyAlgorithm?: 'rsa4096' | 'ed25519' } {

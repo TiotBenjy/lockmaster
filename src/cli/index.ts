@@ -9,6 +9,7 @@ import { initCommand } from './commands/init.js';
 import { keysGenMasterCommand } from './commands/keys.js';
 import { repoCreateCommand, repoListCommand } from './commands/repo.js';
 import { serveCommand } from './commands/serve.js';
+import { tokenCreateCommand } from './commands/token.js';
 import type { CliRuntime, CommandContext } from './context.js';
 
 export type { CliRuntime } from './context.js';
@@ -96,6 +97,13 @@ const COMMANDS: readonly Command[] = [
     run: repoCreateCommand,
   },
   { words: ['repo', 'list'], options: ['config'], allowRoot: false, summary: 'liste les dépôts', run: repoListCommand },
+  {
+    words: ['token', 'create'],
+    options: ['config', 'user', 'name', 'scopes', 'expires'],
+    allowRoot: false,
+    summary: "crée un jeton d'API (valeur affichée une seule fois)",
+    run: tokenCreateCommand,
+  },
 ];
 
 const OPTIONS = {
@@ -117,6 +125,9 @@ const OPTIONS = {
   'allowed-names': { type: 'string' },
   private: { type: 'boolean' },
   'key-algorithm': { type: 'string' },
+  user: { type: 'string' },
+  scopes: { type: 'string' },
+  expires: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 } as const;

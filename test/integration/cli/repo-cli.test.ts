@@ -72,3 +72,37 @@ describe('lockmaster repo', () => {
     expect((await create('--name', 'a..b')).code).toBe(1);
   });
 });
+
+// `lockmaster token create` (docs/06 §4, M3) : valeur du jeton affichée une seule fois sur la sortie
+// standard, jamais dans les journaux ; expiration et portées obligatoires.
+describe('lockmaster token create', () => {
+  const token = (...extra: string[]) => cli(['token', 'create', '--config', install.config, ...extra]);
+
+  it('crée un jeton pour un compte existant et ne l affiche que sur la sortie standard', async () => {
+    const result = await token(
+      '--user',
+      'admin',
+      '--name',
+      'CI',
+      '--scopes',
+      'pkg:upload:debian-bookworm',
+      '--expires',
+      '30d',
+    );
+    expect(result.code).toBe(0);
+    const value = /^lkm_[A-Za-z0-9_-]{43}$/m.exec(result.stdout);
+    expect(value).not.toBeNull();
+    expect(result.stderr).not.toContain('lkm_');
+  });
+
+  it('refuse sans expiration (usage), avec une portée non conforme ou un compte inconnu (code 1)', async () => {
+    const missing = await token('--user', 'admin', '--name', 'CI', '--scopes', 'pkg:upload');
+    expect(missing.code).toBe(64);
+    const scope = await token('--user', 'admin', '--name', 'CI', '--scopes', 'pkg:tout', '--expires', '30d');
+    expect(scope.code).toBe(1);
+    expect(scope.stderr).toContain('portée non conforme');
+    const user = await token('--user', 'personne', '--name', 'CI', '--scopes', 'pkg:upload', '--expires', '30d');
+    expect(user.code).toBe(1);
+    expect(`${scope.stdout}${user.stdout}`).not.toContain('lkm_');
+  });
+});
