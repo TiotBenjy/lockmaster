@@ -1,0 +1,124 @@
+import { claimJob, completeJob, failJob, requeueRunningJobs } from '#db/repos/jobs.js';
+import type { JobRecord } from '#db/repos/jobs.types.js';
+import { tx } from '#db/tx.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { JobRunnerOptions } from './types.js';
+
+// Exécution des jobs persistants (docs/01 §4) : un seul exécuteur, un job à la fois. Reprise au démarrage
+// (running -> queued). Un échec est rejoué avec un délai croissant (30 s, 1 min, 2 min... plafonné à
+// 15 min) : une cible en panne est retentée sans bloquer la file. Seul le code d'erreur stable est
+// enregistré. L'arrêt annule le job en cours par AbortSignal ; il est repris au démarrage suivant.
+
+const BASE_RETRY_MS = 30_000;
+const MAX_RETRY_MS = 15 * 60_000;
+const DEFAULT_POLL_MS = 1_000;
+const DEFAULT_MAX_ATTEMPTS = 50;
+
+/** Délai avant la tentative suivante : double à chaque échec, plafonné. */
+export function retryDelay(attempts: number): number {
+  const doublings = Math.max(0, attempts - 1);
+  return Math.min(BASE_RETRY_MS * 2 ** doublings, MAX_RETRY_MS);
+}
+
+function errorCodeOf(error: unknown): string {
+  if (error instanceof LockmasterError) return error.code;
+  return 'JOB_FAILED';
+}
+
+export class JobRunner {
+  readonly #options: JobRunnerOptions;
+  readonly #pollMs: number;
+  readonly #maxAttempts: number;
+  readonly #stopping = new AbortController();
+  #timer: NodeJS.Timeout | undefined;
+  #running: Promise<void> | undefined;
+  #wakeRequested = false;
+
+  constructor(options: JobRunnerOptions) {
+    this.#options = options;
+    this.#pollMs = options.pollMs ?? DEFAULT_POLL_MS;
+    this.#maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  }
+
+  start(): void {
+    const { db, clock, logger } = this.#options;
+    const requeued = tx(db, (t) => requeueRunningJobs(t, clock.now().getTime()));
+    if (requeued > 0) logger.info({ event: 'jobs.requeued', count: requeued });
+    this.#schedule(0);
+  }
+
+  /** Demande un passage immédiat (job ajouté). */
+  notify(): void {
+    if (this.#running !== undefined) {
+      this.#wakeRequested = true;
+      return;
+    }
+    this.#schedule(0);
+  }
+
+  async stop(): Promise<void> {
+    this.#stopping.abort();
+    clearTimeout(this.#timer);
+    await this.#running;
+  }
+
+  /** Traite les jobs dus jusqu'à épuiser la file ; rend le nombre traité. */
+  async drain(): Promise<number> {
+    let count = 0;
+    while (!this.#stopping.signal.aborted) {
+      const processed = await this.#runOne();
+      if (!processed) break;
+      count++;
+    }
+    return count;
+  }
+
+  #schedule(delay: number): void {
+    if (this.#stopping.signal.aborted) return;
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => {
+      this.#running = this.#loop();
+    }, delay);
+    this.#timer.unref();
+  }
+
+  async #loop(): Promise<void> {
+    try {
+      await this.drain();
+    } catch (error) {
+      this.#options.logger.error({ event: 'jobs.loop_failed', code: errorCodeOf(error) });
+    } finally {
+      this.#running = undefined;
+      const delay = this.#wakeRequested ? 0 : this.#pollMs;
+      this.#wakeRequested = false;
+      this.#schedule(delay);
+    }
+  }
+
+  /** Prochaine tentative, ou null pour abandonner. Un arrêt demandé reprend le job sans attendre. */
+  #retryAt(job: JobRecord, now: number): number | null {
+    if (this.#stopping.signal.aborted) return now;
+    if (job.attempts >= this.#maxAttempts) return null;
+    return now + retryDelay(job.attempts);
+  }
+
+  async #runOne(): Promise<boolean> {
+    const { db, clock, logger, handlers } = this.#options;
+    const job = tx(db, (t) => claimJob(t, Object.keys(handlers), clock.now().getTime()));
+    if (job === undefined) return false;
+    try {
+      const handler = handlers[job.kind];
+      if (handler === undefined) throw new LockmasterError('JOB_UNKNOWN_KIND', `type de job inconnu : ${job.kind}`);
+      await handler(job, this.#stopping.signal);
+      tx(db, (t) => completeJob(t, job.id, clock.now().getTime()));
+      logger.info({ event: 'jobs.succeeded', jobId: job.id, kind: job.kind, attempts: job.attempts });
+    } catch (error) {
+      const code = errorCodeOf(error);
+      const now = clock.now().getTime();
+      const retryAt = this.#retryAt(job, now);
+      tx(db, (t) => failJob(t, job, code, now, retryAt));
+      logger.warn({ event: 'jobs.failed', jobId: job.id, kind: job.kind, attempts: job.attempts, code, retryAt });
+    }
+    return true;
+  }
+}

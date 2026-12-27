@@ -1,0 +1,129 @@
+import type { Selectable } from 'kysely';
+import { z } from 'zod';
+import type { Db } from '../connection.js';
+import { all, first, qb, run } from '../query.js';
+import type { JobTable } from '../schema.js';
+import type { Tx } from '../tx.js';
+import type { JobRecord, NewJob } from './jobs.types.js';
+
+// File de jobs persistante (docs/05 job, docs/01 §4, R3) : un job survit au redémarrage (running ->
+// queued à la reprise). `dedupe_key` coalesce les demandes identiques EN FILE : elle est effacée quand le
+// job démarre, si bien qu'un changement survenu pendant son exécution remet un job en file.
+
+const payloadSchema = z.record(z.string(), z.unknown());
+const MAX_ERROR_LENGTH = 128;
+
+/** Charge utile illisible : vide (le gestionnaire du job la refusera). */
+function readPayload(text: string): Record<string, unknown> {
+  try {
+    const parsed = payloadSchema.safeParse(JSON.parse(text));
+    if (parsed.success) return parsed.data;
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+function toRecord(row: Selectable<JobTable>): JobRecord {
+  return {
+    id: row.id,
+    kind: row.kind,
+    payload: readPayload(row.payload),
+    state: row.state,
+    attempts: row.attempts,
+    runAfter: row.run_after,
+    error: row.error,
+    dedupeKey: row.dedupe_key,
+  };
+}
+
+/** Met un job en file ; rend faux si un job de même `dedupeKey` attend déjà (coalescé). */
+export function enqueueJob(t: Tx, job: NewJob): boolean {
+  const query = qb
+    .insertInto('job')
+    .values({
+      id: job.id,
+      kind: job.kind,
+      payload: JSON.stringify(job.payload),
+      state: 'queued',
+      attempts: 0,
+      run_after: job.runAfter,
+      started_at: null,
+      finished_at: null,
+      error: null,
+      created_by: job.createdBy,
+      dedupe_key: job.dedupeKey,
+    })
+    .onConflict((conflict) => conflict.column('dedupe_key').doNothing());
+  return run(t, query).changes === 1;
+}
+
+/** Prend le plus ancien job dû parmi `kinds` et le passe en `running` (dedupe_key effacée). */
+export function claimJob(t: Tx, kinds: readonly string[], now: number): JobRecord | undefined {
+  if (kinds.length === 0) return undefined;
+  const oldestDue = qb
+    .selectFrom('job')
+    .selectAll()
+    .where('state', '=', 'queued')
+    .where('kind', 'in', kinds)
+    .where('run_after', '<=', now)
+    .orderBy('run_after')
+    .orderBy('id')
+    .limit(1);
+  const row = first(t, oldestDue);
+  if (row === undefined) return undefined;
+
+  const attempts = row.attempts + 1;
+  const start = qb
+    .updateTable('job')
+    .set({ state: 'running', started_at: now, attempts, dedupe_key: null })
+    .where('id', '=', row.id);
+  run(t, start);
+  // Le job pris garde sa clé d'origine : en cas d'échec, failJob sait si une nouvelle demande attend
+  // déjà sous cette clé, ou la lui rend pour le rejeu.
+  return { ...toRecord(row), state: 'running', attempts };
+}
+
+export function completeJob(t: Tx, id: string, now: number): void {
+  run(t, qb.updateTable('job').set({ state: 'succeeded', finished_at: now, error: null }).where('id', '=', id));
+}
+
+function anotherJobWaiting(t: Tx, dedupeKey: string | null): boolean {
+  if (dedupeKey === null) return false;
+  const query = qb.selectFrom('job').select('id').where('dedupe_key', '=', dedupeKey).where('state', '=', 'queued');
+  return first(t, query) !== undefined;
+}
+
+/**
+ * Échec : rejoué à `retryAt` (null : abandon, état `failed`). Si un job de même clé attend déjà, celui-ci
+ * s'arrête (`failed`) : l'autre fera le travail. `errorCode` est un code stable, jamais un message.
+ */
+export function failJob(
+  t: Tx,
+  job: { id: string; dedupeKey: string | null },
+  errorCode: string,
+  now: number,
+  retryAt: number | null,
+): void {
+  const error = errorCode.slice(0, MAX_ERROR_LENGTH);
+  if (retryAt === null || anotherJobWaiting(t, job.dedupeKey)) {
+    run(t, qb.updateTable('job').set({ state: 'failed', finished_at: now, error }).where('id', '=', job.id));
+    return;
+  }
+  const requeue = qb
+    .updateTable('job')
+    .set({ state: 'queued', run_after: retryAt, error, dedupe_key: job.dedupeKey })
+    .where('id', '=', job.id);
+  run(t, requeue);
+}
+
+/** Reprise au démarrage : les jobs interrompus repassent en file (dedupe_key déjà effacée). */
+export function requeueRunningJobs(t: Tx, now: number): number {
+  const query = qb.updateTable('job').set({ state: 'queued', run_after: now }).where('state', '=', 'running');
+  return run(t, query).changes;
+}
+
+export function listJobs(db: Db, kind: string, limit = 50): JobRecord[] {
+  const query = qb.selectFrom('job').selectAll().where('kind', '=', kind).orderBy('id', 'desc').limit(limit);
+  return all(db, query).map(toRecord);
+}

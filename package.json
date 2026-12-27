@@ -20,6 +20,7 @@
     "#domain/*": "./src/domain/*",
     "#formats/*": "./src/formats/*",
     "#http/*": "./src/http/*",
+    "#jobs/*": "./src/jobs/*",
     "#process/*": "./src/process/*",
     "#publish/*": "./src/publish/*",
     "#repos/*": "./src/repos/*",

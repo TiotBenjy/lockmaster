@@ -1,0 +1,20 @@
+import type { Db } from '#db/connection.js';
+import type { JobRecord } from '#db/repos/jobs.types.js';
+import type { Clock } from '#domain/ports.js';
+import type { Logger } from '#log';
+
+// Types de l'exécution des jobs (docs/01 §4). Le code est dans runner.ts.
+
+/** Traite un job ; une exception le fait rejouer plus tard (code stable seulement en base). */
+export type JobHandler = (job: JobRecord, signal: AbortSignal) => Promise<void>;
+
+export interface JobRunnerOptions {
+  db: Db;
+  clock: Clock;
+  logger: Logger;
+  handlers: Readonly<Record<string, JobHandler>>;
+  /** Intervalle de scrutation de la file (ms). */
+  pollMs?: number;
+  /** Nombre maximal de tentatives avant abandon (état failed). */
+  maxAttempts?: number;
+}
