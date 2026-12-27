@@ -31,6 +31,14 @@ export interface GenerationRecord {
   state: GenerationState;
 }
 
+/** Génération active d'un canal sur une cible. */
+export interface ActiveTargetGeneration {
+  repo: string;
+  suite: string;
+  channelId: string;
+  number: number;
+}
+
 /** Fichier de paquet d'une génération enregistrée. */
 export interface GenerationEntryRecord {
   path: string;

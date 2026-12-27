@@ -27,6 +27,11 @@ export class MemoryTarget implements PublishTarget {
 
   #enter(operation: keyof PublishTarget): void {
     this.calls.push(operation);
+    this.#failIfRequested(operation);
+  }
+
+  /** Lectures : panne simulable, sans entrer dans `calls` (réservé aux opérations qui écrivent). */
+  #failIfRequested(operation: keyof PublishTarget): void {
     if (this.failNext === operation) {
       this.failNext = null;
       throw new LockmasterError('TARGET_UNAVAILABLE', `cible ${this.name} : panne simulée (${operation})`);
@@ -162,6 +167,7 @@ export class MemoryTarget implements PublishTarget {
   }
 
   async readState(): Promise<Uint8Array | null> {
+    this.#failIfRequested('readState');
     return this.state;
   }
 

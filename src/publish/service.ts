@@ -8,7 +8,8 @@ import {
 } from '#db/repos/publication.js';
 import { findRepository, listChannels } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
-import { buildGeneration, generationPaths } from './build.js';
+import { parseRelease } from '#formats/deb/release.js';
+import { buildGeneration, generationPaths, verifySignatures } from './build.js';
 import { channelLockKey, targetLockKey } from './locks.js';
 import { errorCode, errorKind, finishOnTarget, pushUntilSwitch } from './push.js';
 import { readStaged, removeStaged, stagedDirectory } from './staging.js';
@@ -20,6 +21,9 @@ import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from 
 // génération et est rejouée tant que la cible reste en panne. La génération devient l'actuelle du
 // canal dès qu'une cible a basculé. Un seul écrivain par canal, une seule publication à la fois par
 // cible : voir locks.ts.
+
+/** Une génération à moins d'un jour de son `Valid-Until` n'est plus renvoyée : elle est reconstruite. */
+const STALE_MARGIN_MS = 86_400_000;
 
 /** États d'une génération sur une cible qui la laissent sur disque. */
 const ON_TARGET_STATES = new Set(['pushing', 'active', 'superseded', 'failed']);
@@ -132,6 +136,31 @@ async function stagedGeneration(
   return { repoName, channelId: channel.id, suite: channel.name, number, ...paths, files, entries };
 }
 
+function stagedText(built: BuiltGeneration, name: string): string {
+  const data = built.files.get(name);
+  if (data === undefined) throw new LockmasterError('PUBLISH_STAGING_INVALID', `${name} absent du staging`);
+  return new TextDecoder().decode(data);
+}
+
+/**
+ * Une génération relue en staging est revérifiée avant d'être basculée (G3) : signatures valides avec la
+ * clé du dépôt, et `Valid-Until` assez loin pour que les clients ne la refusent pas aussitôt. Sinon
+ * PUBLISH_GENERATION_STALE : l'appelant demande une nouvelle publication au lieu de pousser.
+ */
+async function assertStillPublishable(deps: PublishDeps, built: BuiltGeneration, publicKey: string): Promise<void> {
+  const release = stagedText(built, 'Release');
+  const signature = { inRelease: stagedText(built, 'InRelease'), releaseGpg: stagedText(built, 'Release.gpg') };
+  const now = deps.clock.now();
+  await verifySignatures(publicKey, release, signature, now);
+  const validUntil = parseRelease(release).validUntil.getTime();
+  if (validUntil - now.getTime() < STALE_MARGIN_MS) {
+    throw new LockmasterError(
+      'PUBLISH_GENERATION_STALE',
+      `génération ${built.number} expirée ou sur le point de l'être`,
+    );
+  }
+}
+
 /**
  * Renvoie sur une cible la dernière génération du canal, telle qu'elle a été signée (relue en staging).
  * Rend null si le canal n'a encore aucune génération. Une cible qui bascule rend la génération actuelle
@@ -145,12 +174,16 @@ export async function resyncTarget(
 ): Promise<TargetOutcome | null> {
   const target = deps.targets.find((candidate) => candidate.name === targetName);
   if (target === undefined) throw new LockmasterError('TARGET_NOT_FOUND', `cible inconnue : ${targetName}`);
-  const { repo, channel } = findChannel(deps, repoName, channelName);
-  return deps.locks.run(channelLockKey(channel.id), async () => {
+  const { channel: unlocked } = findChannel(deps, repoName, channelName);
+  return deps.locks.run(channelLockKey(unlocked.id), async () => {
+    // Relu sous le verrou : la génération actuelle a pu changer pendant l'attente.
+    const { repo, channel } = findChannel(deps, repoName, channelName);
     const latest = keptGenerations(deps.db, channel.id)[0];
     if (latest === undefined) return null;
+    const publicKey = repo.signingKey?.publicKey ?? '';
     const built = await stagedGeneration(deps, repo.name, channel, latest.number);
-    const outcome = await pushToTarget(deps, target, built, repo.signingKey?.publicKey ?? '');
+    await assertStillPublishable(deps, built, publicKey);
+    const outcome = await pushToTarget(deps, target, built, publicKey);
     const isNewlyCurrent = outcome.status === 'active' && channel.currentGeneration !== latest.number;
     if (isNewlyCurrent) recordActivation(deps, built);
     return outcome;

@@ -16,7 +16,8 @@ import { EventLoopMonitor } from '#process/event-loop.js';
 import { installProcessHandlers } from '#process/lifecycle.js';
 import { createSignerClient } from '#signer-client/client.js';
 import { type CommandContext, loadContextConfig } from '../context.js';
-import { createServeServices, type ServeServiceOptions } from './serve-services.js';
+import { createServeServices } from './serve-services.js';
+import type { ServeServiceOptions } from './serve-services.types.js';
 
 // `lockmaster serve` : refuse de démarrer sans clé maîtresse valide, base initialisée ni clé d'audit
 // active (code 78, « exécuter lockmaster init »), puis sert l'API et les sondes jusqu'à SIGTERM, en
@@ -96,6 +97,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
     deps.logger.info({ event: 'server.listening', ...config.http.listen }, 'lockmaster listening');
     checkpoints.start();
     services.jobs.start();
+    services.startTargetChecks();
     // Premier passage tout de suite : il signe le premier point (après init) ou un point dû.
     void checkpoints.tick();
     return {
@@ -106,6 +108,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
         app.server.closeIdleConnections();
         await closing;
         stopping.abort();
+        services.stopTargetChecks();
         await services.jobs.stop();
         await checkpoints.stop();
         monitor.stop();

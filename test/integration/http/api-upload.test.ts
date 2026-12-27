@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { createApiAccess } from '#auth/api-access.js';
 import { createApiToken } from '#auth/api-tokens.js';
+import { createApiServices } from '#cli/api-services.js';
 import type { PasswordHash } from '#crypto/password.js';
 import { createLocalAccount } from '#db/repos/accounts.js';
 import { addGroupMember, ensureGroupRole, ensureLocalGroup } from '#db/repos/groups.js';
@@ -11,10 +12,10 @@ import { tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
 import { registerPackageRoutes } from '#http/api/packages.js';
 import { buildServer } from '#http/server.js';
-import { ingestPackage } from '#pipeline/ingest.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { testDeps } from '#test/helpers/deps.js';
+import { ingestDeps } from '#test/helpers/ingest.js';
 import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
@@ -40,20 +41,17 @@ beforeEach(async () => {
   ids = createIdGenerator({ now: () => NOW }, new FakeRandom('api-upload'));
   const clock = { now: () => new Date() };
   const access = createApiAccess({ db: fx.db, clock, maxDirectoryStalenessMs: 86_400_000 });
-  const ingestDeps = {
+  const services = createApiServices({
     db: fx.db,
-    blobs: fx.blobs,
     recorder: new SqliteAuditLog(fx.db),
     clock,
     newId: ids,
-    maxUploadBytes: MAX_UPLOAD,
-    approveWithoutScanForTests: false,
-  };
-  const services = {
-    uploadPackage: (input: Parameters<typeof ingestPackage>[1]) => ingestPackage(ingestDeps, input),
-    maxUploadBytes: MAX_UPLOAD,
+    access,
+    ingest: ingestDeps(fx, { newId: ids, maxUploadBytes: MAX_UPLOAD }),
+    endpoints: [],
+    notifyJobs: () => undefined,
     uploadsPerPrincipal: 2,
-  };
+  });
   app = await buildServer(testDeps(), { access, register: (instance) => registerPackageRoutes(instance, services) });
 });
 

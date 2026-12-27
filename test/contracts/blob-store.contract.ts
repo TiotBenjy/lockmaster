@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import type { BlobStore, BlobWriter } from '#storage/types.js';
+import type { BlobRemover, BlobStore, BlobWriter } from '#storage/types.js';
 import { expectSameBytes } from '#test/helpers/bytes.js';
 
 export interface BlobStorage {
   store: BlobStore;
   writer: BlobWriter;
+  remover: BlobRemover;
 }
 
 const CONTENT = Uint8Array.from({ length: 300_000 }, (_, index) => (index * 13 + 5) % 251);
@@ -155,6 +156,16 @@ export function describeBlobStoreContract(make: () => BlobStorage): void {
       const stored = await writer.write(chunksOf(CONTENT), LIMIT);
       const source = store.source(stored.sha256, stored.size + 10);
       expect(await codeOf(() => source.read(stored.size, 10))).toBe('FORMAT_TRUNCATED');
+    });
+
+    it('supprime un blob, ignore un blob absent et refuse un identifiant mal formé', async () => {
+      const { store, writer, remover } = make();
+      const stored = await writer.write(chunksOf(CONTENT), LIMIT);
+      await remover.remove(stored.sha256);
+      expect(await store.has(stored.sha256)).toBe(false);
+      await remover.remove(stored.sha256);
+      expect(await codeOf(() => remover.remove('../x'))).toBe('BLOB_INVALID_ID');
+      expect((await writer.write(chunksOf(CONTENT), LIMIT)).created).toBe(true);
     });
 
     it('signale un blob absent et refuse un identifiant mal formé', async () => {

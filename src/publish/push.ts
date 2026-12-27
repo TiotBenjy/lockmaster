@@ -76,14 +76,14 @@ async function sendKeys(target: PublishTarget, keys: RepositoryKeys): Promise<vo
 }
 
 /** Zone privée complète : un marqueur vide par dépôt public (les htpasswd arrivent en M6). */
-function privateFiles(deps: PublishDeps): Map<string, Uint8Array> {
+export function privateFiles(deps: Pick<PublishDeps, 'db'>): Map<string, Uint8Array> {
   const files = new Map<string, Uint8Array>();
   for (const name of publicRepositoryNames(deps.db)) files.set(`public-repos/${name}`, new Uint8Array());
   return files;
 }
 
 /** `.lockmaster-target.json` : identité de la cible et génération active de chaque canal. */
-function targetState(deps: PublishDeps, target: PublishTarget): Uint8Array {
+export function targetState(deps: Pick<PublishDeps, 'db'>, target: Pick<PublishTarget, 'name'>): Uint8Array {
   const generations: Record<string, number> = {};
   for (const active of activeGenerationsOnTarget(deps.db, target.name)) {
     generations[`${active.repo}/${active.suite}`] = active.number;

@@ -1,4 +1,10 @@
-import { addChannelEntry, findPackageByIdentity, insertPackage, listPackageVariants } from '#db/repos/packages.js';
+import {
+  addChannelEntry,
+  artifactExists,
+  findPackageByIdentity,
+  insertPackage,
+  listPackageVariants,
+} from '#db/repos/packages.js';
 import type { PackageState } from '#db/repos/packages.types.js';
 import { findRepository, listChannels, type RepositoryRecord } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
@@ -6,20 +12,25 @@ import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
 import { nameAllowed } from '#domain/signing-key.js';
 import { FormatError } from '#formats/common/errors.js';
-import { DEFAULT_LIMITS, PARSE_TIMEOUT_MS } from '#formats/common/limits.js';
+import { PARSE_TIMEOUT_MS } from '#formats/common/limits.js';
 import { parseDeb } from '#formats/deb/format.js';
 import { enqueuePublish } from '#publish/job.js';
 import { debPoolPath } from '#storage/paths.js';
-import type { StoredBlob } from '#storage/types.js';
+import type { BlobWriteOptions, StoredBlob } from '#storage/types.js';
 import type { IngestDeps, IngestInput, IngestResult } from './ingest.types.js';
+
+/** L'espace libre est revérifié pendant la réception à chaque fois que ce volume a été reçu. */
+const DISK_CHECK_BYTES = 64 * 1024 * 1024;
 
 // Réception d'un paquet (docs/04 §2.1 et §2.2) : le corps est écrit en flux dans le stockage de blobs
 // (empreintes calculées à la volée, arrêt au-delà de max_upload_bytes), puis le paquet est lu depuis
 // son blob. Son identité (dépôt, nom, version, architecture) vient du contenu, jamais du nom de fichier
 // envoyé (S10). Un même contenu est idempotent ; un autre contenu sous la même identité est refusé.
 //
-// M3 : l'analyse se fait dans le fil principal ; le pool de workers et le pipeline de scan arrivent en
-// M4. Un paquet reçu reste `received` tant que le pipeline n'existe pas, sauf sous le drapeau de test.
+// M3 : l'analyse se fait dans le fil principal, deux à la fois au plus ; le pool de workers et le pipeline
+// de scan arrivent en M4. Un paquet reçu reste `received` tant que le pipeline n'existe pas, sauf sous le
+// drapeau de test. Limites (SEC-22, R4) : espace disque minimal, quota journalier d'octets par compte,
+// et le blob d'un upload refusé est supprimé.
 
 function packageInvalid(error: FormatError): LockmasterError {
   return new LockmasterError('PKG_INVALID', `paquet invalide (${error.code})`, { cause: error });
@@ -39,15 +50,20 @@ async function parseStored(deps: IngestDeps, blob: StoredBlob, signal?: AbortSig
   if (signal !== undefined) parseSignal = AbortSignal.any([signal, deadline]);
   try {
     const parsed = await parseDeb(deps.blobs.source(blob.sha256, blob.size), {
-      limits: { ...DEFAULT_LIMITS, maxPackageBytes: deps.maxUploadBytes },
+      limits: deps.formatLimits,
       signal: parseSignal,
     });
     // Le blob a pu changer entre l'écriture et la lecture : le contenu analysé doit être celui stocké.
-    if (parsed.digests.sha256 !== blob.sha256)
+    if (parsed.digests.sha256 !== blob.sha256) {
       throw new LockmasterError('BLOB_CORRUPT', 'blob modifié pendant l analyse');
+    }
     return parsed;
   } catch (error) {
     if (error instanceof FormatError) throw packageInvalid(error);
+    // Course étroite : un upload refusé du même contenu a supprimé le blob juste après notre écriture.
+    if (error instanceof LockmasterError && error.code === 'BLOB_NOT_FOUND') {
+      throw new LockmasterError('UPLOAD_RETRY', 'réception concurrente du même contenu : réessayer', { cause: error });
+    }
     throw error;
   }
 }
@@ -93,6 +109,9 @@ function record(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage,
   const now = deps.clock.now().getTime();
   const identity = { repoId: repo.id, name: parsed.name, version: parsed.version, arch: parsed.arch };
   return tx(deps.db, (t) => {
+    if (!input.uploader.stillAllowed()) {
+      throw new LockmasterError('UPLOAD_NOT_ALLOWED', 'jeton ou droits retirés pendant l envoi');
+    }
     const existing = findPackageByIdentity(t, identity);
     if (existing !== undefined) {
       if (existing.artifact !== parsed.digests.sha256) {
@@ -121,7 +140,7 @@ function record(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage,
     deps.recorder.record(t, {
       at: now,
       actor: input.uploader.actor,
-      ip: null,
+      ip: input.uploader.ip,
       action: 'pkg.upload',
       target: packageId,
       details: {
@@ -138,15 +157,56 @@ function record(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage,
   });
 }
 
+async function assertFreeSpace(deps: IngestDeps): Promise<void> {
+  if ((await deps.disk.freeBytes()) < deps.minFreeDiskBytes) {
+    throw new LockmasterError('STORAGE_FULL', 'espace disque insuffisant pour recevoir un paquet');
+  }
+}
+
+/** Corps compté au fil de l'eau : quota journalier du compte, espace libre revérifié tous les 64 Mio. */
+async function* meteredBody(deps: IngestDeps, input: IngestInput): AsyncGenerator<Uint8Array> {
+  let sinceLastCheck = 0;
+  for await (const chunk of input.body) {
+    deps.quota.charge(input.uploader.userId, chunk.length);
+    sinceLastCheck += chunk.length;
+    if (sinceLastCheck >= DISK_CHECK_BYTES) {
+      sinceLastCheck = 0;
+      await assertFreeSpace(deps);
+    }
+    yield chunk;
+  }
+}
+
+async function writeBlob(deps: IngestDeps, input: IngestInput): Promise<StoredBlob> {
+  const options: BlobWriteOptions = { maxBytes: deps.maxUploadBytes };
+  if (input.expectedSha256 !== undefined) options.expectedSha256 = input.expectedSha256;
+  if (input.signal !== undefined) options.signal = input.signal;
+  return deps.blobs.write(meteredBody(deps, input), options);
+}
+
+/**
+ * Supprime le blob d'un upload refusé s'il vient d'être créé, qu'aucun autre upload du même contenu
+ * n'est en cours et qu'aucune ligne ne le référence : un refus ne consomme pas de disque.
+ */
+async function discardRefused(deps: IngestDeps, blob: StoredBlob, isLastClaim: boolean): Promise<void> {
+  if (!blob.created || !isLastClaim || artifactExists(deps.db, blob.sha256)) return;
+  await deps.blobs.remove(blob.sha256);
+}
+
 export async function ingestPackage(deps: IngestDeps, input: IngestInput): Promise<IngestResult> {
   const repo = repositoryFor(deps, input.repoName);
-  const writeOptions: { maxBytes: number; expectedSha256?: string; signal?: AbortSignal } = {
-    maxBytes: deps.maxUploadBytes,
-  };
-  if (input.expectedSha256 !== undefined) writeOptions.expectedSha256 = input.expectedSha256;
-  if (input.signal !== undefined) writeOptions.signal = input.signal;
-  const blob = await deps.blobs.write(input.body, writeOptions);
-  const parsed = await parseStored(deps, blob, input.signal);
-  assertAccepted(repo, parsed);
-  return record(deps, repo, parsed, input);
+  await assertFreeSpace(deps);
+  const blob = await writeBlob(deps, input);
+  deps.claims.claim(blob.sha256);
+  let accepted = false;
+  try {
+    const parsed = await deps.parseSlots.run(() => parseStored(deps, blob, input.signal));
+    assertAccepted(repo, parsed);
+    const result = record(deps, repo, parsed, input);
+    accepted = true;
+    return result;
+  } finally {
+    const isLastClaim = deps.claims.release(blob.sha256);
+    if (!accepted) await discardRefused(deps, blob, isLastClaim);
+  }
 }

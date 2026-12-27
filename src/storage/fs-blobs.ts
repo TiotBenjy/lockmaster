@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { type FileHandle, link, lstat, mkdir, open, rm } from 'node:fs/promises';
+import { type FileHandle, link, lstat, mkdir, open, rm, unlink } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { LockmasterError } from '#domain/errors.js';
 import type { RandomSource } from '#domain/ports.js';
@@ -9,7 +9,7 @@ import type { ByteSource } from '#formats/common/source.js';
 import { FileByteSource } from './file-source.js';
 import { assertMaxBytes } from './limits.js';
 import { assertSha256, blobRelativePath } from './paths.js';
-import type { BlobDigests, BlobStore, BlobWriteOptions, BlobWriter, StoredBlob } from './types.js';
+import type { BlobDigests, BlobRemover, BlobStore, BlobWriteOptions, BlobWriter, StoredBlob } from './types.js';
 
 // Blobs sur disque (ADR-0002, docs/04 §2.1) : écriture dans tmp/ (O_EXCL, empreintes calculées à la
 // volée, fsync), puis lien dur vers blobs/sha256/ab/cd/<sha256>. link() échoue si la cible existe,
@@ -57,7 +57,7 @@ async function fsyncDirectory(dir: string): Promise<void> {
   }
 }
 
-export class FsBlobs implements BlobStore, BlobWriter {
+export class FsBlobs implements BlobStore, BlobWriter, BlobRemover {
   readonly #options: FsBlobsOptions;
 
   constructor(options: FsBlobsOptions) {
@@ -129,6 +129,18 @@ export class FsBlobs implements BlobStore, BlobWriter {
     } finally {
       await rm(tmp, { force: true });
     }
+  }
+
+  async remove(sha256: string): Promise<void> {
+    const path = this.#path(assertSha256(sha256));
+    try {
+      await unlink(path);
+    } catch (error) {
+      if (errnoOf(error) === 'ENOENT') return;
+      throw error;
+    }
+    const sync = this.#options.syncDirectory ?? fsyncDirectory;
+    await sync(dirname(path));
   }
 
   async #copy(source: AsyncIterable<Uint8Array>, handle: FileHandle, options: BlobWriteOptions): Promise<BlobDigests> {

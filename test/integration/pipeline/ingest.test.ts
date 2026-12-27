@@ -1,16 +1,15 @@
 import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import type { PasswordHash } from '#crypto/password.js';
 import { createLocalAccount } from '#db/repos/accounts.js';
 import { listJobs } from '#db/repos/jobs.js';
 import { findPackageById } from '#db/repos/packages.js';
 import { publishablePackages } from '#db/repos/publication.js';
-import { createIdGenerator } from '#domain/id.js';
 import { ingestPackage } from '#pipeline/ingest.js';
 import type { IngestDeps, IngestInput } from '#pipeline/ingest.types.js';
-import { FakeRandom } from '#test/fakes/random.js';
+import { UploadQuota } from '#pipeline/limits.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
+import { ingestDeps, uploader } from '#test/helpers/ingest.js';
 import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
@@ -22,7 +21,7 @@ import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 const NOW = new Date('2026-12-27T10:00:00Z');
 let signer: TestSigner;
 let fx: PublishFixture;
-const UPLOADER = { userId: 'compte-ci', actor: 'token:01KDH0000000000000000000T1' };
+const UPLOADER = uploader('compte-ci', 'token:01KDH0000000000000000000T1');
 
 beforeAll(async () => {
   signer = await startTestSigner({ now: () => new Date() });
@@ -40,16 +39,7 @@ beforeEach(async () => {
 afterEach(() => fx.close());
 
 function deps(patch: Partial<IngestDeps> = {}): IngestDeps {
-  return {
-    db: fx.db,
-    blobs: fx.blobs,
-    recorder: new SqliteAuditLog(fx.db),
-    clock: { now: () => NOW },
-    newId: createIdGenerator({ now: () => NOW }, new FakeRandom('ingest')),
-    maxUploadBytes: 1 << 20,
-    approveWithoutScanForTests: false,
-    ...patch,
-  };
+  return ingestDeps(fx, patch);
 }
 
 function deb(fields: Record<string, string> = {}): Uint8Array {
@@ -141,6 +131,60 @@ describe('réception sans le drapeau de test', () => {
 
   it('refuse un dépôt inconnu', async () => {
     expect(await codeOf(() => ingestPackage(deps(), input(deb(), { repoName: 'absent' })))).toBe('REPO_NOT_FOUND');
+  });
+});
+
+describe('limites de la réception (SEC-22, R4)', () => {
+  const blobCount = async (bytes: Uint8Array) => fx.blobs.has(createHash('sha256').update(bytes).digest('hex'));
+
+  it('ne garde pas le blob d un upload refusé', async () => {
+    const garbage = new TextEncoder().encode('pas un paquet');
+    await codeOf(() => ingestPackage(deps(), input(garbage)));
+    expect(await blobCount(garbage)).toBe(false);
+    const notOwned = deb({ Package: 'openssl' });
+    await codeOf(() => ingestPackage(deps(), input(notOwned)));
+    expect(await blobCount(notOwned)).toBe(false);
+  });
+
+  it('garde le blob d un contenu déjà enregistré, même refusé ensuite sous une autre identité', async () => {
+    const bytes = deb();
+    await ingestPackage(deps(), input(bytes));
+    await ingestPackage(deps(), input(bytes));
+    expect(await blobCount(bytes)).toBe(true);
+  });
+
+  it('refuse un upload quand l espace disque libre est sous le minimum (STORAGE_FULL)', async () => {
+    const full = deps({ disk: { freeBytes: async () => 10 }, minFreeDiskBytes: 1024 });
+    expect(await codeOf(() => ingestPackage(full, input(deb())))).toBe('STORAGE_FULL');
+  });
+
+  it('compte les octets reçus par compte et par jour, uploads refusés compris', async () => {
+    const bytes = deb();
+    const quota = new UploadQuota(bytes.length * 2 + 10, { now: () => NOW });
+    const limited = deps({ quota });
+    await codeOf(() => ingestPackage(limited, input(new Uint8Array(bytes.length)))); // refusé, mais compté
+    await ingestPackage(limited, input(bytes));
+    expect(await codeOf(() => ingestPackage(limited, input(deb({ Version: '2.0' }))))).toBe('PKG_QUOTA_EXCEEDED');
+  });
+
+  it('n enregistre rien si les droits ont été retirés pendant l envoi', async () => {
+    const revoked = { ...UPLOADER, stillAllowed: () => false };
+    const bytes = deb();
+    expect(await codeOf(() => ingestPackage(deps(), input(bytes, { uploader: revoked })))).toBe('UPLOAD_NOT_ALLOWED');
+    expect(auditActions()).toEqual([]);
+    expect(await blobCount(bytes)).toBe(false);
+  });
+
+  it('enregistre l adresse du déposant dans l audit', async () => {
+    await ingestPackage(deps(), input(deb()));
+    const row = fx.db.prepare("SELECT ip FROM audit_event WHERE action = 'pkg.upload'").get();
+    expect(row).toEqual({ ip: '192.0.2.10' });
+  });
+
+  it('compte une version supprimée dans la détection de collision du chemin pool/', async () => {
+    const first = await ingestPackage(deps(), input(deb()));
+    fx.db.prepare("UPDATE package_version SET state = 'deleted' WHERE id = ?").run(first.packageId);
+    expect(await codeOf(() => ingestPackage(deps(), input(deb({ Version: '1:1.0' }))))).toBe('PKG_PATH_COLLISION');
   });
 });
 

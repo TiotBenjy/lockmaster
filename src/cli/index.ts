@@ -7,8 +7,10 @@ import { configCheckCommand, configShowCommand } from './commands/config.js';
 import { healthcheckCommand } from './commands/healthcheck.js';
 import { initCommand } from './commands/init.js';
 import { keysGenMasterCommand } from './commands/keys.js';
+import { publishCommand } from './commands/publish.js';
 import { repoCreateCommand, repoListCommand } from './commands/repo.js';
 import { serveCommand } from './commands/serve.js';
+import { targetsCheckCommand, targetsListCommand } from './commands/targets.js';
 import { tokenCreateCommand, tokenListCommand, tokenRevokeCommand } from './commands/token.js';
 import type { CliRuntime, CommandContext } from './context.js';
 
@@ -22,6 +24,8 @@ interface Command {
   options: readonly string[];
   allowRoot: boolean;
   summary: string;
+  /** La commande accepte un argument après ses mots (`targets check [T]`). */
+  acceptsOperand?: boolean;
   run: (ctx: CommandContext) => Promise<number>;
 }
 
@@ -98,6 +102,28 @@ const COMMANDS: readonly Command[] = [
   },
   { words: ['repo', 'list'], options: ['config'], allowRoot: false, summary: 'liste les dépôts', run: repoListCommand },
   {
+    words: ['targets', 'list'],
+    options: ['config'],
+    allowRoot: false,
+    summary: 'état des cibles de publication',
+    run: targetsListCommand,
+  },
+  {
+    words: ['targets', 'check'],
+    options: ['config'],
+    allowRoot: false,
+    acceptsOperand: true,
+    summary: 'vérifie une cible ou toutes (HTTP, dérive)',
+    run: targetsCheckCommand,
+  },
+  {
+    words: ['publish'],
+    options: ['config', 'all', 'repo', 'channel', 'target'],
+    allowRoot: false,
+    summary: 'met en file la publication de canaux',
+    run: publishCommand,
+  },
+  {
     words: ['token', 'create'],
     options: ['config', 'user', 'name', 'scopes', 'expires'],
     allowRoot: false,
@@ -143,6 +169,10 @@ const OPTIONS = {
   scopes: { type: 'string' },
   expires: { type: 'string' },
   id: { type: 'string' },
+  all: { type: 'boolean' },
+  repo: { type: 'string' },
+  channel: { type: 'string' },
+  target: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 } as const;
@@ -161,6 +191,17 @@ function usageError(runtime: CliRuntime, message: string): number {
   return EXIT.USAGE;
 }
 
+/** Commande dont les mots ouvrent la ligne ; un argument de plus n'est admis que si elle l'accepte. */
+function findCommand(positionals: readonly string[]): Command | undefined {
+  return COMMANDS.find((command) => {
+    const head = positionals.slice(0, command.words.length).join(' ');
+    if (head !== command.words.join(' ')) return false;
+    const extra = positionals.length - command.words.length;
+    if (extra === 0) return true;
+    return extra === 1 && command.acceptsOperand === true;
+  });
+}
+
 export async function runCli(argv: readonly string[], runtime: CliRuntime): Promise<number> {
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>;
   try {
@@ -173,8 +214,9 @@ export async function runCli(argv: readonly string[], runtime: CliRuntime): Prom
     runtime.stdout.write(values.version ? `${packageJson.version}\n` : usage());
     return EXIT.OK;
   }
-  const command = COMMANDS.find((c) => c.words.join(' ') === positionals.join(' '));
+  const command = findCommand(positionals);
   if (!command) return usageError(runtime, `commande inconnue : « ${positionals.join(' ')} »`);
+  const operand = positionals[command.words.length];
   const extra = Object.keys(values).filter((name) => !command.options.includes(name));
   if (extra.length > 0)
     return usageError(runtime, `option non prise en charge par cette commande : --${extra.join(', --')}`);
@@ -183,7 +225,9 @@ export async function runCli(argv: readonly string[], runtime: CliRuntime): Prom
     return EXIT.NO_PERMISSION;
   }
   try {
-    return await command.run({ runtime, options: values });
+    const ctx: CommandContext = { runtime, options: values };
+    if (operand !== undefined) ctx.operand = operand;
+    return await command.run(ctx);
   } catch (error) {
     if (!(error instanceof LockmasterError)) {
       // Sortie d'erreur destinée à l'opérateur (journald), jamais à un client HTTP : la cause

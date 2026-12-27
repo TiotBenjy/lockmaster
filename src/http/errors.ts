@@ -15,6 +15,7 @@ const CLIENT_ERRORS: Record<number, [code: string, message: string]> = {
   413: ['PAYLOAD_TOO_LARGE', 'corps de requête trop gros'],
   415: ['UNSUPPORTED_MEDIA_TYPE', 'type de contenu non pris en charge'],
   429: ['RATE_LIMITED', 'trop de requêtes'],
+  503: ['UNAVAILABLE', 'service momentanément indisponible'],
 };
 
 const STABLE_CODE = /^[A-Z][A-Z0-9_]{1,63}$/;

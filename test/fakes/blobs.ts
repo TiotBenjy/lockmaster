@@ -4,7 +4,7 @@ import { FormatError } from '#formats/common/errors.js';
 import { BufferSource, type ByteSource } from '#formats/common/source.js';
 import { assertMaxBytes } from '#storage/limits.js';
 import { assertSha256 } from '#storage/paths.js';
-import type { BlobStore, BlobWriteOptions, BlobWriter, StoredBlob } from '#storage/types.js';
+import type { BlobRemover, BlobStore, BlobWriteOptions, BlobWriter, StoredBlob } from '#storage/types.js';
 
 /** Source en mémoire qui annonce la taille connue à l'écriture, comme la source sur fichier. */
 export class SizedSource implements ByteSource {
@@ -29,13 +29,17 @@ export class SizedSource implements ByteSource {
 }
 
 /** Blobs en mémoire, mêmes règles que le stockage sur disque (suite blob-store.contract.ts). */
-export class MemoryBlobs implements BlobStore, BlobWriter {
+export class MemoryBlobs implements BlobStore, BlobWriter, BlobRemover {
   readonly #blobs = new Map<string, Uint8Array>();
 
   source(sha256: string, size: number): ByteSource {
     const content = this.#blobs.get(assertSha256(sha256));
     if (!content) throw new LockmasterError('BLOB_NOT_FOUND', 'blob absent');
     return new SizedSource(content, size);
+  }
+
+  async remove(sha256: string): Promise<void> {
+    this.#blobs.delete(assertSha256(sha256));
   }
 
   async has(sha256: string): Promise<boolean> {

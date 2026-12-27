@@ -70,6 +70,17 @@ async function readFileNoFollow(path: string): Promise<Uint8Array> {
   }
 }
 
+/** Relit un fichier d'une génération en staging (`InRelease`) ; null s'il n'y est pas. */
+export async function readStagedFile(directory: string, path: string): Promise<Uint8Array | null> {
+  assertPublishedPath(path);
+  try {
+    return await readFileNoFollow(join(directory, path));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 /** Relit une génération en staging ; null si elle n'y est pas (ramassée). */
 export async function readStaged(directory: string): Promise<Map<string, Uint8Array> | null> {
   if (!(await exists(directory))) return null;

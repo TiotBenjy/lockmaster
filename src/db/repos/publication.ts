@@ -4,6 +4,7 @@ import { all, first, qb, run } from '../query.js';
 import type { GenerationTable, TargetGenerationTable } from '../schema.js';
 import type { Tx } from '../tx.js';
 import type {
+  ActiveTargetGeneration,
   GenerationEntryRecord,
   GenerationRecord,
   GenerationState,
@@ -318,12 +319,17 @@ export function referencedPackagePaths(db: Db, target: string): Set<string> {
 }
 
 /** Générations actives sur une cible, par dépôt et canal (fichier d'état de la cible, dérive). */
-export function activeGenerationsOnTarget(db: Db, target: string): { repo: string; suite: string; number: number }[] {
+export function activeGenerationsOnTarget(db: Db, target: string): ActiveTargetGeneration[] {
   const query = qb
     .selectFrom('target_generation')
     .innerJoin('channel', 'channel.id', 'target_generation.channel_id')
     .innerJoin('repository', 'repository.id', 'channel.repo_id')
-    .select(['repository.name as repo', 'channel.name as suite', 'target_generation.number as number'])
+    .select([
+      'repository.name as repo',
+      'channel.name as suite',
+      'channel.id as channelId',
+      'target_generation.number as number',
+    ])
     .where('target_generation.target', '=', target)
     .where('target_generation.state', '=', 'active')
     .orderBy('repository.name')

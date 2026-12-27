@@ -23,6 +23,20 @@ export interface BlobWriteOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * Suppression d'un blob qu'aucune ligne de la base ne référence (upload refusé, ramassage). L'appelant
+ * garantit, sous verrou, qu'aucune écriture ni lecture concurrente du même contenu n'est en cours. Un blob
+ * absent est ignoré.
+ */
+export interface BlobRemover {
+  remove(sha256: string): Promise<void>;
+}
+
+/** Espace libre du système de fichiers des blobs (limits.min_free_disk_bytes). */
+export interface DiskSpace {
+  freeBytes(): Promise<number>;
+}
+
 /** Écriture d'un blob : tout ou rien, jamais de remplacement d'un blob existant. */
 export interface BlobWriter {
   write(source: AsyncIterable<Uint8Array>, options: BlobWriteOptions): Promise<StoredBlob>;

@@ -63,7 +63,7 @@ const finalPath = (blobsDir: string) => join(blobsDir, 'sha256', SHA.slice(0, 2)
 
 describeBlobStoreContract(() => {
   const { blobs } = storage();
-  return { store: blobs, writer: blobs };
+  return { store: blobs, writer: blobs, remover: blobs };
 });
 
 describe('FsBlobs : stockage sur disque', () => {

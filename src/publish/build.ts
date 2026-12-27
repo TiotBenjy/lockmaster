@@ -72,7 +72,7 @@ function assertNoPathCollision(
 }
 
 /** Le texte signé rendu par la vérification doit être exactement le Release construit. */
-async function verifySignatures(
+export async function verifySignatures(
   publicKey: string,
   release: string,
   signature: { inRelease: string; releaseGpg: string },

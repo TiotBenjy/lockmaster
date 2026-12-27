@@ -1,3 +1,5 @@
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { listJobs } from '#db/repos/jobs.js';
 import { createIdGenerator } from '#domain/id.js';
@@ -94,7 +96,7 @@ describe('jobs de publication et de resynchronisation', () => {
     const deps = fx.deps([broken]);
     broken.failNext = 'prepare';
     await publishChannel(deps, fx.repoName, 'stable');
-    const resync = resyncJobHandler(deps);
+    const resync = resyncJobHandler(deps, ids);
     const payload = { target: 'panne', repo: fx.repoName, channel: 'stable' };
     broken.failNext = 'prepare';
     await expect(resync(job(RESYNC_JOB_KIND, payload), new AbortController().signal)).rejects.toMatchObject({
@@ -102,5 +104,38 @@ describe('jobs de publication et de resynchronisation', () => {
     });
     await resync(job(RESYNC_JOB_KIND, payload), new AbortController().signal);
     expect(broken.public.has(inRelease(1))).toBe(true);
+  });
+});
+
+describe('génération relue en staging (G3)', () => {
+  it('ne renvoie pas une génération proche de son Valid-Until : met en file une nouvelle publication', async () => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    broken.failNext = 'prepare';
+    await publishChannel(fx.deps([broken]), fx.repoName, 'stable');
+    const later = new Date(Date.now() + 7 * 86_400_000);
+    const lateDeps = fx.deps([broken], { clock: { now: () => later } });
+    await expect(resyncTarget(lateDeps, 'panne', fx.repoName, 'stable')).rejects.toMatchObject({
+      code: 'PUBLISH_GENERATION_STALE',
+    });
+    const payload = { target: 'panne', repo: fx.repoName, channel: 'stable' };
+    await resyncJobHandler(lateDeps, ids)(job(RESYNC_JOB_KIND, payload), new AbortController().signal);
+    expect(broken.public.has(inRelease(1))).toBe(false);
+    expect(listJobs(fx.db, 'publish').map((queued) => queued.payload)).toEqual([
+      { repo: fx.repoName, channel: 'stable' },
+    ]);
+  });
+
+  it('ne renvoie pas une génération dont le staging a été altéré', async () => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    broken.failNext = 'prepare';
+    const deps = fx.deps([broken]);
+    await publishChannel(deps, fx.repoName, 'stable');
+    const staged = join(fx.stagingDir, `apt/${fx.repoName}/_gen/stable/000001/InRelease`);
+    chmodSync(staged, 0o600);
+    writeFileSync(staged, readFileSync(staged, 'utf8').replace('Suite: stable', 'Suite: altere'));
+    await expect(resyncTarget(deps, 'panne', fx.repoName, 'stable')).rejects.toBeDefined();
+    expect(broken.public.has(inRelease(1))).toBe(false);
   });
 });

@@ -90,15 +90,22 @@ export function findPackageByIdentity(db: Db, identity: PackageIdentity): Packag
   return toRecord(row);
 }
 
-/** Versions non supprimées d'un nom et d'une architecture dans un dépôt. */
+/** Vrai si une ligne `artifact` référence ce contenu (un paquet l'a enregistré). */
+export function artifactExists(db: Db, sha256: string): boolean {
+  return first(db, qb.selectFrom('artifact').select('sha256').where('sha256', '=', sha256)) !== undefined;
+}
+
+/**
+ * Versions d'un nom et d'une architecture dans un dépôt, supprimées comprises : le fichier d'une version
+ * supprimée peut rester sur une cible, qui refuserait d'écraser son chemin `pool/`.
+ */
 export function listPackageVariants(db: Db, repoId: string, name: string, arch: string): PackageVariant[] {
   const query = qb
     .selectFrom('package_version')
     .select(['id', 'version', 'artifact', 'source_name'])
     .where('repo_id', '=', repoId)
     .where('name', '=', name)
-    .where('arch', '=', arch)
-    .where('state', '!=', 'deleted');
+    .where('arch', '=', arch);
   return all(db, query).map((row) => ({
     id: row.id,
     version: row.version,

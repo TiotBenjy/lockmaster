@@ -137,3 +137,41 @@ describe('serve : upload et publication', () => {
     }
   });
 });
+
+describe('CLI des cibles et de la publication', () => {
+  const args = (...words: string[]) => [...words, '--config', install.config];
+
+  it('targets list montre la génération servie par canal', async () => {
+    const result = await cli(args('targets', 'list'));
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatch(/^local\tlocal\thttp:\/\/127\.0\.0\.1:1/m);
+    expect(result.stdout).toMatch(new RegExp(`^  ${REPO}/stable\tgénération 1\t`, 'm'));
+  });
+
+  it('targets check signale le fichier InRelease que nginx ne sert pas, et sort en 1', async () => {
+    const result = await cli(args('targets', 'check', 'local'));
+    expect(result.code).toBe(1);
+    expect(result.stdout).toMatch(/^local\t\d+ écart\(s\)/m);
+    expect(result.stdout).toMatch(/^ {2}http/m);
+  });
+
+  it('targets check refuse une cible inconnue et un second argument', async () => {
+    expect((await cli(args('targets', 'check', 'inconnue'))).code).toBe(64);
+    expect((await cli(args('targets', 'check', 'local', 'autre'))).code).toBe(64);
+    expect((await cli(args('targets', 'list', 'local'))).code).toBe(64);
+  });
+
+  it('publish met en file des jobs sans publier, et vérifie ses options', async () => {
+    const queued = await cli(args('publish', '--repo', REPO, '--channel', 'stable'));
+    expect(queued.code).toBe(0);
+    expect(queued.stdout).toMatch(/^1 job\(s\) mis en file/);
+    const again = await cli(args('publish', '--all'));
+    expect(again.stdout).toMatch(/^0 job\(s\) mis en file/);
+    const resync = await cli(args('publish', '--repo', REPO, '--target', 'local'));
+    expect(resync.stdout).toMatch(/^1 job\(s\) mis en file/);
+    expect((await cli(args('publish'))).code).toBe(64);
+    expect((await cli(args('publish', '--all', '--repo', REPO))).code).toBe(64);
+    expect((await cli(args('publish', '--repo', 'absent'))).code).toBe(1);
+    expect((await cli(args('publish', '--repo', REPO, '--target', 'absente'))).code).toBe(1);
+  });
+});

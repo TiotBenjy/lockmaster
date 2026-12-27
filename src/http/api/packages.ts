@@ -27,6 +27,10 @@ const UPLOAD_ERRORS: Readonly<Record<string, number>> = {
   PKG_ARCH_NOT_ALLOWED: 422,
   PKG_DUPLICATE: 409,
   PKG_PATH_COLLISION: 409,
+  PKG_QUOTA_EXCEEDED: 429,
+  UPLOAD_NOT_ALLOWED: 403,
+  STORAGE_FULL: 503,
+  UPLOAD_RETRY: 503,
 };
 
 /** Nombre d'uploads en cours par compte : au-delà, 429 (limits.uploads_concurrent_per_principal). */
@@ -81,10 +85,17 @@ async function upload(services: ApiServices, slots: UploadSlots, request: Fastif
   const principal = request.principal;
   const params = paramsSchema.safeParse(request.params);
   if (principal === null || !params.success) return sendError(reply, request, 400);
+  const repoName = params.data.repo;
+  const authorization = request.headers.authorization;
   const input: IngestInput = {
-    repoName: params.data.repo,
+    repoName,
     body: request.body as AsyncIterable<Uint8Array>,
-    uploader: { userId: principal.userId, actor: `token:${principal.tokenId}` },
+    uploader: {
+      userId: principal.userId,
+      actor: `token:${principal.tokenId}`,
+      ip: request.ip,
+      stillAllowed: () => services.stillAllowed(authorization, repoName),
+    },
     signal: abortOnDisconnect(reply),
   };
   const expected = request.headers['x-lockmaster-expected-sha256'];
@@ -100,10 +111,13 @@ async function upload(services: ApiServices, slots: UploadSlots, request: Fastif
     const status = result.created ? 202 : 200;
     return reply.code(status).send({ id: result.packageId, state: result.state });
   } catch (error) {
-    const status = error instanceof LockmasterError ? UPLOAD_ERRORS[error.code] : undefined;
+    if (!(error instanceof LockmasterError)) throw error;
+    const status = UPLOAD_ERRORS[error.code];
     if (status === undefined) throw error;
-    request.log.info({ event: 'pkg.upload_rejected', code: (error as LockmasterError).code }, 'upload rejected');
-    return sendError(reply, request, status, (error as LockmasterError).code);
+    // Trace d'enquête : jeton, dépôt et adresse, jamais le contenu ni le nom de fichier envoyé.
+    const context = { tokenId: principal.tokenId, repo: repoName, ip: request.ip };
+    request.log.info({ event: 'pkg.upload_rejected', code: error.code, ...context }, 'upload rejected');
+    return sendError(reply, request, status, error.code);
   } finally {
     slots.release(principal.userId);
   }
