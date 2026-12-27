@@ -5,6 +5,8 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { LockmasterError } from '#domain/errors.js';
 import type { RandomSource } from '#domain/ports.js';
 import { DigestAccumulator } from '#formats/common/digests.js';
+import type { ByteSource } from '#formats/common/source.js';
+import { FileByteSource } from './file-source.js';
 import { assertMaxBytes } from './limits.js';
 import { assertSha256, blobRelativePath } from './paths.js';
 import type { BlobDigests, BlobStore, BlobWriteOptions, BlobWriter, StoredBlob } from './types.js';
@@ -64,6 +66,10 @@ export class FsBlobs implements BlobStore, BlobWriter {
 
   #path(sha256: string): string {
     return join(this.#options.blobsDir, blobRelativePath(sha256));
+  }
+
+  source(sha256: string, size: number): ByteSource {
+    return new FileByteSource(this.#path(assertSha256(sha256)), size);
   }
 
   async has(sha256: string): Promise<boolean> {

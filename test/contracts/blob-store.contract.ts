@@ -141,6 +141,22 @@ export function describeBlobStoreContract(make: () => BlobStorage): void {
       expect(await store.has(digest('sha256', CONTENT.subarray(0, 1000)))).toBe(false);
     });
 
+    it('lit un blob stocké par plages, à la taille rendue par l écriture', async () => {
+      const { store, writer } = make();
+      const stored = await writer.write(chunksOf(CONTENT), LIMIT);
+      const source = store.source(stored.sha256, stored.size);
+      expect(source.size).toBe(CONTENT.length);
+      expect(await source.read(1000, 16)).toEqual(CONTENT.subarray(1000, 1016));
+      expectSameBytes(await collect(source.stream(0, CONTENT.length)), CONTENT);
+    });
+
+    it('lève FORMAT_TRUNCATED si la taille annoncée dépasse le contenu stocké', async () => {
+      const { store, writer } = make();
+      const stored = await writer.write(chunksOf(CONTENT), LIMIT);
+      const source = store.source(stored.sha256, stored.size + 10);
+      expect(await codeOf(() => source.read(stored.size, 10))).toBe('FORMAT_TRUNCATED');
+    });
+
     it('signale un blob absent et refuse un identifiant mal formé', async () => {
       const { store } = make();
       const absent = digest('sha256', new Uint8Array([42]));

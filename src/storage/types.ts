@@ -1,4 +1,5 @@
 import type { PackageDigests } from '#domain/package.js';
+import type { ByteSource } from '#formats/common/source.js';
 
 // Interfaces du stockage des paquets (docs/01 §6, principe I) : lire un blob et en écrire un sont deux
 // interfaces distinctes. Un blob est nommé par le sha256 de son contenu (CONVENTIONS.md, invariant 4) :
@@ -36,4 +37,10 @@ export interface BlobWriter {
 export interface BlobStore {
   has(sha256: string): Promise<boolean>;
   read(sha256: string, signal?: AbortSignal): AsyncIterable<Uint8Array>;
+  /**
+   * Lecture par plages (analyse d'un paquet sans le charger en mémoire). `size` est la taille rendue à
+   * l'écriture ; un contenu plus court lève FORMAT_TRUNCATED. Pas de revérification du sha256 : réservé
+   * à l'analyse qui suit immédiatement l'écriture.
+   */
+  source(sha256: string, size: number): ByteSource;
 }
