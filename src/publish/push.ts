@@ -1,5 +1,6 @@
 import { publicKeyBinary } from '#crypto/openpgp.js';
 import {
+  abandonedGenerations,
   activeGenerationsOnTarget,
   deleteTargetFile,
   markTargetActive,
@@ -11,15 +12,18 @@ import {
   targetFilesUnder,
   targetGenerations,
 } from '#db/repos/publication.js';
+import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import { generationPaths } from './build.js';
 import type { PublishTarget } from './targets/types.js';
 import type { BuiltGeneration, PublishDeps, RepositoryKeys } from './types.js';
 
-// Étapes 2 à 4 et 6 du protocole d'ADR-0003, pour une cible : envoyer les fichiers de paquets
-// manquants (jamais d'écrasement, hash revérifié pendant l'envoi : SEC-25), envoyer la génération,
-// mettre à jour les clés publiques et la zone privée, basculer le lien, écrire l'état de la cible,
-// puis ramasser au-delà des K générations conservées. L'état de chaque étape est enregistré en base.
+// Étapes 2 à 4 et 6 du protocole d'ADR-0003, pour une cible. Jusqu'à la bascule (pushUntilSwitch) :
+// envoyer les fichiers de paquets manquants (jamais d'écrasement, hash revérifié pendant l'envoi :
+// SEC-25), la génération, les clés publiques et la zone privée, puis basculer le lien. Une erreur à ce
+// stade laisse la cible sur la génération précédente. Après la bascule (finishOnTarget) : écrire l'état
+// de la cible et ramasser ; une erreur y est journalisée et reprise à la publication suivante, sans
+// changer l'état de la génération, qui est servie. L'appelant tient le verrou (cible, dépôt).
 
 const encoder = new TextEncoder();
 
@@ -42,18 +46,24 @@ async function sendPackages(deps: PublishDeps, target: PublishTarget, built: Bui
   }
 }
 
+async function sameGenerationOnTarget(target: PublishTarget, built: BuiltGeneration): Promise<boolean> {
+  for (const [name, expected] of built.files) {
+    const onTarget = await target.readPublic(`${built.directory}/${name}`);
+    if (onTarget === null || Buffer.compare(onTarget, expected) !== 0) return false;
+  }
+  return true;
+}
+
 /**
  * Envoie la génération. Si elle est déjà sur la cible (rejeu après un envoi interrompu avant la
- * bascule), elle n'est acceptée que si son InRelease est celui de la génération construite.
+ * bascule), elle n'est acceptée que si chacun de ses fichiers est celui de la génération construite.
  */
 async function sendGeneration(target: PublishTarget, built: BuiltGeneration): Promise<void> {
   try {
     await target.putGeneration(built.directory, built.files);
   } catch (error) {
     if (!(error instanceof LockmasterError) || error.code !== 'TARGET_GENERATION_EXISTS') throw error;
-    const onTarget = await target.readPublic(`${built.directory}/InRelease`);
-    const expected = built.files.get('InRelease');
-    if (onTarget === null || expected === undefined || Buffer.compare(onTarget, expected) !== 0) {
+    if (!(await sameGenerationOnTarget(target, built))) {
       throw new LockmasterError('TARGET_DRIFT', `génération différente déjà présente : ${built.directory}`);
     }
   }
@@ -96,15 +106,37 @@ function recordSwitch(deps: PublishDeps, target: PublishTarget, built: BuiltGene
   });
 }
 
-/** Supprime de la cible les générations au-delà des K plus récentes encore présentes. */
-async function collectGenerations(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
-  const present = targetGenerations(deps.db, target.name, built.channelId).filter(
+/** Suppression sur la cible, enregistrée avec son entrée d'audit dans la même transaction. */
+function recordCollect(deps: PublishDeps, target: PublishTarget, subject: string, change: (t: Tx) => void): void {
+  const at = deps.clock.now().getTime();
+  deps.transaction((t) => {
+    change(t);
+    deps.recorder.record(t, {
+      at,
+      actor: deps.actor,
+      ip: null,
+      action: 'publish.target.collect',
+      target: subject,
+      details: { target: target.name },
+    });
+  });
+}
+
+/** Générations à retirer : celles qui n'ont jamais basculé, et celles au-delà des K plus récentes servies. */
+function generationsToRemove(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): number[] {
+  const abandoned = abandonedGenerations(deps.db, target.name, built.channelId, built.number);
+  const served = targetGenerations(deps.db, target.name, built.channelId).filter(
     (generation) => generation.state === 'active' || generation.state === 'superseded',
   );
-  const beyondKept = present.slice(deps.generationsKept);
-  for (const generation of beyondKept) {
-    await target.remove([generationPaths(built.repoName, built.suite, generation.number).directory]);
-    deps.transaction((t) => markTargetRemoved(t, target.name, built.channelId, generation.number));
+  const beyondKept = served.slice(deps.generationsKept).map((generation) => generation.number);
+  return [...abandoned, ...beyondKept];
+}
+
+async function collectGenerations(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
+  for (const number of generationsToRemove(deps, target, built)) {
+    const directory = generationPaths(built.repoName, built.suite, number).directory;
+    await target.remove([directory]);
+    recordCollect(deps, target, directory, (t) => markTargetRemoved(t, target.name, built.channelId, number));
   }
 }
 
@@ -116,11 +148,11 @@ async function collectPackages(deps: PublishDeps, target: PublishTarget, repoNam
   );
   for (const file of unreferenced) {
     await target.remove([file.path]);
-    deps.transaction((t) => deleteTargetFile(t, target.name, file.path));
+    recordCollect(deps, target, file.path, (t) => deleteTargetFile(t, target.name, file.path));
   }
 }
 
-export async function pushGeneration(
+export async function pushUntilSwitch(
   deps: PublishDeps,
   target: PublishTarget,
   built: BuiltGeneration,
@@ -136,8 +168,35 @@ export async function pushGeneration(
   await target.writePrivate(privateFiles(deps));
   await target.switchLink(built.link, built.linkTarget);
   recordSwitch(deps, target, built);
-  await target.writeState(targetState(deps, target));
+}
 
-  await collectGenerations(deps, target, built);
-  await collectPackages(deps, target, built.repoName);
+/** Rend un code stable pour les journaux : jamais le message, qui peut contenir un chemin système. */
+export function errorCode(error: unknown, fallback: string): string {
+  if (error instanceof LockmasterError) return error.code;
+  return fallback;
+}
+
+/** Nom et code errno d'une erreur inattendue, sans son message. */
+export function errorKind(error: unknown): { name: string; errno?: string } {
+  if (!(error instanceof Error)) return { name: typeof error };
+  const errno = (error as NodeJS.ErrnoException).code;
+  if (typeof errno === 'string') return { name: error.name, errno };
+  return { name: error.name };
+}
+
+export async function finishOnTarget(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
+  try {
+    await target.writeState(targetState(deps, target));
+    await collectGenerations(deps, target, built);
+    await collectPackages(deps, target, built.repoName);
+  } catch (error) {
+    deps.logger.warn({
+      event: 'publish.target.cleanup_failed',
+      target: target.name,
+      repo: built.repoName,
+      number: built.number,
+      code: errorCode(error, 'TARGET_UNAVAILABLE'),
+      ...errorKind(error),
+    });
+  }
 }

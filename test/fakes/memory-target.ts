@@ -16,6 +16,8 @@ export class MemoryTarget implements PublishTarget {
   /** Nom de l'opération qui échouera à son prochain appel (TARGET_UNAVAILABLE). */
   failNext: keyof PublishTarget | null = null;
   readonly calls: string[] = [];
+  /** Attendu avant chaque suppression : permet d'entrelacer deux publications (tests de concurrence). */
+  beforeRemove: ((paths: readonly string[]) => Promise<void>) | null = null;
 
   constructor(name = 'memory') {
     this.name = name;
@@ -163,6 +165,7 @@ export class MemoryTarget implements PublishTarget {
   async remove(paths: readonly string[]): Promise<void> {
     for (const path of paths) assertPublishedPath(path);
     this.#enter('remove');
+    if (this.beforeRemove !== null) await this.beforeRemove(paths);
     for (const path of paths) {
       for (const key of [...this.public.keys()]) {
         if (key === path || key.startsWith(`${path}/`)) this.public.delete(key);

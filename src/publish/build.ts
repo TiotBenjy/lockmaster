@@ -4,6 +4,7 @@ import {
   insertGeneration,
   keptGenerations,
   lastGenerationNumber,
+  poolPathConflicts,
   publishablePackages,
 } from '#db/repos/publication.js';
 import type { PublishablePackage } from '#db/repos/publication.types.js';
@@ -45,6 +46,29 @@ function activeKey(repo: RepositoryRecord) {
 function previousPackages(deps: PublishDeps, channelId: string): PublishablePackage[][] {
   const previous = keptGenerations(deps.db, channelId).slice(0, deps.generationsKept - 1);
   return previous.map((generation) => generationPackages(deps.db, channelId, generation.number));
+}
+
+/**
+ * Refuse, avant toute signature, deux paquets qui auraient le même chemin de pool : dans la génération
+ * (versions qui ne diffèrent que par l'epoch, que le nom de fichier Debian omet), ou avec un autre
+ * contenu dans une génération non purgée du dépôt (le fichier publié ne serait jamais remplacé).
+ */
+function assertNoPathCollision(
+  deps: PublishDeps,
+  repoId: string,
+  entries: readonly { path: string; artifact: string }[],
+): void {
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (seen.has(entry.path)) {
+      throw new LockmasterError('PUBLISH_PATH_COLLISION', `deux paquets du canal ont le chemin ${entry.path}`);
+    }
+    seen.add(entry.path);
+  }
+  const conflicts = poolPathConflicts(deps.db, repoId, entries);
+  if (conflicts.length > 0) {
+    throw new LockmasterError('PUBLISH_PATH_COLLISION', `chemin déjà publié avec un autre contenu : ${conflicts[0]}`);
+  }
 }
 
 /** Le texte signé rendu par la vérification doit être exactement le Release construit. */
@@ -89,6 +113,7 @@ export async function buildGeneration(
     validUntil: new Date(now.getTime() + deps.validUntilDays * DAY_MS),
   });
 
+  assertNoPathCollision(deps, repo.id, content.entries);
   const context = { repo: repo.name, channel: channel.name, generation: number };
   const signature = await deps.signer.signAptRelease(key.id, content.release, context);
   await verifySignatures(key.publicKey, content.release, signature, now);

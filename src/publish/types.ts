@@ -86,6 +86,16 @@ export interface PublishDeps {
   /** Durée de validité du Release (publish.valid_until_days). */
   validUntilDays: number;
   actor: string;
+  /** Verrous partagés par toutes les publications du processus (un par canal, un par cible et dépôt). */
+  locks: PublishLocks;
+}
+
+/**
+ * Exclusion mutuelle par clé, dans le processus qui publie (seul `serve` publie ; la CLI passe par la
+ * file de jobs). Les appels de même clé s'exécutent l'un après l'autre, dans l'ordre d'arrivée.
+ */
+export interface PublishLocks {
+  run<T>(key: string, task: () => Promise<T>): Promise<T>;
 }
 
 /** Résultat de l'envoi d'une génération sur une cible : une cible en échec n'arrête pas les autres. */

@@ -121,7 +121,10 @@ export function manifestOf(packages: readonly PublishablePackage[]): string {
 
 export function buildAptGeneration(input: AptGenerationInput): AptGenerationContent {
   const { repo, suite } = input;
-  const currentIndexes = indexFiles(repo, input.packages);
+  // Un paquet d'une architecture que le dépôt ne publie pas ne serait dans aucun index : il n'est pas
+  // envoyé non plus (l'upload le refuse ; ce filtre couvre une base modifiée par ailleurs).
+  const packages = input.packages.filter((pkg) => pkg.arch === 'all' || repo.archs.includes(pkg.arch));
+  const currentIndexes = indexFiles(repo, packages);
 
   const release = buildRelease({
     origin: repo.originLabel,
@@ -143,12 +146,12 @@ export function buildAptGeneration(input: AptGenerationInput): AptGenerationCont
   }
   files.set('Release', encoder.encode(release));
 
-  const entries = input.packages.map((pkg) => ({
+  const entries = packages.map((pkg) => ({
     path: aptPackagePath(repo, pkg),
     artifact: pkg.sha256,
     size: pkg.size,
   }));
   entries.sort(byPath);
 
-  return { files, entries, release, manifestSha256: manifestOf(input.packages) };
+  return { files, entries, release, manifestSha256: manifestOf(packages) };
 }

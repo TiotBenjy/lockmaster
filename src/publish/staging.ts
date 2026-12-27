@@ -6,8 +6,8 @@ import { LockmasterError } from '#domain/errors.js';
 import { assertPublishedPath } from '#storage/paths.js';
 
 // Générations construites dans data/staging/ (ADR-0003, étape 1). Une génération y est écrite une fois,
-// signée et vérifiée ; chaque cible reçoit ensuite exactement ces octets, y compris une cible rejouée
-// plus tard après une panne (sinon deux cibles auraient deux « génération N » signées à des dates
+// signée et vérifiée, et y reste tant qu'elle est conservée : la resynchronisation d'une cible la relit
+// au lieu de la reconstruire (sinon deux cibles auraient deux « génération N » signées à des dates
 // différentes). Seul src/publish/ écrit ici. Les fichiers sont privés à l'application (0600, 0700).
 
 const FILE_MODE = 0o600;

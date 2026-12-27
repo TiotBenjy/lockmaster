@@ -323,3 +323,49 @@ export function publicRepositoryNames(db: Db): string[] {
   const query = qb.selectFrom('repository').select('name').where('require_auth', '=', 0).orderBy('name');
   return all(db, query).map((row) => row.name);
 }
+
+/**
+ * Chemins de `entries` déjà enregistrés dans une génération non purgée du même dépôt (tous canaux) avec
+ * un autre contenu. Deux versions qui ne diffèrent que par l'epoch ont le même chemin de pool : la
+ * seconde ne peut pas être publiée (un fichier de paquet n'est jamais remplacé sur une cible).
+ */
+export function poolPathConflicts(
+  db: Db,
+  repoId: string,
+  entries: readonly { path: string; artifact: string }[],
+): string[] {
+  if (entries.length === 0) return [];
+  const paths = entries.map((entry) => entry.path);
+  const query = qb
+    .selectFrom('generation_entry')
+    .innerJoin('channel', 'channel.id', 'generation_entry.channel_id')
+    .innerJoin('generation', (join) =>
+      join
+        .onRef('generation.channel_id', '=', 'generation_entry.channel_id')
+        .onRef('generation.number', '=', 'generation_entry.number'),
+    )
+    .select(['generation_entry.path as path', 'generation_entry.artifact as artifact'])
+    .distinct()
+    .where('channel.repo_id', '=', repoId)
+    .where('generation.state', '<>', 'purged')
+    .where('generation_entry.path', 'in', paths);
+  const expected = new Map(entries.map((entry) => [entry.path, entry.artifact]));
+  const conflicts = new Set<string>();
+  for (const row of all(db, query)) {
+    if (expected.get(row.path) !== row.artifact) conflicts.add(row.path);
+  }
+  return [...conflicts].sort();
+}
+
+/** Générations d'un canal restées en envoi ou en échec sur une cible, plus anciennes que `number`. */
+export function abandonedGenerations(db: Db, target: string, channelId: string, number: number): number[] {
+  const query = qb
+    .selectFrom('target_generation')
+    .select('number')
+    .where('target', '=', target)
+    .where('channel_id', '=', channelId)
+    .where('state', 'in', ['pushing', 'failed'])
+    .where('number', '<', number)
+    .orderBy('number');
+  return all(db, query).map((row) => row.number);
+}

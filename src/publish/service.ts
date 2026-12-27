@@ -8,21 +8,48 @@ import {
 import { findRepository, listChannels } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
 import { buildGeneration, generationPaths } from './build.js';
-import { pushGeneration } from './push.js';
+import { channelLockKey, targetLockKey } from './locks.js';
+import { errorCode, errorKind, finishOnTarget, pushUntilSwitch } from './push.js';
 import { removeStaged, stagedDirectory } from './staging.js';
 import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from './types.js';
 
 // Publication d'un canal (ADR-0003) : une génération construite une fois, puis envoyée sur chaque cible.
 // Une cible en échec n'empêche ni les autres ni la suite (son état passe à `failed` avec un code stable) ;
 // l'appelant (job `publish`) rejoue tant qu'une cible a échoué. La génération devient l'actuelle du
-// canal dès qu'une cible a basculé.
+// canal dès qu'une cible a basculé. Un seul écrivain par canal, une seule publication à la fois par
+// (cible, dépôt) : voir locks.ts.
 
 /** États d'une génération sur une cible qui la laissent sur disque. */
 const ON_TARGET_STATES = new Set(['pushing', 'active', 'superseded', 'failed']);
 
-function errorCode(error: unknown): string {
-  if (error instanceof LockmasterError) return error.code;
-  return 'TARGET_UNAVAILABLE';
+function recordFailure(
+  deps: PublishDeps,
+  target: PublishDeps['targets'][number],
+  built: BuiltGeneration,
+  error: unknown,
+): TargetOutcome {
+  const code = errorCode(error, 'TARGET_UNAVAILABLE');
+  const at = deps.clock.now().getTime();
+  deps.transaction((t) => {
+    markTargetFailed(t, target.name, built.channelId, built.number, code);
+    deps.recorder.record(t, {
+      at,
+      actor: deps.actor,
+      ip: null,
+      action: 'publish.target.failed',
+      target: `${built.repoName}/${built.suite}`,
+      details: { target: target.name, number: built.number, code },
+    });
+  });
+  deps.logger.warn({
+    event: 'publish.target.failed',
+    target: target.name,
+    repo: built.repoName,
+    number: built.number,
+    code,
+    ...errorKind(error),
+  });
+  return { target: target.name, status: 'failed', number: built.number, code };
 }
 
 async function pushToTarget(
@@ -31,21 +58,15 @@ async function pushToTarget(
   built: BuiltGeneration,
   publicKey: string,
 ): Promise<TargetOutcome> {
-  try {
-    await pushGeneration(deps, target, built, { repoName: built.repoName, publicKey });
+  return deps.locks.run(targetLockKey(target.name, built.repoName), async () => {
+    try {
+      await pushUntilSwitch(deps, target, built, { repoName: built.repoName, publicKey });
+    } catch (error) {
+      return recordFailure(deps, target, built, error);
+    }
+    await finishOnTarget(deps, target, built);
     return { target: target.name, status: 'active', number: built.number };
-  } catch (error) {
-    const code = errorCode(error);
-    deps.transaction((t) => markTargetFailed(t, target.name, built.channelId, built.number, code));
-    deps.logger.warn({
-      event: 'publish.target.failed',
-      target: target.name,
-      repo: built.repoName,
-      number: built.number,
-      code,
-    });
-    return { target: target.name, status: 'failed', number: built.number, code };
-  }
+  });
 }
 
 function isStillOnSomeTarget(deps: PublishDeps, channelId: string, number: number): boolean {
@@ -67,31 +88,48 @@ async function purgeOldGenerations(deps: PublishDeps, built: BuiltGeneration): P
   }
 }
 
+function recordActivation(deps: PublishDeps, built: BuiltGeneration): void {
+  const at = deps.clock.now().getTime();
+  deps.transaction((t) => {
+    activateGeneration(t, built.channelId, built.number);
+    deps.recorder.record(t, {
+      at,
+      actor: deps.actor,
+      ip: null,
+      action: 'publish.channel.activate',
+      target: `${built.repoName}/${built.suite}`,
+      details: { number: built.number },
+    });
+  });
+}
+
 function findChannel(deps: PublishDeps, repoName: string, channelName: string) {
   const repo = findRepository(deps.db, repoName);
   if (repo === undefined) throw new LockmasterError('REPO_NOT_FOUND', `dépôt inconnu : ${repoName}`);
   const channel = listChannels(deps.db, repo.id).find((candidate) => candidate.name === channelName);
-  if (channel === undefined)
+  if (channel === undefined) {
     throw new LockmasterError('CHANNEL_NOT_FOUND', `canal inconnu : ${repoName}/${channelName}`);
+  }
   return { repo, channel };
 }
 
 export async function publishChannel(deps: PublishDeps, repoName: string, channelName: string): Promise<PublishResult> {
-  if (deps.targets.length === 0)
+  if (deps.targets.length === 0) {
     throw new LockmasterError('PUBLISH_NO_TARGET', 'aucune cible de publication configurée');
+  }
   const { repo, channel } = findChannel(deps, repoName, channelName);
-  const built = await buildGeneration(deps, repo, channel);
-  const publicKey = repo.signingKey?.publicKey ?? '';
+  return deps.locks.run(channelLockKey(channel.id), async () => {
+    const built = await buildGeneration(deps, repo, channel);
+    const publicKey = repo.signingKey?.publicKey ?? '';
 
-  const outcomes: TargetOutcome[] = [];
-  for (const target of deps.targets) {
-    outcomes.push(await pushToTarget(deps, target, built, publicKey));
-  }
+    const outcomes: TargetOutcome[] = [];
+    for (const target of deps.targets) {
+      outcomes.push(await pushToTarget(deps, target, built, publicKey));
+    }
 
-  const switchedSomewhere = outcomes.some((outcome) => outcome.status === 'active');
-  if (switchedSomewhere) {
-    deps.transaction((t) => activateGeneration(t, channel.id, built.number));
-  }
-  await purgeOldGenerations(deps, built);
-  return { repoName, suite: channel.name, number: built.number, targets: outcomes };
+    const switchedSomewhere = outcomes.some((outcome) => outcome.status === 'active');
+    if (switchedSomewhere) recordActivation(deps, built);
+    await purgeOldGenerations(deps, built);
+    return { repoName, suite: channel.name, number: built.number, targets: outcomes };
+  });
 }
