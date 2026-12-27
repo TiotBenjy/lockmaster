@@ -64,7 +64,14 @@ export class MemoryTarget implements PublishTarget {
     assertPublishedPath(file.path);
     this.#enter('putPackage');
     const parts: Uint8Array[] = [];
-    for await (const chunk of file.open()) parts.push(chunk);
+    let size = 0;
+    for await (const chunk of file.open()) {
+      size += chunk.length;
+      // Même règle que la cible locale : coupé dès que la taille annoncée est dépassée (SEC-25).
+      if (size > file.size)
+        throw new LockmasterError('TARGET_CONTENT_MISMATCH', 'flux plus long que la taille annoncée');
+      parts.push(chunk);
+    }
     const data = new Uint8Array(Buffer.concat(parts));
     const digest = createHash('sha256').update(data).digest('hex');
     if (digest !== file.sha256 || data.length !== file.size) {
