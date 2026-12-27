@@ -8,5 +8,6 @@
   "CheckpointVerifier": "describeCheckpointVerifierContract",
   "CheckpointWriter": "describeAuditRecorderContract",
   "KeyStore": "describeKeyStoreContract",
-  "PackageFormat": "describePackageFormatContract"
+  "PackageFormat": "describePackageFormatContract",
+  "PublishTarget": "describePublishTargetContract"
 }

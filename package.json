@@ -21,6 +21,7 @@
     "#formats/*": "./src/formats/*",
     "#http/*": "./src/http/*",
     "#process/*": "./src/process/*",
+    "#publish/*": "./src/publish/*",
     "#repos/*": "./src/repos/*",
     "#signer/*": "./src/signer/*",
     "#signer-client/*": "./src/signer-client/*",

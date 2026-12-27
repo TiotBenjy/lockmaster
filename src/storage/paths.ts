@@ -58,6 +58,33 @@ function poolPrefix(source: string): string {
 // distincts (a + b_c, a_b + c) auraient le même chemin. Les regex Debian l'excluent déjà de ces champs.
 const DEB_FILE_FIELD = /^[A-Za-z0-9][A-Za-z0-9.+~-]*$/;
 
+/**
+ * Résout la cible relative d'un lien symbolique publié (ADR-0003 : liens relatifs, internes à public/).
+ * `link` est un chemin publié valide ; `target` est relatif au dossier du lien, fait de segments conformes
+ * et de « .. ». Rend le chemin publié désigné ; lève si la cible est absolue ou sort de public/.
+ */
+export function resolvePublishedLink(link: string, target: string): string {
+  assertPublishedPath(link);
+  if (target.length === 0 || target.length > MAX_PATH_BYTES || target.startsWith('/')) {
+    throw invalidPath('cible de lien absolue ou vide');
+  }
+  const resolved = link.split('/').slice(0, -1);
+  let leading = true;
+  for (const segment of target.split('/')) {
+    if (segment === '..') {
+      // « .. » seulement en tête : « x/.. » remonterait à travers un dossier qui pourrait être un lien.
+      if (!leading || resolved.length === 0) throw invalidPath('cible de lien hors de public/ ou non canonique');
+      resolved.pop();
+    } else {
+      leading = false;
+      assertSegment(segment);
+      resolved.push(segment);
+    }
+  }
+  if (resolved.length === 0) throw invalidPath('cible de lien hors de public/');
+  return assertPublishedPath(resolved.join('/'));
+}
+
 /** `pool/<composant>/<préfixe>/<source>/<nom>_<version sans epoch>_<arch>.deb` (docs/03 §2.2). */
 export function debPoolPath(entry: DebPoolEntry): string {
   const version = entry.version.replace(/^[0-9]+:/, '');
