@@ -1,10 +1,10 @@
 import type { Selectable } from 'kysely';
 import type { ParsedPackage } from '#domain/package.js';
 import type { Db } from '../connection.js';
-import { first, qb, run } from '../query.js';
+import { all, first, qb, run } from '../query.js';
 import type { PackageVersionTable } from '../schema.js';
 import type { Tx } from '../tx.js';
-import type { NewPackage, PackageIdentity, PackageRecord } from './packages.types.js';
+import type { NewPackage, PackageIdentity, PackageRecord, PackageVariant } from './packages.types.js';
 
 // Paquets reçus. L'identité d'un paquet est (dépôt, nom, version, architecture) lue dans son contenu
 // (S10) ; un même contenu (sha256) ne crée qu'un artefact.
@@ -88,6 +88,23 @@ export function findPackageByIdentity(db: Db, identity: PackageIdentity): Packag
   const row = first(db, query);
   if (row === undefined) return undefined;
   return toRecord(row);
+}
+
+/** Versions non supprimées d'un nom et d'une architecture dans un dépôt. */
+export function listPackageVariants(db: Db, repoId: string, name: string, arch: string): PackageVariant[] {
+  const query = qb
+    .selectFrom('package_version')
+    .select(['id', 'version', 'artifact', 'source_name'])
+    .where('repo_id', '=', repoId)
+    .where('name', '=', name)
+    .where('arch', '=', arch)
+    .where('state', '!=', 'deleted');
+  return all(db, query).map((row) => ({
+    id: row.id,
+    version: row.version,
+    artifact: row.artifact,
+    sourceName: row.source_name,
+  }));
 }
 
 export function addChannelEntry(t: Tx, channelId: string, packageId: string, by: string | null, now: number): void {

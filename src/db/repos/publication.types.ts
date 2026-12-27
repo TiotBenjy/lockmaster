@@ -31,6 +31,13 @@ export interface GenerationRecord {
   state: GenerationState;
 }
 
+/** Fichier de paquet d'une génération enregistrée. */
+export interface GenerationEntryRecord {
+  path: string;
+  artifact: string;
+  size: number;
+}
+
 export interface NewGeneration {
   channelId: string;
   number: number;

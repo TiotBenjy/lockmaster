@@ -28,6 +28,14 @@ export interface NewPackage {
   now: number;
 }
 
+/** Version d'un même nom et d'une même architecture : sert à détecter deux chemins `pool/` identiques. */
+export interface PackageVariant {
+  id: string;
+  version: string;
+  artifact: string;
+  sourceName: string | null;
+}
+
 export interface PackageIdentity {
   repoId: string;
   name: string;

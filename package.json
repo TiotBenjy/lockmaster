@@ -22,6 +22,7 @@
     "#http/*": "./src/http/*",
     "#jobs/*": "./src/jobs/*",
     "#process/*": "./src/process/*",
+    "#pipeline/*": "./src/pipeline/*",
     "#publish/*": "./src/publish/*",
     "#repos/*": "./src/repos/*",
     "#signer/*": "./src/signer/*",

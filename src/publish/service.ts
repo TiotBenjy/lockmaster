@@ -1,5 +1,6 @@
 import {
   activateGeneration,
+  generationEntries,
   keptGenerations,
   markTargetFailed,
   setGenerationState,
@@ -10,12 +11,13 @@ import { LockmasterError } from '#domain/errors.js';
 import { buildGeneration, generationPaths } from './build.js';
 import { channelLockKey, targetLockKey } from './locks.js';
 import { errorCode, errorKind, finishOnTarget, pushUntilSwitch } from './push.js';
-import { removeStaged, stagedDirectory } from './staging.js';
+import { readStaged, removeStaged, stagedDirectory } from './staging.js';
 import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from './types.js';
 
 // Publication d'un canal (ADR-0003) : une génération construite une fois, puis envoyée sur chaque cible.
 // Une cible en échec n'empêche ni les autres ni la suite (son état passe à `failed` avec un code stable) ;
-// l'appelant (job `publish`) rejoue tant qu'une cible a échoué. La génération devient l'actuelle du
+// le job `publish` met alors en file sa resynchronisation (`resyncTarget`), qui renvoie la même
+// génération et est rejouée tant que la cible reste en panne. La génération devient l'actuelle du
 // canal dès qu'une cible a basculé. Un seul écrivain par canal, une seule publication à la fois par
 // cible : voir locks.ts.
 
@@ -111,6 +113,47 @@ function recordActivation(deps: PublishDeps, built: BuiltGeneration): void {
       target: `${built.repoName}/${built.suite}`,
       details: { number: built.number },
     });
+  });
+}
+
+/** Génération déjà construite, relue en staging : jamais reconstruite pour une resynchronisation. */
+async function stagedGeneration(
+  deps: PublishDeps,
+  repoName: string,
+  channel: { id: string; name: string },
+  number: number,
+): Promise<BuiltGeneration> {
+  const paths = generationPaths(repoName, channel.name, number);
+  const files = await readStaged(stagedDirectory(deps.stagingDir, paths.directory));
+  if (files === null) {
+    throw new LockmasterError('PUBLISH_STAGING_MISSING', `génération ${number} absente du staging : republier`);
+  }
+  const entries = generationEntries(deps.db, channel.id, number);
+  return { repoName, channelId: channel.id, suite: channel.name, number, ...paths, files, entries };
+}
+
+/**
+ * Renvoie sur une cible la dernière génération du canal, telle qu'elle a été signée (relue en staging).
+ * Rend null si le canal n'a encore aucune génération. Une cible qui bascule rend la génération actuelle
+ * du canal si aucune autre ne l'avait fait.
+ */
+export async function resyncTarget(
+  deps: PublishDeps,
+  targetName: string,
+  repoName: string,
+  channelName: string,
+): Promise<TargetOutcome | null> {
+  const target = deps.targets.find((candidate) => candidate.name === targetName);
+  if (target === undefined) throw new LockmasterError('TARGET_NOT_FOUND', `cible inconnue : ${targetName}`);
+  const { repo, channel } = findChannel(deps, repoName, channelName);
+  return deps.locks.run(channelLockKey(channel.id), async () => {
+    const latest = keptGenerations(deps.db, channel.id)[0];
+    if (latest === undefined) return null;
+    const built = await stagedGeneration(deps, repo.name, channel, latest.number);
+    const outcome = await pushToTarget(deps, target, built, repo.signingKey?.publicKey ?? '');
+    const isNewlyCurrent = outcome.status === 'active' && channel.currentGeneration !== latest.number;
+    if (isNewlyCurrent) recordActivation(deps, built);
+    return outcome;
   });
 }
 

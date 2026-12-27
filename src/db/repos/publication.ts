@@ -4,6 +4,7 @@ import { all, first, qb, run } from '../query.js';
 import type { GenerationTable, TargetGenerationTable } from '../schema.js';
 import type { Tx } from '../tx.js';
 import type {
+  GenerationEntryRecord,
   GenerationRecord,
   GenerationState,
   NewGeneration,
@@ -60,6 +61,18 @@ export function generationPackages(db: Db, channelId: string, number: number): P
     .where('generation_entry.channel_id', '=', channelId)
     .where('generation_entry.number', '=', number)
     .orderBy('package_version.id');
+  return all(db, query);
+}
+
+/** Fichiers de paquets d'une génération (chemin publié, blob, taille), triés par chemin. */
+export function generationEntries(db: Db, channelId: string, number: number): GenerationEntryRecord[] {
+  const query = qb
+    .selectFrom('generation_entry')
+    .innerJoin('artifact', 'artifact.sha256', 'generation_entry.artifact')
+    .select(['generation_entry.path as path', 'generation_entry.artifact as artifact', 'artifact.size as size'])
+    .where('generation_entry.channel_id', '=', channelId)
+    .where('generation_entry.number', '=', number)
+    .orderBy('generation_entry.path');
   return all(db, query);
 }
 
