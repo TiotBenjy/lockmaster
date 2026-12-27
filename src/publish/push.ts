@@ -167,6 +167,8 @@ export async function pushUntilSwitch(
   await sendKeys(target, keys);
   await target.writePrivate(privateFiles(deps));
   await target.switchLink(built.link, built.linkTarget);
+  // Limite connue : si cette transaction locale échouait après la bascule, la génération servie serait
+  // notée `failed`. Sans danger : elle reste référencée, puis est ramassée à la bascule suivante.
   recordSwitch(deps, target, built);
 }
 

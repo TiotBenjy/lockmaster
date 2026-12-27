@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addChannelEntry, removeChannelEntry } from '#db/repos/packages.js';
+import { poolPathConflicts } from '#db/repos/publication.js';
+import { findRepository } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
 import { publishChannel } from '#publish/service.js';
 import type { PublishDeps, PublishResult } from '#publish/types.js';
@@ -130,6 +132,31 @@ describe('canaux concurrents du même dépôt', () => {
   });
 });
 
+describe('dépôts concurrents sur une même cible', () => {
+  it("n'écrase pas la zone privée d'un dépôt devenu privé par une écriture calculée plus tôt", async () => {
+    await fx.createDebRepository('autre');
+    await fx.addPackage('acme-outil', '1.0-1');
+    const target = new MemoryTarget('local');
+    const deps = fx.deps([target]);
+    await publishChannel(deps, 'autre', 'stable');
+    expect(target.private.has('public-repos/autre')).toBe(true);
+
+    let other: Promise<PublishResult> | undefined;
+    target.beforeWritePrivate = async () => {
+      if (other !== undefined) return;
+      fx.db.prepare("UPDATE repository SET require_auth = 1 WHERE name = 'autre'").run();
+      other = publishChannel(deps, 'autre', 'stable');
+      // Laisse à l'autre publication le temps d'aboutir si rien ne la retient.
+      await Promise.race([other, new Promise((resolve) => setTimeout(resolve, 1000))]);
+    };
+    await publishChannel(deps, fx.repoName, 'stable');
+    await other;
+
+    expect(target.private.has('public-repos/autre')).toBe(false);
+    expect(target.private.has(`public-repos/${fx.repoName}`)).toBe(true);
+  });
+});
+
 describe('chemins de pool en collision', () => {
   function countingSigner(): { signer: PublishDeps['signer']; calls: () => number } {
     let calls = 0;
@@ -251,5 +278,18 @@ describe('cas négatifs', () => {
     await publishChannel(kept, fx.repoName, 'stable');
     await publishChannel(kept, fx.repoName, 'stable');
     expect(target.public.has(poolFile('1.0-1'))).toBe(true);
+  });
+
+  it('détecte une collision dans une très longue liste de chemins (au-delà de la limite de variables SQLite)', async () => {
+    await fx.addPackage('acme-outil', '1.0');
+    await publishChannel(fx.deps([new MemoryTarget('local')]), fx.repoName, 'stable');
+    const repo = findRepository(fx.db, fx.repoName);
+    if (repo === undefined) throw new Error('dépôt absent');
+    const entries = Array.from({ length: 40_000 }, (_, index) => ({
+      path: `apt/${fx.repoName}/pool/main/a/acme-${index}/acme-${index}_1_amd64.deb`,
+      artifact: 'a'.repeat(64),
+    }));
+    entries.push({ path: poolFile('1.0'), artifact: 'b'.repeat(64) });
+    expect(poolPathConflicts(fx.db, repo.id, entries)).toEqual([poolFile('1.0')]);
   });
 });

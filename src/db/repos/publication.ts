@@ -335,7 +335,8 @@ export function poolPathConflicts(
   entries: readonly { path: string; artifact: string }[],
 ): string[] {
   if (entries.length === 0) return [];
-  const paths = entries.map((entry) => entry.path);
+  // Comparaison en JavaScript : lier un paramètre par chemin dépasserait la limite de variables de SQLite
+  // (32 766) pour un grand canal et gèlerait sa publication.
   const query = qb
     .selectFrom('generation_entry')
     .innerJoin('channel', 'channel.id', 'generation_entry.channel_id')
@@ -347,12 +348,13 @@ export function poolPathConflicts(
     .select(['generation_entry.path as path', 'generation_entry.artifact as artifact'])
     .distinct()
     .where('channel.repo_id', '=', repoId)
-    .where('generation.state', '<>', 'purged')
-    .where('generation_entry.path', 'in', paths);
+    .where('generation.state', '<>', 'purged');
   const expected = new Map(entries.map((entry) => [entry.path, entry.artifact]));
   const conflicts = new Set<string>();
   for (const row of all(db, query)) {
-    if (expected.get(row.path) !== row.artifact) conflicts.add(row.path);
+    const artifact = expected.get(row.path);
+    const isConflict = artifact !== undefined && artifact !== row.artifact;
+    if (isConflict) conflicts.add(row.path);
   }
   return [...conflicts].sort();
 }

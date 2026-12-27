@@ -17,7 +17,7 @@ import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from 
 // Une cible en échec n'empêche ni les autres ni la suite (son état passe à `failed` avec un code stable) ;
 // l'appelant (job `publish`) rejoue tant qu'une cible a échoué. La génération devient l'actuelle du
 // canal dès qu'une cible a basculé. Un seul écrivain par canal, une seule publication à la fois par
-// (cible, dépôt) : voir locks.ts.
+// cible : voir locks.ts.
 
 /** États d'une génération sur une cible qui la laissent sur disque. */
 const ON_TARGET_STATES = new Set(['pushing', 'active', 'superseded', 'failed']);
@@ -58,7 +58,7 @@ async function pushToTarget(
   built: BuiltGeneration,
   publicKey: string,
 ): Promise<TargetOutcome> {
-  return deps.locks.run(targetLockKey(target.name, built.repoName), async () => {
+  return deps.locks.run(targetLockKey(target.name), async () => {
     try {
       await pushUntilSwitch(deps, target, built, { repoName: built.repoName, publicKey });
     } catch (error) {
@@ -84,7 +84,18 @@ async function purgeOldGenerations(deps: PublishDeps, built: BuiltGeneration): P
     if (isStillOnSomeTarget(deps, built.channelId, generation.number)) continue;
     const directory = generationPaths(built.repoName, built.suite, generation.number).directory;
     await removeStaged(stagedDirectory(deps.stagingDir, directory));
-    deps.transaction((t) => setGenerationState(t, built.channelId, generation.number, 'purged'));
+    const at = deps.clock.now().getTime();
+    deps.transaction((t) => {
+      setGenerationState(t, built.channelId, generation.number, 'purged');
+      deps.recorder.record(t, {
+        at,
+        actor: deps.actor,
+        ip: null,
+        action: 'publish.generation.purge',
+        target: `${built.repoName}/${built.suite}`,
+        details: { number: generation.number },
+      });
+    });
   }
 }
 

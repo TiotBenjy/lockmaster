@@ -129,7 +129,7 @@ export async function buildGeneration(
   await writeStaged(staged, files);
 
   try {
-    recordBuild(deps, { repo, channel, number, now, keyFingerprint: key.fingerprint, packages, content });
+    recordBuild(deps, { repo, channel, number, now, keyFingerprint: key.fingerprint, content });
   } catch (error) {
     await removeStaged(staged);
     throw error;
@@ -153,20 +153,21 @@ interface BuildRecord {
   number: number;
   now: Date;
   keyFingerprint: string;
-  packages: readonly PublishablePackage[];
   content: { manifestSha256: string; entries: readonly { path: string; artifact: string }[] };
 }
 
 /** Génération et entrée d'audit dans la même transaction (invariant 9). */
 function recordBuild(deps: PublishDeps, build: BuildRecord): void {
-  const { repo, channel, number, now, keyFingerprint, packages, content } = build;
+  const { repo, channel, number, now, keyFingerprint, content } = build;
+  // Paquets réellement publiés (après le filtre d'architecture de la génération).
+  const packageCount = content.entries.length;
   deps.transaction((t) => {
     insertGeneration(t, {
       channelId: channel.id,
       number,
       createdAt: now.getTime(),
       keyFingerprint,
-      packageCount: packages.length,
+      packageCount,
       manifestSha256: content.manifestSha256,
       entries: content.entries,
     });
@@ -176,7 +177,7 @@ function recordBuild(deps: PublishDeps, build: BuildRecord): void {
       ip: null,
       action: 'publish.generation.build',
       target: `${repo.name}/${channel.name}`,
-      details: { number, packages: packages.length, manifest: content.manifestSha256, key: keyFingerprint },
+      details: { number, packages: packageCount, manifest: content.manifestSha256, key: keyFingerprint },
     });
   });
 }

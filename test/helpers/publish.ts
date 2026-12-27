@@ -43,6 +43,7 @@ export interface PublishFixture {
   deps(targets: MemoryTarget[], patch?: Partial<PublishDeps>): PublishDeps;
   channel(name?: string): { id: string; name: string; currentGeneration: number | null };
   addPackage(name: string, version: string, options?: PackageOptions): Promise<string>;
+  createDebRepository(name: string): Promise<void>;
   close(): void;
 }
 
@@ -60,29 +61,35 @@ export async function createPublishFixture(signer: TestSigner): Promise<PublishF
   migrateDatabase(db, Date.now());
   const stagingDir = mkdtempSync(join(tmpdir(), 'lockmaster-staging-'));
   const blobs = new MemoryBlobs();
-  await createRepository(
-    {
-      signer: signer.client,
-      recorder: new SqliteAuditLog(db),
-      transaction: (fn) => tx(db, fn),
-      clock: { now },
-      newId: createIdGenerator({ now }, new FakeRandom(`repo-${fixtureCounter}`)),
-      actor: 'cli:test',
-      logger,
-    },
-    {
-      name: repoName,
-      format: 'deb',
-      distro: 'debian-12',
-      codename: null,
-      components: ['main'],
-      archs: ['amd64'],
-      channels: ['stable', 'testing'],
-      originLabel: `lockmaster-${repoName}`,
-      allowedNames: ['acme-*'],
-      public: true,
-    },
-  );
+
+  /** Crée un dépôt deb public dans la même base (canaux stable et testing, architecture amd64). */
+  async function createDebRepository(name: string): Promise<void> {
+    await createRepository(
+      {
+        signer: signer.client,
+        recorder: new SqliteAuditLog(db),
+        transaction: (fn) => tx(db, fn),
+        clock: { now },
+        newId: createIdGenerator({ now }, new FakeRandom(`repo-${name}`)),
+        actor: 'cli:test',
+        logger,
+      },
+      {
+        name,
+        format: 'deb',
+        distro: 'debian-12',
+        codename: null,
+        components: ['main'],
+        archs: ['amd64'],
+        channels: ['stable', 'testing'],
+        originLabel: `lockmaster-${name}`,
+        allowedNames: ['acme-*'],
+        public: true,
+      },
+    );
+  }
+
+  await createDebRepository(repoName);
 
   function channel(name = 'stable') {
     const repo = findRepository(db, repoName);
@@ -154,5 +161,5 @@ export async function createPublishFixture(signer: TestSigner): Promise<PublishF
     rmSync(stagingDir, { recursive: true, force: true });
   }
 
-  return { db, blobs, stagingDir, repoName, deps, channel, addPackage, close };
+  return { db, blobs, stagingDir, repoName, deps, channel, addPackage, createDebRepository, close };
 }

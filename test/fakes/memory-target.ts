@@ -18,6 +18,8 @@ export class MemoryTarget implements PublishTarget {
   readonly calls: string[] = [];
   /** Attendu avant chaque suppression : permet d'entrelacer deux publications (tests de concurrence). */
   beforeRemove: ((paths: readonly string[]) => Promise<void>) | null = null;
+  /** Attendu avant l'écriture de la zone privée (tests de concurrence). */
+  beforeWritePrivate: (() => Promise<void>) | null = null;
 
   constructor(name = 'memory') {
     this.name = name;
@@ -145,6 +147,7 @@ export class MemoryTarget implements PublishTarget {
   async writePrivate(files: ReadonlyMap<string, Uint8Array>): Promise<void> {
     for (const path of files.keys()) assertPublishedPath(path);
     this.#enter('writePrivate');
+    if (this.beforeWritePrivate !== null) await this.beforeWritePrivate();
     this.private.clear();
     for (const [path, data] of files) this.private.set(path, new Uint8Array(data));
   }
