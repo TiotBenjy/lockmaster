@@ -20,8 +20,22 @@ export interface ApiTokenOwner {
   scopes: string[];
   expiresAt: number;
   revokedAt: number | null;
+  lastUsedAt: number | null;
   userId: string;
   authSource: 'local' | 'directory';
   disabled: boolean;
   directorySyncedAt: number | null;
+}
+
+/** Jeton tel que le montre `lockmaster token list` : jamais son empreinte. */
+export interface ApiTokenSummary {
+  id: string;
+  prefix: string;
+  name: string;
+  username: string;
+  scopes: string[];
+  createdAt: number;
+  expiresAt: number;
+  lastUsedAt: number | null;
+  revokedAt: number | null;
 }

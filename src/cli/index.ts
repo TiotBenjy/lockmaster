@@ -9,7 +9,7 @@ import { initCommand } from './commands/init.js';
 import { keysGenMasterCommand } from './commands/keys.js';
 import { repoCreateCommand, repoListCommand } from './commands/repo.js';
 import { serveCommand } from './commands/serve.js';
-import { tokenCreateCommand } from './commands/token.js';
+import { tokenCreateCommand, tokenListCommand, tokenRevokeCommand } from './commands/token.js';
 import type { CliRuntime, CommandContext } from './context.js';
 
 export type { CliRuntime } from './context.js';
@@ -104,6 +104,20 @@ const COMMANDS: readonly Command[] = [
     summary: "crée un jeton d'API (valeur affichée une seule fois)",
     run: tokenCreateCommand,
   },
+  {
+    words: ['token', 'list'],
+    options: ['config', 'user'],
+    allowRoot: false,
+    summary: "liste les jetons d'API (sans leur valeur)",
+    run: tokenListCommand,
+  },
+  {
+    words: ['token', 'revoke'],
+    options: ['config', 'id'],
+    allowRoot: false,
+    summary: "révoque un jeton d'API",
+    run: tokenRevokeCommand,
+  },
 ];
 
 const OPTIONS = {
@@ -128,6 +142,7 @@ const OPTIONS = {
   user: { type: 'string' },
   scopes: { type: 'string' },
   expires: { type: 'string' },
+  id: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 } as const;

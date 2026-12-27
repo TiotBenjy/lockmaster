@@ -141,7 +141,10 @@ lockmaster doctor                        diagnostic : config, permissions, clamd
 lockmaster healthcheck                   sonde pour le HEALTHCHECK conteneur (code retour)
 lockmaster config check|show             valide / affiche la config effective sans secrets
 lockmaster user add|passwd|disable|mfa-reset|list
-lockmaster token create --user --scope --expires
+lockmaster token create --user U --name N --scopes P[:dépôt][,...] --expires D
+                                    jeton d'API (au plus 366 j), valeur affichée une seule fois ; refusé
+                                    pour un compte de secours (ADR-0010 §4)
+lockmaster token list [--user U] ; lockmaster token revoke --id I   (révocation immédiate, auditée)
 lockmaster repo create --name N --format deb|rpm|apk --distro D --arch A[,A...] [--codename C]
                      [--channels testing,stable] [--components main] [--origin-label O]
                      [--allowed-names motif[,motif...]] [--private] [--key-algorithm rsa4096|ed25519]

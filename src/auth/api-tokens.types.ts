@@ -19,11 +19,15 @@ export interface CreateApiTokenInput {
   lifetimeMs: number;
 }
 
-export interface CreateApiTokenDeps {
+/** Dépendances d'une action d'administration des jetons (création, révocation), toujours auditée. */
+export interface TokenAdministrationDeps {
   recorder: AuditRecorder;
   clock: Clock;
-  newId: IdGenerator;
   actor: string;
+}
+
+export interface CreateApiTokenDeps extends TokenAdministrationDeps {
+  newId: IdGenerator;
 }
 
 export interface CreatedApiToken {

@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { Db } from '../connection.js';
-import { first, qb, run } from '../query.js';
+import { all, first, qb, run } from '../query.js';
 import type { Tx } from '../tx.js';
-import type { ApiTokenOwner, NewApiToken } from './api-tokens.types.js';
+import type { ApiTokenOwner, ApiTokenSummary, NewApiToken } from './api-tokens.types.js';
 
 // Jetons d'API (docs/05 api_token, invariant 6) : seule l'empreinte SHA-256 est stockée, avec le début
 // visible du jeton, ses portées et une expiration obligatoire.
@@ -47,6 +47,7 @@ export function findApiTokenByHash(db: Db, tokenHash: string): ApiTokenOwner | u
       'api_token.scopes as scopes',
       'api_token.expires_at as expiresAt',
       'api_token.revoked_at as revokedAt',
+      'api_token.last_used_at as lastUsedAt',
       'account.id as userId',
       'account.auth_source as authSource',
       'account.disabled as disabled',
@@ -60,4 +61,36 @@ export function findApiTokenByHash(db: Db, tokenHash: string): ApiTokenOwner | u
 
 export function touchApiToken(db: Db, tokenId: string, at: number): void {
   run(db, qb.updateTable('api_token').set({ last_used_at: at }).where('id', '=', tokenId));
+}
+
+/** Jetons, du plus récent au plus ancien ; ceux d'un seul compte si `username` est donné. */
+export function listApiTokens(db: Db, username?: string): ApiTokenSummary[] {
+  let query = qb
+    .selectFrom('api_token')
+    .innerJoin('account', 'account.id', 'api_token.user_id')
+    .select([
+      'api_token.id as id',
+      'api_token.prefix as prefix',
+      'api_token.name as name',
+      'account.username as username',
+      'api_token.scopes as scopes',
+      'api_token.created_at as createdAt',
+      'api_token.expires_at as expiresAt',
+      'api_token.last_used_at as lastUsedAt',
+      'api_token.revoked_at as revokedAt',
+    ])
+    .orderBy('api_token.created_at', 'desc')
+    .orderBy('api_token.id', 'desc');
+  if (username !== undefined) query = query.where('account.username', '=', username);
+  return all(db, query).map((row) => ({ ...row, scopes: readScopes(row.scopes) }));
+}
+
+/** Révoque un jeton encore actif ; rend faux s'il est inconnu ou déjà révoqué. */
+export function revokeApiToken(t: Tx, tokenId: string, at: number): boolean {
+  const query = qb
+    .updateTable('api_token')
+    .set({ revoked_at: at })
+    .where('id', '=', tokenId)
+    .where('revoked_at', 'is', null);
+  return run(t, query).changes === 1;
 }

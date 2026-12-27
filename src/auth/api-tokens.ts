@@ -1,9 +1,9 @@
 import { generateApiToken, hashToken, tokenHashesEqual } from '#crypto/tokens.js';
 import type { Db } from '#db/connection.js';
 import { findAccountByUsername } from '#db/repos/accounts.js';
-import { findApiTokenByHash, insertApiToken, touchApiToken } from '#db/repos/api-tokens.js';
+import { findApiTokenByHash, insertApiToken, revokeApiToken, touchApiToken } from '#db/repos/api-tokens.js';
 import type { ApiTokenOwner } from '#db/repos/api-tokens.types.js';
-import { effectiveRoles } from '#db/repos/groups.js';
+import { effectiveRoles, isBreakGlassMember } from '#db/repos/groups.js';
 import { findRepository } from '#db/repos/repositories.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
@@ -12,6 +12,7 @@ import type {
   CreateApiTokenDeps,
   CreateApiTokenInput,
   CreatedApiToken,
+  TokenAdministrationDeps,
   TokenAuthenticationOptions,
 } from './api-tokens.types.js';
 import type { Permission } from './permissions.js';
@@ -29,6 +30,7 @@ const MAX_SCOPES = 64;
 const TOKEN_FORMAT = /^lkm_[A-Za-z0-9_-]{43}$/;
 const TOKEN_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 const BEARER = 'Bearer ';
+const TOUCH_INTERVAL_MS = 60_000;
 
 function invalid(reason: string): LockmasterError {
   return new LockmasterError('TOKEN_INVALID', `jeton d'API : ${reason}`);
@@ -57,6 +59,11 @@ export function createApiToken(t: Tx, deps: CreateApiTokenDeps, input: CreateApi
   checkScopes(t, input.scopes);
   const account = findAccountByUsername(t, input.username);
   if (account === undefined || account.disabled !== 0) throw invalid('compte inconnu ou désactivé');
+  // Un compte de secours n'a pas de jeton : son usage exige le second facteur et lève une alerte à
+  // chaque connexion (ADR-0010 §4), ce qu'un jeton volé dans une CI contournerait pendant un an.
+  if (isBreakGlassMember(t, account.id)) {
+    throw new LockmasterError('TOKEN_BREAK_GLASS', "jeton d'API refusé pour un compte de secours");
+  }
 
   const generated = generateApiToken();
   const now = deps.clock.now().getTime();
@@ -119,11 +126,31 @@ export function authenticateApiToken(
   if (!tokenHashesEqual(owner.tokenHash, hash)) return null;
   if (!tokenUsable(owner, options)) return null;
 
-  touchApiToken(db, owner.tokenId, options.now);
+  // Au plus une écriture par minute et par jeton : SQLite n'a qu'un écrivain à la fois.
+  const lastUseIsStale = owner.lastUsedAt === null || options.now - owner.lastUsedAt >= TOUCH_INTERVAL_MS;
+  if (lastUseIsStale) touchApiToken(db, owner.tokenId, options.now);
   return { kind: 'token', tokenId: owner.tokenId, userId: owner.userId, scopes: owner.scopes };
 }
 
-/** Intersection des portées du jeton et des rôles du propriétaire, relus en base. */
+/** Révoque un jeton avec son entrée d'audit dans la transaction `t`. */
+export function revokeToken(t: Tx, deps: TokenAdministrationDeps, tokenId: string): void {
+  const now = deps.clock.now().getTime();
+  if (!revokeApiToken(t, tokenId, now)) throw invalid('inconnu ou déjà révoqué');
+  deps.recorder.record(t, {
+    at: now,
+    actor: deps.actor,
+    ip: null,
+    action: 'token.revoke',
+    target: tokenId,
+    details: {},
+  });
+}
+
+/**
+ * Intersection des portées du jeton et des rôles du propriétaire, relus en base. `repo` doit venir d'une
+ * seule ligne `repository` lue par le serveur (identifiant et nom cohérents) : la portée compare le nom,
+ * le rôle l'identifiant.
+ */
 export function tokenCan(db: Db, principal: ApiPrincipal, permission: Permission, repo: ResourceRepo): boolean {
   const repoName = repo === null ? null : repo.name;
   const repoId = repo === null ? null : repo.id;

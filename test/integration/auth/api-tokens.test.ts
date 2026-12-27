@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
-import { authenticateApiToken, createApiToken, tokenCan } from '#auth/api-tokens.js';
+import { authenticateApiToken, createApiToken, revokeToken, tokenCan } from '#auth/api-tokens.js';
 import type { CreateApiTokenInput } from '#auth/api-tokens.types.js';
 import type { PasswordHash } from '#crypto/password.js';
 import { type Db, openDatabase } from '#db/connection.js';
@@ -51,6 +51,10 @@ function grant(role: Role, repoId: string | null): void {
   ensureGroupRole(db, { id: ids(), localGroupId: groupId, role, repoId, createdBy: 'system', now: NOW });
 }
 
+function administrationDeps() {
+  return { recorder: new SqliteAuditLog(db), clock: { now: () => new Date(NOW) }, newId: ids, actor: 'system' };
+}
+
 function create(patch: Partial<CreateApiTokenInput> = {}) {
   const input: CreateApiTokenInput = {
     username: 'ci',
@@ -59,8 +63,7 @@ function create(patch: Partial<CreateApiTokenInput> = {}) {
     lifetimeMs: 30 * DAY,
     ...patch,
   };
-  const deps = { recorder: new SqliteAuditLog(db), clock: { now: () => new Date(NOW) }, newId: ids, actor: 'system' };
-  return tx(db, (t) => createApiToken(t, deps, input));
+  return tx(db, (t) => createApiToken(t, administrationDeps(), input));
 }
 
 describe('création', () => {
@@ -91,6 +94,12 @@ describe('création', () => {
   });
 });
 
+/** Même jeton au dernier caractère près (toujours différent de l'original). */
+function otherLastCharacter(token: string): string {
+  const replacement = token.endsWith('A') ? 'B' : 'A';
+  return `${token.slice(0, -1)}${replacement}`;
+}
+
 describe('authentification', () => {
   it('reconnaît un jeton valide et refuse toute variante', () => {
     const { token } = create();
@@ -100,7 +109,7 @@ describe('authentification', () => {
       token,
       `bearer ${token}`,
       `Bearer ${token}x`,
-      `Bearer ${token.slice(0, -1)}A`,
+      `Bearer ${otherLastCharacter(token)}`,
       'Bearer lkm_',
     ]) {
       expect(authenticateApiToken(db, header, OPTIONS)).toBeNull();
@@ -158,5 +167,68 @@ describe('droits : portées du jeton intersectées avec les rôles relus en base
     if (principal === null) throw new Error('jeton refusé');
     expect(tokenCan(db, principal, 'repo:read', REPO)).toBe(true);
     expect(tokenCan(db, principal, 'pkg:upload', REPO)).toBe(false);
+  });
+});
+
+describe('compte de secours, révocation, usage', () => {
+  it('refuse un jeton pour un membre d un groupe de secours, sans rien enregistrer', () => {
+    const groupId = ensureLocalGroup(db, { id: ids(), name: 'admins-secours', breakGlass: true, now: NOW });
+    addGroupMember(db, { groupId, accountId: accountId(), addedBy: 'system', now: NOW });
+    expect(() => create()).toThrow(expect.objectContaining({ code: 'TOKEN_BREAK_GLASS' }));
+    expect(db.prepare('SELECT count(*) AS n FROM api_token').get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT count(*) AS n FROM audit_event WHERE action LIKE 'token.%'").get()).toEqual({ n: 0 });
+  });
+
+  it('révoque un jeton avec son entrée d audit ; il est aussitôt refusé ; une seconde révocation échoue', () => {
+    const { token, id } = create();
+    tx(db, (t) => revokeToken(t, administrationDeps(), id));
+    expect(authenticateApiToken(db, `Bearer ${token}`, OPTIONS)).toBeNull();
+    const audit = db.prepare("SELECT target FROM audit_event WHERE action = 'token.revoke'").get();
+    expect(audit).toEqual({ target: id });
+    expect(() => tx(db, (t) => revokeToken(t, administrationDeps(), id))).toThrow(
+      expect.objectContaining({ code: 'TOKEN_INVALID' }),
+    );
+  });
+
+  it("n'écrit le dernier usage qu'au plus une fois par minute", () => {
+    const { token, id } = create();
+    const lastUsed = () =>
+      (db.prepare('SELECT last_used_at AS at FROM api_token WHERE id = ?').get(id) as { at: number }).at;
+    authenticateApiToken(db, `Bearer ${token}`, OPTIONS);
+    expect(lastUsed()).toBe(NOW);
+    authenticateApiToken(db, `Bearer ${token}`, { ...OPTIONS, now: NOW + 30_000 });
+    expect(lastUsed()).toBe(NOW);
+    authenticateApiToken(db, `Bearer ${token}`, { ...OPTIONS, now: NOW + 60_000 });
+    expect(lastUsed()).toBe(NOW + 60_000);
+  });
+});
+
+describe('refus par défaut sur des données anormales (SEC-08)', () => {
+  it('ne donne aucun droit si les portées stockées sont illisibles ou trop nombreuses', () => {
+    grant('admin', null);
+    const { token, id } = create({ scopes: ['pkg:upload'] });
+    const tooMany = JSON.stringify(Array.from({ length: 65 }, () => 'pkg:upload'));
+    for (const stored of ['{"a":1}', `["${'x'.repeat(200)}"]`, tooMany]) {
+      db.prepare('UPDATE api_token SET scopes = ? WHERE id = ?').run(stored, id);
+      const principal = authenticateApiToken(db, `Bearer ${token}`, OPTIONS);
+      if (principal === null) throw new Error('jeton refusé');
+      expect(tokenCan(db, principal, 'pkg:upload', REPO)).toBe(false);
+    }
+  });
+
+  it('limite un rôle global à la portée du jeton', () => {
+    grant('uploader', null);
+    const principal = authenticateApiToken(db, `Bearer ${create({ scopes: ['pkg:upload:interne'] }).token}`, OPTIONS);
+    if (principal === null) throw new Error('jeton refusé');
+    expect(tokenCan(db, principal, 'pkg:upload', REPO)).toBe(true);
+    expect(tokenCan(db, principal, 'pkg:upload', { id: 'R2', name: 'autre' })).toBe(false);
+  });
+
+  it("refuse un compte d'annuaire jamais synchronisé", () => {
+    const { token } = create();
+    db.prepare(
+      "UPDATE account SET auth_source = 'directory', directory_connector = 'ad', directory_subject = 'guid-1', directory_synced_at = NULL",
+    ).run();
+    expect(authenticateApiToken(db, `Bearer ${token}`, OPTIONS)).toBeNull();
   });
 });
