@@ -91,6 +91,16 @@ job en file par canal, un seul worker de publication par canal, toutes cibles tr
 `Valid-Until` ; changement d'identifiants clients (régénère `private/`) ; ajout d'une cible
 (publication complète).
 
+Précision du 2026-12-27 (revue de sécurité de M3) : les canaux d'un dépôt partagent son `pool/`, et
+tous les dépôts d'une cible partagent sa zone `private/` et son `.lockmaster-target.json`. Le ramassage
+d'un canal ne doit pas supprimer un fichier qu'un autre canal est en train de référencer, et une écriture
+de `private/` calculée plus tôt ne doit pas en écraser une plus récente : l'envoi, la bascule et le
+ramassage sont donc sérialisés par cible, en plus du worker unique par canal (`src/publish/locks.ts`,
+ordre d'acquisition : canal puis cible). Seul `serve` publie ; la CLI passe par la
+file de jobs. Une génération qui n'a jamais basculé sur une cible (`failed`, `pushing`) en est retirée
+dès la bascule suivante, et une erreur après la bascule (état de la cible, ramassage) ne change pas
+l'état de la génération servie : elle est journalisée et le ramassage reprend à la publication suivante.
+
 ### Snapshots et rollback
 
 - Un **snapshot nommé** épingle une génération : ses métadonnées et fichiers ne sont pas ramassés.

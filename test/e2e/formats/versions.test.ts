@@ -11,7 +11,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compareApkVersion, isValidApkVersion } from '#formats/apk/version.js';
 import { compareDebVersion, parseDebVersion } from '#formats/deb/version.js';
 import { compareRpmEvr, rpmvercmp } from '#formats/rpm/version.js';
-import { type Container, pinnedImage, startContainer } from '../support/containers.js';
+import { pinnedImage, startContainer } from '../support/containers.js';
+import type { Container } from '../support/containers.types.js';
 
 const UPSTREAM = join(import.meta.dirname, '../../fixtures/upstream');
 const SEED = 20261026;

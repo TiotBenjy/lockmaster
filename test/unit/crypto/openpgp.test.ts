@@ -8,6 +8,7 @@ import {
   OPENPGP_KEY_VALIDITY_DAYS,
   openPgpFingerprint,
   openPgpKeyType,
+  publicKeyBinary,
   readOpenPgpPublicKey,
   verifyClearsigned,
   verifyDetached,
@@ -126,6 +127,22 @@ describe('clés OpenPGP (docs/03 §5, docs/02 §3.3, SEC-06)', () => {
       format: 'object',
     });
     expect(await revoked.isRevoked()).toBe(true);
+  });
+});
+
+describe('trousseau binaire pour Signed-By (docs/03 §2.5)', () => {
+  it('rend la clé publique seule, sans armure ni partie privée, avec la même empreinte', async () => {
+    const binary = await publicKeyBinary(rsa.publicKey);
+    expect(new TextDecoder('latin1').decode(binary)).not.toContain('-----BEGIN');
+    const key = await openpgp.readKey({ binaryKey: binary });
+    expect(key.isPrivate()).toBe(false);
+    expect(key.getFingerprint()).toBe(rsa.fingerprint);
+  });
+
+  it('refuse une clé privée ou un texte qui n est pas une clé publique unique', async () => {
+    expect(await codeOf(() => publicKeyBinary(rsa.privateKey))).toBe('OPENPGP_KEY_INVALID');
+    expect(await codeOf(() => publicKeyBinary(`${rsa.publicKey}\n${ed.publicKey}`))).toBe('OPENPGP_KEY_INVALID');
+    expect(await codeOf(() => publicKeyBinary('pas une clé'))).toBe('OPENPGP_KEY_INVALID');
   });
 });
 
