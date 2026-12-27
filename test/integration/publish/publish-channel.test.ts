@@ -168,6 +168,24 @@ describe('publishChannel', () => {
     expect(fx.db.prepare('SELECT count(*) AS n FROM generation').get()).toEqual({ n: 1 });
   });
 
+  it("vérifie la signature à l'heure qui suit sa création, pas à celle du début de la construction", async () => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    let readings = 0;
+    const lateFirstReading = {
+      now: () => {
+        readings++;
+        if (readings === 1) return new Date(Date.now() - 2_000);
+        return new Date();
+      },
+    };
+    const result = await publishChannel(
+      fx.deps([new MemoryTarget('local')], { clock: lateFirstReading }),
+      fx.repoName,
+      'stable',
+    );
+    expect(result.targets[0]?.status).toBe('active');
+  });
+
   it('refuse de publier sans cible ou pour un canal inconnu', async () => {
     await expect(publishChannel(fx.deps([]), fx.repoName, 'stable')).rejects.toMatchObject({
       code: 'PUBLISH_NO_TARGET',

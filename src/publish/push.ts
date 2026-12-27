@@ -23,7 +23,7 @@ import type { BuiltGeneration, PublishDeps, RepositoryKeys } from './types.js';
 // SEC-25), la génération, les clés publiques et la zone privée, puis basculer le lien. Une erreur à ce
 // stade laisse la cible sur la génération précédente. Après la bascule (finishOnTarget) : écrire l'état
 // de la cible et ramasser ; une erreur y est journalisée et reprise à la publication suivante, sans
-// changer l'état de la génération, qui est servie. L'appelant tient le verrou (cible, dépôt).
+// changer l'état de la génération, qui est servie. L'appelant tient le verrou de la cible.
 
 const encoder = new TextEncoder();
 

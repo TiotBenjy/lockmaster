@@ -116,7 +116,9 @@ export async function buildGeneration(
   assertNoPathCollision(deps, repo.id, content.entries);
   const context = { repo: repo.name, channel: channel.name, generation: number };
   const signature = await deps.signer.signAptRelease(key.id, content.release, context);
-  await verifySignatures(key.publicKey, content.release, signature, now);
+  // Vérifiée à l'heure qui suit la signature : OpenPGP refuse une signature postérieure à la date de
+  // vérification, et l'aller-retour vers le signataire peut franchir une seconde.
+  await verifySignatures(key.publicKey, content.release, signature, deps.clock.now());
 
   const files = new Map(content.files);
   files.set('InRelease', new TextEncoder().encode(signature.inRelease));

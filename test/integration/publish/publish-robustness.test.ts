@@ -72,6 +72,7 @@ describe('génération en échec sur une cible', () => {
     expect(generationState(2)).toBe('purged');
     expect(auditActions()).toContain('publish.target.failed');
     expect(auditActions()).toContain('publish.target.collect');
+    expect(auditActions()).toContain('publish.generation.purge');
   });
 });
 
@@ -203,6 +204,10 @@ describe('cas négatifs', () => {
     const target = new MemoryTarget('local');
     await publishChannel(fx.deps([target]), fx.repoName, 'stable');
     expect([...target.public.keys()].some((path) => path.includes('acme-bras'))).toBe(false);
+    const generation = fx.db
+      .prepare('SELECT package_count AS count FROM generation WHERE channel_id = ?')
+      .get(fx.channel().id);
+    expect(generation).toEqual({ count: 1 });
   });
 
   it('refuse une génération déjà présente sur la cible dont un fichier diffère (dérive)', async () => {
