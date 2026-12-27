@@ -271,6 +271,13 @@ exceeded` en `error`, et tester un data.tar plus grand que `MaxScanSize`. RPM : 
 (tag 5010, capacités comme `cap_setuid+ep`) entre dans `sensitive-content` au même titre que
 `FILEMODES`, dont la longueur doit égaler celle de `BASENAMES` (revue du parseur rpm).
 
+Reporté de M3 (vérification des formats APT) : `Essential`, `Protected` et `Important` ne sont jamais
+recopiés dans `Packages`, mais dpkg lit `Essential` et `Protected` dans le contrôle du `.deb` lui-même
+(suppression refusée sans option de forçage) et `apt full-upgrade` installe tout paquet `Essential`
+absent, même épinglé à une priorité basse (constaté sur apt 2.6 et 3.0). La règle SEC-02 met en revue un
+paquet qui les porte, et examine `Provides` (y compris versionné), `Replaces`, `Conflicts` et `Breaks`
+au regard des noms possédés.
+
 Reporté de M1 (revue du parseur apk) : quand l'inventaire lira les membres de données APK, le lecteur
 tar doit accepter et **traiter** les clés pax `APK-TOOLS.checksum.SHA1` (ajoutée par abuild-tar
 `--hash`) et `SCHILY.xattr.*`, aujourd'hui refusées par la liste blanche ; `SCHILY.xattr.security.capability`

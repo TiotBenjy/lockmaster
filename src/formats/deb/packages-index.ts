@@ -21,9 +21,13 @@ export interface DebIndexEntry {
 }
 
 /**
- * Champs recopiés du contrôle, dans l'ordre de l'archive Debian (dak), avec leur casse canonique.
- * Exclus volontairement : Essential, Protected et Important (un paquet interne ne doit pas se rendre
- * impossible à retirer), Origin et Bugs (sans usage ici), tout champ X-* ou propre à un outil.
+ * Champs recopiés du contrôle, avec leur casse canonique, dans un ordre fixe pour le déterminisme : apt
+ * indexe les champs par nom et ignore leur ordre (apt-pkg/tag.cc, pkgTagSection ; vérifié sur apt 2.6 et
+ * 3.0). Exclus volontairement : Essential (apt-pkg/upgrade.cc : dist-upgrade installe tout paquet
+ * Essential absent, même épinglé à une priorité basse), Protected et Important (suppression bloquée,
+ * apt-pkg/depcache.cc), Origin et Bugs, Phased-Update-Percentage, Package-Type, Tag, Task,
+ * Description-<langue>, tout champ X-* ou propre à un outil. Essential et Protected du contrôle sont
+ * aussi lus par dpkg dans le .deb lui-même : la règle d'intégrité SEC-02 (M4) doit les examiner.
  */
 const ALLOWED_FIELDS = [
   'Package',

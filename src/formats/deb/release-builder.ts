@@ -7,6 +7,11 @@ import { formatReleaseDate, parseRelease } from './release.js';
 // suivantes. Origin/Label viennent de l'identité du dépôt (SEC-05) ; Date et Valid-Until sont des
 // paramètres (jamais l'horloge lue ici). Le texte produit est relu par le lecteur strict avant d'être
 // rendu : ce que Lockmaster écrit est exactement ce que le signataire et apt liront.
+// Côté appelant (vérifié dans apt 3.0, acquire-item.cc et debmetaindex.cc, et par essai sur apt 2.6 et
+// 3.0) : le Packages non compressé doit figurer dans `files`, sinon apt ignore l'index sans message ;
+// by-hash est demandé pour l'algorithme le plus fort listé (ici SHA512) ; sans `all` dans Architectures,
+// apt ne cherche pas binary-all et lit les paquets `all` dans chaque binary-<arch>. Les dates sont en
+// UTC et jamais arrondies vers le haut (Acquire::Max-FutureTime : 10 s).
 
 export interface ReleaseFile {
   /** Chemin relatif au dossier de la suite : `main/binary-amd64/Packages.gz`. */
