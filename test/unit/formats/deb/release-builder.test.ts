@@ -73,6 +73,17 @@ describe('buildRelease', () => {
     expect(() => buildRelease(input({ files: [input().files[0]!, input().files[0]!] }))).toThrow();
   });
 
+  it('valide chaque architecture et chaque composant, et les chemins sous un composant déclaré', () => {
+    const refused = (patch: Partial<ReleaseInput>) =>
+      expect(() => buildRelease(input(patch))).toThrow(expect.objectContaining({ code: 'FORMAT_INVALID' }));
+    refused({ components: ['main contrib'] });
+    refused({ components: [] });
+    refused({ architectures: ['amd64 i386'] });
+    refused({ architectures: [] });
+    refused({ architectures: ['amd64', 'amd64'] });
+    refused({ files: [{ ...input().files[0]!, path: 'contrib/binary-amd64/Packages' }] });
+  });
+
   it('refuse un Valid-Until qui ne suit pas Date', () => {
     expect(() => buildRelease(input({ validUntil: DATE }))).toThrow(
       expect.objectContaining({ code: 'FORMAT_INVALID' }),

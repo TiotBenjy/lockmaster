@@ -82,6 +82,35 @@ describe('buildPackagesIndex', () => {
     }
   });
 
+  it('revalide nom, version et architecture, et refuse un champ mono-ligne écrit sur plusieurs lignes', () => {
+    const refused = (control: Record<string, string>) =>
+      expect(() => buildPackagesIndex([entry(control)])).toThrow(expect.objectContaining({ code: 'FORMAT_INVALID' }));
+    refused({ Package: 'Acme_Tool' });
+    refused({ Version: 'pas une version' });
+    refused({ Architecture: 'AMD64' });
+    for (const field of [
+      'Package',
+      'Version',
+      'Architecture',
+      'Maintainer',
+      'Section',
+      'Priority',
+      'Homepage',
+      'Source',
+    ]) {
+      refused({ [field]: 'valeur\n suite' });
+    }
+  });
+
+  it("n'accepte que les valeurs connues de Multi-Arch", () => {
+    for (const value of ['same', 'foreign', 'allowed', 'no']) {
+      expect(buildPackagesIndex([entry({ 'Multi-Arch': value })])).toContain(`Multi-Arch: ${value}`);
+    }
+    expect(() => buildPackagesIndex([entry({ 'Multi-Arch': 'everywhere' })])).toThrow(
+      expect.objectContaining({ code: 'FORMAT_INVALID' }),
+    );
+  });
+
   it('refuse un chemin ou une empreinte mal formés', () => {
     expect(() => buildPackagesIndex([entry({}, { filename: '../x.deb' })])).toThrow();
     expect(() =>

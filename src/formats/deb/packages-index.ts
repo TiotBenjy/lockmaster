@@ -1,6 +1,7 @@
 import { FormatError } from '../common/errors.js';
 import { type ControlField, serializeControl } from './control.js';
-import { compareDebVersion } from './version.js';
+import { PACKAGE_NAME } from './metadata.js';
+import { compareDebVersion, parseDebVersion } from './version.js';
 
 // Fichier Packages d'un dépôt APT (docs/03 §2.1 et §2.3). Chaque strophe est construite depuis une liste
 // de champs AUTORISÉS, jamais par recopie du contrôle du paquet : un champ inconnu (X-*, Essential...) est
@@ -71,6 +72,37 @@ const FILENAME = /^pool(?:\/[A-Za-z0-9_][A-Za-z0-9._+~^-]*){4}\.deb$/;
 
 const invalid = (reason: string) => new FormatError('FORMAT_INVALID', `Packages : ${reason}`);
 
+/** Champs d'une seule ligne (deb-control(5)) ; les listes de relations peuvent être repliées. */
+const SINGLE_LINE = new Set(
+  [
+    'Package',
+    'Source',
+    'Version',
+    'Installed-Size',
+    'Maintainer',
+    'Architecture',
+    'Multi-Arch',
+    'Homepage',
+    'Section',
+    'Priority',
+  ].map((name) => name.toLowerCase()),
+);
+// Mêmes règles que le parseur (metadata.ts) : revérifiées ici, le contrôle vient d'une relecture en base.
+const ARCHITECTURE = /^[a-z0-9][a-z0-9-]*$/;
+const MULTI_ARCH = new Set(['same', 'foreign', 'allowed', 'no']);
+
+/** Revalide les champs d'identité et la forme des champs mono-ligne. */
+function checkValues(control: ReadonlyMap<string, string>): void {
+  for (const [key, value] of control) {
+    if (SINGLE_LINE.has(key) && value.includes('\n')) throw invalid(`champ ${key} sur plusieurs lignes`);
+  }
+  if (!PACKAGE_NAME.test(control.get('package') ?? '')) throw invalid('Package');
+  parseDebVersion(control.get('version') ?? '');
+  if (!ARCHITECTURE.test(control.get('architecture') ?? '')) throw invalid('Architecture');
+  const multiArch = control.get('multi-arch');
+  if (multiArch !== undefined && !MULTI_ARCH.has(multiArch)) throw invalid('Multi-Arch');
+}
+
 /** Contrôle indexé par nom en minuscules ; doublons par la casse et champs réservés refusés. */
 function indexControl(control: Readonly<Record<string, string>>): Map<string, string> {
   const index = new Map<string, string>();
@@ -109,6 +141,7 @@ interface Stanza {
 
 function stanzaOf(entry: DebIndexEntry): Stanza {
   const control = indexControl(entry.control);
+  checkValues(control);
   const fields: ControlField[] = [];
   for (const name of ALLOWED_FIELDS) {
     const value = control.get(name.toLowerCase());

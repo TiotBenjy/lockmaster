@@ -39,11 +39,22 @@ const invalid = (reason: string) => new FormatError('FORMAT_INVALID', `Release :
 /** Date à la seconde : Release n'a pas de millisecondes, la date relue doit égaler celle écrite. */
 const toSecond = (date: Date) => new Date(Math.floor(date.getTime() / 1000) * 1000);
 
-function checkFiles(files: readonly ReleaseFile[]): ReleaseFile[] {
+// Un élément de liste ne contient pas d'espace : « main contrib » ajouterait un composant (docs/03 §2.4).
+const LIST_ITEM = /^[a-z0-9][a-z0-9-]*$/;
+
+function checkList(name: string, items: readonly string[]): string {
+  if (items.length === 0 || !items.every((item) => LIST_ITEM.test(item)) || new Set(items).size !== items.length) {
+    throw invalid(`${name} vide, mal formé ou en double`);
+  }
+  return [...items].sort().join(' ');
+}
+
+function checkFiles(files: readonly ReleaseFile[], components: readonly string[]): ReleaseFile[] {
   if (files.length === 0) throw invalid("aucun fichier d'index");
   const seen = new Set<string>();
   for (const file of files) {
     if (!PATH.test(file.path) || seen.has(file.path)) throw invalid("chemin d'index mal formé ou en double");
+    if (!components.includes(file.path.split('/')[0] ?? '')) throw invalid("chemin d'index hors des composants");
     if (!Number.isSafeInteger(file.size) || file.size < 0) throw invalid("taille d'index");
     if (!SHA256.test(file.sha256) || !SHA512.test(file.sha512)) throw invalid("empreinte d'index");
     seen.add(file.path);
@@ -64,7 +75,9 @@ export function buildRelease(input: ReleaseInput): string {
   const date = toSecond(input.date);
   const validUntil = toSecond(input.validUntil);
   if (validUntil.getTime() <= date.getTime()) throw invalid('Valid-Until doit suivre Date');
-  const files = checkFiles(input.files);
+  const architectures = checkList('Architectures', input.architectures);
+  const components = checkList('Components', input.components);
+  const files = checkFiles(input.files, input.components);
   const fields: ControlField[] = [
     { name: 'Origin', value: input.origin },
     { name: 'Label', value: input.label },
@@ -72,8 +85,8 @@ export function buildRelease(input: ReleaseInput): string {
     ...(input.codename === null ? [] : [{ name: 'Codename', value: input.codename }]),
     { name: 'Date', value: formatReleaseDate(date) },
     { name: 'Valid-Until', value: formatReleaseDate(validUntil) },
-    { name: 'Architectures', value: [...input.architectures].sort().join(' ') },
-    { name: 'Components', value: [...input.components].sort().join(' ') },
+    { name: 'Architectures', value: architectures },
+    { name: 'Components', value: components },
     { name: 'Description', value: input.description },
     { name: 'Acquire-By-Hash', value: 'yes' },
     checksumField('SHA256', files, (file) => file.sha256),
