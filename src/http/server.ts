@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import helmet from '@fastify/helmet';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import type { Deps } from '#app';
+import type { ApiAccess } from '#auth/api-access.types.js';
 import { registerAuthorization } from './authorize.js';
 import { registerErrorHandlers, sendError } from './errors.js';
 import { assertRouteDeclared, type RouteDeclaration } from './route-guard.js';
@@ -17,6 +18,8 @@ declare module 'fastify' {
 export interface ServerOptions {
   /** Vérifications de /readyz (base, boucle d'événements...) : toutes doivent renvoyer true. */
   readinessChecks?: ReadonlyArray<() => boolean>;
+  /** Contrôle d'accès de l'API ; absent, toute route non publique répond 401. */
+  access?: ApiAccess;
   /** Enregistrement de routes supplémentaires (après les plugins de sécurité). */
   register?: (instance: FastifyInstance) => void | Promise<void>;
 }
@@ -82,7 +85,7 @@ export async function buildServer(deps: Deps, options: ServerOptions = {}): Prom
     crossOriginResourcePolicy: { policy: 'same-origin' },
     hsts: hsts ? { maxAge: 31_536_000, includeSubDomains: true } : false,
   });
-  registerAuthorization(app);
+  registerAuthorization(app, options.access);
   app.addHook('onSend', async (request, reply) => applyCommonHeaders(request, reply));
   registerErrorHandlers(app);
   registerProbes(app, options.readinessChecks ?? []);
