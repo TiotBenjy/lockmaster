@@ -1,4 +1,5 @@
 import type { PackageDigests } from '#domain/package.js';
+import type { ByteSource } from '#formats/common/source.js';
 
 // Interfaces du stockage des paquets (docs/01 §6, principe I) : lire un blob et en écrire un sont deux
 // interfaces distinctes. Un blob est nommé par le sha256 de son contenu (CONVENTIONS.md, invariant 4) :
@@ -22,6 +23,20 @@ export interface BlobWriteOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * Suppression d'un blob qu'aucune ligne de la base ne référence (upload refusé, ramassage). L'appelant
+ * garantit, sous verrou, qu'aucune écriture ni lecture concurrente du même contenu n'est en cours. Un blob
+ * absent est ignoré.
+ */
+export interface BlobRemover {
+  remove(sha256: string): Promise<void>;
+}
+
+/** Espace libre du système de fichiers des blobs (limits.min_free_disk_bytes). */
+export interface DiskSpace {
+  freeBytes(): Promise<number>;
+}
+
 /** Écriture d'un blob : tout ou rien, jamais de remplacement d'un blob existant. */
 export interface BlobWriter {
   write(source: AsyncIterable<Uint8Array>, options: BlobWriteOptions): Promise<StoredBlob>;
@@ -36,4 +51,10 @@ export interface BlobWriter {
 export interface BlobStore {
   has(sha256: string): Promise<boolean>;
   read(sha256: string, signal?: AbortSignal): AsyncIterable<Uint8Array>;
+  /**
+   * Lecture par plages (analyse d'un paquet sans le charger en mémoire). `size` est la taille rendue à
+   * l'écriture ; un contenu plus court lève FORMAT_TRUNCATED. Pas de revérification du sha256 : réservé
+   * à l'analyse qui suit immédiatement l'écriture.
+   */
+  source(sha256: string, size: number): ByteSource;
 }

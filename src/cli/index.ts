@@ -7,7 +7,11 @@ import { configCheckCommand, configShowCommand } from './commands/config.js';
 import { healthcheckCommand } from './commands/healthcheck.js';
 import { initCommand } from './commands/init.js';
 import { keysGenMasterCommand } from './commands/keys.js';
+import { publishCommand } from './commands/publish.js';
+import { repoCreateCommand, repoListCommand } from './commands/repo.js';
 import { serveCommand } from './commands/serve.js';
+import { targetsCheckCommand, targetsListCommand } from './commands/targets.js';
+import { tokenCreateCommand, tokenListCommand, tokenRevokeCommand } from './commands/token.js';
 import type { CliRuntime, CommandContext } from './context.js';
 
 export type { CliRuntime } from './context.js';
@@ -20,6 +24,8 @@ interface Command {
   options: readonly string[];
   allowRoot: boolean;
   summary: string;
+  /** La commande accepte un argument après ses mots (`targets check [T]`). */
+  acceptsOperand?: boolean;
   run: (ctx: CommandContext) => Promise<number>;
 }
 
@@ -74,6 +80,70 @@ const COMMANDS: readonly Command[] = [
     summary: "exporte l'audit en JSONL sur la sortie standard",
     run: auditExportCommand,
   },
+  {
+    words: ['repo', 'create'],
+    options: [
+      'config',
+      'name',
+      'format',
+      'distro',
+      'codename',
+      'arch',
+      'channels',
+      'components',
+      'origin-label',
+      'allowed-names',
+      'private',
+      'key-algorithm',
+    ],
+    allowRoot: false,
+    summary: 'crée un dépôt et fait générer sa clé par le signataire',
+    run: repoCreateCommand,
+  },
+  { words: ['repo', 'list'], options: ['config'], allowRoot: false, summary: 'liste les dépôts', run: repoListCommand },
+  {
+    words: ['targets', 'list'],
+    options: ['config'],
+    allowRoot: false,
+    summary: 'état des cibles de publication',
+    run: targetsListCommand,
+  },
+  {
+    words: ['targets', 'check'],
+    options: ['config'],
+    allowRoot: false,
+    acceptsOperand: true,
+    summary: 'vérifie une cible ou toutes (HTTP, dérive)',
+    run: targetsCheckCommand,
+  },
+  {
+    words: ['publish'],
+    options: ['config', 'all', 'repo', 'channel', 'target'],
+    allowRoot: false,
+    summary: 'met en file la publication de canaux',
+    run: publishCommand,
+  },
+  {
+    words: ['token', 'create'],
+    options: ['config', 'user', 'name', 'scopes', 'expires'],
+    allowRoot: false,
+    summary: "crée un jeton d'API (valeur affichée une seule fois)",
+    run: tokenCreateCommand,
+  },
+  {
+    words: ['token', 'list'],
+    options: ['config', 'user'],
+    allowRoot: false,
+    summary: "liste les jetons d'API (sans leur valeur)",
+    run: tokenListCommand,
+  },
+  {
+    words: ['token', 'revoke'],
+    options: ['config', 'id'],
+    allowRoot: false,
+    summary: "révoque un jeton d'API",
+    run: tokenRevokeCommand,
+  },
 ];
 
 const OPTIONS = {
@@ -84,6 +154,25 @@ const OPTIONS = {
   anchor: { type: 'string' },
   'trusted-fingerprint': { type: 'string' },
   out: { type: 'string' },
+  name: { type: 'string' },
+  format: { type: 'string' },
+  distro: { type: 'string' },
+  codename: { type: 'string' },
+  arch: { type: 'string' },
+  channels: { type: 'string' },
+  components: { type: 'string' },
+  'origin-label': { type: 'string' },
+  'allowed-names': { type: 'string' },
+  private: { type: 'boolean' },
+  'key-algorithm': { type: 'string' },
+  user: { type: 'string' },
+  scopes: { type: 'string' },
+  expires: { type: 'string' },
+  id: { type: 'string' },
+  all: { type: 'boolean' },
+  repo: { type: 'string' },
+  channel: { type: 'string' },
+  target: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 } as const;
@@ -102,6 +191,17 @@ function usageError(runtime: CliRuntime, message: string): number {
   return EXIT.USAGE;
 }
 
+/** Commande dont les mots ouvrent la ligne ; un argument de plus n'est admis que si elle l'accepte. */
+function findCommand(positionals: readonly string[]): Command | undefined {
+  return COMMANDS.find((command) => {
+    const head = positionals.slice(0, command.words.length).join(' ');
+    if (head !== command.words.join(' ')) return false;
+    const extra = positionals.length - command.words.length;
+    if (extra === 0) return true;
+    return extra === 1 && command.acceptsOperand === true;
+  });
+}
+
 export async function runCli(argv: readonly string[], runtime: CliRuntime): Promise<number> {
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>;
   try {
@@ -114,8 +214,9 @@ export async function runCli(argv: readonly string[], runtime: CliRuntime): Prom
     runtime.stdout.write(values.version ? `${packageJson.version}\n` : usage());
     return EXIT.OK;
   }
-  const command = COMMANDS.find((c) => c.words.join(' ') === positionals.join(' '));
+  const command = findCommand(positionals);
   if (!command) return usageError(runtime, `commande inconnue : « ${positionals.join(' ')} »`);
+  const operand = positionals[command.words.length];
   const extra = Object.keys(values).filter((name) => !command.options.includes(name));
   if (extra.length > 0)
     return usageError(runtime, `option non prise en charge par cette commande : --${extra.join(', --')}`);
@@ -124,7 +225,9 @@ export async function runCli(argv: readonly string[], runtime: CliRuntime): Prom
     return EXIT.NO_PERMISSION;
   }
   try {
-    return await command.run({ runtime, options: values });
+    const ctx: CommandContext = { runtime, options: values };
+    if (operand !== undefined) ctx.operand = operand;
+    return await command.run(ctx);
   } catch (error) {
     if (!(error instanceof LockmasterError)) {
       // Sortie d'erreur destinée à l'opérateur (journald), jamais à un client HTTP : la cause
@@ -133,6 +236,7 @@ export async function runCli(argv: readonly string[], runtime: CliRuntime): Prom
       runtime.stderr.write(`erreur inattendue${code ? ` (${code})` : ''} : ${(error as Error).message}\n`);
       return EXIT.SOFTWARE;
     }
+    if (error.code === 'CLI_USAGE') return usageError(runtime, error.message);
     runtime.stderr.write(`${error.message}\n`);
     return CONFIG_ERROR.test(error.code) ? EXIT.CONFIG : EXIT.FAILURE;
   }

@@ -1,0 +1,138 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { claimJob, enqueueJob, listJobs } from '#db/repos/jobs.js';
+import { tx } from '#db/tx.js';
+import { LockmasterError } from '#domain/errors.js';
+import { JobRunner, retryDelay } from '#jobs/runner.js';
+import type { JobHandler } from '#jobs/types.js';
+import { testDeps } from '#test/helpers/deps.js';
+
+// File de jobs persistante (docs/01 §4, R3) : coalescence des demandes en file, reprise après un arrêt,
+// rejeu avec délai croissant, seul un code d'erreur stable enregistré.
+
+let db: Db;
+let now: number;
+const clock = { now: () => new Date(now) };
+const logger = testDeps().logger;
+
+beforeEach(() => {
+  now = 1_800_000_000_000;
+  db = openDatabase(':memory:', { create: true });
+  migrateDatabase(db, now);
+});
+afterEach(() => db.close());
+
+let jobCounter = 0;
+function enqueue(dedupeKey: string | null, kind = 'publish'): boolean {
+  jobCounter++;
+  return tx(db, (t) =>
+    enqueueJob(t, {
+      id: `job-${jobCounter}`,
+      kind,
+      payload: { repo: 'interne' },
+      dedupeKey,
+      runAfter: now,
+      createdBy: null,
+    }),
+  );
+}
+
+function runner(handlers: Record<string, JobHandler>, maxAttempts = 3): JobRunner {
+  return new JobRunner({ db, clock, logger, handlers, maxAttempts });
+}
+
+describe('file de jobs', () => {
+  it('coalesce deux demandes de même clé en file, et en accepte une nouvelle une fois le job démarré', () => {
+    expect(enqueue('publish:interne:stable')).toBe(true);
+    expect(enqueue('publish:interne:stable')).toBe(false);
+    const claimed = tx(db, (t) => claimJob(t, ['publish'], now));
+    expect(claimed?.attempts).toBe(1);
+    expect(enqueue('publish:interne:stable')).toBe(true);
+  });
+
+  it('exécute un job et le marque réussi', async () => {
+    enqueue('a');
+    const seen: unknown[] = [];
+    const count = await runner({ publish: async (job) => void seen.push(job.payload) }).drain();
+    expect(count).toBe(1);
+    expect(seen).toEqual([{ repo: 'interne' }]);
+    expect(listJobs(db, 'publish')[0]?.state).toBe('succeeded');
+  });
+
+  it('rejoue un échec plus tard avec le seul code stable, puis abandonne après le maximum de tentatives', async () => {
+    enqueue('a');
+    const failing = runner({
+      publish: async () => {
+        throw new Error('/var/lib/lockmaster/secret : détail système');
+      },
+    });
+    await failing.drain();
+    let job = listJobs(db, 'publish')[0];
+    expect(job).toMatchObject({ state: 'queued', error: 'JOB_FAILED', runAfter: now + retryDelay(1) });
+
+    for (let attempt = 2; attempt <= 3; attempt++) {
+      now += 60 * 60_000;
+      await failing.drain();
+    }
+    job = listJobs(db, 'publish')[0];
+    expect(job).toMatchObject({ state: 'failed', attempts: 3, error: 'JOB_FAILED' });
+  });
+
+  it("garde le code d'une LockmasterError et refuse un type de job sans gestionnaire", async () => {
+    enqueue('a');
+    await runner({
+      publish: async () => {
+        throw new LockmasterError('TARGET_UNAVAILABLE', 'cible injoignable');
+      },
+    }).drain();
+    expect(listJobs(db, 'publish')[0]?.error).toBe('TARGET_UNAVAILABLE');
+    enqueue(null, 'inconnu');
+    expect(await runner({ publish: async () => undefined }).drain()).toBe(0);
+    expect(listJobs(db, 'inconnu')[0]?.state).toBe('queued');
+  });
+
+  it('arrête un job en échec si une nouvelle demande de même clé est arrivée pendant son exécution', async () => {
+    enqueue('cle');
+    let calls = 0;
+    await runner({
+      publish: async () => {
+        calls++;
+        if (calls > 1) return;
+        expect(enqueue('cle')).toBe(true);
+        throw new LockmasterError('TARGET_UNAVAILABLE', 'panne');
+      },
+    }).drain();
+    const states = listJobs(db, 'publish').map((record) => record.state);
+    expect(states.sort()).toEqual(['failed', 'succeeded']);
+  });
+
+  it('rend sa clé au job rejoué : une nouvelle demande est alors coalescée avec lui', async () => {
+    enqueue('cle');
+    await runner({
+      publish: async () => {
+        throw new LockmasterError('TARGET_UNAVAILABLE', 'panne');
+      },
+    }).drain();
+    expect(listJobs(db, 'publish')[0]).toMatchObject({ state: 'queued', dedupeKey: 'cle' });
+    expect(enqueue('cle')).toBe(false);
+  });
+
+  it('reprend au démarrage un job resté en cours après un arrêt brutal', async () => {
+    enqueue('a');
+    tx(db, (t) => claimJob(t, ['publish'], now));
+    expect(listJobs(db, 'publish')[0]?.state).toBe('running');
+    const resumed = runner({ publish: async () => undefined });
+    resumed.start();
+    await resumed.stop();
+    expect(listJobs(db, 'publish')[0]?.state).toBe('queued');
+    expect(await runner({ publish: async () => undefined }).drain()).toBe(1);
+  });
+
+  it('double le délai de rejeu à chaque échec, plafonné à 15 minutes', () => {
+    expect(retryDelay(1)).toBe(30_000);
+    expect(retryDelay(2)).toBe(60_000);
+    expect(retryDelay(3)).toBe(120_000);
+    expect(retryDelay(20)).toBe(15 * 60_000);
+  });
+});

@@ -9,12 +9,15 @@ import { type Db, databasePath, isInitialized, openDatabase, ping } from '#db/co
 import { migrateDatabase } from '#db/migrations.js';
 import { activeAuditKey } from '#db/repos/signing-keys.js';
 import { LockmasterError } from '#domain/errors.js';
+import { registerApiRoutes } from '#http/api/routes.js';
 import { buildServer } from '#http/server.js';
 import type { Logger } from '#log';
 import { EventLoopMonitor } from '#process/event-loop.js';
 import { installProcessHandlers } from '#process/lifecycle.js';
 import { createSignerClient } from '#signer-client/client.js';
 import { type CommandContext, loadContextConfig } from '../context.js';
+import { createServeServices } from './serve-services.js';
+import type { ServeServiceOptions } from './serve-services.types.js';
 
 // `lockmaster serve` : refuse de démarrer sans clé maîtresse valide, base initialisée ni clé d'audit
 // active (code 78, « exécuter lockmaster init »), puis sert l'API et les sondes jusqu'à SIGTERM, en
@@ -70,7 +73,7 @@ export interface RunningServer {
   stop(): Promise<void>;
 }
 
-export async function startServer(config: Config): Promise<RunningServer> {
+export async function startServer(config: Config, options: ServeServiceOptions = {}): Promise<RunningServer> {
   const db = preflight(config);
   const deps = createDeps(config);
   const monitor = new EventLoopMonitor({ thresholdMs: EVENT_LOOP_THRESHOLD_MS });
@@ -82,12 +85,19 @@ export async function startServer(config: Config): Promise<RunningServer> {
     signal: stopping.signal,
   });
   const checkpoints = scheduleCheckpoints({ db, signer, clock: deps.clock, logger: deps.logger });
+  const services = createServeServices(deps, db, signer, options);
   monitor.start();
   try {
-    const app = await buildServer(deps, { readinessChecks: [() => monitor.healthy(), () => ping(db)] });
+    const app = await buildServer(deps, {
+      readinessChecks: [() => monitor.healthy(), () => ping(db)],
+      access: services.access,
+      register: (instance) => registerApiRoutes(instance, services.api),
+    });
     await listen(app, config.http.listen);
     deps.logger.info({ event: 'server.listening', ...config.http.listen }, 'lockmaster listening');
     checkpoints.start();
+    services.jobs.start();
+    services.startTargetChecks();
     // Premier passage tout de suite : il signe le premier point (après init) ou un point dû.
     void checkpoints.tick();
     return {
@@ -98,6 +108,8 @@ export async function startServer(config: Config): Promise<RunningServer> {
         app.server.closeIdleConnections();
         await closing;
         stopping.abort();
+        services.stopTargetChecks();
+        await services.jobs.stop();
         await checkpoints.stop();
         monitor.stop();
         db.close();
@@ -105,6 +117,7 @@ export async function startServer(config: Config): Promise<RunningServer> {
     };
   } catch (error) {
     stopping.abort();
+    await services.jobs.stop();
     await checkpoints.stop();
     monitor.stop();
     db.close();

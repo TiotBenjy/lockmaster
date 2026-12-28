@@ -17,6 +17,8 @@ export interface CliRuntime {
 export interface CommandContext {
   runtime: CliRuntime;
   options: Readonly<Record<string, string | boolean | undefined>>;
+  /** Argument qui suit les mots de la commande, pour celles qui en acceptent un (`targets check T`). */
+  operand?: string;
 }
 
 export function configPathOf(ctx: CommandContext): string {

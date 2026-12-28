@@ -1,0 +1,130 @@
+import type { Selectable } from 'kysely';
+import type { ParsedPackage } from '#domain/package.js';
+import type { Db } from '../connection.js';
+import { all, first, qb, run } from '../query.js';
+import type { PackageVersionTable } from '../schema.js';
+import type { Tx } from '../tx.js';
+import type { NewPackage, PackageIdentity, PackageRecord, PackageVariant } from './packages.types.js';
+
+// Paquets reçus. L'identité d'un paquet est (dépôt, nom, version, architecture) lue dans son contenu
+// (S10) ; un même contenu (sha256) ne crée qu'un artefact.
+
+/** Ajoute l'artefact s'il n'existe pas encore : un contenu identique garde sa ligne. */
+function ensureArtifact(t: Tx, parsed: ParsedPackage, now: number): void {
+  const row = {
+    sha256: parsed.digests.sha256,
+    sha512: parsed.digests.sha512,
+    sha1: parsed.digests.sha1,
+    md5: parsed.digests.md5,
+    size: parsed.size,
+    format: parsed.format,
+    created_at: now,
+    derived_from: null,
+  };
+  run(
+    t,
+    qb
+      .insertInto('artifact')
+      .values(row)
+      .onConflict((conflict) => conflict.column('sha256').doNothing()),
+  );
+}
+
+export function insertPackage(t: Tx, input: NewPackage): void {
+  const { parsed } = input;
+  ensureArtifact(t, parsed, input.now);
+  let files: string | null = null;
+  if (parsed.files !== undefined) files = JSON.stringify(parsed.files);
+  const row = {
+    id: input.id,
+    repo_id: input.repoId,
+    artifact: parsed.digests.sha256,
+    name: parsed.name,
+    version: parsed.version,
+    arch: parsed.arch,
+    source_name: parsed.sourceName ?? null,
+    source_version: parsed.sourceVersion ?? null,
+    metadata: JSON.stringify(parsed.control),
+    files,
+    state: input.state,
+    origin: 'upload' as const,
+    upstream_source_id: null,
+    uploaded_by: input.uploadedBy,
+    created_at: input.now,
+    updated_at: input.now,
+  };
+  run(t, qb.insertInto('package_version').values(row));
+}
+
+function toRecord(row: Selectable<PackageVersionTable>): PackageRecord {
+  return {
+    id: row.id,
+    repoId: row.repo_id,
+    artifact: row.artifact,
+    name: row.name,
+    version: row.version,
+    arch: row.arch,
+    state: row.state,
+    uploadedBy: row.uploaded_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function findPackageById(db: Db, id: string): PackageRecord | undefined {
+  const row = first(db, qb.selectFrom('package_version').selectAll().where('id', '=', id));
+  if (row === undefined) return undefined;
+  return toRecord(row);
+}
+
+export function findPackageByIdentity(db: Db, identity: PackageIdentity): PackageRecord | undefined {
+  const query = qb
+    .selectFrom('package_version')
+    .selectAll()
+    .where('repo_id', '=', identity.repoId)
+    .where('name', '=', identity.name)
+    .where('version', '=', identity.version)
+    .where('arch', '=', identity.arch);
+  const row = first(db, query);
+  if (row === undefined) return undefined;
+  return toRecord(row);
+}
+
+/** Vrai si une ligne `artifact` référence ce contenu (un paquet l'a enregistré). */
+export function artifactExists(db: Db, sha256: string): boolean {
+  return first(db, qb.selectFrom('artifact').select('sha256').where('sha256', '=', sha256)) !== undefined;
+}
+
+/**
+ * Versions d'un nom et d'une architecture dans un dépôt, supprimées comprises : le fichier d'une version
+ * supprimée peut rester sur une cible, qui refuserait d'écraser son chemin `pool/`.
+ */
+export function listPackageVariants(db: Db, repoId: string, name: string, arch: string): PackageVariant[] {
+  const query = qb
+    .selectFrom('package_version')
+    .select(['id', 'version', 'artifact', 'source_name'])
+    .where('repo_id', '=', repoId)
+    .where('name', '=', name)
+    .where('arch', '=', arch);
+  return all(db, query).map((row) => ({
+    id: row.id,
+    version: row.version,
+    artifact: row.artifact,
+    sourceName: row.source_name,
+  }));
+}
+
+export function addChannelEntry(t: Tx, channelId: string, packageId: string, by: string | null, now: number): void {
+  const row = { channel_id: channelId, package_id: packageId, added_at: now, added_by: by };
+  run(
+    t,
+    qb
+      .insertInto('channel_entry')
+      .values(row)
+      .onConflict((conflict) => conflict.columns(['channel_id', 'package_id']).doNothing()),
+  );
+}
+
+export function removeChannelEntry(t: Tx, channelId: string, packageId: string): void {
+  run(t, qb.deleteFrom('channel_entry').where('channel_id', '=', channelId).where('package_id', '=', packageId));
+}

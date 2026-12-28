@@ -121,6 +121,7 @@ src/
   signer/        service de signature (ADR-0009) : serveur du socket, contrôles par type de demande,
                  base propre (clés chiffrées, journal de signatures), CLI `lockmaster signer ...`
   signer-client/ client du socket utilisé par l'application (publish/, audit/) : seule voie vers une signature
+  repos/         dépôts et canaux : création (clé du dépôt demandée au signataire), lecture
   storage/       blobs adressés par contenu, fichiers temporaires, quarantaine
   pipeline/      ingestion -> validation -> scans -> politique -> décision -> promotion ;
                  sandbox/ : pool de worker_threads qui analyse les paquets non fiables (docs/01 §4)
@@ -232,6 +233,27 @@ Détail et justification : `docs/02-securite.md`. Tout code qui en viole un est 
   (règle `not-to-unresolvable`).
 - Nommage explicite, pas d'abréviations obscures ; pas de code mort ni de code commenté.
 - Commentaires et doc en français ; noms en anglais.
+- **Types à part** : les types et interfaces exportés vivent dans un fichier de types distinct du code
+  (`types.ts` du dossier, ou `<sujet>.types.ts` à côté du fichier qui les implémente), qui ne contient
+  aucun code exécutable. Un consommateur qui n'a besoin que d'un type l'importe avec `import type`
+  depuis ce fichier, sans charger l'implémentation. Seuls les types internes à un fichier, non exportés,
+  restent à côté du code qui les utilise.
+
+### Lisibilité : du code écrit pour être relu
+
+Le code est lu bien plus souvent qu'il n'est écrit, souvent par quelqu'un qui découvre le module.
+Clair d'abord, concis ensuite.
+- Une étape par ligne : pas de ternaires imbriqués, pas de chaînes `.then()` ou de `.catch()`
+  qui rendent une valeur à la place d'un `try`/`catch`, pas d'astuce arithmétique ou booléenne
+  (`Number(a) - Number(b)`, `!!x`, `||` pour choisir une valeur métier) là où un `if` se lit mieux.
+- Retours anticipés plutôt que conditions imbriquées ; une condition composée qui demande réflexion
+  devient une variable ou une fonction au nom explicite (`const isStaleMarker = ...`).
+- Une fonction fait une chose que son nom dit ; une fonction qui demande un commentaire pour expliquer
+  ce qu'elle fait est à découper ou à renommer. Les commentaires expliquent le pourquoi (règle de
+  sécurité, comportement d'un client, source d'un détail de format), pas le comment.
+- Les comparateurs de tri, les expressions régulières et les calculs d'offset ont un nom ou un
+  commentaire qui dit ce qu'ils garantissent.
+- Pas de dépliage par `...(cond ? {} : { x })` quand deux lignes avec un `if` disent la même chose.
 
 ### Style d'écriture : pas de tics typographiques d'IA
 

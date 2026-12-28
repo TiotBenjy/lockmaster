@@ -1,0 +1,229 @@
+import {
+  activateGeneration,
+  generationEntries,
+  keptGenerations,
+  markTargetFailed,
+  setGenerationState,
+  targetGenerations,
+} from '#db/repos/publication.js';
+import { findRepository, listChannels } from '#db/repos/repositories.js';
+import { LockmasterError } from '#domain/errors.js';
+import { parseRelease } from '#formats/deb/release.js';
+import { buildGeneration, generationPaths, verifySignatures } from './build.js';
+import { channelLockKey, targetLockKey } from './locks.js';
+import { errorCode, errorKind, finishOnTarget, pushUntilSwitch } from './push.js';
+import { readStaged, removeStaged, stagedDirectory } from './staging.js';
+import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from './types.js';
+
+// Publication d'un canal (ADR-0003) : une génération construite une fois, puis envoyée sur chaque cible.
+// Une cible en échec n'empêche ni les autres ni la suite (son état passe à `failed` avec un code stable) ;
+// le job `publish` met alors en file sa resynchronisation (`resyncTarget`), qui renvoie la même
+// génération et est rejouée tant que la cible reste en panne. La génération devient l'actuelle du
+// canal dès qu'une cible a basculé. Un seul écrivain par canal, une seule publication à la fois par
+// cible : voir locks.ts.
+
+/** Une génération à moins d'un jour de son `Valid-Until` n'est plus renvoyée : elle est reconstruite. */
+const STALE_MARGIN_MS = 86_400_000;
+
+/** États d'une génération sur une cible qui la laissent sur disque. */
+const ON_TARGET_STATES = new Set(['pushing', 'active', 'superseded', 'failed']);
+
+function recordFailure(
+  deps: PublishDeps,
+  target: PublishDeps['targets'][number],
+  built: BuiltGeneration,
+  error: unknown,
+): TargetOutcome {
+  const code = errorCode(error, 'TARGET_UNAVAILABLE');
+  const at = deps.clock.now().getTime();
+  deps.transaction((t) => {
+    markTargetFailed(t, target.name, built.channelId, built.number, code);
+    deps.recorder.record(t, {
+      at,
+      actor: deps.actor,
+      ip: null,
+      action: 'publish.target.failed',
+      target: `${built.repoName}/${built.suite}`,
+      details: { target: target.name, number: built.number, code },
+    });
+  });
+  deps.logger.warn({
+    event: 'publish.target.failed',
+    target: target.name,
+    repo: built.repoName,
+    number: built.number,
+    code,
+    ...errorKind(error),
+  });
+  return { target: target.name, status: 'failed', number: built.number, code };
+}
+
+async function pushToTarget(
+  deps: PublishDeps,
+  target: PublishDeps['targets'][number],
+  built: BuiltGeneration,
+  publicKey: string,
+): Promise<TargetOutcome> {
+  return deps.locks.run(targetLockKey(target.name), async () => {
+    try {
+      await pushUntilSwitch(deps, target, built, { repoName: built.repoName, publicKey });
+    } catch (error) {
+      return recordFailure(deps, target, built, error);
+    }
+    await finishOnTarget(deps, target, built);
+    return { target: target.name, status: 'active', number: built.number };
+  });
+}
+
+function isStillOnSomeTarget(deps: PublishDeps, channelId: string, number: number): boolean {
+  return deps.targets.some((target) =>
+    targetGenerations(deps.db, target.name, channelId).some(
+      (generation) => generation.number === number && ON_TARGET_STATES.has(generation.state),
+    ),
+  );
+}
+
+/** Purge en base et en staging les générations au-delà des K conservées qui ne sont plus sur aucune cible. */
+async function purgeOldGenerations(deps: PublishDeps, built: BuiltGeneration): Promise<void> {
+  const beyondKept = keptGenerations(deps.db, built.channelId).slice(deps.generationsKept);
+  for (const generation of beyondKept) {
+    if (isStillOnSomeTarget(deps, built.channelId, generation.number)) continue;
+    const directory = generationPaths(built.repoName, built.suite, generation.number).directory;
+    await removeStaged(stagedDirectory(deps.stagingDir, directory));
+    const at = deps.clock.now().getTime();
+    deps.transaction((t) => {
+      setGenerationState(t, built.channelId, generation.number, 'purged');
+      deps.recorder.record(t, {
+        at,
+        actor: deps.actor,
+        ip: null,
+        action: 'publish.generation.purge',
+        target: `${built.repoName}/${built.suite}`,
+        details: { number: generation.number },
+      });
+    });
+  }
+}
+
+function recordActivation(deps: PublishDeps, built: BuiltGeneration): void {
+  const at = deps.clock.now().getTime();
+  deps.transaction((t) => {
+    activateGeneration(t, built.channelId, built.number);
+    deps.recorder.record(t, {
+      at,
+      actor: deps.actor,
+      ip: null,
+      action: 'publish.channel.activate',
+      target: `${built.repoName}/${built.suite}`,
+      details: { number: built.number },
+    });
+  });
+}
+
+/** Génération déjà construite, relue en staging : jamais reconstruite pour une resynchronisation. */
+async function stagedGeneration(
+  deps: PublishDeps,
+  repoName: string,
+  channel: { id: string; name: string },
+  number: number,
+): Promise<BuiltGeneration> {
+  const paths = generationPaths(repoName, channel.name, number);
+  const files = await readStaged(stagedDirectory(deps.stagingDir, paths.directory));
+  if (files === null) {
+    throw new LockmasterError('PUBLISH_STAGING_MISSING', `génération ${number} absente du staging : republier`);
+  }
+  const entries = generationEntries(deps.db, channel.id, number);
+  return { repoName, channelId: channel.id, suite: channel.name, number, ...paths, files, entries };
+}
+
+function stagedText(built: BuiltGeneration, name: string): string {
+  const data = built.files.get(name);
+  if (data === undefined) throw new LockmasterError('PUBLISH_STAGING_INVALID', `${name} absent du staging`);
+  return new TextDecoder().decode(data);
+}
+
+/**
+ * Une génération relue en staging est revérifiée avant d'être basculée (G3) : signatures valides avec la
+ * clé du dépôt, et `Valid-Until` assez loin pour que les clients ne la refusent pas aussitôt. Sinon
+ * PUBLISH_GENERATION_STALE : l'appelant demande une nouvelle publication au lieu de pousser.
+ */
+async function assertStillPublishable(deps: PublishDeps, built: BuiltGeneration, publicKey: string): Promise<void> {
+  const release = stagedText(built, 'Release');
+  const signature = { inRelease: stagedText(built, 'InRelease'), releaseGpg: stagedText(built, 'Release.gpg') };
+  const now = deps.clock.now();
+  await verifySignatures(publicKey, release, signature, now);
+  const validUntil = parseRelease(release).validUntil.getTime();
+  if (validUntil - now.getTime() < STALE_MARGIN_MS) {
+    throw new LockmasterError(
+      'PUBLISH_GENERATION_STALE',
+      `génération ${built.number} expirée ou sur le point de l'être`,
+    );
+  }
+}
+
+/**
+ * Renvoie sur une cible la dernière génération du canal, telle qu'elle a été signée (relue en staging).
+ * Rend null si le canal n'a encore aucune génération. Une cible qui bascule rend la génération actuelle
+ * du canal si aucune autre ne l'avait fait.
+ */
+export async function resyncTarget(
+  deps: PublishDeps,
+  targetName: string,
+  repoName: string,
+  channelName: string,
+): Promise<TargetOutcome | null> {
+  const target = deps.targets.find((candidate) => candidate.name === targetName);
+  if (target === undefined) throw new LockmasterError('TARGET_NOT_FOUND', `cible inconnue : ${targetName}`);
+  const { channel: unlocked } = findChannel(deps, repoName, channelName);
+  return deps.locks.run(channelLockKey(unlocked.id), async () => {
+    // Relu sous le verrou : la génération actuelle a pu changer pendant l'attente.
+    const { repo, channel } = findChannel(deps, repoName, channelName);
+    const latest = keptGenerations(deps.db, channel.id)[0];
+    if (latest === undefined) return null;
+    // Une génération signée par une clé retirée ou remplacée depuis n'est jamais renvoyée : elle est
+    // reconstruite (et la publication échoue tant que le dépôt n'a pas de clé active).
+    const key = repo.signingKey;
+    const signedByActiveKey = key !== null && key.state === 'active' && key.fingerprint === latest.keyFingerprint;
+    if (!signedByActiveKey) {
+      throw new LockmasterError('PUBLISH_GENERATION_STALE', `génération ${latest.number} signée par une clé inactive`);
+    }
+    const publicKey = key.publicKey;
+    const built = await stagedGeneration(deps, repo.name, channel, latest.number);
+    await assertStillPublishable(deps, built, publicKey);
+    const outcome = await pushToTarget(deps, target, built, publicKey);
+    const isNewlyCurrent = outcome.status === 'active' && channel.currentGeneration !== latest.number;
+    if (isNewlyCurrent) recordActivation(deps, built);
+    return outcome;
+  });
+}
+
+function findChannel(deps: PublishDeps, repoName: string, channelName: string) {
+  const repo = findRepository(deps.db, repoName);
+  if (repo === undefined) throw new LockmasterError('REPO_NOT_FOUND', `dépôt inconnu : ${repoName}`);
+  const channel = listChannels(deps.db, repo.id).find((candidate) => candidate.name === channelName);
+  if (channel === undefined) {
+    throw new LockmasterError('CHANNEL_NOT_FOUND', `canal inconnu : ${repoName}/${channelName}`);
+  }
+  return { repo, channel };
+}
+
+export async function publishChannel(deps: PublishDeps, repoName: string, channelName: string): Promise<PublishResult> {
+  if (deps.targets.length === 0) {
+    throw new LockmasterError('PUBLISH_NO_TARGET', 'aucune cible de publication configurée');
+  }
+  const { repo, channel } = findChannel(deps, repoName, channelName);
+  return deps.locks.run(channelLockKey(channel.id), async () => {
+    const built = await buildGeneration(deps, repo, channel);
+    const publicKey = repo.signingKey?.publicKey ?? '';
+
+    const outcomes: TargetOutcome[] = [];
+    for (const target of deps.targets) {
+      outcomes.push(await pushToTarget(deps, target, built, publicKey));
+    }
+
+    const switchedSomewhere = outcomes.some((outcome) => outcome.status === 'active');
+    if (switchedSomewhere) recordActivation(deps, built);
+    await purgeOldGenerations(deps, built);
+    return { repoName, suite: channel.name, number: built.number, targets: outcomes };
+  });
+}

@@ -118,6 +118,15 @@ paquets et `repodata/<hash>-*`), la lecture seule et l'authentification sont dan
 `deploy/nginx/lockmaster-repo.conf`. `GET /api/v1/repos/:repo/client-setup` construit les instructions
 à partir du `public_url` de la cible principale (la première déclarée).
 
+Après chaque bascule, puis toutes les `publish.verify_interval`, `serve` vérifie chaque cible : fichier
+d'état comparé à la base, liens `dists/<suite>` vers la génération active, zone `private/` identique à
+celle attendue, et `InRelease` servi par nginx (`public_url`, si `verify = true`) identique à celui
+signé. Un écart de ce type fait mettre en file une resynchronisation. Un lien ou un fichier spécial que
+l'application n'a pas créé est signalé (journal, audit `publish.target.drift`) mais jamais supprimé.
+Une cible en échec est reprise par un job rejoué (30 s, doublé à chaque essai, au plus 15 min) sans
+bloquer les autres cibles. Une génération relue en staging n'est renvoyée qu'après revérification de
+ses signatures, et si son `Valid-Until` est à plus d'un jour ; sinon le canal est republié.
+
 ## 4. CLI `lockmaster`
 
 Option globale : `--config <fichier>` (sinon `LOCKMASTER_CONFIG`, sinon `/etc/lockmaster/lockmaster.toml`).
@@ -141,8 +150,18 @@ lockmaster doctor                        diagnostic : config, permissions, clamd
 lockmaster healthcheck                   sonde pour le HEALTHCHECK conteneur (code retour)
 lockmaster config check|show             valide / affiche la config effective sans secrets
 lockmaster user add|passwd|disable|mfa-reset|list
-lockmaster token create --user --scope --expires
-lockmaster repo create|list ; lockmaster source add|list
+lockmaster token create --user U --name N --scopes P[:dépôt][,...] --expires D
+                                    jeton d'API (au plus 366 j), valeur affichée une seule fois ; refusé
+                                    pour un compte de secours (ADR-0010 §4)
+lockmaster token list [--user U] ; lockmaster token revoke --id I   (révocation immédiate, auditée)
+lockmaster repo create --name N --format deb|rpm|apk --distro D --arch A[,A...] [--codename C]
+                     [--channels testing,stable] [--components main] [--origin-label O]
+                     [--allowed-names motif[,motif...]] [--private] [--key-algorithm rsa4096|ed25519]
+                                    clé du dépôt générée par le signataire avec son identité (SEC-05),
+                                    clé publique et certificat de révocation affichés une seule fois (SEC-06) ;
+                                    canaux dans l'ordre de promotion (le premier reçoit les uploads) ; Origin
+                                    par défaut lockmaster-<nom> ; dépôt public par défaut jusqu'à M6
+lockmaster repo list ; lockmaster source add|list
 lockmaster keys gen-master [--out F] | list | rotate | retire | export-public
                                     (rotate/retire : demandes au signataire via le socket, 4 yeux SEC-18)
 lockmaster keys rotate-master --new F    rechiffre les secrets de l'application avec une nouvelle clé maîtresse
@@ -174,6 +193,11 @@ lockmaster backup --to F [--verify] ; lockmaster restore --from F
 lockmaster feeds update | export --out F | import F --trusted-key K
 lockmaster export --channel ... --out F ; lockmaster import-bundle F
 ```
+
+`publish` ne publie pas lui-même : il met des jobs en file (publication du canal, ou resynchronisation
+vers la seule cible `--target`), que `serve` exécute sous ses verrous ; un job déjà en attente n'est pas
+doublé. `targets check` sort avec le code 1 si un écart est constaté ; il ne prend pas les verrous de
+`serve`, donc un lien en cours de bascule peut y être signalé.
 
 La CLI s'exécute sous l'utilisateur `lockmaster` (refuse root sauf `init`/`doctor`, et `init` corrige
 les propriétaires). Les commandes qui écrivent passent par les mêmes services que l'API et

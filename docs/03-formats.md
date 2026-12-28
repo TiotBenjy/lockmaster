@@ -98,13 +98,22 @@ apk-tools `test/version.data`) : copier les fichiers de données de test avec le
   dists/<suite>/InRelease                  (suite = nom du canal, ex. stable ; Codename = codename distro)
   dists/<suite>/Release
   dists/<suite>/Release.gpg
-  dists/<suite>/<component>/binary-<arch>/Packages{,.gz,.xz?}
-  dists/<suite>/<component>/binary-<arch>/by-hash/SHA256/<hash>
-  dists/<suite>/<component>/binary-<arch>/Release  (optionnel)
+  dists/<suite>/<component>/binary-<arch>/Packages{,.gz}
+  dists/<suite>/<component>/binary-<arch>/by-hash/SHA512/<hash>
   pool/<component>/<prefix>/<source>/<name>_<version-sans-epoch>_<arch>.deb   fichier immuable
-/keys/lockmaster-archive-keyring.gpg            (clés publiques actives, binaire)
-/keys/lockmaster-archive-keyring.asc            (armure)
+/keys/lockmaster-<repo>-archive-keyring.gpg     (clé publique du dépôt, binaire, pour Signed-By)
+/keys/lockmaster-<repo>-archive-keyring.asc     (armure)
 ```
+
+Un trousseau par dépôt, jamais un trousseau commun : un client dont `Signed-By` pointerait vers un
+fichier contenant toutes les clés accepterait pour un dépôt la signature de la clé d'un autre (SEC-05).
+
+`Packages` non compressé est toujours listé dans `Release`, même si seul `Packages.gz` est lu : apt
+ignore sans message un index dont la forme non compressée n'est pas listée (vérifié sur apt 2.6 et
+3.0). by-hash : apt ne demande que l'algorithme le plus fort listé dans `Release` (ici SHA512) ; chaque
+génération contient aussi les index des générations précédentes conservées, pour qu'un client qui a lu
+l'ancien `InRelease` trouve encore ses index après la bascule. Pas de `binary-<arch>/Release` (aucun
+usage côté apt).
 
 `<prefix>` = première lettre du paquet source, ou `libX` pour les `lib*`. `binary-all` :
 les paquets `Architecture: all` sont listés dans **chaque** `binary-<arch>` (comportement attendu
@@ -112,8 +121,8 @@ par apt) et `Release` déclare `Architectures: amd64 arm64` sans `all` sauf conf
 
 ### 2.3 Fichier `Packages`
 
-Une strophe par paquet : tous les champs de `control` dans l'ordre canonique
-(`Package, Source, Version, Installed-Size, Maintainer, Architecture, Depends..., Description`),
+Une strophe par paquet : les champs de `control` d'une liste autorisée, dans un ordre fixe (apt ignore
+l'ordre des champs), sans `Essential`, `Protected` ni `Important`,
 plus `Filename`, `Size`, `MD5sum`, `SHA1`, `SHA256`, `SHA512`. Strophes séparées par une ligne
 vide, triées par (nom, version). Génération déterministe (même entrée -> mêmes octets).
 
@@ -123,7 +132,8 @@ Champs : `Origin`, `Label` (= `repository.origin_label`, uniques par dépôt, `L
 ils servent à l'épinglage client, SEC-02/SEC-05), `Suite`, `Codename`, `Version`?, `Date` (RFC 2822 UTC),
 `Valid-Until` (Date + `valid_until_days`, défaut **7 j**, renouvelé par republication planifiée à mi-parcours),
 `Architectures`, `Components`, `Description`, `Acquire-By-Hash: yes`,
-`Signed-By: <empreinte>` (optionnel), puis `MD5Sum:`, `SHA1:`, `SHA256:`, `SHA512:` listant
+`Signed-By: <empreinte>` (optionnel, non écrit : sans effet quand la source a son propre `Signed-By`),
+puis `SHA256:` et `SHA512:` (MD5Sum et SHA1 ne sont pas jugés sûrs par apt) listant
 chaque fichier d'index avec taille et chemin relatif. `InRelease` = signature OpenPGP **en clair**
 (cleartext) de `Release` ; `Release.gpg` = signature détachée armurée. Le moteur de publication
 **vérifie** les deux signatures avec la clé publique avant de basculer la génération.

@@ -15,16 +15,24 @@ const CLIENT_ERRORS: Record<number, [code: string, message: string]> = {
   413: ['PAYLOAD_TOO_LARGE', 'corps de requête trop gros'],
   415: ['UNSUPPORTED_MEDIA_TYPE', 'type de contenu non pris en charge'],
   429: ['RATE_LIMITED', 'trop de requêtes'],
+  503: ['UNAVAILABLE', 'service momentanément indisponible'],
 };
 
-/** Envoie une erreur au format commun ; le message est toujours l'un des messages génériques ci-dessus. */
-export function sendError(reply: FastifyReply, request: FastifyRequest, status: number) {
-  const [code, message] =
+const STABLE_CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
+
+/**
+ * Envoie une erreur au format commun ; le message est toujours l'un des messages génériques ci-dessus.
+ * `code` : code stable d'une erreur métier (`PKG_DUPLICATE`), jamais un texte venu du client.
+ */
+export function sendError(reply: FastifyReply, request: FastifyRequest, status: number, code?: string) {
+  const [genericCode, message] =
     CLIENT_ERRORS[status] ?? (status < 500 ? ['BAD_REQUEST', 'requête refusée'] : ['INTERNAL', 'erreur interne']);
+  let sentCode = genericCode;
+  if (code !== undefined && status < 500 && STABLE_CODE.test(code)) sentCode = code;
   return reply
     .code(status)
     .type('application/json')
-    .send({ error: { code, message, requestId: request.id } });
+    .send({ error: { code: sentCode, message, requestId: request.id } });
 }
 
 export function registerErrorHandlers(app: FastifyInstance): void {

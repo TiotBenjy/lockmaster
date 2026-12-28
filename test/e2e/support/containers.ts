@@ -4,8 +4,10 @@
 // hors de la liste `allowBuilds` (cpu-features, protobufjs, ssh2).
 
 import { execFile, execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Container, ContainerOptions } from './containers.types.js';
 
 const ROOT = join(import.meta.dirname, '../../..');
 const MAX_OUTPUT_BYTES = 512 * 1024 * 1024;
@@ -39,7 +41,8 @@ export function pinnedImage(name: string): string {
   return line.slice(`${name}_IMAGE=`.length);
 }
 
-function run(args: readonly string[], input?: string | Uint8Array): Promise<string> {
+/** Commande du moteur (`<moteur> <args>`) : rend la sortie standard, échoue sur un code non nul. */
+export function engineRun(args: readonly string[], input?: string | Uint8Array): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       engine,
@@ -54,21 +57,28 @@ function run(args: readonly string[], input?: string | Uint8Array): Promise<stri
   });
 }
 
-export interface Container {
-  /** Script sh exécuté dans le conteneur, stdin facultatif ; rend la sortie standard. */
-  sh(script: string, input?: string | Uint8Array): Promise<string>;
-  /** Contenu d'un fichier du conteneur. */
-  read(path: string): Promise<Uint8Array>;
-  stop(): Promise<void>;
+/** Réseau dédié : les conteneurs qui le joignent se résolvent par leur nom. */
+export async function createNetwork(): Promise<string> {
+  const name = `lockmaster-e2e-${randomBytes(4).toString('hex')}`;
+  await engineRun(['network', 'create', name]);
+  return name;
 }
 
-export async function startContainer(image: string): Promise<Container> {
-  const id = (await run(['run', '-d', '--rm', image, 'sleep', 'infinity'])).trim();
+export async function removeNetwork(name: string): Promise<void> {
+  await engineRun(['network', 'rm', '-f', name]);
+}
+
+export async function startContainer(image: string, options: ContainerOptions = {}): Promise<Container> {
+  const networkArgs = options.network === undefined ? [] : ['--network', options.network];
+  const id = (await engineRun(['run', '-d', '--rm', ...networkArgs, image, 'sleep', 'infinity'])).trim();
   return {
-    sh: (script, input) => run(['exec', '-i', id, 'sh', '-c', script], input),
-    read: async (path) => Buffer.from((await run(['exec', id, 'base64', path])).replace(/\s/g, ''), 'base64'),
+    sh: (script, input) => engineRun(['exec', '-i', id, 'sh', '-c', script], input),
+    shDetached: async (script) => {
+      await engineRun(['exec', '-d', id, 'sh', '-c', script]);
+    },
+    read: async (path) => Buffer.from((await engineRun(['exec', id, 'base64', path])).replace(/\s/g, ''), 'base64'),
     stop: async () => {
-      await run(['rm', '-f', '-t', '0', id]);
+      await engineRun(['rm', '-f', '-t', '0', id]);
     },
   };
 }

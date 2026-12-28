@@ -184,3 +184,14 @@ export function breakGlassMembers(db: Db): BreakGlassMember[] {
     groupName: row.group_name,
   }));
 }
+
+/** Vrai si le compte est membre d'un groupe de secours (ADR-0010 §4), désactivé ou non. */
+export function isBreakGlassMember(db: Db, accountId: string): boolean {
+  const query = qb
+    .selectFrom('local_group_member')
+    .innerJoin('local_group', 'local_group.id', 'local_group_member.group_id')
+    .select('local_group.id')
+    .where('local_group_member.account_id', '=', accountId)
+    .where('local_group.break_glass', '=', 1);
+  return first(db, query) !== undefined;
+}

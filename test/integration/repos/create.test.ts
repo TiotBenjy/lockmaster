@@ -1,0 +1,163 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { findRepository, listChannels } from '#db/repos/repositories.js';
+import { tx } from '#db/tx.js';
+import { createIdGenerator } from '#domain/id.js';
+import type { RepositoryDefinition } from '#domain/repository.js';
+import { type CreateRepositoryDeps, createRepository } from '#repos/create.js';
+import { FakeRandom } from '#test/fakes/random.js';
+import { testDeps } from '#test/helpers/deps.js';
+import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
+
+// `lockmaster repo create` (M3, SEC-05, SEC-06) : la clé du dépôt est générée par le signataire avec son
+// identité (nom, format, Origin, motifs), une par dépôt ; le certificat de révocation est rendu une seule
+// fois ; dépôt, canaux, clé publique et audit sont écrits dans une seule transaction. Une relance après
+// une interruption adopte la clé du signataire (certificat perdu, signalé).
+
+let signer: TestSigner;
+let db: Db;
+const deps = testDeps();
+beforeAll(async () => {
+  signer = await startTestSigner({ now: () => new Date() });
+});
+afterAll(() => signer.stop());
+beforeEach(() => {
+  db = openDatabase(':memory:', { create: true });
+  migrateDatabase(db, Date.now());
+});
+afterEach(() => db.close());
+
+let counter = 0;
+const definition = (patch: Partial<RepositoryDefinition> = {}): RepositoryDefinition => {
+  counter++;
+  const name = `repo${counter}`;
+  return {
+    name,
+    format: 'deb',
+    distro: 'debian-12',
+    codename: 'bookworm',
+    components: ['main'],
+    archs: ['amd64'],
+    channels: ['testing', 'stable'],
+    originLabel: `lockmaster-${name}`,
+    allowedNames: ['acme-*'],
+    public: true,
+    ...patch,
+  };
+};
+
+function serviceDeps(overrides: Partial<CreateRepositoryDeps> = {}): CreateRepositoryDeps {
+  const recorder = new SqliteAuditLog(db);
+  return {
+    signer: signer.client,
+    recorder,
+    transaction: (fn) => tx(db, fn),
+    clock: { now: () => new Date() },
+    newId: createIdGenerator({ now: () => new Date() }, new FakeRandom(`ids-${counter}`)),
+    actor: 'cli:test',
+    logger: deps.logger,
+    ...overrides,
+  };
+}
+
+/** Lecture préalable permise, puis panne à l'écriture : clé générée, transaction jamais écrite. */
+function interruptedBeforeWrite(): CreateRepositoryDeps {
+  let calls = 0;
+  return serviceDeps({
+    transaction: (fn) => {
+      calls++;
+      if (calls > 1) throw new Error('panne simulée');
+      return tx(db, fn);
+    },
+  });
+}
+
+const auditRows = () =>
+  db.prepare("SELECT action, target, details FROM audit_event WHERE action LIKE 'repo.%'").all() as {
+    action: string;
+    target: string;
+    details: string;
+  }[];
+
+describe('createRepository', () => {
+  it('génère la clé du dépôt chez le signataire, avec son identité, et rend le certificat une fois', async () => {
+    const input = definition();
+    const result = await createRepository(serviceDeps(), { ...input, keyAlgorithm: 'ed25519' });
+    expect(result.keyOutcome).toBe('generated');
+    expect(result.revocationCertificate).toContain('BEGIN PGP PUBLIC KEY BLOCK');
+    const stored = findRepository(db, input.name);
+    expect(stored?.signingKey?.fingerprint).toBe(result.fingerprint);
+    const remote = (await signer.client.listKeys()).find((key) => key.id === stored?.signingKey?.id);
+    expect(remote?.identity).toEqual({
+      repoName: input.name,
+      repoFormat: 'deb',
+      originLabel: input.originLabel,
+      allowedNames: ['acme-*'],
+    });
+    expect(listChannels(db, stored?.id ?? '').map((c) => c.name)).toEqual(['testing', 'stable']);
+    const [entry] = auditRows();
+    expect(entry).toMatchObject({ action: 'repo.create', target: input.name });
+    expect(JSON.parse(entry?.details ?? '{}')).toMatchObject({ fingerprint: result.fingerprint, key: 'generated' });
+    // Le certificat n'est ni en base ni dans l'audit.
+    expect(JSON.stringify(db.prepare('SELECT * FROM audit_event').all())).not.toContain('REVOCATION');
+  });
+
+  it('refuse un dépôt existant sans demander de clé (REPO_EXISTS)', async () => {
+    const input = definition();
+    await createRepository(serviceDeps(), { ...input, keyAlgorithm: 'ed25519' });
+    const before = (await signer.client.listKeys()).length;
+    await expect(createRepository(serviceDeps(), { ...input, keyAlgorithm: 'ed25519' })).rejects.toMatchObject({
+      code: 'REPO_EXISTS',
+    });
+    expect((await signer.client.listKeys()).length).toBe(before);
+  });
+
+  it('refuse une définition invalide avant de contacter le signataire', async () => {
+    const before = (await signer.client.listKeys()).length;
+    await expect(createRepository(serviceDeps(), { ...definition(), name: 'a..b' })).rejects.toMatchObject({
+      code: 'REPO_INVALID',
+    });
+    expect((await signer.client.listKeys()).length).toBe(before);
+  });
+
+  it('adopte la clé laissée par une création interrompue, et signale le certificat perdu', async () => {
+    const input = definition();
+    // Interruption : clé générée, transaction jamais écrite.
+    const failing = interruptedBeforeWrite();
+    await expect(createRepository(failing, { ...input, keyAlgorithm: 'ed25519' })).rejects.toThrow('panne simulée');
+    expect(findRepository(db, input.name)).toBeUndefined();
+    const result = await createRepository(serviceDeps(), { ...input, keyAlgorithm: 'ed25519' });
+    expect(result.keyOutcome).toBe('adopted');
+    expect(result.revocationCertificate).toBeUndefined();
+    expect(JSON.parse(auditRows()[0]?.details ?? '{}')).toMatchObject({ key: 'adopted' });
+  });
+
+  it("refuse d'adopter une clé du signataire dont l'identité diffère (REPO_KEY_IDENTITY)", async () => {
+    const input = definition();
+    const failing = interruptedBeforeWrite();
+    await expect(createRepository(failing, { ...input, keyAlgorithm: 'ed25519' })).rejects.toThrow();
+    await expect(
+      createRepository(serviceDeps(), { ...input, originLabel: 'autre-origin', keyAlgorithm: 'ed25519' }),
+    ).rejects.toMatchObject({ code: 'REPO_KEY_IDENTITY' });
+    expect(findRepository(db, input.name)).toBeUndefined();
+  });
+
+  it("refuse une clé rendue par le signataire dont l'empreinte ne correspond pas", async () => {
+    const input = definition();
+    const lying = serviceDeps({
+      signer: {
+        listKeys: () => signer.client.listKeys(),
+        generateKey: async (request) => {
+          const generated = await signer.client.generateKey(request);
+          return { ...generated, key: { ...generated.key, fingerprint: 'f'.repeat(40) } };
+        },
+      },
+    });
+    await expect(createRepository(lying, { ...input, keyAlgorithm: 'ed25519' })).rejects.toMatchObject({
+      code: 'REPO_KEY_INVALID',
+    });
+    expect(findRepository(db, input.name)).toBeUndefined();
+  });
+});

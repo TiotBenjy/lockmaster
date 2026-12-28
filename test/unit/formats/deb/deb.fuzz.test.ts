@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { FormatError } from '#formats/common/errors.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';

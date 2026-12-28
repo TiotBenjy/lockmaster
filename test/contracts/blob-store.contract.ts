@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import type { BlobStore, BlobWriter } from '#storage/types.js';
+import type { BlobRemover, BlobStore, BlobWriter } from '#storage/types.js';
 import { expectSameBytes } from '#test/helpers/bytes.js';
 
 export interface BlobStorage {
   store: BlobStore;
   writer: BlobWriter;
+  remover: BlobRemover;
 }
 
 const CONTENT = Uint8Array.from({ length: 300_000 }, (_, index) => (index * 13 + 5) % 251);
@@ -139,6 +140,39 @@ export function describeBlobStoreContract(make: () => BlobStorage): void {
       const { store, writer } = make();
       await expect(writer.write(failingAfterFirstChunk(CONTENT), LIMIT)).rejects.toThrow('source interrompue');
       expect(await store.has(digest('sha256', CONTENT.subarray(0, 1000)))).toBe(false);
+    });
+
+    it('lit un blob stocké par plages, à la taille rendue par l écriture', async () => {
+      const { store, writer } = make();
+      const stored = await writer.write(chunksOf(CONTENT), LIMIT);
+      const source = store.source(stored.sha256, stored.size);
+      expect(source.size).toBe(CONTENT.length);
+      expect(await source.read(1000, 16)).toEqual(CONTENT.subarray(1000, 1016));
+      expectSameBytes(await collect(source.stream(0, CONTENT.length)), CONTENT);
+    });
+
+    it('lève FORMAT_TRUNCATED si la taille annoncée dépasse le contenu stocké', async () => {
+      const { store, writer } = make();
+      const stored = await writer.write(chunksOf(CONTENT), LIMIT);
+      const source = store.source(stored.sha256, stored.size + 10);
+      expect(await codeOf(() => source.read(stored.size, 10))).toBe('FORMAT_TRUNCATED');
+    });
+
+    it('supprime un blob, ignore un blob absent et refuse un identifiant mal formé', async () => {
+      const { store, writer, remover } = make();
+      const stored = await writer.write(chunksOf(CONTENT), LIMIT);
+      await remover.remove(stored.sha256);
+      expect(await store.has(stored.sha256)).toBe(false);
+      await remover.remove(stored.sha256);
+      expect(await codeOf(() => remover.remove('../x'))).toBe('BLOB_INVALID_ID');
+      expect((await writer.write(chunksOf(CONTENT), LIMIT)).created).toBe(true);
+    });
+
+    it('lève BLOB_NOT_FOUND en lisant par plages un blob supprimé', async () => {
+      const { store, writer, remover } = make();
+      const stored = await writer.write(chunksOf(CONTENT), LIMIT);
+      await remover.remove(stored.sha256);
+      expect(await codeOf(async () => store.source(stored.sha256, stored.size).read(0, 16))).toBe('BLOB_NOT_FOUND');
     });
 
     it('signale un blob absent et refuse un identifiant mal formé', async () => {

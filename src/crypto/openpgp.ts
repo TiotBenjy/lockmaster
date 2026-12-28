@@ -134,6 +134,14 @@ export async function readOpenPgpPublicKey(publicKey: string): Promise<OpenPgpPu
   };
 }
 
+/**
+ * Forme binaire d'une clé publique seule (trousseau `.gpg` lu par `Signed-By` d'apt, docs/03 §2.5) :
+ * paquets OpenPGP de la clé, sans armure.
+ */
+export async function publicKeyBinary(publicKey: string): Promise<Uint8Array> {
+  return (await readSinglePublicKey(publicKey)).write();
+}
+
 async function readSigningKey(armoredKey: string): Promise<openpgp.PrivateKey> {
   let key: openpgp.PrivateKey;
   try {
