@@ -261,13 +261,13 @@ des cibles au verdict OK, constats mineurs corrigés ou reportés ci-dessous.
   quota quotidien par compte gardé en mémoire (remis à zéro au redémarrage), espace disque minimal,
   deux analyses à la fois dans le fil principal jusqu'au pool de workers de M4.
 
+Risque accepté (décision du porteur, 2026-12-28) : `disable_symlinks if_not_owner` de nginx n'empêche
+pas un lien de `public/` vers `private/` (même propriétaire). Ni la séparation des propriétaires
+(rsync local sous `lockmaster-sync`) ni `disable_symlinks on` hors `dists/` ne sont retenus : impact
+négligeable (marqueurs vides, empreintes de secrets aléatoires de 32 octets), lien signalé par la
+vérification des cibles. Justification et condition de réexamen : `docs/02` §3.8.
+
 Reste ouvert, sans bloquer M4 :
-- **Décision du porteur** : `disable_symlinks if_not_owner` de nginx n'empêche pas un lien de `public/`
-  vers `private/` (même propriétaire, l'application écrit les deux). Deux options étudiées : (1) écrire
-  `private/` sous le compte `lockmaster-sync` par un chemin rsync local (lourd, recoupe M9) ; (2)
-  `disable_symlinks on from=$document_root` avec une location par `dists/`, configuration seule, qui
-  laisse un trou résiduel sur `dists/<nom>`. Aujourd'hui, un tel lien est signalé par la vérification
-  des cibles (`unexpected-entry`), jamais créé par l'application.
 - Pas de limite de débit sur l'API (`@fastify/rate-limit`, M6) ; alerte sur un job de publication en
   échec répété (M8) ; une cible bloquée gèle ses dépôts faute d'`AbortSignal` dans les envois (M9).
 - La resynchronisation revérifie les signatures et `Valid-Until` de la génération relue en staging,

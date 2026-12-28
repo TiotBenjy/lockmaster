@@ -201,6 +201,26 @@ Permissions atomiques (`src/auth/permissions.ts`) :
   « others » (vérifié par `lockmaster doctor` et le `postinstall` de `lockmaster-repo`) ; (2) l'application ne
   crée que des liens **relatifs** dont la cible résolue reste sous la racine de la cible (test) ;
   (3) `lockmaster targets check` parcourt la cible et signale tout lien ou fichier inattendu (dérive).
+- **Risque accepté (décision du porteur, 2026-12-28) : lien de `public/` vers `private/`.** `public/` et
+  `private/` ont le même propriétaire (le compte qui publie), donc `disable_symlinks if_not_owner`
+  laisserait nginx suivre un lien de `public/` vers un fichier de `private/` et le servir.
+  - Pourquoi l'impact est négligeable : `private/` ne contient que des marqueurs vides
+    (`public-repos/<repo>`) et des htpasswd. Ces htpasswd ne stockent que les empreintes `$6$` de
+    secrets aléatoires de 32 octets (invariant 6), impossibles à retrouver par force brute.
+  - Pourquoi la vraisemblance est faible : seul le compte qui publie peut créer ce lien. L'application
+    ne crée que des liens relatifs calculés par elle, jamais vers `private/`. Un compte `lockmaster`
+    compromis peut de toute façon écrire n'importe quoi dans `public/`, y compris une copie des
+    htpasswd que l'application génère : le lien ne lui apporte rien de plus.
+  - Parades écartées :
+    - séparer les propriétaires (écrire `private/` sous `lockmaster-sync` par un rsync local) :
+      coûteux, et inopérant pour une cible distante, où un seul compte rsync écrit les deux zones ;
+    - `disable_symlinks on` partout sauf sous `dists/` : complique la configuration qui porte
+      l'authentification, et laisse un trou sur `dists/<nom>`.
+  - Détection : la vérification des cibles (après chaque bascule, périodique, `targets check`)
+    signale et audite tout lien inattendu (`unexpected-entry`, `publish.target.drift`) ; il devient une
+    notification en M8.
+  - À revoir si `private/` doit un jour contenir autre chose que des marqueurs vides et des empreintes
+    de secrets aléatoires.
 - Système de fichiers : `public/` et `private/` appartiennent à l'utilisateur qui publie
   (`lockmaster` en cible locale, `lockmaster-sync` en rsync), groupe `lockmaster-repo` dont nginx est membre,
   fichiers 0640 / répertoires 0750 ; nginx n'a aucun droit d'écriture. Conteneur `repo` : volume
