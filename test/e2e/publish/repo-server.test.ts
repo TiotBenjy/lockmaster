@@ -15,6 +15,7 @@ const SETUP_TIMEOUT = 180_000;
 const DEPLOY = join(import.meta.dirname, '../../../deploy/nginx');
 // Tiré à chaque exécution : aucun mot de passe, même de test, n'est écrit dans le code.
 const PRIVATE_REPO_PASSWORD = randomBytes(18).toString('base64url');
+const WRONG_PASSWORD = randomBytes(18).toString('base64url');
 
 function writeTreeFile(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o755 });
@@ -105,7 +106,7 @@ describe('serveur de dépôt nginx', () => {
 
     it('refuse un mauvais mot de passe', async () => {
       const response = await server.https('/apt/priv/pool/hello.deb', {
-        basicAuth: { user: 'client', password: 'autre' },
+        basicAuth: { user: 'client', password: WRONG_PASSWORD },
       });
       expect(response.status).toBe(401);
     });
