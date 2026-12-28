@@ -3,13 +3,10 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startServer } from '#cli/commands/serve.js';
 import { loadConfig } from '#config/load.js';
-import type { PasswordHash } from '#crypto/password.js';
-import { databasePath, openDatabase } from '#db/connection.js';
-import { createLocalAccount } from '#db/repos/accounts.js';
-import { addGroupMember, ensureGroupRole, ensureLocalGroup } from '#db/repos/groups.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { cli, freePort, installation } from '#test/helpers/cli.js';
 import { type InitReady, readyForInit } from '#test/helpers/init.js';
+import { createDebRepository, createUploadToken, grantUploader, waitFor } from '#test/helpers/upload-install.js';
 
 // Parcours de M3 dans `serve` : jeton créé par la CLI, upload par l'API, et, sous le drapeau de test
 // (paramètre de startServer, absent de la CLI et de la configuration), publication du premier canal par
@@ -26,66 +23,15 @@ beforeAll(async () => {
   // Racine de la cible locale : créée par le paquet lockmaster-repo (ou le volume du conteneur repo).
   mkdirSync(join(install.root, 'repo'));
   expect((await cli(ready.initArgs)).code).toBe(0);
-  const repo = await cli([
-    'repo',
-    'create',
-    '--config',
-    install.config,
-    '--name',
-    REPO,
-    '--format',
-    'deb',
-    '--distro',
-    'debian-12',
-    '--codename',
-    'bookworm',
-    '--arch',
-    'amd64',
-    '--channels',
-    'stable',
-    '--allowed-names',
-    'acme-*',
-  ]);
-  expect(repo.code).toBe(0);
-  grantUploader();
-  const created = await cli([
-    'token',
-    'create',
-    '--config',
-    install.config,
-    '--user',
-    'ci',
-    '--name',
-    'CI',
-    '--scopes',
-    `pkg:upload:${REPO}`,
-    '--expires',
-    '1d',
-  ]);
-  expect(created.code).toBe(0);
-  token = /^lkm_[A-Za-z0-9_-]{43}$/m.exec(created.stdout)?.[0] ?? '';
+  await createDebRepository(install.config, REPO);
+  grantUploader(install.dataDir);
+  token = await createUploadToken(install.config, REPO);
 }, 120_000);
 
 afterAll(async () => {
   await ready.stop();
   install.cleanup();
 });
-
-/** Compte `ci` membre d'un groupe local au rôle uploader global. */
-function grantUploader(): void {
-  const db = openDatabase(databasePath(install.dataDir), { create: false });
-  try {
-    const now = Date.now();
-    const accountId = '01JCI0000000000000000000CI';
-    createLocalAccount(db, { id: accountId, username: 'ci', passwordHash: 'scrypt$x' as PasswordHash, now });
-    const groupId = ensureLocalGroup(db, { id: '01JCI0000000000000000000GR', name: 'ci', breakGlass: false, now });
-    const grant = { id: '01JCI0000000000000000000RL', localGroupId: groupId, role: 'uploader' as const };
-    ensureGroupRole(db, { ...grant, repoId: null, createdBy: 'system', now });
-    addGroupMember(db, { groupId, accountId, addedBy: 'system', now });
-  } finally {
-    db.close();
-  }
-}
 
 async function upload(base: string, version: string): Promise<Response> {
   const body = buildDeb({ control: { ...DEFAULT_CONTROL, Package: 'acme-app', Source: 'acme-app', Version: version } });
@@ -94,14 +40,6 @@ async function upload(base: string, version: string): Promise<Response> {
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/octet-stream' },
     body: Buffer.from(body),
   });
-}
-
-async function waitFor(condition: () => boolean, timeoutMs = 20_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error('condition non atteinte');
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
 }
 
 describe('serve : upload et publication', () => {
