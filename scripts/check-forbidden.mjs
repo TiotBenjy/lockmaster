@@ -159,7 +159,32 @@ for (const rel of walk(root)) {
   }
 }
 
+/** Appels `startServer(...)` (hors déclaration) qui passent plus d'un argument : virgule au premier niveau. */
+function startServerCallsWithOptions(code) {
+  let count = 0;
+  for (const match of code.matchAll(/(?<!function\s+)\bstartServer\s*\(/g)) {
+    let depth = 1;
+    for (let index = match.index + match[0].length; index < code.length && depth > 0; index++) {
+      const char = code[index];
+      if (char === '(' || char === '[' || char === '{') depth++;
+      else if (char === ')' || char === ']' || char === '}') depth--;
+      else if (char === ',' && depth === 1) {
+        count++;
+        break;
+      }
+    }
+  }
+  return count;
+}
+
 function approvalFlagFindings(rel, code) {
+  // Les options de startServer portent le drapeau : dans src/, l'appel ne passe que la configuration
+  // (sans quoi un objet construit ou lu ailleurs l'activerait sans que son nom apparaisse).
+  if (startServerCallsWithOptions(code) > 0) {
+    return [
+      'startServer appelé avec des options dans src/ : approveWithoutScanForTests ne se pose que dans les tests (piège A9)',
+    ];
+  }
   const FLAG_FILES = new Set([
     'src/pipeline/ingest.ts',
     'src/pipeline/ingest.types.ts',

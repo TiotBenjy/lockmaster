@@ -27,10 +27,10 @@ describe('FileByteSource', () => {
     await expect(source.read(5, 10)).rejects.toMatchObject({ code: 'FORMAT_TRUNCATED' });
   });
 
-  it('ne suit pas un lien symbolique', async () => {
+  it('ne suit pas un lien symbolique (BLOB_NOT_FOUND, comme un blob absent)', async () => {
     const target = fileWith(new Uint8Array(8));
     const link = join(directory, 'lien');
     symlinkSync(target, link);
-    await expect(new FileByteSource(link, 8).read(0, 8)).rejects.toMatchObject({ code: 'ELOOP' });
+    await expect(new FileByteSource(link, 8).read(0, 8)).rejects.toMatchObject({ code: 'BLOB_NOT_FOUND' });
   });
 });

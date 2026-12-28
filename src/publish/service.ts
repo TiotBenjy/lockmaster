@@ -180,7 +180,14 @@ export async function resyncTarget(
     const { repo, channel } = findChannel(deps, repoName, channelName);
     const latest = keptGenerations(deps.db, channel.id)[0];
     if (latest === undefined) return null;
-    const publicKey = repo.signingKey?.publicKey ?? '';
+    // Une génération signée par une clé retirée ou remplacée depuis n'est jamais renvoyée : elle est
+    // reconstruite (et la publication échoue tant que le dépôt n'a pas de clé active).
+    const key = repo.signingKey;
+    const signedByActiveKey = key !== null && key.state === 'active' && key.fingerprint === latest.keyFingerprint;
+    if (!signedByActiveKey) {
+      throw new LockmasterError('PUBLISH_GENERATION_STALE', `génération ${latest.number} signée par une clé inactive`);
+    }
+    const publicKey = key.publicKey;
     const built = await stagedGeneration(deps, repo.name, channel, latest.number);
     await assertStillPublishable(deps, built, publicKey);
     const outcome = await pushToTarget(deps, target, built, publicKey);

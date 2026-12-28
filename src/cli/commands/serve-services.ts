@@ -38,7 +38,10 @@ import type { ServeServiceOptions, ServeServices } from './serve-services.types.
 const PARSE_SLOTS = 2;
 const PROBE = { timeoutMs: 10_000, maxBytes: 16 * 1024 * 1024 };
 
-/** Limites des parseurs : celles de `[limits]`, sans jamais desserrer les valeurs par défaut. */
+/**
+ * Limites des parseurs : la taille d'un paquet suit http.max_upload_bytes (choix de l'opérateur) ; la
+ * fenêtre zstd et le dictionnaire xz prennent `[limits]` sans jamais desserrer les valeurs par défaut.
+ */
 function formatLimits(config: Config): FormatLimits {
   return {
     ...DEFAULT_LIMITS,

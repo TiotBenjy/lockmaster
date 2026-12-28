@@ -54,6 +54,8 @@ describe('scripts/check-forbidden.mjs', () => {
       'approveWithoutScanForTests',
     ],
     ['src/pipeline/ingest.ts', 'deps.approveWithoutScanForTests = true;\n', 'approveWithoutScanForTests'],
+    ['src/cli/commands/serve.ts', "await startServer(cfg, JSON.parse(process.env['X'] ?? '{}'));\n", 'startServer'],
+    ['src/main.ts', 'await startServer(loadConfig(path), options);\n', 'startServer'],
   ])('refuse %s contenant un motif interdit (%#)', (path, content, label) => {
     const root = tree({ [path]: content });
     const result = runScript(SCRIPT, [root]);
@@ -209,6 +211,7 @@ describe('scripts/check-forbidden.mjs', () => {
       'src/cli/commands/serve-services.ts':
         'const d = {\n  approveWithoutScanForTests: options.approveWithoutScanForTests === true,\n};\n',
       'test/integration/cli/serve-upload.test.ts': 'await startServer(config, { approveWithoutScanForTests: true });\n',
+      'src/cli/commands/serve.ts': 'const running = await startServer(loadContextConfig(ctx));\n',
     });
     const result = runScript(SCRIPT, [root]);
     expect(result.stderr).toBe('');

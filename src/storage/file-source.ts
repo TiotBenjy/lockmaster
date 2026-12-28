@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
 import { type FileHandle, open } from 'node:fs/promises';
+import { LockmasterError } from '#domain/errors.js';
 import { FormatError, throwIfAborted } from '#formats/common/errors.js';
 import { type ByteSource, checkRange } from '#formats/common/source.js';
 
@@ -10,8 +11,15 @@ import { type ByteSource, checkRange } from '#formats/common/source.js';
 
 const CHUNK_BYTES = 64 * 1024;
 
+/** Ouvre le blob ; absent ou remplacé par un lien (supprimé entre-temps) : BLOB_NOT_FOUND, comme FsBlobs.read. */
 async function openNoFollow(path: string): Promise<FileHandle> {
-  return open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    return await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ELOOP') throw new LockmasterError('BLOB_NOT_FOUND', 'blob absent');
+    throw error;
+  }
 }
 
 /** Lit exactement `length` octets à `position`, ou lève FORMAT_TRUNCATED. */

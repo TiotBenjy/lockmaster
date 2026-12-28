@@ -168,6 +168,13 @@ export function describeBlobStoreContract(make: () => BlobStorage): void {
       expect((await writer.write(chunksOf(CONTENT), LIMIT)).created).toBe(true);
     });
 
+    it('lève BLOB_NOT_FOUND en lisant par plages un blob supprimé', async () => {
+      const { store, writer, remover } = make();
+      const stored = await writer.write(chunksOf(CONTENT), LIMIT);
+      await remover.remove(stored.sha256);
+      expect(await codeOf(async () => store.source(stored.sha256, stored.size).read(0, 16))).toBe('BLOB_NOT_FOUND');
+    });
+
     it('signale un blob absent et refuse un identifiant mal formé', async () => {
       const { store } = make();
       const absent = digest('sha256', new Uint8Array([42]));
