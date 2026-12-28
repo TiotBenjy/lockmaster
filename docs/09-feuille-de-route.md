@@ -220,30 +220,62 @@ Constats mineurs restants, sans effet sur la sécurité ou reportés :
 
 Exigences `docs/11` : SEC-05 (`Origin`/`Label` uniques, `Valid-Until` 7 j), SEC-25 (hash revérifié pendant l'envoi vers les cibles).
 
-- [ ] `lockmaster repo create` : la clé du dépôt est générée par le signataire (`generate-key`,
+- [x] `lockmaster repo create` : la clé du dépôt est générée par le signataire (`generate-key`,
       identité liée : nom, format, `origin_label`, motifs de noms), une par dépôt (SEC-05), certificat
       de révocation affiché une seule fois (SEC-06) ; `lockmaster init` n'en crée aucune (décision du
       porteur, 2026-12-19)
-- [ ] `publish/deb` : `Packages`(+gz), `Release`, `InRelease`, `Release.gpg`, by-hash, déterminisme ;
+- [x] `publish/deb` : `Packages`(+gz), `Release`, `InRelease`, `Release.gpg`, by-hash, déterminisme ;
       strophes construites depuis une liste de champs autorisés (recherche insensible à la casse),
       jamais par recopie du contrôle (`docs/03` §2.1, revue du parseur deb)
-- [ ] Générations immuables, bascule atomique, conservation K, vérification avant bascule
-- [ ] Cible `local` (`publish/targets/local.ts`) : arborescence `public/` d'ADR-0003, fichiers de
+- [x] Générations immuables, bascule atomique, conservation K, vérification avant bascule
+- [x] Cible `local` (`publish/targets/local.ts`) : arborescence `public/` d'ADR-0003, fichiers de
       paquets immuables (refus d'écrasement), bascule par lien symbolique, `.lockmaster-target.json`,
       `target_generation`/`target_file`, ramassage, vérification HTTP via `public_url`
-- [ ] Marqueurs `private/public-repos/<repo>` publiés dès M3 (dépôts créés publics pour les tests
+- [x] Marqueurs `private/public-repos/<repo>` publiés dès M3 (dépôts créés publics pour les tests
       M3-M5 ; le défaut « privé » et les htpasswd arrivent en M6)
-- [ ] Isolation des cibles : une cible en échec n'empêche ni les autres ni le pipeline ; job rejoué
-- [ ] `GET /api/v1/targets`, `POST /api/v1/targets/:name/resync`, `lockmaster targets list|check`,
+- [x] Isolation des cibles : une cible en échec n'empêche ni les autres ni le pipeline ; job rejoué
+- [x] `GET /api/v1/targets`, `POST /api/v1/targets/:name/resync`, `lockmaster targets list|check`,
       `lockmaster publish --target` ; vérification périodique (`publish.verify_interval`) et détection
       de dérive (`.lockmaster-target.json`, liens inattendus)
-- [ ] `deploy/nginx/lockmaster-repo.conf` validé (`nginx -t`) et servi par le conteneur `repo`
-- [ ] Upload API minimal (jeton créé par CLI) -> état `approved` direct **derrière un drapeau de
+- [x] `deploy/nginx/lockmaster-repo.conf` validé (`nginx -t`) et servi par le conteneur `repo`
+- [x] Upload API minimal (jeton créé par CLI) -> état `approved` direct **derrière un drapeau de
       test uniquement** (supprimé en M4)
-- [ ] e2e : app + conteneur nginx `repo` (volume partagé) ; clients `debian:12` et `debian:13`
+- [x] e2e : app + conteneur nginx `repo` (volume partagé) ; clients `debian:12` et `debian:13`
       **interrogent nginx** : `apt update && apt install` du paquet uploadé, avec `Signed-By` ;
       republication pendant un `apt update` en boucle sans erreur ; les dépôts restent servis
       quand l'application est arrêtée
+
+État au 2026-12-28 : toutes les cases de M3 sont cochées, **M3 est clos**. `pnpm check`, `pnpm test`
+(3436 tests) et `pnpm test:e2e` (54 tests) verts ; contre-revue de sécurité de l'upload, des jobs et
+des cibles au verdict OK, constats mineurs corrigés ou reportés ci-dessous.
+- Parcours e2e (`test/e2e/publish/lockmaster-apt.test.ts`) : `serve` dans le processus de test, nginx
+  du conteneur `repo` sur la racine de la cible locale (montage partagé), clients Debian 12 et 13 en
+  `apt-get update` (mêmes mécanismes que `apt update`, sans son interface instable en script). La
+  vérification HTTP de la cible y est désactivée (`verify = false`) : le `public_url` du réseau des
+  conteneurs n'est pas joignable depuis l'hôte ; elle est couverte par les tests d'intégration
+  (`verify-target.test.ts`, sonde factice) et par `lockmaster targets check`.
+- L'e2e a révélé un défaut de la configuration nginx : deux générations publiées dans la même seconde
+  donnaient le même `Last-Modified` et le même ETag, et apt recevait 304 sur `InRelease` jusqu'à la
+  publication suivante. Corrigé par `etag off` et `if_modified_since off` (`deploy/nginx/`).
+- Upload : `PUT /api/v1/repos/:repo/packages` en `application/octet-stream` (flux, sans multipart) ;
+  quota quotidien par compte gardé en mémoire (remis à zéro au redémarrage), espace disque minimal,
+  deux analyses à la fois dans le fil principal jusqu'au pool de workers de M4.
+
+Reste ouvert, sans bloquer M4 :
+- **Décision du porteur** : `disable_symlinks if_not_owner` de nginx n'empêche pas un lien de `public/`
+  vers `private/` (même propriétaire, l'application écrit les deux). Deux options étudiées : (1) écrire
+  `private/` sous le compte `lockmaster-sync` par un chemin rsync local (lourd, recoupe M9) ; (2)
+  `disable_symlinks on from=$document_root` avec une location par `dists/`, configuration seule, qui
+  laisse un trou résiduel sur `dists/<nom>`. Aujourd'hui, un tel lien est signalé par la vérification
+  des cibles (`unexpected-entry`), jamais créé par l'application.
+- Pas de limite de débit sur l'API (`@fastify/rate-limit`, M6) ; alerte sur un job de publication en
+  échec répété (M8) ; une cible bloquée gèle ses dépôts faute d'`AbortSignal` dans les envois (M9).
+- La resynchronisation revérifie les signatures et `Valid-Until` de la génération relue en staging,
+  mais pas les hachages des index (Packages, by-hash) contre le `Release` signé (apt les refuserait) :
+  à ajouter avec SEC-25 en M4.
+- Tests à compléter : trace du refus d'upload (tokenId, dépôt, IP, sans contenu), revérification du
+  disque au-delà de 64 Mio, `formatLimits` lu de `[limits]`, jeton révoqué en cours d'upload par la
+  vraie route HTTP.
 
 ## M4 : Pipeline de sécurité
 
