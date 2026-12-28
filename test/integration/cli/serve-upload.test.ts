@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startServer } from '#cli/commands/serve.js';
 import { loadConfig } from '#config/load.js';
+import { databasePath, openDatabase } from '#db/connection.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { cli, freePort, installation } from '#test/helpers/cli.js';
 import { type InitReady, readyForInit } from '#test/helpers/init.js';
@@ -76,6 +77,19 @@ describe('serve : upload et publication', () => {
   });
 });
 
+/**
+ * Vide la file laissée par les `serve` précédents : selon la vitesse de la machine, la vérification de la
+ * cible (public_url injoignable) a pu y mettre une resynchronisation, que `publish` ne double pas.
+ */
+function emptyJobQueue(): void {
+  const db = openDatabase(databasePath(install.dataDir), { create: false });
+  try {
+    db.prepare("DELETE FROM job WHERE state IN ('queued', 'running')").run();
+  } finally {
+    db.close();
+  }
+}
+
 describe('CLI des cibles et de la publication', () => {
   const args = (...words: string[]) => [...words, '--config', install.config];
 
@@ -100,6 +114,7 @@ describe('CLI des cibles et de la publication', () => {
   });
 
   it('publish met en file des jobs sans publier, et vérifie ses options', async () => {
+    emptyJobQueue();
     const queued = await cli(args('publish', '--repo', REPO, '--channel', 'stable'));
     expect(queued.code).toBe(0);
     expect(queued.stdout).toMatch(/^1 job\(s\) mis en file/);
