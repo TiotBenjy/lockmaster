@@ -3,6 +3,7 @@
 // privé, fichiers cachés, liens symboliques de génération, redirection HTTP.
 
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,7 +13,8 @@ import type { RepoServer } from '../support/repo-server.types.js';
 
 const SETUP_TIMEOUT = 180_000;
 const DEPLOY = join(import.meta.dirname, '../../../deploy/nginx');
-const PRIVATE_REPO_PASSWORD = 'mot-de-passe-de-test';
+// Tiré à chaque exécution : aucun mot de passe, même de test, n'est écrit dans le code.
+const PRIVATE_REPO_PASSWORD = randomBytes(18).toString('base64url');
 
 function writeTreeFile(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o755 });
