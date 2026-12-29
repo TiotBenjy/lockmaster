@@ -121,8 +121,8 @@ function files(header: RpmHeader, limits: FormatLimits): string[] {
   const basenames = header.strings(TAG.BASENAMES);
   const dirnames = header.strings(TAG.DIRNAMES);
   const indexes = header.uint32(TAG.DIRINDEXES);
-  if (basenames.length > limits.rpmMaxFiles) {
-    throw new FormatError('FORMAT_LIMIT_EXCEEDED', `paquet RPM de plus de ${limits.rpmMaxFiles} fichiers`);
+  if (basenames.length > limits.maxInstalledFiles) {
+    throw new FormatError('FORMAT_LIMIT_EXCEEDED', `paquet RPM de plus de ${limits.maxInstalledFiles} fichiers`);
   }
   if (indexes.length !== basenames.length) throw invalid('liste de fichiers incohérente');
   if (!dirnames.every(isCanonicalDirectory)) throw invalid('dossier non canonique');

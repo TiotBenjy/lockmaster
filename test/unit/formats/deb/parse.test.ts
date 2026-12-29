@@ -14,6 +14,8 @@ describePackageFormatContract(debFormat, () => ({
   withScript: buildDeb({ controlFiles: { postinst: SCRIPT } }),
   script: 'postinst',
   marker: 'MARQUEUR-SEC01',
+  withSetuid: buildDeb({ dataFiles: [{ path: './usr/bin/sudo', data: 'binaire', mode: 0o4755 }] }),
+  setuidPath: '/usr/bin/sudo',
   versions: ['1.0~rc1-1', '1.0-1'],
 }));
 

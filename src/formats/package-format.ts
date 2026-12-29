@@ -2,6 +2,7 @@
 // format, c'est ajouter une implémentation de `PackageFormat`, sans toucher aux appelants. Chaque
 // implémentation passe test/contracts/package-format.contract.ts.
 
+import type { ContentInventory } from '#domain/content-inventory.js';
 import type { PackageFormatName, ParsedPackage } from '#domain/package.js';
 import type { FormatLimits } from './common/limits.js';
 import type { ByteSource } from './common/source.js';
@@ -16,6 +17,11 @@ export interface InnerStream {
   /** Nom stable du flux (`control.tar`, `data.tar`, `payload.cpio`...), jamais tiré du paquet. */
   readonly name: string;
   readonly data: AsyncIterable<Uint8Array>;
+  /**
+   * Inventaire des fichiers installés, porté par le seul flux qui les décrit (data.tar, en-tête RPM) ;
+   * à appeler une fois `data` lu en entier, sinon FORMAT_TRUNCATED (règle `sensitive-content`, SEC-02).
+   */
+  readonly inventory?: () => ContentInventory;
 }
 
 export interface PackageFormat {

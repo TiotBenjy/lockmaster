@@ -9,6 +9,7 @@ import { FormatError } from '../common/errors.js';
 import { decompressionBudget } from '../common/limits.js';
 import type { ByteSource } from '../common/source.js';
 import type { InnerStream, PackageFormat, ParseOptions } from '../package-format.js';
+import { rpmInventory } from './inventory.js';
 import { readRpmLayout } from './layout.js';
 import { readRpmMetadata } from './metadata.js';
 import { TAG } from './tags.js';
@@ -52,8 +53,13 @@ async function sniffGzip(source: ByteSource, offset: number, options: ParseOptio
 
 export async function* rpmInnerStreams(source: ByteSource, options: ParseOptions): AsyncGenerator<InnerStream> {
   const layout = await readRpmLayout(source, options);
-  const { compression } = readRpmMetadata(layout.header, options.limits);
-  yield { name: 'header', data: source.stream(layout.headerStart, layout.header.byteLength, options.signal) };
+  const { compression, files } = readRpmMetadata(layout.header, options.limits);
+  const inventory = rpmInventory(layout.header, files);
+  yield {
+    name: 'header',
+    data: source.stream(layout.headerStart, layout.header.byteLength, options.signal),
+    inventory: () => inventory,
+  };
   const size = source.size - layout.headerEnd;
   yield {
     name: 'payload.cpio',

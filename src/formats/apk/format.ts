@@ -6,6 +6,7 @@ import type { ParsedPackage } from '#domain/package.js';
 import { decompress } from '../common/decompress.js';
 import { computeDigestsWithTail } from '../common/digests.js';
 import { FormatError } from '../common/errors.js';
+import { installedTar } from '../common/installed-tar.js';
 import { decompressionBudget } from '../common/limits.js';
 import type { ByteSource } from '../common/source.js';
 import type { InnerStream, PackageFormat, ParseOptions } from '../package-format.js';
@@ -40,14 +41,13 @@ export async function* apkInnerStreams(source: ByteSource, options: ParseOptions
   const layout = await readApkLayout(source, options);
   yield { name: 'control.tar', data: once(layout.control.data) };
   const size = source.size - layout.dataStart;
-  yield {
-    name: 'data.tar',
-    data: decompress(source.stream(layout.dataStart, size, options.signal), 'gzip', {
-      maxOutputBytes: decompressionBudget(options.limits, size, Number.POSITIVE_INFINITY),
-      limits: options.limits,
-      signal: options.signal,
-    }),
-  };
+  const data = decompress(source.stream(layout.dataStart, size, options.signal), 'gzip', {
+    maxOutputBytes: decompressionBudget(options.limits, size, Number.POSITIVE_INFINITY),
+    limits: options.limits,
+    signal: options.signal,
+  });
+  // Fin d'archive facultative, comme pour le membre contrôle : le membre gzip borne déjà le flux.
+  yield { name: 'data.tar', ...installedTar(data, options.limits, false) };
 }
 
 export const apkFormat = {

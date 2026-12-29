@@ -50,6 +50,8 @@ export const TAG = {
   PREUN: 1025,
   POSTUN: 1026,
   FILEMODES: 1030,
+  /** Cible de chaque fichier, chaîne vide hors lien symbolique (rpmtag.h, build/files.c). */
+  FILELINKTOS: 1036,
   SOURCERPM: 1044,
   PROVIDENAME: 1047,
   REQUIREFLAGS: 1048,
@@ -85,6 +87,11 @@ export const TAG = {
   FILETRIGGERSCRIPTPROG: 5067,
   TRANSFILETRIGGERSCRIPTS: 5076,
   TRANSFILETRIGGERSCRIPTPROG: 5077,
+  /**
+   * Capacités de chaque fichier en texte libcap (`cap_net_raw=ep`), chaîne vide sans capacité ; tag absent
+   * si aucun fichier n'en a (rpmtag.h RPMTAG_FILECAPS, build/files.c de rpm 4.20).
+   */
+  FILECAPS: 5010,
   PAYLOADDIGEST: 5092,
   PAYLOADDIGESTALGO: 5093,
   PREUNTRANS: 5103,
@@ -117,6 +124,7 @@ export const MAIN_TYPES: ReadonlyMap<number, number> = new Map([
   [TAG.PREUN, STRING],
   [TAG.POSTUN, STRING],
   [TAG.FILEMODES, INT16],
+  [TAG.FILELINKTOS, STRING_ARRAY],
   [TAG.SOURCERPM, STRING],
   [TAG.PROVIDENAME, STRING_ARRAY],
   [TAG.REQUIREFLAGS, INT32],
@@ -152,6 +160,7 @@ export const MAIN_TYPES: ReadonlyMap<number, number> = new Map([
   [TAG.FILETRIGGERSCRIPTPROG, STRING_ARRAY],
   [TAG.TRANSFILETRIGGERSCRIPTS, STRING_ARRAY],
   [TAG.TRANSFILETRIGGERSCRIPTPROG, STRING_ARRAY],
+  [TAG.FILECAPS, STRING_ARRAY],
   [TAG.PAYLOADDIGEST, STRING_ARRAY],
   [TAG.PAYLOADDIGESTALGO, INT32],
   [TAG.PREUNTRANS, STRING],

@@ -19,6 +19,8 @@ describePackageFormatContract(rpmFormat, () => ({
   }),
   script: '%post',
   marker: 'MARQUEUR-SEC01',
+  withSetuid: buildRpm({ files: [{ name: './usr/bin/sudo', data: 'binaire', mode: 0o104755 }] }),
+  setuidPath: '/usr/bin/sudo',
   versions: ['1.0~rc1-1', '1:0.1-1'],
 }));
 
@@ -205,9 +207,11 @@ describe('parseRpm : métadonnées', () => {
     );
   });
 
-  it('refuse plus de fichiers que rpmMaxFiles (FORMAT_LIMIT_EXCEEDED)', async () => {
+  it('refuse plus de fichiers que maxInstalledFiles (FORMAT_LIMIT_EXCEEDED)', async () => {
     const files = [{ name: './a' }, { name: './b' }, { name: './c' }];
-    expect(await codeOf(buildRpm({ files }), { ...DEFAULT_LIMITS, rpmMaxFiles: 2 })).toBe('FORMAT_LIMIT_EXCEEDED');
+    expect(await codeOf(buildRpm({ files }), { ...DEFAULT_LIMITS, maxInstalledFiles: 2 })).toBe(
+      'FORMAT_LIMIT_EXCEEDED',
+    );
   });
 });
 

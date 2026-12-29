@@ -28,8 +28,8 @@ export interface FormatLimits {
   readonly rpmMaxIndexEntries: number;
   /** En-tête RPM : taille maximale de la zone de données. */
   readonly rpmMaxStoreBytes: number;
-  /** Nombre maximal de fichiers listés par un RPM. */
-  readonly rpmMaxFiles: number;
+  /** Nombre maximal de fichiers installés par un paquet (liste RPM, data.tar, données apk). */
+  readonly maxInstalledFiles: number;
   /** Fenêtre zstd maximale (log2), passée à `ZSTD_d_windowLogMax` (SEC-22). */
   readonly zstdWindowLog: number;
   /** Dictionnaire xz maximal (preset -9 d'xz, ADR-0015). */
@@ -46,7 +46,7 @@ export const DEFAULT_LIMITS: Readonly<FormatLimits> = Object.freeze({
   maxControlTextBytes: MiB,
   rpmMaxIndexEntries: 65_536,
   rpmMaxStoreBytes: 64 * MiB,
-  rpmMaxFiles: 500_000,
+  maxInstalledFiles: 500_000,
   zstdWindowLog: 27,
   xzMaxDictionaryBytes: 64 * MiB,
 });

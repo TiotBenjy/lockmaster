@@ -5,6 +5,7 @@
 import type { ParsedPackage } from '#domain/package.js';
 import { computeDigests } from '../common/digests.js';
 import { throwIfAborted } from '../common/errors.js';
+import { installedTar } from '../common/installed-tar.js';
 import type { ByteSource } from '../common/source.js';
 import type { InnerStream, PackageFormat, ParseOptions } from '../package-format.js';
 import { parseControl } from './control.js';
@@ -34,10 +35,9 @@ export async function* debInnerStreams(source: ByteSource, options: ParseOptions
   const layout = await readDebLayout(source, options);
   yield { name: 'control.tar', data: controlTarStream(source, layout.control, options) };
   const { member, compression } = layout.data;
-  yield {
-    name: 'data.tar',
-    data: decompressStream(source, member.offset, member.size, compression, options, Number.POSITIVE_INFINITY),
-  };
+  const data = decompressStream(source, member.offset, member.size, compression, options, Number.POSITIVE_INFINITY);
+  // dpkg-deb écrit data.tar avec GNU tar ou sa propre écriture, toujours terminées par deux blocs nuls.
+  yield { name: 'data.tar', ...installedTar(data, options.limits, true) };
 }
 
 export const debFormat = {

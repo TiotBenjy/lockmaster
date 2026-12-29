@@ -17,6 +17,8 @@ describePackageFormatContract(apkFormat, () => ({
   withScript: buildApk({ scripts: { '.post-install': SCRIPT } }),
   script: '.post-install',
   marker: 'MARQUEUR-SEC01',
+  withSetuid: buildApk({ dataFiles: [{ path: 'usr/bin/sudo', data: 'binaire', mode: 0o4755 }] }),
+  setuidPath: '/usr/bin/sudo',
   versions: ['1.0_rc1-r0', '1.0-r0'],
 }));
 

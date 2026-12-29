@@ -15,7 +15,7 @@ describe('limites par défaut (docs/02 §3.2)', () => {
       maxControlTextBytes: MiB,
       rpmMaxIndexEntries: 65_536,
       rpmMaxStoreBytes: 64 * MiB,
-      rpmMaxFiles: 500_000,
+      maxInstalledFiles: 500_000,
       zstdWindowLog: 27,
       xzMaxDictionaryBytes: 64 * MiB,
     });

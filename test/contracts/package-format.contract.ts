@@ -13,6 +13,9 @@ export interface PackageFormatFixtures {
   readonly withScript: Uint8Array;
   readonly script: string;
   readonly marker: string;
+  /** Paquet valide qui installe un fichier setuid root à `setuidPath`. */
+  readonly withSetuid: Uint8Array;
+  readonly setuidPath: string;
   /** Deux versions valides du format, la première strictement inférieure. */
   readonly versions: readonly [string, string];
 }
@@ -50,6 +53,21 @@ export function describePackageFormatContract(format: PackageFormat, fixtures: (
       }
       expect(seen.length).toBeGreaterThan(0);
       expect(seen.some((content) => content.includes(marker))).toBe(true);
+    });
+
+    it('relève les fichiers installés pendant la lecture des flux : un seul inventaire (SEC-02)', async () => {
+      const { withSetuid, setuidPath, plain } = fixtures();
+      const inventoryOf = async (bytes: Uint8Array) => {
+        const inventories = [];
+        for await (const stream of format.innerStreams(new BufferSource(bytes), options)) {
+          await collect(stream.data);
+          if (stream.inventory !== undefined) inventories.push(stream.inventory());
+        }
+        expect(inventories).toHaveLength(1);
+        return inventories[0];
+      };
+      expect((await inventoryOf(withSetuid))?.setuid).toEqual([setuidPath]);
+      expect(await inventoryOf(plain)).toMatchObject({ setuid: [], sensitivePaths: [], truncated: false });
     });
 
     it('refuse tout paquet tronqué avec une FormatError, jamais autre chose', async () => {

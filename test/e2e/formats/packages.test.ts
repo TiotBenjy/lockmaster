@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ContentInventory } from '#domain/content-inventory.js';
 import { apkFormat } from '#formats/apk/format.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
@@ -29,15 +30,43 @@ async function parse(format: PackageFormat, file: string, bytes: Uint8Array) {
   }
 }
 
-async function innerStreams(format: PackageFormat, bytes: Uint8Array): Promise<Map<string, Buffer>> {
-  const streams = new Map<string, Buffer>();
-  for await (const stream of format.innerStreams(new BufferSource(bytes), options)) {
-    const chunks: Uint8Array[] = [];
-    for await (const chunk of stream.data) chunks.push(chunk);
-    streams.set(stream.name, Buffer.concat(chunks));
-  }
-  return streams;
+interface Streams {
+  readonly streams: Map<string, Buffer>;
+  readonly inventory: ContentInventory | undefined;
 }
+
+async function innerStreams(format: PackageFormat, file: string, bytes: Uint8Array): Promise<Streams> {
+  const streams = new Map<string, Buffer>();
+  let inventory: ContentInventory | undefined;
+  try {
+    for await (const stream of format.innerStreams(new BufferSource(bytes), options)) {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of stream.data) chunks.push(chunk);
+      streams.set(stream.name, Buffer.concat(chunks));
+      if (stream.inventory !== undefined) inventory = stream.inventory();
+    }
+  } catch (error) {
+    throw new Error(`${file} : ${(error as Error).message}`);
+  }
+  return { streams, inventory };
+}
+
+/** Inventaire comparé à la liste de l'outil de référence : nombre d'entrées, fichiers setuid, capacités. */
+function inventoryFacts(inventory: ContentInventory | undefined) {
+  return {
+    entries: String(inventory?.entries),
+    setuid: [...(inventory?.setuid ?? [])].sort().join(','),
+    capabilities: [...(inventory?.capabilities ?? [])].sort().join(','),
+  };
+}
+
+/** Liste `a,b,c` triée produite par le conteneur (même forme qu'inventoryFacts). */
+const sortedList = (text = ''): string =>
+  text
+    .split(',')
+    .filter((item) => item !== '')
+    .sort()
+    .join(',');
 
 /** Lignes `champ|champ|...` produites par un script du conteneur. */
 const rows = (text: string): string[][] =>
@@ -74,7 +103,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update
 mkdir -p /pkgs /build/demo/DEBIAN /build/demo/usr/bin
 cd /pkgs
-apt-get -qq download hello bash base-files tzdata 2>/dev/null
+apt-get -qq download hello bash base-files tzdata passwd 2>/dev/null
 printf 'Package: demo\\nVersion: 1:2.0~rc1-3\\nArchitecture: all\\nMaintainer: Test <test@example.org>\\nDescription: demo\\n' > /build/demo/DEBIAN/control
 printf '#!/bin/sh\\nexit 0\\n' > /build/demo/DEBIAN/postinst
 printf '#!/bin/sh\\necho demo\\n' > /build/demo/usr/bin/demo
@@ -83,9 +112,11 @@ for z in gzip xz zstd none; do dpkg-deb --root-owner-group -Z"$z" --build /build
 
 const DEB_DESCRIBE = `cd /pkgs
 for f in *.deb; do
-  printf '%s|%s|%s|%s|%s|%s|%s\\n' "$f" "$(dpkg-deb -f "$f" Package)" "$(dpkg-deb -f "$f" Version)" \\
+  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s\\n' "$f" "$(dpkg-deb -f "$f" Package)" "$(dpkg-deb -f "$f" Version)" \\
     "$(dpkg-deb -f "$f" Architecture)" "$(sha256sum < "$f" | cut -d' ' -f1)" \\
-    "$(dpkg-deb --ctrl-tarfile "$f" | sha256sum | cut -d' ' -f1)" "$(dpkg-deb --fsys-tarfile "$f" | sha256sum | cut -d' ' -f1)"
+    "$(dpkg-deb --ctrl-tarfile "$f" | sha256sum | cut -d' ' -f1)" "$(dpkg-deb --fsys-tarfile "$f" | sha256sum | cut -d' ' -f1)" \\
+    "$(dpkg-deb --fsys-tarfile "$f" | tar -t | wc -l)" \\
+    "$(dpkg-deb --fsys-tarfile "$f" | tar -tv | awk '$1 ~ /^-..[sS]/ { sub(/^\\./, "", $6); print $6 }' | paste -sd, -)"
 done`;
 
 describe.each(['DEBIAN_12', 'DEBIAN_13'])('.deb réels (%s)', (image) => {
@@ -93,8 +124,8 @@ describe.each(['DEBIAN_12', 'DEBIAN_13'])('.deb réels (%s)', (image) => {
 
   it('lit chaque paquet comme dpkg-deb, flux internes compris', async () => {
     const { container, rows: packages } = fixture();
-    expect(packages.length).toBe(8);
-    for (const [file = '', name, version, arch, digest, control, data] of packages) {
+    expect(packages.length).toBe(9);
+    for (const [file = '', name, version, arch, digest, control, data, entries, setuid] of packages) {
       const bytes = await container.read(`/pkgs/${file}`);
       const parsed = await parse(debFormat, file, bytes);
       expect({
@@ -104,9 +135,16 @@ describe.each(['DEBIAN_12', 'DEBIAN_13'])('.deb réels (%s)', (image) => {
         arch: parsed.arch,
         sha256: parsed.digests.sha256,
       }).toEqual({ file, name, version, arch, sha256: digest });
-      const streams = await innerStreams(debFormat, bytes);
+      const { streams, inventory } = await innerStreams(debFormat, file, bytes);
       expect([file, sha256(streams.get('control.tar') ?? Buffer.alloc(0))]).toEqual([file, control]);
       expect([file, sha256(streams.get('data.tar') ?? Buffer.alloc(0))]).toEqual([file, data]);
+      expect({ file, ...inventoryFacts(inventory) }).toEqual({
+        file,
+        entries,
+        setuid: sortedList(setuid),
+        capabilities: '',
+      });
+      if (file.startsWith('passwd_')) expect(inventory?.setuid).toContain('/usr/bin/passwd');
       if (file.startsWith('demo-')) expect(parsed.maintainerScripts).toContain('postinst');
     }
   });
@@ -134,7 +172,7 @@ exit 0
 const RPM_SETUP = `set -e
 dnf -y -q install dnf-plugins-core rpm-build createrepo_c >/dev/null
 mkdir -p /pkgs /build
-dnf -q download --destdir /pkgs bash setup tzdata libzstd >/dev/null
+dnf -q download --destdir /pkgs bash setup tzdata libzstd passwd iputils >/dev/null
 cat > /build/demo.spec <<'SPEC'
 ${RPM_SPEC}SPEC
 for payload in w9.gzdio w6.xzdio w19.zstdio w9.bzdio w0.ufdio; do
@@ -145,9 +183,12 @@ createrepo_c -q --general-compress-type=gz /pkgs`;
 
 const RPM_DESCRIBE = `cd /pkgs
 for f in *.rpm; do
-  printf '%s|%s|%s|%s|%s\\n' "$f" "$(rpm -qp --nosignature --qf '%{NAME}' "$f")" \\
+  printf '%s|%s|%s|%s|%s|%s|%s|%s\\n' "$f" "$(rpm -qp --nosignature --qf '%{NAME}' "$f")" \\
     "$(rpm -qp --nosignature --qf '%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}' "$f")" \\
-    "$(rpm -qp --nosignature --qf '%{ARCH}' "$f")" "$(rpm2cpio "$f" | sha256sum | cut -d' ' -f1)"
+    "$(rpm -qp --nosignature --qf '%{ARCH}' "$f")" "$(rpm2cpio "$f" | sha256sum | cut -d' ' -f1)" \\
+    "$(rpm -qp --nosignature --qf '[%{FILENAMES}\\n]' "$f" | wc -l)" \\
+    "$(rpm -qp --nosignature --qf '[%{FILEMODES:perms} %{FILENAMES}\\n]' "$f" | awk '$1 ~ /^-..[sS]/ { print $2 }' | paste -sd, -)" \\
+    "$(rpm -qp --nosignature --qf '[%{FILECAPS}|%{FILENAMES}\\n]' "$f" | awk -F'|' '$1 != "" && $1 != "(none)" { print $2 }' | paste -sd, -)"
 done`;
 
 interface PrimaryEntry {
@@ -180,9 +221,9 @@ describe.each(['ROCKY_9', 'ROCKY_10'])('.rpm réels (%s)', (image) => {
     const { container, rows: packages } = fixture();
     // dnf download peut tirer plus d'un paquet par nom (autre architecture) : au moins les 4 demandés.
     expect(packages.filter(([file = '']) => file.startsWith('demo-')).length).toBe(5);
-    expect(packages.length).toBeGreaterThanOrEqual(9);
+    expect(packages.length).toBeGreaterThanOrEqual(11);
     const primary = readPrimary(await container.sh('zcat /pkgs/repodata/*-primary.xml.gz'));
-    for (const [file = '', name, version, arch, payload] of packages) {
+    for (const [file = '', name, version, arch, payload, entries, setuid, capabilities] of packages) {
       const bytes = await container.read(`/pkgs/${file}`);
       const parsed = await parse(rpmFormat, file, bytes);
       const entry = primary.get(file);
@@ -199,8 +240,15 @@ describe.each(['ROCKY_9', 'ROCKY_10'])('.rpm réels (%s)', (image) => {
         start: parsed.headerRange?.start,
         end: parsed.headerRange?.end,
       }).toEqual({ file, ...entry });
-      const streams = await innerStreams(rpmFormat, bytes);
+      const { streams, inventory } = await innerStreams(rpmFormat, file, bytes);
       expect([file, sha256(streams.get('payload.cpio') ?? Buffer.alloc(0))]).toEqual([file, payload]);
+      expect({ file, ...inventoryFacts(inventory) }).toEqual({
+        file,
+        entries,
+        setuid: sortedList(setuid),
+        capabilities: sortedList(capabilities),
+      });
+      if (file.startsWith('passwd-')) expect(inventory?.setuid).toContain('/usr/bin/passwd');
       if (file.startsWith('demo-')) expect(parsed.maintainerScripts.length).toBeGreaterThan(0);
     }
   });
@@ -209,11 +257,14 @@ describe.each(['ROCKY_9', 'ROCKY_10'])('.rpm réels (%s)', (image) => {
 const APK_SETUP = `set -e
 apk update -q
 mkdir -p /pkgs
-apk fetch -q -o /pkgs busybox musl zlib bash ca-certificates
+apk fetch -q -o /pkgs busybox musl zlib bash ca-certificates sudo
 apk index -q --allow-untrusted -o /tmp/APKINDEX.tar.gz /pkgs/*.apk`;
 
 const APK_DESCRIBE = `cd /pkgs
-for f in *.apk; do printf '%s\\n' "$f"; done`;
+for f in *.apk; do
+  printf '%s|%s|%s\\n' "$f" "$(tar -tzf "$f" | grep -cv '^\\.')" \\
+    "$(tar -tvzf "$f" | awk '$1 ~ /^-..[sS]/ && $6 !~ /^\\./ { print "/" $6 }' | paste -sd, -)"
+done`;
 
 /** Blocs de l'APKINDEX (apk index) par nom de paquet. */
 function readApkIndex(text: string): Map<string, Record<string, string>> {
@@ -230,9 +281,9 @@ describe.each(['ALPINE_3_20', 'ALPINE_3_22'])('.apk réels (%s)', (image) => {
 
   it('lit chaque paquet comme apk index, identifiant C: compris', async () => {
     const { container, rows: packages } = fixture();
-    expect(packages.length).toBe(5);
+    expect(packages.length).toBe(6);
     const index = readApkIndex(await container.sh('tar -xzOf /tmp/APKINDEX.tar.gz APKINDEX'));
-    for (const [file = ''] of packages) {
+    for (const [file = '', entries, setuid] of packages) {
       const bytes = await container.read(`/pkgs/${file}`);
       const parsed = await parse(apkFormat, file, bytes);
       const fields = index.get(parsed.name);
@@ -255,7 +306,14 @@ describe.each(['ALPINE_3_20', 'ALPINE_3_22'])('.apk réels (%s)', (image) => {
       expect(parsed.signatures).toHaveLength(1);
       expect(['RSA', 'RSA256']).toContain(parsed.signatures?.[0]?.algorithm);
       // Contrôle et données décompressés : la fin exacte de la décompression du fichier entier.
-      const streams = await innerStreams(apkFormat, bytes);
+      const { streams, inventory } = await innerStreams(apkFormat, file, bytes);
+      expect({ file, ...inventoryFacts(inventory) }).toEqual({
+        file,
+        entries,
+        setuid: sortedList(setuid),
+        capabilities: '',
+      });
+      if (file.startsWith('sudo-')) expect(inventory?.setuid).toContain('/usr/bin/sudo');
       const ours = Buffer.concat([
         streams.get('control.tar') ?? Buffer.alloc(0),
         streams.get('data.tar') ?? Buffer.alloc(0),
