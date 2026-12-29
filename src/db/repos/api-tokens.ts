@@ -59,6 +59,11 @@ export function findApiTokenByHash(db: Db, tokenHash: string): ApiTokenOwner | u
   return { ...row, scopes: readScopes(row.scopes), disabled: row.disabled !== 0 };
 }
 
+/** Compte propriétaire d'un jeton, par identifiant ; undefined si le jeton est inconnu. */
+export function findApiTokenOwner(db: Db, tokenId: string): string | undefined {
+  return first(db, qb.selectFrom('api_token').select('user_id').where('id', '=', tokenId))?.user_id;
+}
+
 export function touchApiToken(db: Db, tokenId: string, at: number): void {
   run(db, qb.updateTable('api_token').set({ last_used_at: at }).where('id', '=', tokenId));
 }

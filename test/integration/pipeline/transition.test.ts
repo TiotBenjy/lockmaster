@@ -25,8 +25,8 @@ const T0 = 1_767_000_000_000;
 let signer: TestSigner;
 let fx: PublishFixture;
 let clock = T0;
-const UPLOADER = uploader('compte-ci', 'token:01KDH0000000000000000000T1');
-const REVIEWER = 'compte-revue';
+const UPLOADER = uploader('01KDH0000000000000000000DP', 'token:01KDH0000000000000000000T1');
+const REVIEWER = '01KDH0000000000000000000RV';
 const REASON = 'justification suffisamment longue pour le trigger';
 
 beforeAll(async () => {
@@ -65,7 +65,9 @@ function transition(
   extra: { decision?: DecisionInput; details?: Record<string, unknown> } = {},
 ): string {
   clock += 1000;
-  return tx(fx.db, (t) => transitionPackage(t, deps(), { packageId, event, actor: 'system', now: clock, ...extra }));
+  // Une décision humaine est prise par le compte authentifié lui-même ; le pipeline agit en `system`.
+  const actor = extra.decision?.decidedBy || 'system';
+  return tx(fx.db, (t) => transitionPackage(t, deps(), { packageId, event, actor, now: clock, ...extra }));
 }
 
 function scanned(
@@ -294,6 +296,22 @@ describe('transitionPackage : auteur des décisions humaines', () => {
     transition(id, 'policy_review', policy('review'));
     expect(await codeOf(() => transition(id, 'human_allow', human('allow', decidedBy)))).toBe('REVIEW_ACTOR_INVALID');
     expect(findPackageById(fx.db, id)?.state).toBe('pending_review');
+  });
+
+  it('refuse une décision dont l acteur authentifié n est pas l auteur', async () => {
+    const id = await scannedPackage();
+    transition(id, 'policy_review', policy('review'));
+    const usurped = () =>
+      tx(fx.db, (t) =>
+        transitionPackage(t, deps(), {
+          packageId: id,
+          event: 'human_allow',
+          actor: UPLOADER.actor,
+          now: clock + 1000,
+          ...human('allow'),
+        }),
+      );
+    expect(await codeOf(usurped)).toBe('REVIEW_ACTOR_INVALID');
   });
 
   it('refuse une décision humaine d un compte désactivé', async () => {

@@ -1,4 +1,5 @@
 import { isActiveAccount } from '#db/repos/accounts.js';
+import { findApiTokenOwner } from '#db/repos/api-tokens.js';
 import { insertDecision } from '#db/repos/decisions.js';
 import type { DecisionSource, Verdict } from '#db/repos/decisions.types.js';
 import { findPackageById, updatePackageState } from '#db/repos/packages.js';
@@ -45,12 +46,18 @@ const REJECTION_CAUSES: Partial<Record<PipelineEvent, RejectionKind>> = {
 /** Un verdict de politique ne se rend qu'après validation, antivirus et analyse CVE (invariant 1). */
 const POLICY_EVENTS = new Set<PipelineEvent>(['policy_allow', 'policy_review', 'policy_block']);
 const REQUIRED_SCANNERS: readonly ScannerName[] = ['format', 'clamav', 'grype'];
+const TOKEN_ACTOR_PREFIX = 'token:';
 
 function conflict(reason: string): LockmasterError {
   return new LockmasterError('PKG_STATE_CONFLICT', `transition d état interdite : ${reason}`);
 }
 
-function checkDecision(t: Tx, event: PipelineEvent, decision: DecisionInput | undefined): DecisionSource | null {
+function checkDecision(
+  t: Tx,
+  event: PipelineEvent,
+  actor: string,
+  decision: DecisionInput | undefined,
+): DecisionSource | null {
   const rule = DECISION_RULES[event];
   if (rule === undefined) {
     if (decision !== undefined) throw conflict('décision inattendue pour cet événement');
@@ -69,7 +76,17 @@ function checkDecision(t: Tx, event: PipelineEvent, decision: DecisionInput | un
   if (author === undefined || author === '' || !isActiveAccount(t, author)) {
     throw new LockmasterError('REVIEW_ACTOR_INVALID', 'auteur de la décision inconnu ou désactivé');
   }
+  if (!actsFor(t, actor, author)) {
+    throw new LockmasterError('REVIEW_ACTOR_INVALID', 'acteur authentifié différent de l auteur de la décision');
+  }
   return rule.source;
+}
+
+/** L'acteur d'audit est l'auteur lui-même, ou l'un de ses jetons d'API (`token:<id>`). */
+function actsFor(t: Tx, actor: string, accountId: string): boolean {
+  if (actor === accountId) return true;
+  if (!actor.startsWith(TOKEN_ACTOR_PREFIX)) return false;
+  return findApiTokenOwner(t, actor.slice(TOKEN_ACTOR_PREFIX.length)) === accountId;
 }
 
 /** Chaque analyse requise a eu lieu depuis le début de la validation, et aucune n'a échoué. */
@@ -133,7 +150,7 @@ export function transitionPackage(t: Tx, deps: TransitionDeps, input: Transition
   if (current === undefined) throw new LockmasterError('PKG_NOT_FOUND', 'paquet inconnu');
   const to = nextState(current.state, input.event, current.rejection ?? undefined);
   if (to === null) throw conflict(`${input.event} depuis ${current.state}`);
-  const source = checkDecision(t, input.event, input.decision);
+  const source = checkDecision(t, input.event, input.actor, input.decision);
   checkScans(t, current, input.event);
   const rejection = rejectionAfter(current, input.event, to);
   let validationStartedAt = current.validationStartedAt;
