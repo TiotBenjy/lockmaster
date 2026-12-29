@@ -224,6 +224,7 @@ describe('lockmaster init', () => {
       expect(db.prepare('SELECT version, name FROM schema_migration').all()).toEqual([
         { version: 1, name: 'init' },
         { version: 2, name: 'audit_chain' },
+        { version: 3, name: 'package_state' },
       ]);
       db.prepare("INSERT INTO schema_migration (version, name, sha256, applied_at) VALUES (99, 'futur', 'x', 0)").run();
     } finally {

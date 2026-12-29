@@ -229,8 +229,8 @@ describe('décisions : aucune suppression, donc aucun remplacement', () => {
       'f'.repeat(64),
     );
     run(
-      `INSERT INTO package_version (id, repo_id, artifact, name, version, arch, metadata, state, origin, uploaded_by, created_at, updated_at)
-       VALUES ('p', 'r', ?, 'hello', '1.0', 'amd64', '{}', 'rejected', 'upload', 'u', 0, 0)`,
+      `INSERT INTO package_version (id, repo_id, artifact, name, version, arch, metadata, state, rejection, origin, uploaded_by, created_at, updated_at)
+       VALUES ('p', 'r', ?, 'hello', '1.0', 'amd64', '{}', 'rejected', 'policy', 'upload', 'u', 0, 0)`,
       'f'.repeat(64),
     );
     run(
@@ -281,7 +281,7 @@ describe('migration 0002 sur une base au schéma 1 remplie', () => {
       old
         .prepare("INSERT INTO audit_checkpoint (seq, hash, signature, at) VALUES (1, ?, 'ancienne', 0)")
         .run(first.hash);
-      expect(migrateDatabase(old, NOW)).toEqual(['0002_audit_chain']);
+      expect(migrateDatabase(old, NOW)).toEqual(['0002_audit_chain', '0003_package_state']);
       expect(old.pragma('integrity_check', { simple: true })).toBe('ok');
       expect(old.pragma('foreign_key_check')).toEqual([]);
       expect(old.prepare('SELECT seq, key_id FROM audit_checkpoint').all()).toEqual([{ seq: 1, key_id: null }]);

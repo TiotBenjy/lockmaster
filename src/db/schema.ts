@@ -68,6 +68,10 @@ export interface PackageVersionTable {
   uploaded_by: string | null;
   created_at: number;
   updated_at: number;
+  /** 0003 : cause d'un rejet, obligatoire dans l'état rejected. */
+  rejection: Generated<'format' | 'malware' | 'policy' | 'human' | null>;
+  /** 0003 : début de la dernière validation. */
+  validation_started_at: Generated<number | null>;
 }
 
 export interface PackageRelationTable {
