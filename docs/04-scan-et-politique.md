@@ -10,7 +10,7 @@ stateDiagram-v2
   validating --> error : timeout de parsing / erreur interne (job de reprise)
   validating --> scanning
   scanning --> error : scanner indisponible / timeout (job de reprise)
-  error --> scanning : reprise
+  error --> validating : reprise (toujours depuis la validation)
   scanning --> rejected : malware (ClamAV FOUND), jamais levable
   scanning --> approved : politique allow | warn
   scanning --> pending_review : politique review
@@ -27,8 +27,11 @@ stateDiagram-v2
 
 - Un paquet `approved` est ajouté à son canal d'entrée (par défaut le premier canal du dépôt)
   et déclenche une publication. Les autres canaux sont atteints par **promotion**.
-- Implémentation : `src/pipeline/state.ts` (table de transitions pure) +
-  `src/pipeline/run.ts` (orchestration, un job par paquet, reprenable après redémarrage).
+- Implémentation : `src/pipeline/state.ts` (table de transitions pure), `src/pipeline/transition.ts`
+  (seule voie de changement d'état : état relu dans la transaction, mise à jour conditionnelle, audit
+  `pkg.state`) et `src/pipeline/run.ts` (orchestration, un job par paquet, reprenable après redémarrage).
+- Une reprise après `error` repart toujours de la validation : aucune étape n'est sautée. Un rejet pour
+  malware ou pour format invalide ne se lève jamais (`lift_block` refusé).
 - Chaque étape écrit un `scan_run` et une entrée d'audit dans la même transaction que la transition.
 
 ## 2. Étapes
