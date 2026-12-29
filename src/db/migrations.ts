@@ -2,6 +2,7 @@ import { applyMigrations, type Migration } from '#system/sqlite-migrations.js';
 import type { Db } from './connection.js';
 import init from './migrations/0001_init.sql';
 import auditChain from './migrations/0002_audit_chain.sql';
+import packageState from './migrations/0003_package_state.sql';
 
 // Migrations de la base de l'application, embarquées dans le bundle (ADR-0002). Une migration
 // fusionnée n'est jamais modifiée : son empreinte est vérifiée à chaque ouverture.
@@ -9,6 +10,7 @@ import auditChain from './migrations/0002_audit_chain.sql';
 export const APP_MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'init', sql: init },
   { version: 2, name: 'audit_chain', sql: auditChain },
+  { version: 3, name: 'package_state', sql: packageState },
 ];
 
 /** Applique les migrations en attente ; rend leurs noms. */

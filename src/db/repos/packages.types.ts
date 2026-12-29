@@ -1,3 +1,4 @@
+import type { Selectable } from 'kysely';
 import type { ParsedPackage } from '#domain/package.js';
 import type { PackageVersionTable } from '../schema.js';
 
@@ -5,6 +6,7 @@ import type { PackageVersionTable } from '../schema.js';
 // packages.ts.
 
 export type PackageState = PackageVersionTable['state'];
+export type RejectionCause = NonNullable<Selectable<PackageVersionTable>['rejection']>;
 
 export interface PackageRecord {
   id: string;
@@ -17,6 +19,10 @@ export interface PackageRecord {
   uploadedBy: string | null;
   createdAt: number;
   updatedAt: number;
+  /** Cause du rejet (état rejected, conservée à la suppression). */
+  rejection: RejectionCause | null;
+  /** Début de la dernière validation. */
+  validationStartedAt: number | null;
 }
 
 export interface NewPackage {
@@ -34,6 +40,16 @@ export interface PackageVariant {
   version: string;
   artifact: string;
   sourceName: string | null;
+}
+
+/** Changement d'état conditionnel : appliqué seulement si l'état vaut encore `from`. */
+export interface PackageStateChange {
+  id: string;
+  from: PackageState;
+  to: PackageState;
+  rejection: RejectionCause | null;
+  validationStartedAt: number | null;
+  now: number;
 }
 
 export interface PackageIdentity {

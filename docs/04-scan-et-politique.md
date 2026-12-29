@@ -10,14 +10,16 @@ stateDiagram-v2
   validating --> error : timeout de parsing / erreur interne (job de reprise)
   validating --> scanning
   scanning --> error : scanner indisponible / timeout (job de reprise)
-  error --> scanning : reprise
+  error --> validating : reprise (toujours depuis la validation)
   scanning --> rejected : malware (ClamAV FOUND), jamais levable
+  pending_review --> rejected : malware détecté après coup, jamais levable
+  approved --> rejected : malware détecté après coup, jamais levable (retrait des cibles)
   scanning --> approved : politique allow | warn
   scanning --> pending_review : politique review
   scanning --> rejected : politique block
   pending_review --> approved : décision humaine allow (justifiée, 4 yeux)
   pending_review --> rejected : décision humaine block
-  rejected --> pending_review : levée de blocage CVE (justifiée, 4 yeux), pas pour malware
+  rejected --> pending_review : levée de blocage CVE (justifiée, 4 yeux), pas pour malware ni format
   approved --> pending_review : re-matching CVE quotidien -> nouvelle CVE bloquante (option « retirer »)
   approved --> deleted
   rejected --> deleted
@@ -27,8 +29,11 @@ stateDiagram-v2
 
 - Un paquet `approved` est ajouté à son canal d'entrée (par défaut le premier canal du dépôt)
   et déclenche une publication. Les autres canaux sont atteints par **promotion**.
-- Implémentation : `src/pipeline/state.ts` (table de transitions pure) +
-  `src/pipeline/run.ts` (orchestration, un job par paquet, reprenable après redémarrage).
+- Implémentation : `src/pipeline/state.ts` (table de transitions pure), `src/pipeline/transition.ts`
+  (seule voie de changement d'état : état relu dans la transaction, mise à jour conditionnelle, audit
+  `pkg.state`) et `src/pipeline/run.ts` (orchestration, un job par paquet, reprenable après redémarrage).
+- Une reprise après `error` repart toujours de la validation : aucune étape n'est sautée. Un rejet pour
+  malware ou pour format invalide ne se lève jamais (`lift_block` refusé).
 - Chaque étape écrit un `scan_run` et une entrée d'audit dans la même transaction que la transition.
 
 ## 2. Étapes
@@ -178,7 +183,9 @@ Si le verdict devient plus sévère :
 - `notify` (défaut) : notification + bannière, le paquet reste publié ;
 - `retire` (option par dépôt) : retrait du canal (nouvelle génération), **suppression immédiate du
   fichier sur toutes les cibles** de publication, générations et snapshots qui le contenaient marqués
-  `purged` (ADR-0003), puis `pending_review`. Toujours appliqué pour un malware détecté après coup.
+  `purged` (ADR-0003), puis `pending_review`.
+Un malware détecté après coup (nouvelle signature ClamAV) mène toujours au retrait et à l'état `rejected`
+(cause `malware`), jamais à `pending_review` : ce rejet ne se lève pas.
 Un rapport « nouveaux CVE dans le catalogue publié » est disponible dans l'UI et par e-mail.
 
 ## 6. Mises à jour des bases

@@ -47,6 +47,8 @@ const DECLARED = {
     'uploaded_by',
     'created_at',
     'updated_at',
+    'rejection',
+    'validation_started_at',
   ],
   package_relation: ['package_id', 'kind', 'alt_group', 'name', 'op', 'version'],
   channel_entry: ['channel_id', 'package_id', 'added_at', 'added_by'],

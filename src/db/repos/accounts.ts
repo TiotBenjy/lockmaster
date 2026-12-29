@@ -34,6 +34,12 @@ export function createLocalAccount(db: Db, account: NewLocalAccount): void {
   );
 }
 
+/** Vrai si le compte existe et n'est pas désactivé localement (auteur d'une décision humaine). */
+export function isActiveAccount(db: Db, id: string): boolean {
+  const row = first(db, qb.selectFrom('account').select('disabled').where('id', '=', id));
+  return row !== undefined && row.disabled === 0;
+}
+
 /** Recherche insensible à la casse (colonne COLLATE NOCASE). */
 export function findAccountByUsername(db: Db, username: string) {
   return first(
