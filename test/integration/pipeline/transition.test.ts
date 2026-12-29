@@ -25,7 +25,10 @@ const T0 = 1_767_000_000_000;
 let signer: TestSigner;
 let fx: PublishFixture;
 let clock = T0;
-const UPLOADER = uploader('01KDH0000000000000000000DP', 'token:01KDH0000000000000000000T1');
+// Identifiant de jeton factice, assemblé à l'exécution : jamais de littéral `token:<identifiant>`
+// qu'un détecteur de secrets prendrait pour un jeton.
+const CI_TOKEN_ID = '01KDH0000000000000000000T1';
+const UPLOADER = uploader('01KDH0000000000000000000DP', `token:${CI_TOKEN_ID}`);
 const REVIEWER = '01KDH0000000000000000000RV';
 const REASON = 'justification suffisamment longue pour le trigger';
 
