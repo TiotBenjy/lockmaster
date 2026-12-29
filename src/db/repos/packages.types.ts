@@ -36,6 +36,14 @@ export interface PackageVariant {
   sourceName: string | null;
 }
 
+/** Changement d'état conditionnel : appliqué seulement si l'état vaut encore `from`. */
+export interface PackageStateChange {
+  id: string;
+  from: PackageState;
+  to: PackageState;
+  now: number;
+}
+
 export interface PackageIdentity {
   repoId: string;
   name: string;

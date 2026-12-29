@@ -4,7 +4,13 @@ import type { Db } from '../connection.js';
 import { all, first, qb, run } from '../query.js';
 import type { PackageVersionTable } from '../schema.js';
 import type { Tx } from '../tx.js';
-import type { NewPackage, PackageIdentity, PackageRecord, PackageVariant } from './packages.types.js';
+import type {
+  NewPackage,
+  PackageIdentity,
+  PackageRecord,
+  PackageStateChange,
+  PackageVariant,
+} from './packages.types.js';
 
 // Paquets reçus. L'identité d'un paquet est (dépôt, nom, version, architecture) lue dans son contenu
 // (S10) ; un même contenu (sha256) ne crée qu'un artefact.
@@ -75,6 +81,16 @@ export function findPackageById(db: Db, id: string): PackageRecord | undefined {
   const row = first(db, qb.selectFrom('package_version').selectAll().where('id', '=', id));
   if (row === undefined) return undefined;
   return toRecord(row);
+}
+
+/** Change l'état seulement s'il vaut encore `from` ; rend faux sinon (transition concurrente). */
+export function updatePackageState(t: Tx, change: PackageStateChange): boolean {
+  const query = qb
+    .updateTable('package_version')
+    .set({ state: change.to, updated_at: change.now })
+    .where('id', '=', change.id)
+    .where('state', '=', change.from);
+  return run(t, query).changes === 1;
 }
 
 export function findPackageByIdentity(db: Db, identity: PackageIdentity): PackageRecord | undefined {
