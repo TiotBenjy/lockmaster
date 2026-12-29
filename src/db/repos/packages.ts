@@ -74,6 +74,8 @@ function toRecord(row: Selectable<PackageVersionTable>): PackageRecord {
     uploadedBy: row.uploaded_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    rejection: row.rejection,
+    validationStartedAt: row.validation_started_at,
   };
 }
 
@@ -83,11 +85,19 @@ export function findPackageById(db: Db, id: string): PackageRecord | undefined {
   return toRecord(row);
 }
 
-/** Change l'état seulement s'il vaut encore `from` ; rend faux sinon (transition concurrente). */
+/**
+ * Change l'état seulement s'il vaut encore `from` ; rend faux sinon (transition concurrente). La cause du
+ * rejet et le début de validation sont écrits tels quels (triggers de 0003_package_state).
+ */
 export function updatePackageState(t: Tx, change: PackageStateChange): boolean {
   const query = qb
     .updateTable('package_version')
-    .set({ state: change.to, updated_at: change.now })
+    .set({
+      state: change.to,
+      updated_at: change.now,
+      rejection: change.rejection,
+      validation_started_at: change.validationStartedAt,
+    })
     .where('id', '=', change.id)
     .where('state', '=', change.from);
   return run(t, query).changes === 1;

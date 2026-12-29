@@ -3,36 +3,45 @@ import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import type { PasswordHash } from '#crypto/password.js';
 import { createLocalAccount } from '#db/repos/accounts.js';
 import { findPackageById } from '#db/repos/packages.js';
+import { insertScanRun } from '#db/repos/scans.js';
+import type { ScannerName } from '#db/repos/scans.types.js';
 import { tx } from '#db/tx.js';
+import { createIdGenerator } from '#domain/id.js';
 import { ingestPackage } from '#pipeline/ingest.js';
+import type { PipelineEvent } from '#pipeline/state.types.js';
 import { transitionPackage } from '#pipeline/transition.js';
-import type { TransitionInput } from '#pipeline/transition.types.js';
+import type { DecisionInput } from '#pipeline/transition.types.js';
+import { FakeRandom } from '#test/fakes/random.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { ingestDeps, uploader } from '#test/helpers/ingest.js';
 import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
-// Transition d'état en base (docs/04 §1) : l'état courant est relu dans la transaction, la table pure
-// décide, la mise à jour est conditionnelle et l'entrée d'audit est écrite dans la même transaction
-// (invariant 9). Une transition interdite ne change rien et n'écrit aucune entrée.
+// Transition d'état en base (docs/04 §1) : état et cause du rejet relus dans la transaction, décision
+// insérée par la transition (4 yeux), verdict de politique subordonné aux trois analyses de la validation
+// en cours, audit dans la même transaction (invariant 9). Une transition refusée n'écrit rien.
 
-const NOW = 1_767_000_000_000;
+const T0 = 1_767_000_000_000;
 let signer: TestSigner;
 let fx: PublishFixture;
+let clock = T0;
 const UPLOADER = uploader('compte-ci', 'token:01KDH0000000000000000000T1');
+const REVIEWER = 'compte-revue';
+const REASON = 'justification suffisamment longue pour le trigger';
 
 beforeAll(async () => {
   signer = await startTestSigner({ now: () => new Date() });
 });
 afterAll(() => signer.stop());
 beforeEach(async () => {
+  clock = T0;
   fx = await createPublishFixture(signer);
-  createLocalAccount(fx.db, {
-    id: UPLOADER.userId,
-    username: 'ci',
-    passwordHash: 'scrypt$x' as PasswordHash,
-    now: NOW,
-  });
+  for (const [id, username] of [
+    [UPLOADER.userId, 'ci'],
+    [REVIEWER, 'revue'],
+  ] as const) {
+    createLocalAccount(fx.db, { id, username, passwordHash: 'scrypt$x' as PasswordHash, now: T0 });
+  }
 });
 afterEach(() => fx.close());
 
@@ -45,15 +54,62 @@ async function receivedPackage(): Promise<string> {
   return result.packageId;
 }
 
-function transition(input: Omit<TransitionInput, 'actor' | 'now'>): string {
-  const recorder = new SqliteAuditLog(fx.db);
-  return tx(fx.db, (t) => transitionPackage(t, recorder, { actor: 'system', now: NOW, ...input }));
+const deps = () => ({
+  recorder: new SqliteAuditLog(fx.db),
+  newId: createIdGenerator({ now: () => new Date(clock) }, new FakeRandom('transition')),
+});
+
+function transition(
+  packageId: string,
+  event: PipelineEvent,
+  extra: { decision?: DecisionInput; details?: Record<string, unknown> } = {},
+): string {
+  clock += 1000;
+  return tx(fx.db, (t) => transitionPackage(t, deps(), { packageId, event, actor: 'system', now: clock, ...extra }));
 }
 
-function stateEvents(): Array<{ target: string; details: string }> {
-  return fx.db
-    .prepare("SELECT target, details FROM audit_event WHERE action = 'pkg.state' ORDER BY seq")
-    .all() as Array<{ target: string; details: string }>;
+function scanned(packageId: string, scanners: readonly ScannerName[] = ['format', 'clamav', 'grype']): void {
+  clock += 1000;
+  tx(fx.db, (t) => {
+    for (const scanner of scanners) {
+      insertScanRun(t, {
+        id: `scan-${scanner}-${clock}`,
+        packageId,
+        scanner,
+        scannerVersion: null,
+        dbVersion: null,
+        status: 'pass',
+        summary: {},
+        startedAt: clock,
+        finishedAt: clock,
+      });
+    }
+  });
+}
+
+const policy = (verdict: DecisionInput['verdict']): { decision: DecisionInput } => ({
+  decision: { verdict, ruleId: 'regle-test', reason: 'politique' },
+});
+const human = (verdict: DecisionInput['verdict'], decidedBy = REVIEWER, reason = REASON) => ({
+  decision: { verdict, decidedBy, reason },
+});
+
+/** Paquet en état scanning, les trois analyses réussies. */
+async function scannedPackage(): Promise<string> {
+  const id = await receivedPackage();
+  transition(id, 'start_validation');
+  transition(id, 'start_scanning');
+  scanned(id);
+  return id;
+}
+
+function stateEvents(): Array<Record<string, unknown>> {
+  const rows = fx.db.prepare("SELECT details FROM audit_event WHERE action = 'pkg.state' ORDER BY seq").all();
+  return rows.map((row) => JSON.parse((row as { details: string }).details) as Record<string, unknown>);
+}
+
+function decisions(id: string): unknown[] {
+  return fx.db.prepare('SELECT verdict, source, actor FROM decision WHERE package_id = ? ORDER BY created_at').all(id);
 }
 
 async function codeOf(action: () => unknown): Promise<string> {
@@ -65,51 +121,155 @@ async function codeOf(action: () => unknown): Promise<string> {
   }
 }
 
-describe('transitionPackage', () => {
-  it('applique une transition permise et l audite dans la même transaction', async () => {
+describe('transitionPackage : états et audit', () => {
+  it('applique une transition permise, note le début de validation et l audite', async () => {
     const id = await receivedPackage();
-    expect(transition({ packageId: id, event: 'start_validation' })).toBe('validating');
-    expect(findPackageById(fx.db, id)?.state).toBe('validating');
-    const events = stateEvents();
-    expect(events).toHaveLength(1);
-    expect(events[0]?.target).toBe(id);
-    expect(JSON.parse(events[0]?.details ?? '{}')).toMatchObject({
-      from: 'received',
-      to: 'validating',
-      event: 'start_validation',
-    });
+    expect(transition(id, 'start_validation')).toBe('validating');
+    expect(findPackageById(fx.db, id)).toMatchObject({ state: 'validating', validationStartedAt: clock });
+    expect(stateEvents()).toEqual([
+      expect.objectContaining({ from: 'received', to: 'validating', event: 'start_validation' }),
+    ]);
   });
 
   it('refuse une transition interdite sans rien changer ni auditer', async () => {
     const id = await receivedPackage();
-    expect(await codeOf(() => transition({ packageId: id, event: 'policy_allow' }))).toBe('PKG_STATE_CONFLICT');
+    expect(await codeOf(() => transition(id, 'start_scanning'))).toBe('PKG_STATE_CONFLICT');
     expect(findPackageById(fx.db, id)?.state).toBe('received');
     expect(stateEvents()).toEqual([]);
   });
 
   it('refuse un paquet inconnu', async () => {
-    expect(await codeOf(() => transition({ packageId: 'inconnu', event: 'start_validation' }))).toBe('PKG_NOT_FOUND');
+    expect(await codeOf(() => transition('inconnu', 'start_validation'))).toBe('PKG_NOT_FOUND');
   });
 
-  it('une même transition ne se joue qu une fois (approbation traitable deux fois, S7)', async () => {
+  it('une même transition ne se joue qu une fois (S7)', async () => {
     const id = await receivedPackage();
-    transition({ packageId: id, event: 'start_validation' });
-    expect(await codeOf(() => transition({ packageId: id, event: 'start_validation' }))).toBe('PKG_STATE_CONFLICT');
+    transition(id, 'start_validation');
+    expect(await codeOf(() => transition(id, 'start_validation'))).toBe('PKG_STATE_CONFLICT');
   });
 
-  it('un rejet pour malware ne se lève pas', async () => {
+  it('les détails fournis ne remplacent ni from, ni to, ni event, ni la cause', async () => {
     const id = await receivedPackage();
-    transition({ packageId: id, event: 'start_validation' });
-    transition({ packageId: id, event: 'start_scanning' });
-    transition({ packageId: id, event: 'malware_found' });
-    const lift = () => transition({ packageId: id, event: 'lift_block', rejection: 'malware' });
-    expect(await codeOf(lift)).toBe('PKG_STATE_CONFLICT');
+    transition(id, 'start_validation', {
+      details: { from: 'x', to: 'approved', event: 'human_allow', rejection: 'policy', job: 'j1' },
+    });
+    expect(stateEvents()[0]).toMatchObject({
+      from: 'received',
+      to: 'validating',
+      event: 'start_validation',
+      rejection: null,
+      job: 'j1',
+    });
+  });
+});
+
+describe('transitionPackage : cause du rejet', () => {
+  it('un rejet pour malware est enregistré comme tel et ne se lève pas', async () => {
+    const id = await receivedPackage();
+    transition(id, 'start_validation');
+    transition(id, 'start_scanning');
+    transition(id, 'malware_found');
+    expect(findPackageById(fx.db, id)).toMatchObject({ state: 'rejected', rejection: 'malware' });
+    expect(await codeOf(() => transition(id, 'lift_block', human('review')))).toBe('PKG_STATE_CONFLICT');
     expect(findPackageById(fx.db, id)?.state).toBe('rejected');
   });
 
-  it('enregistre les détails fournis sans écraser from, to et event', async () => {
+  it('un rejet de format ne se lève pas', async () => {
     const id = await receivedPackage();
-    transition({ packageId: id, event: 'start_validation', details: { from: 'falsifié', job: 'j1' } });
-    expect(JSON.parse(stateEvents()[0]?.details ?? '{}')).toMatchObject({ from: 'received', job: 'j1' });
+    transition(id, 'start_validation');
+    transition(id, 'reject_format');
+    expect(findPackageById(fx.db, id)?.rejection).toBe('format');
+    expect(await codeOf(() => transition(id, 'lift_block', human('review')))).toBe('PKG_STATE_CONFLICT');
+  });
+
+  it('un blocage de politique se lève par une décision humaine, et la cause disparaît', async () => {
+    const id = await scannedPackage();
+    transition(id, 'policy_block', policy('block'));
+    expect(findPackageById(fx.db, id)?.rejection).toBe('policy');
+    expect(transition(id, 'lift_block', human('review'))).toBe('pending_review');
+    expect(findPackageById(fx.db, id)).toMatchObject({ state: 'pending_review', rejection: null });
+  });
+
+  it('la cause est conservée à la suppression', async () => {
+    const id = await receivedPackage();
+    transition(id, 'start_validation');
+    transition(id, 'start_scanning');
+    transition(id, 'malware_found');
+    transition(id, 'delete');
+    expect(findPackageById(fx.db, id)).toMatchObject({ state: 'deleted', rejection: 'malware' });
+  });
+});
+
+describe('transitionPackage : décisions et analyses', () => {
+  it('approuve par la politique après les trois analyses, avec sa décision', async () => {
+    const id = await scannedPackage();
+    expect(transition(id, 'policy_allow', policy('allow'))).toBe('approved');
+    expect(decisions(id)).toEqual([{ verdict: 'allow', source: 'policy', actor: null }]);
+  });
+
+  it.each([
+    ['sans analyse antivirus', ['format', 'grype']],
+    ['sans analyse CVE', ['format', 'clamav']],
+    ['sans validation de format', ['clamav', 'grype']],
+  ] as const)('refuse un verdict de politique %s', async (_label, scanners) => {
+    const id = await receivedPackage();
+    transition(id, 'start_validation');
+    transition(id, 'start_scanning');
+    scanned(id, scanners);
+    expect(await codeOf(() => transition(id, 'policy_allow', policy('allow')))).toBe('PKG_STATE_CONFLICT');
+    expect(await codeOf(() => transition(id, 'policy_review', policy('review')))).toBe('PKG_STATE_CONFLICT');
+    expect(decisions(id)).toEqual([]);
+  });
+
+  it('les analyses d une tentative précédente ne comptent pas après une reprise', async () => {
+    const id = await scannedPackage();
+    transition(id, 'fail');
+    transition(id, 'retry');
+    transition(id, 'start_scanning');
+    expect(await codeOf(() => transition(id, 'policy_allow', policy('allow')))).toBe('PKG_STATE_CONFLICT');
+  });
+
+  it.each([
+    ['sans décision', {}],
+    ['avec un verdict incohérent', policy('review')],
+    ['avec une décision humaine', human('allow')],
+  ] as const)('refuse un verdict de politique %s', async (_label, extra) => {
+    const id = await scannedPackage();
+    expect(await codeOf(() => transition(id, 'policy_allow', extra))).toBe('PKG_STATE_CONFLICT');
+    expect(findPackageById(fx.db, id)?.state).toBe('scanning');
+  });
+
+  it('refuse une décision sur un événement sans verdict', async () => {
+    const id = await receivedPackage();
+    transition(id, 'start_validation');
+    expect(await codeOf(() => transition(id, 'start_scanning', policy('allow')))).toBe('PKG_STATE_CONFLICT');
+    expect(findPackageById(fx.db, id)?.state).toBe('validating');
+  });
+
+  it('le déposant ne peut pas approuver son propre paquet (4 yeux), rien n est écrit', async () => {
+    const id = await scannedPackage();
+    transition(id, 'policy_review', policy('review'));
+    const before = stateEvents().length;
+    expect(await codeOf(() => transition(id, 'human_allow', human('allow', UPLOADER.userId)))).toBe('REVIEW_FOUR_EYES');
+    expect(findPackageById(fx.db, id)?.state).toBe('pending_review');
+    expect(stateEvents()).toHaveLength(before);
+  });
+
+  it('une décision humaine sans justification suffisante est refusée', async () => {
+    const id = await scannedPackage();
+    transition(id, 'policy_review', policy('review'));
+    expect(await codeOf(() => transition(id, 'human_allow', human('allow', REVIEWER, 'trop court')))).toBe(
+      'REVIEW_REASON_REQUIRED',
+    );
+  });
+
+  it('un second compte approuve après revue', async () => {
+    const id = await scannedPackage();
+    transition(id, 'policy_review', policy('review'));
+    expect(transition(id, 'human_allow', human('allow'))).toBe('approved');
+    expect(decisions(id)).toEqual([
+      { verdict: 'review', source: 'policy', actor: null },
+      { verdict: 'allow', source: 'human', actor: REVIEWER },
+    ]);
   });
 });
