@@ -123,15 +123,20 @@ export async function createPublishFixture(signer: TestSigner): Promise<PublishF
     const repo = findRepository(db, repoName);
     if (repo === undefined) throw new Error('dépôt absent');
     const channelId = channel(options.channel).id;
+    const state = options.state ?? 'approved';
+    // L'insertion dans un état intermédiaire du pipeline est refusée (0003_package_state) : le paquet est
+    // inséré reçu, puis amené à l'état voulu.
+    const isPipelineState = state === 'validating' || state === 'scanning' || state === 'pending_review';
     tx(db, (t) => {
       insertPackage(t, {
         id,
         repoId: options.ownerRepoId ?? repo.id,
         parsed,
-        state: options.state ?? 'approved',
+        state: isPipelineState ? 'received' : state,
         uploadedBy: null,
         now: Date.now(),
       });
+      if (isPipelineState) t.prepare('UPDATE package_version SET state = ? WHERE id = ?').run(state, id);
       addChannelEntry(t, channelId, id, null, Date.now());
     });
     return id;

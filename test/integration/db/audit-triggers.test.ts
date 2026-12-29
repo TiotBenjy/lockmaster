@@ -229,8 +229,8 @@ describe('décisions : aucune suppression, donc aucun remplacement', () => {
       'f'.repeat(64),
     );
     run(
-      `INSERT INTO package_version (id, repo_id, artifact, name, version, arch, metadata, state, rejection, origin, uploaded_by, created_at, updated_at)
-       VALUES ('p', 'r', ?, 'hello', '1.0', 'amd64', '{}', 'rejected', 'policy', 'upload', 'u', 0, 0)`,
+      `INSERT INTO package_version (id, repo_id, artifact, name, version, arch, metadata, state, origin, uploaded_by, created_at, updated_at)
+       VALUES ('p', 'r', ?, 'hello', '1.0', 'amd64', '{}', 'rejected', 'upload', 'u', 0, 0)`,
       'f'.repeat(64),
     );
     run(

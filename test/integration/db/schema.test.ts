@@ -54,10 +54,12 @@ function seedPackage(uploader: string): void {
   );
   run(
     `INSERT INTO package_version (id, repo_id, artifact, name, version, arch, metadata, state, origin, uploaded_by, created_at, updated_at)
-     VALUES ('p', 'r', ?, 'hello', '1.0', 'amd64', '{}', 'pending_review', 'upload', ?, 0, 0)`,
+     VALUES ('p', 'r', ?, 'hello', '1.0', 'amd64', '{}', 'received', 'upload', ?, 0, 0)`,
     'f'.repeat(64),
     uploader,
   );
+  // L'insertion dans un état du pipeline est refusée (0003_package_state) : le paquet y est amené ensuite.
+  run("UPDATE package_version SET state = 'pending_review' WHERE id = 'p'");
 }
 
 const humanDecision = (actor: string) =>
