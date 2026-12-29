@@ -25,6 +25,8 @@ const ALLOWED: ReadonlyArray<readonly [PackageState, PipelineEvent, PackageState
   ['validating', 'start_scanning', 'scanning'],
   ['scanning', 'fail', 'error'],
   ['scanning', 'malware_found', 'rejected'],
+  ['pending_review', 'malware_found', 'rejected'],
+  ['approved', 'malware_found', 'rejected'],
   ['scanning', 'policy_allow', 'approved'],
   ['scanning', 'policy_review', 'pending_review'],
   ['scanning', 'policy_block', 'rejected'],

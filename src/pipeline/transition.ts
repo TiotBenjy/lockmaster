@@ -1,8 +1,9 @@
+import { isActiveAccount } from '#db/repos/accounts.js';
 import { insertDecision } from '#db/repos/decisions.js';
 import type { DecisionSource, Verdict } from '#db/repos/decisions.types.js';
 import { findPackageById, updatePackageState } from '#db/repos/packages.js';
 import type { PackageRecord } from '#db/repos/packages.types.js';
-import { passedScannersSince } from '#db/repos/scans.js';
+import { scanStatusesSince } from '#db/repos/scans.js';
 import type { ScannerName } from '#db/repos/scans.types.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
@@ -49,24 +50,38 @@ function conflict(reason: string): LockmasterError {
   return new LockmasterError('PKG_STATE_CONFLICT', `transition d état interdite : ${reason}`);
 }
 
-function checkDecision(event: PipelineEvent, decision: DecisionInput | undefined): DecisionSource | null {
+function checkDecision(t: Tx, event: PipelineEvent, decision: DecisionInput | undefined): DecisionSource | null {
   const rule = DECISION_RULES[event];
   if (rule === undefined) {
     if (decision !== undefined) throw conflict('décision inattendue pour cet événement');
     return null;
   }
-  if (decision === undefined || !rule.verdicts.includes(decision.verdict))
+  if (decision === undefined || !rule.verdicts.includes(decision.verdict)) {
     throw conflict('décision absente ou incohérente');
-  const isHuman = rule.source === 'human';
-  if (isHuman !== (decision.decidedBy !== undefined)) throw conflict('auteur de la décision incohérent');
+  }
+  if (rule.source === 'policy') {
+    if (decision.decidedBy !== undefined) throw conflict('auteur sur une décision de politique');
+    return rule.source;
+  }
+  // L'auteur d'une décision humaine est un compte actif relu ici : jamais un identifiant de jeton ni une
+  // chaîne vide, que le trigger des 4 yeux ne saurait comparer au déposant.
+  const author = decision.decidedBy;
+  if (author === undefined || author === '' || !isActiveAccount(t, author)) {
+    throw new LockmasterError('REVIEW_ACTOR_INVALID', 'auteur de la décision inconnu ou désactivé');
+  }
   return rule.source;
 }
 
+/** Chaque analyse requise a eu lieu depuis le début de la validation, et aucune n'a échoué. */
 function checkScans(t: Tx, current: PackageRecord, event: PipelineEvent): void {
   if (!POLICY_EVENTS.has(event)) return;
   if (current.validationStartedAt === null) throw conflict('validation jamais commencée');
-  const passed = passedScannersSince(t, current.id, current.validationStartedAt);
-  if (!REQUIRED_SCANNERS.every((scanner) => passed.has(scanner))) throw conflict('analyses incomplètes');
+  const statuses = scanStatusesSince(t, current.id, current.validationStartedAt);
+  for (const scanner of REQUIRED_SCANNERS) {
+    const runs = statuses.get(scanner) ?? [];
+    const allPassed = runs.length > 0 && runs.every((status) => status === 'pass');
+    if (!allPassed) throw conflict(`analyse ${scanner} absente ou en échec`);
+  }
 }
 
 function rejectionAfter(current: PackageRecord, event: PipelineEvent, to: PackageState): RejectionKind | null {
@@ -78,8 +93,12 @@ function rejectionAfter(current: PackageRecord, event: PipelineEvent, to: Packag
 /** Erreurs des triggers de la table decision traduites en codes stables. */
 function decisionRefused(error: unknown): LockmasterError | undefined {
   const message = error instanceof Error ? error.message : '';
-  if (message.includes('four-eyes'))
-    return new LockmasterError('REVIEW_FOUR_EYES', 'le déposant ne peut pas approuver');
+  if (message.includes('four-eyes')) {
+    return new LockmasterError('REVIEW_FOUR_EYES', 'le déposant ne peut ni approuver ni lever son blocage');
+  }
+  if (message.includes('existing account')) {
+    return new LockmasterError('REVIEW_ACTOR_INVALID', 'auteur de la décision inconnu');
+  }
   if (message.includes('human decision requires')) {
     return new LockmasterError('REVIEW_REASON_REQUIRED', 'justification de 20 caractères au moins obligatoire');
   }
@@ -114,7 +133,7 @@ export function transitionPackage(t: Tx, deps: TransitionDeps, input: Transition
   if (current === undefined) throw new LockmasterError('PKG_NOT_FOUND', 'paquet inconnu');
   const to = nextState(current.state, input.event, current.rejection ?? undefined);
   if (to === null) throw conflict(`${input.event} depuis ${current.state}`);
-  const source = checkDecision(input.event, input.decision);
+  const source = checkDecision(t, input.event, input.decision);
   checkScans(t, current, input.event);
   const rejection = rejectionAfter(current, input.event, to);
   let validationStartedAt = current.validationStartedAt;

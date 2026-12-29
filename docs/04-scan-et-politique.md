@@ -12,12 +12,14 @@ stateDiagram-v2
   scanning --> error : scanner indisponible / timeout (job de reprise)
   error --> validating : reprise (toujours depuis la validation)
   scanning --> rejected : malware (ClamAV FOUND), jamais levable
+  pending_review --> rejected : malware détecté après coup, jamais levable
+  approved --> rejected : malware détecté après coup, jamais levable (retrait des cibles)
   scanning --> approved : politique allow | warn
   scanning --> pending_review : politique review
   scanning --> rejected : politique block
   pending_review --> approved : décision humaine allow (justifiée, 4 yeux)
   pending_review --> rejected : décision humaine block
-  rejected --> pending_review : levée de blocage CVE (justifiée, 4 yeux), pas pour malware
+  rejected --> pending_review : levée de blocage CVE (justifiée, 4 yeux), pas pour malware ni format
   approved --> pending_review : re-matching CVE quotidien -> nouvelle CVE bloquante (option « retirer »)
   approved --> deleted
   rejected --> deleted
@@ -181,7 +183,9 @@ Si le verdict devient plus sévère :
 - `notify` (défaut) : notification + bannière, le paquet reste publié ;
 - `retire` (option par dépôt) : retrait du canal (nouvelle génération), **suppression immédiate du
   fichier sur toutes les cibles** de publication, générations et snapshots qui le contenaient marqués
-  `purged` (ADR-0003), puis `pending_review`. Toujours appliqué pour un malware détecté après coup.
+  `purged` (ADR-0003), puis `pending_review`.
+Un malware détecté après coup (nouvelle signature ClamAV) mène toujours au retrait et à l'état `rejected`
+(cause `malware`), jamais à `pending_review` : ce rejet ne se lève pas.
 Un rapport « nouveaux CVE dans le catalogue publié » est disponible dans l'UI et par e-mail.
 
 ## 6. Mises à jour des bases

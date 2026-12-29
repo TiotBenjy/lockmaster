@@ -17,7 +17,9 @@ const TRANSITIONS: Readonly<Record<PipelineEvent, Transition>> = {
   reject_format: { from: ['validating'], to: 'rejected' },
   start_scanning: { from: ['validating'], to: 'scanning' },
   fail: { from: ['validating', 'scanning'], to: 'error' },
-  malware_found: { from: ['scanning'], to: 'rejected' },
+  // Un malware détecté après coup (nouvelle signature) mène aussi au rejet définitif, jamais à la revue
+  // (docs/04 §5) ; le retrait des cibles incombe à l'appelant.
+  malware_found: { from: ['scanning', 'pending_review', 'approved'], to: 'rejected' },
   policy_allow: { from: ['scanning'], to: 'approved' },
   policy_review: { from: ['scanning'], to: 'pending_review' },
   policy_block: { from: ['scanning'], to: 'rejected' },

@@ -68,7 +68,11 @@ function transition(
   return tx(fx.db, (t) => transitionPackage(t, deps(), { packageId, event, actor: 'system', now: clock, ...extra }));
 }
 
-function scanned(packageId: string, scanners: readonly ScannerName[] = ['format', 'clamav', 'grype']): void {
+function scanned(
+  packageId: string,
+  scanners: readonly ScannerName[] = ['format', 'clamav', 'grype'],
+  status: 'pass' | 'fail' = 'pass',
+): void {
   clock += 1000;
   tx(fx.db, (t) => {
     for (const scanner of scanners) {
@@ -78,7 +82,7 @@ function scanned(packageId: string, scanners: readonly ScannerName[] = ['format'
         scanner,
         scannerVersion: null,
         dbVersion: null,
-        status: 'pass',
+        status,
         summary: {},
         startedAt: clock,
         finishedAt: clock,
@@ -271,5 +275,76 @@ describe('transitionPackage : décisions et analyses', () => {
       { verdict: 'review', source: 'policy', actor: null },
       { verdict: 'allow', source: 'human', actor: REVIEWER },
     ]);
+  });
+
+  it('refuse un verdict de politique si une analyse a aussi échoué dans la tentative', async () => {
+    const id = await scannedPackage();
+    scanned(id, ['clamav'], 'fail');
+    expect(await codeOf(() => transition(id, 'policy_allow', policy('allow')))).toBe('PKG_STATE_CONFLICT');
+  });
+});
+
+describe('transitionPackage : auteur des décisions humaines', () => {
+  it.each([
+    ['un identifiant de jeton', UPLOADER.actor],
+    ['une chaîne vide', ''],
+    ['un compte inexistant', '01KDH00000000000000000INCONNU'],
+  ])('refuse une décision humaine dont l auteur est %s', async (_label, decidedBy) => {
+    const id = await scannedPackage();
+    transition(id, 'policy_review', policy('review'));
+    expect(await codeOf(() => transition(id, 'human_allow', human('allow', decidedBy)))).toBe('REVIEW_ACTOR_INVALID');
+    expect(findPackageById(fx.db, id)?.state).toBe('pending_review');
+  });
+
+  it('refuse une décision humaine d un compte désactivé', async () => {
+    const id = await scannedPackage();
+    transition(id, 'policy_review', policy('review'));
+    fx.db.prepare('UPDATE account SET disabled = 1 WHERE id = ?').run(REVIEWER);
+    expect(await codeOf(() => transition(id, 'human_allow', human('allow')))).toBe('REVIEW_ACTOR_INVALID');
+  });
+
+  it('le déposant ne peut pas lever le blocage de son propre paquet (4 yeux)', async () => {
+    const id = await scannedPackage();
+    transition(id, 'policy_block', policy('block'));
+    expect(await codeOf(() => transition(id, 'lift_block', human('review', UPLOADER.userId)))).toBe('REVIEW_FOUR_EYES');
+    expect(findPackageById(fx.db, id)).toMatchObject({ state: 'rejected', rejection: 'policy' });
+  });
+});
+
+describe('transitionPackage : après publication', () => {
+  async function approvedPackage(): Promise<string> {
+    const id = await scannedPackage();
+    transition(id, 'policy_allow', policy('allow'));
+    return id;
+  }
+
+  it('un malware détecté après publication mène au rejet définitif', async () => {
+    const id = await approvedPackage();
+    expect(transition(id, 'malware_found')).toBe('rejected');
+    expect(findPackageById(fx.db, id)).toMatchObject({ state: 'rejected', rejection: 'malware' });
+    expect(await codeOf(() => transition(id, 'lift_block', human('review')))).toBe('PKG_STATE_CONFLICT');
+    expect(await codeOf(() => transition(id, 'human_allow', human('allow')))).toBe('PKG_STATE_CONFLICT');
+  });
+
+  it('un malware détecté pendant la revue mène au rejet définitif', async () => {
+    const id = await scannedPackage();
+    transition(id, 'policy_review', policy('review'));
+    expect(transition(id, 'malware_found')).toBe('rejected');
+    expect(findPackageById(fx.db, id)?.rejection).toBe('malware');
+  });
+
+  it.each(['review', 'block'] as const)('le re-matching retire un paquet publié (verdict %s)', async (verdict) => {
+    const id = await approvedPackage();
+    expect(transition(id, 'rematch_retire', policy(verdict))).toBe('pending_review');
+  });
+
+  it.each([
+    ['sans décision', {}],
+    ['avec une décision humaine', human('review')],
+    ['avec un verdict allow', policy('allow')],
+  ])('refuse un retrait %s', async (_label, extra) => {
+    const id = await approvedPackage();
+    expect(await codeOf(() => transition(id, 'rematch_retire', extra))).not.toBe('aucune erreur');
+    expect(findPackageById(fx.db, id)?.state).toBe('approved');
   });
 });
