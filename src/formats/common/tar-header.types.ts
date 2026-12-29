@@ -41,3 +41,9 @@ export interface ResolvedTarHeader {
   readonly linkTarget?: string;
   readonly xattrs: readonly string[];
 }
+
+/** Bornes et politique appliquées aux en-têtes étendus (pax, GNU). */
+export interface ExtendedOptions {
+  readonly maxExtendedHeaderBytes: number;
+  readonly pax: PaxPolicy;
+}

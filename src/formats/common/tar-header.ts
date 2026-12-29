@@ -5,7 +5,14 @@
 
 import { at } from './bytes.js';
 import { FormatError } from './errors.js';
-import type { PaxPolicy, RawTarHeader, ResolvedTarHeader, TarEntryType, TarPending } from './tar-header.types.js';
+import type {
+  ExtendedOptions,
+  PaxPolicy,
+  RawTarHeader,
+  ResolvedTarHeader,
+  TarEntryType,
+  TarPending,
+} from './tar-header.types.js';
 
 export const BLOCK = 512;
 
@@ -104,11 +111,6 @@ function isCanonical(path: string): boolean {
   return segments.every(
     (segment, index) => segment !== '.' && segment !== '..' && (segment !== '' || index === segments.length - 1),
   );
-}
-
-export interface ExtendedOptions {
-  readonly maxExtendedHeaderBytes: number;
-  readonly pax: PaxPolicy;
 }
 
 export function applyExtended(
