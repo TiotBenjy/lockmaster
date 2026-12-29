@@ -506,6 +506,11 @@ CREATE TRIGGER package_rejection_final BEFORE UPDATE OF state, rejection ON pack
 CREATE TRIGGER package_deleted_final BEFORE UPDATE OF state, rejection ON package_version
   WHEN OLD.state = 'deleted' AND (NEW.state <> 'deleted' OR NEW.rejection IS NOT OLD.rejection)
   BEGIN SELECT RAISE(ABORT, 'package deletion is final'); END;
+-- Revue : on n'y entre que depuis l'analyse (politique), un rejet levé, un paquet publié retiré, jamais
+-- sans être passé par les analyses.
+CREATE TRIGGER package_review_entry BEFORE UPDATE OF state ON package_version
+  WHEN NEW.state = 'pending_review' AND OLD.state NOT IN ('scanning','rejected','approved','pending_review')
+  BEGIN SELECT RAISE(ABORT, 'review entered from a forbidden state'); END;
 -- Passage en approved : seulement depuis scanning (décision de politique) ou pending_review (décision
 -- humaine), avec une décision allow ou warn prise depuis l'entrée dans l'état courant (4 yeux :
 -- decision_four_eyes de 0001).

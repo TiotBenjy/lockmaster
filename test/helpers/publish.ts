@@ -136,7 +136,11 @@ export async function createPublishFixture(signer: TestSigner): Promise<PublishF
         uploadedBy: null,
         now: Date.now(),
       });
-      if (isPipelineState) t.prepare('UPDATE package_version SET state = ? WHERE id = ?').run(state, id);
+      if (isPipelineState) {
+        const update = t.prepare('UPDATE package_version SET state = ? WHERE id = ?');
+        if (state === 'pending_review') update.run('scanning', id);
+        update.run(state, id);
+      }
       addChannelEntry(t, channelId, id, null, Date.now());
     });
     return id;

@@ -59,6 +59,7 @@ function seedPackage(uploader: string): void {
     uploader,
   );
   // L'insertion dans un état du pipeline est refusée (0003_package_state) : le paquet y est amené ensuite.
+  run("UPDATE package_version SET state = 'scanning' WHERE id = 'p'");
   run("UPDATE package_version SET state = 'pending_review' WHERE id = 'p'");
 }
 

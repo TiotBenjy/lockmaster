@@ -55,6 +55,7 @@ function decide(verdict: string, source: string, at: number, actor: string | nul
 /** Paquet amené dans un état du pipeline par mise à jour (l'insertion n'y est pas permise). */
 function packageIn(state: string, updatedAt = 100): void {
   insertPackage('received', null, 0);
+  if (state === 'pending_review') run("UPDATE package_version SET state = 'scanning' WHERE id = 'p'");
   run('UPDATE package_version SET state = ?, updated_at = ? WHERE id = ?', state, updatedAt, 'p');
 }
 
@@ -164,8 +165,15 @@ describe('approbation', () => {
     setState('deleted', 'malware')();
     decide('allow', 'human', 250, 'rev');
     expect(setState('approved')).toThrow();
-    expect(setState('pending_review')).toThrow(/deletion is final/);
+    expect(setState('scanning')).toThrow(/deletion is final/);
     expect(setState('deleted')).toThrow(/deletion is final/);
+  });
+});
+
+describe('revue', () => {
+  it.each(['received', 'validating', 'error'])('on n entre pas en revue depuis %s', (state) => {
+    packageIn(state);
+    expect(setState('pending_review')).toThrow(/review entered from a forbidden state/);
   });
 });
 
