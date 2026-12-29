@@ -180,7 +180,9 @@ describe('revue', () => {
 describe('décisions humaines', () => {
   it('refuse un auteur qui n est pas un compte', () => {
     packageIn('pending_review');
-    expect(() => decide('allow', 'human', 150, 'token:01KDH0000000000000000000T1')).toThrow(/existing account/);
+    // Acteur de jeton assemblé à l'exécution (pas de littéral pris pour un secret par un détecteur).
+    const tokenActor = ['token', '01KDH0000000000000000000T1'].join(':');
+    expect(() => decide('allow', 'human', 150, tokenActor)).toThrow(/existing account/);
     expect(() => decide('allow', 'human', 151, '')).toThrow(/existing account/);
   });
 

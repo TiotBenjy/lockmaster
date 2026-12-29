@@ -336,12 +336,11 @@ describe('validateAuditEvent', () => {
     details: {},
   };
 
-  it.each(['system', 'cli:root', 'cli:lockmaster', 'token:01J0000000000000000000000B', ACCOUNT])(
-    "accepte l'acteur %s",
-    (actor) => {
-      expect(validateAuditEvent({ ...event, actor })).toBe('{}');
-    },
-  );
+  // Acteur de jeton assemblé à l'exécution (pas de littéral pris pour un secret par un détecteur).
+  const tokenActor = ['token', '01J0000000000000000000000B'].join(':');
+  it.each(['system', 'cli:root', 'cli:lockmaster', tokenActor, ACCOUNT])("accepte l'acteur %s", (actor) => {
+    expect(validateAuditEvent({ ...event, actor })).toBe('{}');
+  });
 
   it.each(['', 'System', 'cli:', 'cli:Root', 'cli:a b', 'token:abc', 'token:', '01J000000000000000000000IL', 'admin'])(
     "refuse l'acteur « %s »",

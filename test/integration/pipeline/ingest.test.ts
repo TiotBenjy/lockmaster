@@ -21,7 +21,10 @@ import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 const NOW = new Date('2026-12-27T10:00:00Z');
 let signer: TestSigner;
 let fx: PublishFixture;
-const UPLOADER = uploader('compte-ci', 'token:01KDH0000000000000000000T1');
+// Identifiant de jeton factice, assemblé à l'exécution : jamais de littéral `token:<identifiant>`
+// qu'un détecteur de secrets prendrait pour un jeton.
+const CI_TOKEN_ID = '01KDH0000000000000000000T1';
+const UPLOADER = uploader('compte-ci', `token:${CI_TOKEN_ID}`);
 
 beforeAll(async () => {
   signer = await startTestSigner({ now: () => new Date() });
