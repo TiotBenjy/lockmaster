@@ -50,9 +50,9 @@ export function readApkMetadata(info: PkgInfo): ApkMetadata {
   ) {
     throw invalid('provides');
   }
-  if (replaces.conflicts.length > 0 || replaces.depends.some(({ operator }) => operator !== undefined)) {
-    throw invalid('replaces');
-  }
+  // Un remplacement peut porter une version (`replaces = gobject-introspection<1.80.0`, paquet glib
+  // d'Alpine 3.20) ; il reste un signal SEC-02, quelle que soit la version.
+  if (replaces.conflicts.length > 0) throw invalid('replaces');
   // install_if (installation automatique, signal SEC-02) : syntaxe validée, valeur gardée brute dans control.
   parseApkDependencies(info.all('install_if'));
   return {
