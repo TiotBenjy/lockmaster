@@ -115,6 +115,19 @@ describe('membre contrôle APK : octets hors des fichiers', () => {
     expect(await codeOf(withPax({ atime: '0', ctime: '0', mtime: '1700000000.5' }))).toBe('aucune erreur');
   });
 
+  it('accepte un pax path ou size identique à l en-tête', async () => {
+    expect(await codeOf(withPax({ path: '.post-install', size: '10' }))).toBe('aucune erreur');
+  });
+
+  it('refuse un octet non nul dans le bourrage d un en-tête pax (FORMAT_INVALID)', async () => {
+    const records = paxRecords({ atime: '0' });
+    const pax: TarSpec = { path: 'PaxHeaders/.post-install', type: 'x', data: records };
+    const tar = Buffer.from(buildTar([pkginfo, pax, script('#!/bin/sh\n')], { endMarker: false }));
+    const paxStart = 512 + Math.ceil(Buffer.byteLength(String(pkginfo.data)) / 512) * 512;
+    tar.write('x', paxStart + 512 + records.length, 'latin1');
+    expect(await codeOf(apkFromControl(tar))).toBe('FORMAT_INVALID');
+  });
+
   it.each([
     ['un commentaire', { comment: `x\ndatahash = ${'0'.repeat(64)}` }],
     ['une valeur sur plusieurs lignes', { mtime: '1\ntriggers = /usr' }],

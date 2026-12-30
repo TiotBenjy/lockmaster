@@ -396,7 +396,7 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   Le premier en-tête, là où commencerait un script forgé exécuté par `execve`, ne contient en outre
   aucun `#!` (ni donc d'en-tête ELF, exclu par la forme stricte ; ADR-0017, précision du 2026-12-19).
   Aucun refus par ces contrôles sur 235 paquets officiels d'Alpine 3.20 et 3.22 (dont 144 avec
-  scripts), relevés le 2026-12-30 ; l'e2e des formats en garde douze par version. Une lecture décalée
+  scripts), relevés le 2026-12-30 ; l'e2e des formats en garde treize par version. Une lecture décalée
   qui déborde dans le membre de données reste à éprouver en M5 (ADR-0017, précision du 2026-12-30).
 - L'e2e de M5 sur Alpine 3.20+ (apk-tools 2.x) vérifie qu'un paquet dont la clé d'origine est inconnue
   du client s'installe depuis le dépôt, qu'un paquet dont le membre contrôle ne correspond pas à `C:`
