@@ -75,10 +75,19 @@ apk-tools `test/version.data`) : copier les fichiers de données de test avec le
    `triggers`. Rejeter liens symboliques/durs et chemins absolus dans `control.tar`.
 3. `data.tar.*` : jamais extrait et inutile pour publier, mais décompressé en flux pour l'antivirus
    (SEC-01). Pendant cette même lecture, l'inventaire des entrées est **obligatoire** (pas une
-   option) : fichiers setuid/setgid, périphériques, fichiers world-writable, et chemins qui
-   s'exécutent en root sans script mainteneur (`/etc/cron*`, `/etc/apt/apt.conf.d/`,
-   `/etc/sudoers.d/`, `/etc/ld.so.preload`, `/etc/udev/rules.d/`, `/lib/udev/rules.d/`, unités systemd,
-   `/etc/profile.d/`). Ce sont des faits de la règle intégrée `sensitive-content` (SEC-02, `docs/04`).
+   option) : fichiers setuid/setgid, périphériques, fichiers world-writable, capacités et autres
+   attributs étendus (hors `user.*` : ACL, label SELinux), propriétaire ou groupe modifiable autre que
+   root (hors `/home`, `/srv`, `/tmp`, `/var`), chemins sensibles (ou dossiers qui en contiennent)
+   modifiables par le groupe ou par tous, bit collant ou non, et chemins qui s'exécutent ou se lisent en
+   root sans script mainteneur. La liste de ces chemins est dans `src/formats/common/sensitive-paths.ts`
+   : tâches planifiées et exécution à la connexion (`/etc/cron*`, `/etc/periodic/`, `/etc/profile*`,
+   `/etc/update-motd.d/`, `/etc/logrotate*`), comptes et élévation (`/etc/passwd`, `/etc/shadow`,
+   `/etc/sudoers*`, `/etc/doas*`, `/etc/pam.d/`), éditeur de liens, noyau, systemd, udev et D-Bus
+   (`/etc/ld.so.preload`, `tmpfiles.d`, `sysusers.d`, `sysctl*`, `binfmt.d`, `/lib/modules`, unités),
+   démarrage (`/boot/`, `/etc/kernel/`, initramfs, `/etc/grub.d/`, `/etc/default/`), gestionnaires de
+   paquets (`/etc/apt/`, `/var/lib/dpkg/`, `/usr/lib/rpm/`, `/lib/apk/`, `/usr/sbin/policy-rc.d`),
+   confiance TLS (`/etc/ssl/`, `/etc/pki/`) et `/usr/local/`. Ce sont des faits de la règle intégrée
+   `sensitive-content` (SEC-02, `docs/04`).
    Même inventaire pour les fichiers d'un RPM et le membre données d'un APK. Réalisation : M4
    (décision de la revue de sécurité du parseur deb, 2026-10-26). Le flux interne qui décrit les
    fichiers installés porte l'inventaire (`InnerStream.inventory`), disponible seulement une fois le
@@ -87,12 +96,20 @@ apk-tools `test/version.data`) : copier les fichiers de données de test avec le
      que pour `control.tar`, plus les clés pax des fichiers installés : `SCHILY.xattr.*` et
      `LIBARCHIVE.xattr.*` (seul le nom est gardé ; `security.capability` marque une capacité) et
      `APK-TOOLS.checksum.*` (abuild-tar `--hash`). Après la fin d'archive, seuls des zéros. Fin d'archive
-     exigée pour un `.deb`, facultative pour un APK (le membre gzip borne le flux) ;
+     exigée pour un `.deb`, facultative pour un APK (le membre gzip borne le flux). Refusés : un nom qui
+     commence par un octet nul (apk-tools y voit un bloc de fin et lit les données comme un en-tête
+     caché), un propriétaire dans un en-tête pax global, un lien dur dont la cible n'est pas un fichier
+     ordinaire déjà installé par le paquet (dpkg et apk appliquent le mode du lien à l'inode partagé :
+     le lien cumule ses bits et ceux de la cible). Le propriétaire est root seulement si l'en-tête
+     ustar et le pax le disent tous les deux (nom et identifiant) ;
    - RPM : en-tête, pas le payload, car rpm installe avec le mode, la cible et les capacités de l'en-tête
-     (`lib/fsm.c`). `FILEMODES` (bits `S_IFMT` compris), `FILELINKTOS` (1036) et `FILECAPS` (5010, texte
-     libcap, absent si aucun fichier n'a de capacité) comptent chacun un élément par fichier de
-     `BASENAMES`, sinon refus ; type de fichier inconnu (socket) refusé. Les `%ghost` sont inventoriés.
-   - Limite : `[limits]` `maxInstalledFiles` entrées (500 000).
+     (`lib/fsm.c`). `FILEMODES` (bits `S_IFMT` compris), `FILELINKTOS` (1036), `FILEUSERNAME` (1039),
+     `FILEGROUPNAME` (1040) et `FILECAPS` (5010, texte libcap, absent si aucun fichier n'a de capacité)
+     comptent chacun un élément par fichier de `BASENAMES`, sinon refus ; type de fichier inconnu (socket)
+     refusé. Les `%ghost` sont inventoriés. Les liens sont relevés avant les autres entrées (en-tête
+     forgé non trié).
+   - Limites : `maxInstalledFiles` entrées et autant d'en-têtes étendus (500 000), chemin de 4096 octets
+     au plus, 64 Mio de chemins gardés pour résoudre les liens.
 4. Parser `control` (format RFC 822 Debian : champs, continuation par espace, ` .` = ligne vide).
    Champs requis : `Package`, `Version`, `Architecture`, `Maintainer`, `Description`.
    Regex `Package` : `^[a-z0-9][a-z0-9+.-]+$`. `Architecture` dans la liste du dépôt ou `all`.

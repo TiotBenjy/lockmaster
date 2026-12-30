@@ -11,10 +11,13 @@ export interface InstalledEntry {
   readonly type: InstalledEntryType;
   /** Bits de permission et bits spéciaux (`0o7777`). */
   readonly mode: number;
-  /** Cible d'un lien, telle qu'écrite dans le paquet. */
+  /** Cible d'un lien, telle qu'écrite dans le paquet (chemin d'archive pour un lien dur). */
   readonly linkTarget?: string;
-  /** Capacités de fichier déclarées (`security.capability`, FILECAPS RPM). */
-  readonly capabilities: boolean;
+  /** Noms des attributs étendus posés à l'installation (`security.capability`, FILECAPS RPM...). */
+  readonly xattrs: readonly string[];
+  /** Propriétaire et groupe root, d'après toutes les sources du paquet (nom et identifiant). */
+  readonly userIsRoot: boolean;
+  readonly groupIsRoot: boolean;
 }
 
 /**
@@ -28,7 +31,13 @@ export interface ContentInventory {
   readonly devices: readonly string[];
   readonly worldWritable: readonly string[];
   readonly capabilities: readonly string[];
+  /** Entrées portant un attribut étendu autre que `user.*` et les capacités (ACL, label SELinux...). */
+  readonly extendedAttributes: readonly string[];
   /** Entrées sous un chemin exécuté en root sans script, ou atteintes par un lien vers un tel chemin. */
   readonly sensitivePaths: readonly string[];
+  /** Chemins sensibles, ou dossiers qui les contiennent, modifiables par le groupe ou par tous. */
+  readonly sensitiveWritable: readonly string[];
+  /** Entrées hors des dossiers de données (`/home`, `/srv`, `/tmp`, `/var`) qui n'appartiennent pas à root. */
+  readonly nonRootOwned: readonly string[];
   readonly truncated: boolean;
 }

@@ -1,67 +1,29 @@
 // Relevé de l'inventaire du contenu installé (docs/03 §2.1, docs/04 §3 `sensitive-content`, SEC-02) :
-// bits setuid/setgid, périphériques, fichiers et dossiers modifiables par tous, capacités, et entrées sous
-// un chemin que le système exécute en root sans script mainteneur. Les faits ne bloquent rien : ils
-// envoient le paquet en revue. Un chemin interdit (absolu dans l'archive, `..`, caractère de contrôle)
-// est une erreur de format.
+// bits setuid/setgid, périphériques, entrées modifiables par d'autres que root, capacités et attributs
+// étendus, propriétaire, et entrées sous un chemin que le système exécute en root sans script mainteneur
+// (sensitive-paths.ts). Les faits ne bloquent rien : ils envoient le paquet en revue. Un chemin interdit
+// (absolu dans l'archive, `..`, caractère de contrôle) ou un lien dur sans cible est une erreur de format.
 
 import type { ContentInventory, InstalledEntry } from '#domain/content-inventory.js';
+import { FormatError } from './errors.js';
+import { containsSensitivePaths, isDataPath, isSensitivePath } from './sensitive-paths.js';
 import { safeRelativePath } from './tar.js';
 
 /** Entrées gardées par liste ; une seule suffit à déclencher la revue. */
 export const MAX_LISTED_PATHS = 64;
+/** PATH_MAX de Linux : au-delà, aucun outil n'installe le fichier. */
+const MAX_PATH_BYTES = 4096;
+/** Chemins gardés pour les liens (symboliques et durs) : borne la mémoire du worker. */
+const DEFAULT_MAX_RETAINED_BYTES = 64 * 1024 * 1024;
 
-/**
- * Chemins exécutés ou lus en root sans script mainteneur, ou qui changent la confiance du gestionnaire
- * de paquets. Liste de docs/03 §2.1 (cron, apt.conf.d, sudoers.d, ld.so.preload, udev, systemd,
- * profile.d), étendue aux équivalents usuels : la mise en revue est le seul effet, un faux positif ne
- * coûte qu'une décision humaine. Un préfixe sans `/` final couvre aussi les noms qui le prolongent
- * (`/etc/cron` couvre `/etc/cron.d/` et `/etc/crontab`).
- */
-const SENSITIVE_PREFIXES: readonly string[] = [
-  '/etc/cron',
-  '/etc/anacrontab',
-  '/var/spool/cron/',
-  '/etc/apt/',
-  '/etc/dpkg/',
-  '/etc/yum.repos.d/',
-  '/etc/yum/',
-  '/etc/dnf/',
-  '/etc/rpm/',
-  '/etc/pki/rpm-gpg/',
-  '/etc/apk/',
-  '/usr/share/keyrings/',
-  '/etc/sudoers',
-  '/etc/ld.so.preload',
-  '/etc/ld.so.conf',
-  '/etc/udev/',
-  '/lib/udev/',
-  '/usr/lib/udev/',
-  '/etc/systemd/',
-  '/lib/systemd/',
-  '/usr/lib/systemd/',
-  '/etc/init.d/',
-  '/etc/rc',
-  '/etc/profile',
-  '/etc/bash.bashrc',
-  '/etc/environment',
-  '/etc/pam.d/',
-  '/etc/security/',
-  '/etc/ssh/',
-  '/root/',
-  '/etc/modprobe.d/',
-  '/etc/modules-load.d/',
-  '/lib/modprobe.d/',
-  '/usr/lib/modprobe.d/',
-  '/etc/polkit-1/',
-  '/usr/share/polkit-1/',
-  '/etc/xdg/autostart/',
-  '/etc/X11/Xsession.d/',
-  '/etc/NetworkManager/dispatcher.d/',
-];
-
-export function isSensitivePath(path: string): boolean {
-  return SENSITIVE_PREFIXES.some((prefix) => path === prefix.replace(/\/$/, '') || path.startsWith(prefix));
-}
+const CAPABILITY_XATTR = 'security.capability';
+const SETUID = 0o4000;
+const SETGID = 0o2000;
+const STICKY = 0o1000;
+const GROUP_WRITE = 0o020;
+const OTHERS_WRITE = 0o002;
+/** Bits qu'un lien dur partage avec sa cible (même inode). */
+const SHARED_BITS = SETUID | SETGID | GROUP_WRITE | OTHERS_WRITE;
 
 /** Chemin d'une entrée installée, absolu et normalisé : `./usr/bin/x` -> `/usr/bin/x`. */
 export function installedPath(archivePath: string): string {
@@ -79,16 +41,38 @@ function resolveLinkTarget(linkPath: string, target: string): string {
   return `/${base.join('/')}`;
 }
 
-const SETUID = 0o4000;
-const SETGID = 0o2000;
-const STICKY = 0o1000;
-const OTHERS_WRITE = 0o002;
-
 function isWorldWritable(entry: InstalledEntry): boolean {
   if ((entry.mode & OTHERS_WRITE) === 0) return false;
   if (entry.type === 'file') return true;
   // Un dossier partagé (/tmp) porte le bit collant : personne n'y remplace le fichier d'un autre.
   return entry.type === 'directory' && (entry.mode & STICKY) === 0;
+}
+
+/** Chemin sensible, ou dossier qui en contient, modifiable par le groupe ou par tous (bit collant ou non). */
+function isSensitiveWritable(entry: InstalledEntry): boolean {
+  if ((entry.mode & (GROUP_WRITE | OTHERS_WRITE)) === 0) return false;
+  if (entry.type === 'file') return isSensitivePath(entry.path);
+  if (entry.type === 'directory') return isSensitivePath(entry.path) || containsSensitivePaths(entry.path);
+  return false;
+}
+
+/** Propriétaire non root, ou groupe non root qui peut écrire ; toléré dans les dossiers de données. */
+function isNonRootOwned(entry: InstalledEntry): boolean {
+  if (entry.type === 'symlink') return false;
+  const groupCanWrite = !entry.groupIsRoot && (entry.mode & GROUP_WRITE) !== 0;
+  if (entry.userIsRoot && !groupCanWrite) return false;
+  const tolerated = isDataPath(entry.path) && !isSensitivePath(entry.path) && !containsSensitivePaths(entry.path);
+  return !tolerated;
+}
+
+function hasOtherXattr(entry: InstalledEntry): boolean {
+  return entry.xattrs.some((name) => name !== CAPABILITY_XATTR && !name.startsWith('user.'));
+}
+
+function requirePathLength(value: string): void {
+  if (Buffer.byteLength(value) > MAX_PATH_BYTES) {
+    throw new FormatError('FORMAT_LIMIT_EXCEEDED', `chemin installé de plus de ${MAX_PATH_BYTES} octets`);
+  }
 }
 
 class BoundedList {
@@ -102,25 +86,73 @@ class BoundedList {
 }
 
 export class InventoryBuilder {
+  readonly #maxRetainedBytes: number;
+  #retainedBytes = 0;
   #entries = 0;
   readonly #symlinks = new Set<string>();
+  /** Fichiers ordinaires vus, cibles possibles d'un lien dur (qui doit les suivre dans l'archive). */
+  readonly #files = new Map<string, InstalledEntry>();
   readonly #setuid = new BoundedList();
   readonly #setgid = new BoundedList();
   readonly #devices = new BoundedList();
   readonly #worldWritable = new BoundedList();
   readonly #capabilities = new BoundedList();
+  readonly #extendedAttributes = new BoundedList();
   readonly #sensitive = new BoundedList();
+  readonly #sensitiveWritable = new BoundedList();
+  readonly #nonRootOwned = new BoundedList();
 
-  add(entry: InstalledEntry): void {
+  constructor(options: { readonly maxRetainedBytes?: number } = {}) {
+    this.#maxRetainedBytes = options.maxRetainedBytes ?? DEFAULT_MAX_RETAINED_BYTES;
+  }
+
+  add(declared: InstalledEntry): void {
+    requirePathLength(declared.path);
+    if (declared.linkTarget !== undefined) requirePathLength(declared.linkTarget);
     this.#entries += 1;
+    const entry = declared.type === 'hardlink' ? this.#resolveHardlink(declared) : declared;
+    this.#recordFacts(entry);
+    if (entry.type === 'symlink') this.#retain(entry.path, () => this.#symlinks.add(entry.path));
+    if (entry.type === 'file') this.#retain(entry.path, () => this.#files.set(entry.path, entry));
+  }
+
+  /**
+   * dpkg et apk appliquent le mode de l'en-tête du lien dur à l'inode qu'il partage avec sa cible : le
+   * lien est relevé comme un fichier qui cumule ses bits et ceux de la cible. La cible est un fichier
+   * ordinaire déjà installé par le paquet, jamais un fichier du système.
+   */
+  #resolveHardlink(link: InstalledEntry): InstalledEntry {
+    const target = this.#files.get(installedPath(link.linkTarget ?? ''));
+    if (target === undefined) throw new FormatError('FORMAT_INVALID', 'lien dur vers un fichier absent du paquet');
+    return {
+      path: link.path,
+      type: 'file',
+      mode: link.mode | (target.mode & SHARED_BITS),
+      xattrs: [...new Set([...link.xattrs, ...target.xattrs])],
+      userIsRoot: link.userIsRoot && target.userIsRoot,
+      groupIsRoot: link.groupIsRoot && target.groupIsRoot,
+    };
+  }
+
+  #recordFacts(entry: InstalledEntry): void {
     const isFile = entry.type === 'file';
     if (isFile && (entry.mode & SETUID) !== 0) this.#setuid.add(entry.path);
     if (isFile && (entry.mode & SETGID) !== 0) this.#setgid.add(entry.path);
     if (entry.type === 'character-device' || entry.type === 'block-device') this.#devices.add(entry.path);
     if (isWorldWritable(entry)) this.#worldWritable.add(entry.path);
-    if (entry.capabilities) this.#capabilities.add(entry.path);
+    if (entry.xattrs.includes(CAPABILITY_XATTR)) this.#capabilities.add(entry.path);
+    if (hasOtherXattr(entry)) this.#extendedAttributes.add(entry.path);
     if (this.#isSensitive(entry)) this.#sensitive.add(entry.path);
-    if (entry.type === 'symlink') this.#symlinks.add(entry.path);
+    if (isSensitiveWritable(entry)) this.#sensitiveWritable.add(entry.path);
+    if (isNonRootOwned(entry)) this.#nonRootOwned.add(entry.path);
+  }
+
+  #retain(path: string, store: () => void): void {
+    this.#retainedBytes += path.length;
+    if (this.#retainedBytes > this.#maxRetainedBytes) {
+      throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'inventaire : trop de chemins à garder en mémoire');
+    }
+    store();
   }
 
   /**
@@ -146,7 +178,17 @@ export class InventoryBuilder {
   }
 
   build(): ContentInventory {
-    const lists = [this.#setuid, this.#setgid, this.#devices, this.#worldWritable, this.#capabilities, this.#sensitive];
+    const lists = [
+      this.#setuid,
+      this.#setgid,
+      this.#devices,
+      this.#worldWritable,
+      this.#capabilities,
+      this.#extendedAttributes,
+      this.#sensitive,
+      this.#sensitiveWritable,
+      this.#nonRootOwned,
+    ];
     return {
       entries: this.#entries,
       setuid: [...this.#setuid.items],
@@ -154,7 +196,10 @@ export class InventoryBuilder {
       devices: [...this.#devices.items],
       worldWritable: [...this.#worldWritable.items],
       capabilities: [...this.#capabilities.items],
+      extendedAttributes: [...this.#extendedAttributes.items],
       sensitivePaths: [...this.#sensitive.items],
+      sensitiveWritable: [...this.#sensitiveWritable.items],
+      nonRootOwned: [...this.#nonRootOwned.items],
       truncated: lists.some((list) => list.overflow),
     };
   }

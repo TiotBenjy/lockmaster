@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { InstalledEntry } from '#domain/content-inventory.js';
-import { InventoryBuilder, installedPath, isSensitivePath, MAX_LISTED_PATHS } from '#formats/common/inventory.js';
+import { InventoryBuilder, installedPath, MAX_LISTED_PATHS } from '#formats/common/inventory.js';
+import { isSensitivePath } from '#formats/common/sensitive-paths.js';
 
 // Inventaire du contenu installé (docs/03 §2.1, règle `sensitive-content` de docs/04 §3, SEC-02).
 
 function entry(path: string, patch: Partial<InstalledEntry> = {}): InstalledEntry {
-  return { path, type: 'file', mode: 0o644, capabilities: false, ...patch };
+  return { path, type: 'file', mode: 0o644, xattrs: [], userIsRoot: true, groupIsRoot: true, ...patch };
 }
 
 function inventoryOf(...entries: InstalledEntry[]) {
@@ -54,6 +55,42 @@ describe('isSensitivePath', () => {
     '/root/.ssh/authorized_keys',
     '/etc/rc.local',
     '/etc/init.d/x',
+    '/etc/passwd',
+    '/etc/shadow',
+    '/etc/group',
+    '/etc/nsswitch.conf',
+    '/etc/fstab',
+    '/usr/lib/tmpfiles.d/x.conf',
+    '/etc/sysusers.d/x.conf',
+    '/etc/sysctl.d/99-x.conf',
+    '/etc/sysctl.conf',
+    '/usr/lib/binfmt.d/x.conf',
+    '/lib/modules/6.1.0/extra/x.ko',
+    '/etc/update-motd.d/99-x',
+    '/etc/logrotate.d/x',
+    '/etc/kernel/postinst.d/x',
+    '/etc/initramfs-tools/hooks/x',
+    '/etc/grub.d/40_x',
+    '/boot/vmlinuz',
+    '/etc/default/grub',
+    '/etc/sysconfig/x',
+    '/etc/periodic/daily/x',
+    '/etc/local.d/x.start',
+    '/etc/conf.d/x',
+    '/etc/doas.d/x.conf',
+    '/etc/network/if-up.d/x',
+    '/etc/dhcp/dhclient-exit-hooks.d/x',
+    '/usr/share/dbus-1/system-services/x.service',
+    '/etc/dbus-1/system.d/x.conf',
+    '/usr/lib/rpm/macros.d/macros.x',
+    '/var/lib/dpkg/info/x.postinst',
+    '/lib/apk/db/installed',
+    '/usr/sbin/policy-rc.d',
+    '/etc/alternatives/x',
+    '/etc/ssl/certs/x.pem',
+    '/usr/local/share/ca-certificates/x.crt',
+    '/usr/share/ca-certificates/x.crt',
+    '/usr/local/bin/ls',
   ])('sensible : %s', (path) => {
     expect(isSensitivePath(path)).toBe(true);
   });
@@ -81,7 +118,10 @@ describe('InventoryBuilder', () => {
       devices: [],
       worldWritable: [],
       capabilities: [],
+      extendedAttributes: [],
       sensitivePaths: [],
+      sensitiveWritable: [],
+      nonRootOwned: [],
       truncated: false,
     });
   });
@@ -100,7 +140,7 @@ describe('InventoryBuilder', () => {
     const inventory = inventoryOf(
       entry('/dev/x', { type: 'character-device', mode: 0o600 }),
       entry('/dev/y', { type: 'block-device', mode: 0o600 }),
-      entry('/usr/bin/ping', { mode: 0o755, capabilities: true }),
+      entry('/usr/bin/ping', { mode: 0o755, xattrs: ['security.capability'] }),
       entry('/usr/share/x', { mode: 0o666 }),
       entry('/srv/partage', { type: 'directory', mode: 0o777 }),
     );
@@ -142,5 +182,92 @@ describe('InventoryBuilder', () => {
     expect(inventory.setuid).toHaveLength(MAX_LISTED_PATHS);
     expect(inventory.truncated).toBe(true);
     expect(inventory.entries).toBe(MAX_LISTED_PATHS + 5);
+  });
+
+  describe('liens durs', () => {
+    it('relève le mode setuid porté par l en-tête du lien dur', () => {
+      const inventory = inventoryOf(
+        entry('/usr/bin/tool', { mode: 0o755 }),
+        entry('/usr/bin/tool2', { type: 'hardlink', mode: 0o4755, linkTarget: './usr/bin/tool' }),
+      );
+      expect(inventory.setuid).toEqual(['/usr/bin/tool2']);
+    });
+
+    it('reprend les faits de la cible et la sensibilité du chemin du lien', () => {
+      const inventory = inventoryOf(
+        entry('/usr/bin/su', { mode: 0o4755 }),
+        entry('/etc/cron.daily/su', { type: 'hardlink', mode: 0o644, linkTarget: 'usr/bin/su' }),
+      );
+      expect(inventory.setuid).toEqual(['/usr/bin/su', '/etc/cron.daily/su']);
+      expect(inventory.sensitivePaths).toEqual(['/etc/cron.daily/su']);
+    });
+
+    it.each([
+      ['un fichier absent de l archive', 'usr/bin/bash'],
+      ['un dossier', 'usr/share'],
+      ['un chemin qui remonte', '../etc/shadow'],
+    ])('refuse un lien dur vers %s (FORMAT_INVALID)', (_label, target) => {
+      const builder = new InventoryBuilder();
+      builder.add(entry('/usr/share', { type: 'directory', mode: 0o755 }));
+      expect(() => builder.add(entry('/usr/share/x', { type: 'hardlink', mode: 0o4777, linkTarget: target }))).toThrow(
+        expect.objectContaining({ code: 'FORMAT_INVALID' }),
+      );
+    });
+  });
+
+  describe('chemins sensibles modifiables par d autres que root', () => {
+    it.each([
+      ['un dossier sensible collant et ouvert à tous', '/etc/profile.d', 0o1777],
+      ['un dossier sensible modifiable par le groupe', '/etc/cron.d', 0o775],
+      ['un dossier qui contient des chemins sensibles', '/etc', 0o777],
+      ['la racine', '/', 0o775],
+    ])('relève %s', (_label, path, mode) => {
+      expect(inventoryOf(entry(path, { type: 'directory', mode })).sensitiveWritable).toEqual([path]);
+    });
+
+    it('relève un fichier sensible modifiable par le groupe', () => {
+      expect(inventoryOf(entry('/etc/cron.d/x', { mode: 0o664 })).sensitiveWritable).toEqual(['/etc/cron.d/x']);
+    });
+
+    it('ne relève ni /tmp ni un lien symbolique', () => {
+      const inventory = inventoryOf(
+        entry('/tmp', { type: 'directory', mode: 0o1777 }),
+        entry('/usr/lib/x', { type: 'symlink', mode: 0o777, linkTarget: 'y' }),
+      );
+      expect(inventory.sensitiveWritable).toEqual([]);
+      expect(inventory.worldWritable).toEqual([]);
+    });
+  });
+
+  it('relève les attributs étendus autres que user.* et les capacités', () => {
+    const inventory = inventoryOf(
+      entry('/usr/bin/t', { xattrs: ['system.posix_acl_access'] }),
+      entry('/usr/bin/u', { xattrs: ['security.selinux'] }),
+      entry('/usr/bin/v', { xattrs: ['user.comment'] }),
+      entry('/usr/bin/ping', { xattrs: ['security.capability'] }),
+    );
+    expect(inventory.extendedAttributes).toEqual(['/usr/bin/t', '/usr/bin/u']);
+    expect(inventory.capabilities).toEqual(['/usr/bin/ping']);
+  });
+
+  it('relève un propriétaire ou un groupe modifiable qui n est pas root, hors des dossiers de données', () => {
+    const inventory = inventoryOf(
+      entry('/usr/sbin/outil', { mode: 0o755, userIsRoot: false }),
+      entry('/usr/sbin/partage', { mode: 0o775, groupIsRoot: false }),
+      entry('/usr/sbin/lecture', { mode: 0o755, groupIsRoot: false }),
+      entry('/var/lib/demo', { type: 'directory', mode: 0o750, userIsRoot: false }),
+      entry('/srv/demo', { userIsRoot: false }),
+    );
+    expect(inventory.nonRootOwned).toEqual(['/usr/sbin/outil', '/usr/sbin/partage']);
+  });
+
+  it('refuse un chemin plus long que PATH_MAX et borne la mémoire gardée', () => {
+    expect(() => inventoryOf(entry(`/usr/${'a'.repeat(4100)}`))).toThrow(
+      expect.objectContaining({ code: 'FORMAT_LIMIT_EXCEEDED' }),
+    );
+    const builder = new InventoryBuilder({ maxRetainedBytes: 100 });
+    expect(() => {
+      for (let index = 0; index < 20; index += 1) builder.add(entry(`/usr/lib/fichier-${index}`));
+    }).toThrow(expect.objectContaining({ code: 'FORMAT_LIMIT_EXCEEDED' }));
   });
 });

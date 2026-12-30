@@ -52,6 +52,9 @@ export const TAG = {
   FILEMODES: 1030,
   /** Cible de chaque fichier, chaîne vide hors lien symbolique (rpmtag.h, build/files.c). */
   FILELINKTOS: 1036,
+  /** Propriétaire et groupe de chaque fichier, par nom (rpmtag.h RPMTAG_FILEUSERNAME, RPMTAG_FILEGROUPNAME). */
+  FILEUSERNAME: 1039,
+  FILEGROUPNAME: 1040,
   SOURCERPM: 1044,
   PROVIDENAME: 1047,
   REQUIREFLAGS: 1048,
@@ -125,6 +128,8 @@ export const MAIN_TYPES: ReadonlyMap<number, number> = new Map([
   [TAG.POSTUN, STRING],
   [TAG.FILEMODES, INT16],
   [TAG.FILELINKTOS, STRING_ARRAY],
+  [TAG.FILEUSERNAME, STRING_ARRAY],
+  [TAG.FILEGROUPNAME, STRING_ARRAY],
   [TAG.SOURCERPM, STRING],
   [TAG.PROVIDENAME, STRING_ARRAY],
   [TAG.REQUIREFLAGS, INT32],

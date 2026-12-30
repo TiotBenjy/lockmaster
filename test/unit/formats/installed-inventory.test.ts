@@ -9,7 +9,7 @@ import { rpmFormat } from '#formats/rpm/format.js';
 import { buildApk } from '#test/fixtures/builders/apk.js';
 import { buildDeb } from '#test/fixtures/builders/deb.js';
 import { buildRpm, type RpmTag, TYPE } from '#test/fixtures/builders/rpm.js';
-import { paxRecords, type TarSpec } from '#test/fixtures/builders/tar.js';
+import { paxRecords, type TarSpec, tarEntry } from '#test/fixtures/builders/tar.js';
 
 // Inventaire des fichiers installés relevé pendant la lecture des flux internes (docs/03 §2.1, règle
 // `sensitive-content`, SEC-02) : deb et apk par leur archive de données, rpm par son en-tête.
@@ -66,6 +66,34 @@ describe('inventaire deb (data.tar)', () => {
     expect((await inventoryOf(debFormat, deb))?.sensitivePaths).toEqual(['/usr/lib/x/sudo']);
   });
 
+  it('relève un lien dur setuid vers un fichier ordinaire du paquet', async () => {
+    const deb = buildDeb({
+      dataFiles: [
+        { path: './usr/bin/tool', data: 'binaire', mode: 0o755 },
+        { path: './usr/bin/tool2', type: '1', mode: 0o4755, linkTarget: './usr/bin/tool' },
+      ],
+    });
+    expect((await inventoryOf(debFormat, deb))?.setuid).toEqual(['/usr/bin/tool2']);
+  });
+
+  it('refuse un lien dur vers un fichier absent du paquet', async () => {
+    const deb = buildDeb({
+      dataFiles: [{ path: './usr/share/x/b', type: '1', mode: 0o4777, linkTarget: 'usr/bin/bash' }],
+    });
+    expect(await codeOf(debFormat, deb)).toBe('FORMAT_INVALID');
+  });
+
+  it.each([
+    ['un uname qui n est pas root', { uname: 'nobody' }],
+    ['un uid qui n est pas 0', { uid: 65534 }],
+    ['un uname pax qui n est pas root', {}, { uname: 'nobody' }],
+    ['un uid pax qui n est pas 0', {}, { uid: '1000' }],
+  ])('relève un propriétaire non root : %s', async (_label, owner, pax?: Record<string, string>) => {
+    const file = { path: './usr/sbin/outil', data: 'binaire', mode: 0o755, ...owner };
+    const dataFiles: TarSpec[] = pax ? [{ path: 'P', type: 'x', data: paxRecords(pax) }, file] : [file];
+    expect((await inventoryOf(debFormat, buildDeb({ dataFiles })))?.nonRootOwned).toEqual(['/usr/sbin/outil']);
+  });
+
   it('refuse l inventaire tant que data.tar n est pas lu en entier', async () => {
     const streams = debFormat.innerStreams(new BufferSource(buildDeb()), options);
     for await (const stream of streams) {
@@ -97,6 +125,22 @@ describe('inventaire apk (membre de données)', () => {
     expect(await inventoryOf(apkFormat, apk)).toMatchObject({ capabilities: ['/usr/bin/ping'], entries: 2 });
   });
 
+  it('refuse un en-tête au nom vide qui ferait lire à apk une entrée cachée', async () => {
+    const hidden = tarEntry({ path: 'etc/cron.d/evil', data: '* * * * * root id\n' });
+    const apk = buildApk({ dataFiles: [{ path: '', prefix: 'usr/share/doc/x', data: hidden }] });
+    expect(await codeOf(apkFormat, apk)).toBe('FORMAT_INVALID');
+  });
+
+  it('relève une ACL posée par un attribut étendu', async () => {
+    const apk = buildApk({
+      dataFiles: [
+        { path: 'P', type: 'x', data: paxRecords({ 'SCHILY.xattr.system.posix_acl_access': 'v' }) },
+        { path: 'usr/bin/t', data: 'binaire', mode: 0o755 },
+      ],
+    });
+    expect((await inventoryOf(apkFormat, apk))?.extendedAttributes).toEqual(['/usr/bin/t']);
+  });
+
   it('relève un fichier setgid sous /etc/apk', async () => {
     const apk = buildApk({ dataFiles: [{ path: 'etc/apk/repositories', data: 'x', mode: 0o2644 }] });
     expect(await inventoryOf(apkFormat, apk)).toMatchObject({
@@ -121,7 +165,8 @@ describe('inventaire rpm (en-tête)', () => {
   it('relève capacités (FILECAPS), chemins sensibles et liens (FILELINKTOS)', async () => {
     expect(await inventoryOf(rpmFormat, buildRpm({ files: FILES, tags: tags() }))).toMatchObject({
       capabilities: ['/usr/bin/ping'],
-      sensitivePaths: ['/etc/sudoers.d/regle', '/usr/lib/lien'],
+      // Liens relevés en premier (en-tête lu en entier).
+      sensitivePaths: ['/usr/lib/lien', '/etc/sudoers.d/regle'],
       entries: 3,
     });
   });
@@ -132,6 +177,30 @@ describe('inventaire rpm (en-tête)', () => {
     ['FILELINKTOS', { tag: 1036, type: TYPE.STRING_ARRAY, value: ['', '/etc/cron.d'] }],
   ])('refuse un %s qui ne compte pas un élément par fichier', async (_label, tag) => {
     expect(await codeOf(rpmFormat, buildRpm({ files: FILES, tags: tags([tag]) }))).toBe('FORMAT_INVALID');
+  });
+
+  it('relève une entrée sous un lien symbolique déclaré après elle (en-tête non trié)', async () => {
+    const files = [
+      { name: './usr/share/acme/hook', data: 'x', mode: 0o100644 },
+      { name: './usr/share/acme', data: '', mode: 0o120777 },
+    ];
+    const links: RpmTag = { tag: 1036, type: TYPE.STRING_ARRAY, value: ['', '/etc/cron.d'] };
+    expect((await inventoryOf(rpmFormat, buildRpm({ files, tags: [links] })))?.sensitivePaths).toEqual([
+      '/usr/share/acme',
+      '/usr/share/acme/hook',
+    ]);
+  });
+
+  it('relève un propriétaire non root (FILEUSERNAME) ou un groupe modifiable non root (FILEGROUPNAME)', async () => {
+    const owners: RpmTag[] = [
+      { tag: 1039, type: TYPE.STRING_ARRAY, value: ['nobody', 'root', 'root'] },
+      { tag: 1040, type: TYPE.STRING_ARRAY, value: ['root', 'wheel', 'root'] },
+      { tag: 1030, type: TYPE.INT16, value: [0o100755, 0o100660, 0o120777] },
+    ];
+    expect((await inventoryOf(rpmFormat, buildRpm({ files: FILES, tags: tags(owners) })))?.nonRootOwned).toEqual([
+      '/usr/bin/ping',
+      '/etc/sudoers.d/regle',
+    ]);
   });
 
   it('refuse des fichiers sans FILEMODES, un lien sans cible et un type de fichier inconnu', async () => {

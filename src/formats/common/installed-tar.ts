@@ -10,15 +10,14 @@ import type { FormatLimits } from './limits.js';
 import type { ResolvedTarHeader } from './tar-header.types.js';
 import { scanTarStream } from './tar-stream.js';
 
-/** Attribut étendu des capacités de fichier (setcap), relevé par son nom seul. */
-const CAPABILITY_XATTR = 'security.capability';
-
 function installedEntry(entry: ResolvedTarHeader): InstalledEntry {
   const installed = {
     path: installedPath(entry.path),
     type: entry.type,
     mode: entry.mode,
-    capabilities: entry.xattrs.includes(CAPABILITY_XATTR),
+    xattrs: entry.xattrs,
+    userIsRoot: entry.userIsRoot,
+    groupIsRoot: entry.groupIsRoot,
   };
   if (entry.linkTarget !== undefined) return { ...installed, linkTarget: entry.linkTarget };
   return installed;
