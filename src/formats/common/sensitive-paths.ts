@@ -125,6 +125,8 @@ const SENSITIVE_PREFIXES: readonly string[] = [
   '/usr/local/',
   // Personnalisation de Python par Debian (sitecustomize.py, lu au démarrage de l'interpréteur).
   '/etc/python',
+  // Premier dossier de @INC sur Debian, avant /usr/share/perl5 où vit debconf (dpkg-preconfigure, root).
+  '/etc/perl/',
 ];
 
 /**

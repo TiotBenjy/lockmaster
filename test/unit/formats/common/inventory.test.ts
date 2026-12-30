@@ -114,6 +114,7 @@ describe('isSensitivePath', () => {
     '/usr/lib/python3.11/apt.py',
     '/usr/lib/python3.11/lib-dynload/sitecustomize.py',
     '/usr/lib/python3/apt/__init__.py',
+    '/etc/perl/Debconf/Db.pm',
   ])('sensible : %s', (path) => {
     expect(isSensitivePath(path)).toBe(true);
   });
