@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isPasswordHash, PasswordHasher } from '#crypto/password.js';
+import { testPassword } from '#test/helpers/secrets.js';
 
 // Paramètres réduits pour la vitesse des tests ; un test vérifie ceux de production (docs/02 §3.3).
 const FAST = { N: 2 ** 10, r: 8, p: 1 };
@@ -8,12 +9,13 @@ const POOL = { threadPoolSize: 16 };
 describe('PasswordHasher (scrypt, docs/02 §3.3)', () => {
   it('paramètres de production : N=2^17, r=8, p=1, sel 16 o, sortie 64 o, format scrypt$N$r$p$sel$hash', async () => {
     const hasher = new PasswordHasher(POOL);
-    const stored = await hasher.hash('correct horse battery staple');
+    const password = testPassword();
+    const stored = await hasher.hash(password);
     const [scheme, n, r, p, salt, hash] = stored.split('$');
     expect([scheme, n, r, p]).toEqual(['scrypt', '131072', '8', '1']);
     expect(Buffer.from(salt ?? '', 'base64')).toHaveLength(16);
     expect(Buffer.from(hash ?? '', 'base64')).toHaveLength(64);
-    expect(await hasher.verify('correct horse battery staple', stored)).toEqual({ valid: true, needsRehash: false });
+    expect(await hasher.verify(password, stored)).toEqual({ valid: true, needsRehash: false });
   }, 20_000);
 
   it('vérifie le bon mot de passe, refuse un autre ; deux hachages du même mot de passe diffèrent (sel)', async () => {
@@ -114,7 +116,7 @@ describe('PasswordHasher (scrypt, docs/02 §3.3)', () => {
     for (const value of [
       '',
       'secret',
-      'correct horse battery staple',
+      'pas une empreinte scrypt',
       `scrypt$131072$8$1$${salt}`,
       `scrypt$131072$8$1$${salt}$${hash}$`,
       `scrypt$1000$8$1$${salt}$${hash}`,

@@ -11,6 +11,7 @@ import { createIdGenerator } from '#domain/id.js';
 import { FakeClock } from '#test/fakes/clock.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { auditTableRecorder } from '#test/helpers/audit-table.js';
+import { testPassword } from '#test/helpers/secrets.js';
 
 // SEC-10 et ADR-0010 §4 (pièges A5, A8) : le premier admin, créé en local par `lockmaster init`, est un
 // compte local du groupe de secours `admins-secours` lié au rôle admin global, sans MFA inscrite (elle
@@ -18,8 +19,8 @@ import { auditTableRecorder } from '#test/helpers/audit-table.js';
 // d'empreinte scrypt aux paramètres de docs/02 §3.3, jamais en clair, ni dans l'audit ; une relance ne le
 // remplace jamais ; chaque création est auditée dans la même transaction, et un échec n'en laisse rien.
 
-const PASSWORD = 'mot de passe de secours 2026';
-const OTHER_PASSWORD = 'tentative de remplacement';
+const PASSWORD = testPassword();
+const OTHER_PASSWORD = testPassword();
 const hasher = new PasswordHasher({ threadPoolSize: 16 });
 const clock = new FakeClock(new Date('2026-12-20T10:00:00Z'));
 
