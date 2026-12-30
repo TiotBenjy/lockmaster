@@ -110,6 +110,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
         stopping.abort();
         services.stopTargetChecks();
         await services.jobs.stop();
+        await services.closeAnalyzer();
         await checkpoints.stop();
         monitor.stop();
         db.close();
@@ -118,6 +119,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
   } catch (error) {
     stopping.abort();
     await services.jobs.stop();
+    await services.closeAnalyzer();
     await checkpoints.stop();
     monitor.stop();
     db.close();

@@ -335,6 +335,9 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
 - [ ] Pool de `worker_threads` pour l'analyse des paquets (`resourceLimits`, échéance, recréation) ;
       test : bombe de décompression et paquet qui boucle -> worker terminé, paquet en `error`,
       application toujours disponible
+      (2026-12-30 : pool fait et branché sur la réception, où un worker terminé refuse l'upload
+      sans rien enregistrer ; tests de la boucle, de la mémoire épuisée et de la bombe avec le fil
+      principal disponible. Reste le passage en `error` au scan, avec le pipeline.)
 - [ ] Client clamd `zINSTREAM` (tests réels avec EICAR dans un conteneur clamav, ADR-0016) ; fail-closed
 - [ ] SBOM CycloneDX + client grype (`execFile`, timeout, zod sur la sortie) ; base locale
 - [ ] Flux KEV et EPSS (téléchargement, validation, swap atomique) ; job `feeds.refresh`

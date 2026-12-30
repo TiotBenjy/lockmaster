@@ -49,7 +49,8 @@ describe('scripts/build.mjs', () => {
 
   it("produit le worker d'analyse, sans base, serveur HTTP ni OpenPGP, utilisable par le pool", async () => {
     const worker = readFileSync(join(out, 'analysis-worker.mjs'), 'utf8');
-    for (const forbidden of ['better-sqlite3', 'fastify', 'openpgp']) expect(worker, forbidden).not.toContain(forbidden);
+    for (const forbidden of ['better-sqlite3', 'fastify', 'openpgp'])
+      expect(worker, forbidden).not.toContain(forbidden);
     const deb = buildDeb();
     const path = join(out, 'paquet.deb');
     writeFileSync(path, deb);

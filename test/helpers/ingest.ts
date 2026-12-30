@@ -2,12 +2,13 @@ import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { createIdGenerator } from '#domain/id.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import type { IngestDeps, Uploader } from '#pipeline/ingest.types.js';
-import { BlobClaims, Semaphore, UploadQuota } from '#pipeline/limits.js';
+import { BlobClaims, UploadQuota } from '#pipeline/limits.js';
+import { InProcessAnalyzer } from '#test/fakes/package-analyzer.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import type { PublishFixture } from '#test/helpers/publish.js';
 
 // Dépendances de la réception des paquets pour les tests : blobs en mémoire de la fixture de publication,
-// disque toujours assez grand, quota large, analyses limitées à deux.
+// disque toujours assez grand, quota large, analyse dans le processus de test.
 
 const MIB = 1024 * 1024;
 
@@ -21,7 +22,7 @@ export function ingestDeps(fx: PublishFixture, patch: Partial<IngestDeps> = {}):
     newId: createIdGenerator(clock, new FakeRandom('ingest')),
     maxUploadBytes: MIB,
     formatLimits: { ...DEFAULT_LIMITS, maxPackageBytes: MIB },
-    parseSlots: new Semaphore(2),
+    analyzer: new InProcessAnalyzer(),
     quota: new UploadQuota(1024 * MIB, clock),
     disk: { freeBytes: async () => 1024 * MIB },
     minFreeDiskBytes: MIB,

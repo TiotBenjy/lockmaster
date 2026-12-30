@@ -13,7 +13,6 @@ import type { ParsedPackage } from '#domain/package.js';
 import { nameAllowed } from '#domain/signing-key.js';
 import { FormatError } from '#formats/common/errors.js';
 import { PARSE_TIMEOUT_MS } from '#formats/common/limits.js';
-import { parseDeb } from '#formats/deb/format.js';
 import { enqueuePublish } from '#publish/job.js';
 import { debPoolPath } from '#storage/paths.js';
 import type { BlobWriteOptions, StoredBlob } from '#storage/types.js';
@@ -27,8 +26,8 @@ const DISK_CHECK_BYTES = 64 * 1024 * 1024;
 // son blob. Son identité (dépôt, nom, version, architecture) vient du contenu, jamais du nom de fichier
 // envoyé (S10). Un même contenu est idempotent ; un autre contenu sous la même identité est refusé.
 //
-// M3 : l'analyse se fait dans le fil principal, deux à la fois au plus ; le pool de workers et le pipeline
-// de scan arrivent en M4. Un paquet reçu reste `received` tant que le pipeline n'existe pas, sauf sous le
+// L'analyse se fait dans le pool de workers (docs/01 §4), qui borne aussi le nombre d'analyses
+// simultanées. Un paquet reçu reste `received` tant que le pipeline de scan n'existe pas, sauf sous le
 // drapeau de test. Limites (SEC-22, R4) : espace disque minimal, quota journalier d'octets par compte,
 // et le blob d'un upload refusé est supprimé.
 
@@ -44,15 +43,40 @@ function repositoryFor(deps: IngestDeps, name: string): RepositoryRecord {
   return repo;
 }
 
-async function parseStored(deps: IngestDeps, blob: StoredBlob, signal?: AbortSignal): Promise<ParsedPackage> {
-  const deadline = AbortSignal.timeout(PARSE_TIMEOUT_MS);
-  let parseSignal = deadline;
-  if (signal !== undefined) parseSignal = AbortSignal.any([signal, deadline]);
+/**
+ * Échéance de l'analyse à la réception, plus courte que celle du pool (qui couvre aussi l'antivirus) :
+ * le worker est terminé et l'upload refusé (PKG_ANALYSIS_FAILED).
+ */
+function parseDeadline(signal: AbortSignal | undefined): { signal: AbortSignal; clear: () => void } {
+  const deadline = new AbortController();
+  const timer = setTimeout(
+    () => deadline.abort(new LockmasterError('ANALYSIS_TIMEOUT', 'analyse plus longue que son échéance')),
+    PARSE_TIMEOUT_MS,
+  );
+  const combined = signal === undefined ? deadline.signal : AbortSignal.any([signal, deadline.signal]);
+  return { signal: combined, clear: () => clearTimeout(timer) };
+}
+
+/** Le paquet a fait terminer son worker (boucle, mémoire) : refusé, jamais enregistré (fail closed). */
+function isHostileAnalysis(error: unknown): boolean {
+  return error instanceof LockmasterError && (error.code === 'ANALYSIS_TIMEOUT' || error.code === 'ANALYSIS_CRASHED');
+}
+
+async function parseStored(
+  deps: IngestDeps,
+  repo: RepositoryRecord,
+  blob: StoredBlob,
+  signal?: AbortSignal,
+): Promise<ParsedPackage> {
+  const deadline = parseDeadline(signal);
   try {
-    const parsed = await parseDeb(deps.blobs.source(blob.sha256, blob.size), {
+    const target = {
+      format: repo.format,
+      path: deps.blobs.filePath(blob.sha256),
+      size: blob.size,
       limits: deps.formatLimits,
-      signal: parseSignal,
-    });
+    };
+    const parsed = await deps.analyzer.parse(target, deadline.signal);
     // Le blob a pu changer entre l'écriture et la lecture : le contenu analysé doit être celui stocké.
     if (parsed.digests.sha256 !== blob.sha256) {
       throw new LockmasterError('BLOB_CORRUPT', 'blob modifié pendant l analyse');
@@ -60,11 +84,18 @@ async function parseStored(deps: IngestDeps, blob: StoredBlob, signal?: AbortSig
     return parsed;
   } catch (error) {
     if (error instanceof FormatError) throw packageInvalid(error);
+    if (isHostileAnalysis(error)) {
+      throw new LockmasterError('PKG_ANALYSIS_FAILED', 'analyse du paquet interrompue (durée ou mémoire)', {
+        cause: error,
+      });
+    }
     // Course étroite : un upload refusé du même contenu a supprimé le blob juste après notre écriture.
     if (error instanceof LockmasterError && error.code === 'BLOB_NOT_FOUND') {
       throw new LockmasterError('UPLOAD_RETRY', 'réception concurrente du même contenu : réessayer', { cause: error });
     }
     throw error;
+  } finally {
+    deadline.clear();
   }
 }
 
@@ -200,7 +231,7 @@ export async function ingestPackage(deps: IngestDeps, input: IngestInput): Promi
   deps.claims.claim(blob.sha256);
   let accepted = false;
   try {
-    const parsed = await deps.parseSlots.run(() => parseStored(deps, blob, input.signal));
+    const parsed = await parseStored(deps, repo, blob, input.signal);
     assertAccepted(repo, parsed);
     const result = record(deps, repo, parsed, input);
     accepted = true;

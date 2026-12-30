@@ -5,9 +5,12 @@ import { createLocalAccount } from '#db/repos/accounts.js';
 import { listJobs } from '#db/repos/jobs.js';
 import { findPackageById } from '#db/repos/packages.js';
 import { publishablePackages } from '#db/repos/publication.js';
+import { LockmasterError } from '#domain/errors.js';
 import { ingestPackage } from '#pipeline/ingest.js';
 import type { IngestDeps, IngestInput } from '#pipeline/ingest.types.js';
 import { UploadQuota } from '#pipeline/limits.js';
+import type { AnalysisTarget, PackageAnalyzer } from '#pipeline/sandbox/types.js';
+import { InProcessAnalyzer } from '#test/fakes/package-analyzer.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { ingestDeps, uploader } from '#test/helpers/ingest.js';
 import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
@@ -147,6 +150,39 @@ describe('limites de la réception (SEC-22, R4)', () => {
     const notOwned = deb({ Package: 'openssl' });
     await codeOf(() => ingestPackage(deps(), input(notOwned)));
     expect(await blobCount(notOwned)).toBe(false);
+  });
+
+  it.each(['ANALYSIS_TIMEOUT', 'ANALYSIS_CRASHED'])(
+    'refuse un paquet qui fait terminer son worker (%s) : PKG_ANALYSIS_FAILED, rien enregistré',
+    async (code) => {
+      const hostile: PackageAnalyzer = {
+        parse: () => Promise.reject(new LockmasterError(code, 'worker terminé')),
+        inspect: () => Promise.reject(new LockmasterError(code, 'worker terminé')),
+      };
+      const bytes = deb();
+      expect(await codeOf(() => ingestPackage(deps({ analyzer: hostile }), input(bytes)))).toBe('PKG_ANALYSIS_FAILED');
+      expect(await blobCount(bytes)).toBe(false);
+      expect(fx.db.prepare('SELECT count(*) AS n FROM package_version').get()).toEqual({ n: 0 });
+      expect(auditActions()).toEqual([]);
+    },
+  );
+
+  it('passe au pool le fichier du blob, le format du dépôt et les limites configurées', async () => {
+    const seen: AnalysisTarget[] = [];
+    const recording = new InProcessAnalyzer();
+    const spy: PackageAnalyzer = {
+      parse: (target) => {
+        seen.push(target);
+        return recording.parse(target);
+      },
+      inspect: (target, consume) => recording.inspect(target, consume),
+    };
+    const bytes = deb();
+    await ingestPackage(deps({ analyzer: spy }), input(bytes));
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    expect(seen).toEqual([
+      { format: 'deb', path: fx.blobs.filePath(sha256), size: bytes.length, limits: deps().formatLimits },
+    ]);
   });
 
   it('garde le blob d un contenu déjà enregistré, même refusé ensuite sous une autre identité', async () => {

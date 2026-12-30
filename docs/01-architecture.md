@@ -164,9 +164,16 @@ Promotion par lot (toutes les versions d'un snapshot de `testing`) possible.
   `node:worker_threads` sans dépendance) : parsing, décompression des flux internes pour clamd et
   extraction des métadonnées tournent hors du fil principal, chaque tâche avec `resourceLimits`
   (mémoire bornée), une échéance (le worker est terminé au-delà) et aucun accès à la base ni aux
-  secrets. Un paquet piégé qui épuise la mémoire ou boucle tue son worker, pas l'application : le
-  paquet passe en `error` (fail-closed) et le worker est recréé. La génération des métadonnées
-  publiées (jusqu'à 100 000 paquets) utilise le même pool.
+  secrets. Un paquet piégé qui épuise la mémoire ou boucle tue son worker, pas l'application, et
+  le worker est recréé. À la réception, son identité n'est pas encore connue : l'upload est refusé
+  (`PKG_ANALYSIS_FAILED`, 422) sans rien enregistrer ; pendant le scan, le paquet passe en `error`
+  (fail-closed). Le worker ne reçoit que le chemin du blob (calculé depuis le sha256), le format et
+  les limites, avec un environnement vide ; ses messages sont validés par zod (`protocol.ts`) et un
+  message non conforme le fait terminer. Les flux internes décompressés remontent par morceaux avec
+  un crédit de quatre morceaux (la mémoire du fil principal reste bornée). Réglages : `[limits]`
+  `analysis_workers`, `analysis_heap_mb`, `analysis_timeout` ; les tampons des décodeurs xz, bzip2 et
+  zstd échappent à `resourceLimits` (jusqu'à ~200 Mio par worker). La génération des métadonnées
+  publiées (jusqu'à 100 000 paquets) utilisera le même pool.
 - **Robustesse du processus** (conception « crash-only ») :
   - `uncaughtException` / `unhandledRejection` : journalisation puis arrêt immédiat (code non nul) ;
     systemd (`Restart=on-failure`) ou le moteur de conteneurs relance, et la reprise des jobs

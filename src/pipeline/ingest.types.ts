@@ -4,15 +4,15 @@ import type { PackageState } from '#db/repos/packages.types.js';
 import type { IdGenerator } from '#domain/id.js';
 import type { Clock } from '#domain/ports.js';
 import type { FormatLimits } from '#formats/common/limits.js';
-import type { BlobRemover, BlobStore, BlobWriter, DiskSpace } from '#storage/types.js';
+import type { BlobFiles, BlobRemover, BlobStore, BlobWriter, DiskSpace } from '#storage/types.js';
 import type { BlobClaims, UploadQuota } from './limits.js';
-import type { TaskSlots } from './limits.types.js';
+import type { PackageAnalyzer } from './sandbox/types.js';
 
 // Types de la réception d'un paquet (docs/04 §2.1 et §2.2). Le code est dans ingest.ts.
 
 export interface IngestDeps {
   db: Db;
-  blobs: BlobStore & BlobWriter & BlobRemover;
+  blobs: BlobStore & BlobWriter & BlobRemover & BlobFiles;
   recorder: AuditRecorder;
   clock: Clock;
   newId: IdGenerator;
@@ -20,8 +20,8 @@ export interface IngestDeps {
   maxUploadBytes: number;
   /** Limites des parseurs, construites depuis `[limits]` de la configuration. */
   formatLimits: FormatLimits;
-  /** Analyses simultanées (fil principal, en attendant le pool de workers de M4). */
-  parseSlots: TaskSlots;
+  /** Analyse du paquet reçu hors du fil principal (pool de workers, docs/01 §4). */
+  analyzer: PackageAnalyzer;
   /** limits.upload_bytes_per_principal_per_day. */
   quota: UploadQuota;
   disk: DiskSpace;

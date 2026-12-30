@@ -20,4 +20,6 @@ export interface ServeServices {
   /** Démarre et arrête la vérification périodique des cibles (publish.verify_interval). */
   startTargetChecks(): void;
   stopTargetChecks(): void;
+  /** Arrête les workers d'analyse (fin de `serve`). */
+  closeAnalyzer(): Promise<void>;
 }

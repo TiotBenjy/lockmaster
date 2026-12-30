@@ -9,7 +9,8 @@ import { createIdGenerator } from '#domain/id.js';
 import { DEFAULT_LIMITS, type FormatLimits } from '#formats/common/limits.js';
 import { JobRunner } from '#jobs/runner.js';
 import type { IngestDeps } from '#pipeline/ingest.types.js';
-import { BlobClaims, Semaphore, UploadQuota } from '#pipeline/limits.js';
+import { BlobClaims, UploadQuota } from '#pipeline/limits.js';
+import { WorkerPool } from '#pipeline/sandbox/pool.js';
 import { createHttpProbe } from '#publish/http-probe.js';
 import {
   enqueueVerify,
@@ -34,8 +35,6 @@ import type { ServeServiceOptions, ServeServices } from './serve-services.types.
 // paquets, publication, vérification des cibles et file de jobs. Un seul jeu de verrous de publication
 // pour tout le processus.
 
-/** Analyses de paquets simultanées dans le fil principal (en attendant le pool de workers de M4). */
-const PARSE_SLOTS = 2;
 const PROBE = { timeoutMs: 10_000, maxBytes: 16 * 1024 * 1024 };
 
 /**
@@ -99,6 +98,11 @@ export function createServeServices(
   };
   const jobs = new JobRunner({ db, clock, logger, handlers });
 
+  const analyzer = new WorkerPool({
+    size: config.limits.analysis_workers,
+    heapMb: config.limits.analysis_heap_mb,
+    deadlineMs: config.limits.analysis_timeout,
+  });
   const ingestDeps: IngestDeps = {
     db,
     blobs,
@@ -107,7 +111,7 @@ export function createServeServices(
     newId,
     maxUploadBytes: config.http.max_upload_bytes,
     formatLimits: formatLimits(config),
-    parseSlots: new Semaphore(PARSE_SLOTS),
+    analyzer,
     quota: new UploadQuota(config.limits.upload_bytes_per_principal_per_day, clock),
     disk: createDiskSpace(dataDir),
     minFreeDiskBytes: config.limits.min_free_disk_bytes,
@@ -148,5 +152,6 @@ export function createServeServices(
     stopTargetChecks() {
       clearInterval(checkTimer);
     },
+    closeAnalyzer: () => analyzer.close(),
   };
 }

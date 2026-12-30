@@ -191,6 +191,11 @@ scrypt_queue_max    = 32                           # au-delà : 503 sur /login
 zstd_window_log_max = 27
 xz_memory_limit_bytes = 268435456
 fts_query_max_length = 128
+# Analyse des paquets non fiables dans des worker_threads (docs/01 §4) : nombre de workers, tas V8 de
+# chacun (la mémoire des décodeurs xz, bzip2 et zstd s'y ajoute, jusqu'à ~200 Mio), échéance d'une analyse.
+analysis_workers = 2
+analysis_heap_mb = 512
+analysis_timeout = "15m"
 
 [log]
 level  = "info"                   # debug|info|warn|error

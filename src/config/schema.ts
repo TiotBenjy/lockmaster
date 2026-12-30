@@ -204,6 +204,11 @@ const limits = z.strictObject({
   zstd_window_log_max: boundedInt(10, 31, 27),
   xz_memory_limit_bytes: positiveInt(268_435_456),
   fts_query_max_length: boundedInt(1, 1024, 128),
+  // Pool de workers d'analyse des paquets (docs/01 §4) : taille, tas V8 de chaque worker, échéance d'une
+  // tâche (lecture des flux par l'antivirus comprise).
+  analysis_workers: boundedInt(1, 64, 2),
+  analysis_heap_mb: boundedInt(64, 16_384, 512),
+  analysis_timeout: duration('15m'),
 });
 
 const log = z.strictObject({
