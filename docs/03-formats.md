@@ -340,7 +340,8 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
    `replaces`, `install_if`, `triggers` se répètent. Obligatoires : `pkgname`, `pkgver` (version APK
    valide), `arch` (`[a-z0-9_]+`), `datahash` (64 hexadécimaux). Nombres (`size`, `builddate`...)
    décimaux. Dépendances `[!]nom[@étiquette][op version]`, `op` parmi `< <= = >= > ~` (`~` ->
-   `fuzzy`) ; `!` -> `conflicts` ; `provides` sans opérateur autre que `=`, `replaces` sans version.
+   `fuzzy`) ; `!` -> `conflicts` ; `provides` sans opérateur autre que `=`, `replaces` sans `!` mais
+   éventuellement versionné (`gobject-introspection<1.80.0` dans glib d'Alpine 3.20).
    `install_if` est validé et gardé brut (signal SEC-02). Sans `origin`, la source est le paquet.
 5. `datahash` = SHA-256 de **tout ce qui suit le membre contrôle** (un ou plusieurs membres de
    données), comparé en flux. Un paquet sans `datahash` (ancien format où la signature couvre aussi
