@@ -1,12 +1,13 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { testPassword } from './secrets.js';
 import { startTestSigner, type TestSigner } from './test-signer.js';
 
 // `lockmaster init` exige le signataire (clé d'audit) et un mot de passe pour l'admin de secours
 // (ADR-0018, docs/06 §4) : signataire de test démarré, socket ajouté à la configuration de l'installation,
 // fichier de mot de passe 0600, et arguments d'un `init --non-interactive` complet.
 
-export const TEST_ADMIN_PASSWORD = 'correct horse battery staple';
+const TEST_ADMIN_PASSWORD = testPassword();
 
 export interface InitReady {
   signer: TestSigner;

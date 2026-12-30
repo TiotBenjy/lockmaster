@@ -15,6 +15,7 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cli, freePort, installation } from '#test/helpers/cli.js';
 import { readyForInit } from '#test/helpers/init.js';
+import { testPassword } from '#test/helpers/secrets.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -209,7 +210,7 @@ describe('lockmaster init', () => {
       1,
     );
     // Fichier secret lisible par « others » : erreur d'installation (78), comme pour la clé maîtresse.
-    writeFileSync(password, 'correct horse battery staple\n');
+    writeFileSync(password, `${testPassword()}\n`);
     chmodSync(password, 0o644);
     const insecure = await cli(['init', '--non-interactive', '--admin-password-file', password, '--config', config]);
     expect(insecure.code).toBe(78);
