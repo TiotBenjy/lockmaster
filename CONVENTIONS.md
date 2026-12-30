@@ -89,7 +89,7 @@ sans bibliothèque, code maison dans `src/formats/common/` (ADR-0015).
 pnpm install --frozen-lockfile   # installer (jamais sans lockfile en CI)
 pnpm dev:init                    # une fois : ./lockmaster.dev.toml + ./.data + ./.data-keys (clé maîtresse de dev)
 pnpm dev                         # tsx watch (+ hook .sql) src/main.ts serve --config lockmaster.dev.toml
-pnpm check                       # biome check . && tsc --noEmit  (doit passer avant tout commit)
+pnpm check                       # biome check . && tsc --noEmit && depcruise  (doit passer avant tout commit)
 pnpm test                        # vitest run --project unit --project integration
 pnpm test:fuzz                   # FC_NUM_RUNS=100000 vitest run --project fuzz
 pnpm test:e2e                    # vitest run --project e2e (CLI Podman, sinon Docker ; ADR-0016)
