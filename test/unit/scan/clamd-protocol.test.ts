@@ -120,6 +120,9 @@ describe('version de la base', () => {
     'ClamAV 1.4.6',
     'ClamAV 1.4.6/abc/Sun Oct 18 06:24:14 2026',
     'ClamAV 1.4.6/1/Sun Foo 18 06:24:14 2026',
+    'ClamAV 1.4.6/1/Sun Feb 31 06:24:14 2026',
+    'ClamAV 1.4.6/1/Sun Oct  0 06:24:14 2026',
+    'ClamAV 1.4.6/1/Sun Oct 18 29:61:61 2026',
     'PONG',
   ])('refuse %s (CLAMAV_BAD_RESPONSE)', (reply) => {
     expect(codeOf(() => signatureVersionOf(reply))).toBe('CLAMAV_BAD_RESPONSE');

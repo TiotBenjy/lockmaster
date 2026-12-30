@@ -12,9 +12,10 @@ import type { ClamdOptions } from '#scan/types.js';
 // un vrai clamd est éprouvé en e2e (test/e2e/scan/clamd.test.ts).
 
 type Reaction =
-  | { readonly at: 'end'; readonly reply: string }
+  | { readonly at: 'end'; readonly reply: string; readonly split?: true }
   | { readonly at: 'end'; readonly close: true }
   | { readonly at: 'bytes'; readonly after: number; readonly reply: string }
+  | { readonly at: 'bytes'; readonly after: number; readonly close: true }
   | { readonly at: 'command'; readonly reply: string }
   | { readonly at: 'never' };
 
@@ -52,10 +53,18 @@ async function fakeClamd(reaction: Reaction, transport: 'unix' | 'tcp' = 'unix')
 function serve(socket: Socket, reaction: Reaction, received: Received): void {
   let buffer = Buffer.alloc(0);
   let replied = false;
-  const reply = (text: string) => {
+  const reply = (text: string, split = false) => {
     if (replied) return;
     replied = true;
-    socket.end(Buffer.from(`${text}\0`, 'latin1'));
+    const bytes = Buffer.from(`${text}\0`, 'latin1');
+    if (!split) {
+      socket.end(bytes);
+      return;
+    }
+    // Réponse découpée en segments TCP distincts : le client doit les assembler.
+    socket.write(bytes.subarray(0, 3));
+    setTimeout(() => socket.write(bytes.subarray(3, 7)), 20);
+    setTimeout(() => socket.end(bytes.subarray(7)), 40);
   };
   socket.on('error', () => undefined);
   socket.on('data', (chunk: Buffer) => {
@@ -78,10 +87,13 @@ function serve(socket: Socket, reaction: Reaction, received: Received): void {
       received.payload = Buffer.concat([received.payload, buffer.subarray(4, 4 + length)]);
       buffer = buffer.subarray(4 + length);
     }
-    if (reaction.at === 'bytes' && received.payload.length >= reaction.after) reply(reaction.reply);
-    if (reaction.at === 'end' && received.ended) {
+    if (reaction.at === 'bytes' && received.payload.length >= reaction.after) {
       if ('close' in reaction) socket.destroy();
       else reply(reaction.reply);
+    }
+    if (reaction.at === 'end' && received.ended) {
+      if ('close' in reaction) socket.destroy();
+      else reply(reaction.reply, reaction.split === true);
     }
   });
 }
@@ -167,6 +179,50 @@ describe('client clamd : zINSTREAM', () => {
       yield randomBytes(1000);
     }
     expect(await codeOf(() => scanner(address).scan(slowSource(), controller.signal))).toBe('CLAMAV_ABORTED');
+  });
+
+  it('assemble une réponse reçue en plusieurs segments', async () => {
+    const { address } = await fakeClamd({ at: 'end', reply: 'stream: OK', split: true });
+    expect(await scanner(address).scan(chunks(randomBytes(10), 10))).toEqual({ status: 'clean' });
+  });
+
+  it('échoue si clamd coupe la connexion au milieu d un long flux (jamais de verdict)', async () => {
+    const { address } = await fakeClamd({ at: 'bytes', after: 200_000, close: true });
+    expect(await codeOf(() => scanner(address).scan(chunks(randomBytes(8_000_000), 65_536)))).toBe(
+      'CLAMAV_UNAVAILABLE',
+    );
+  });
+
+  it('rend un « trouvé » anticipé et ferme la source sans la lire jusqu au bout', async () => {
+    const { address } = await fakeClamd({ at: 'bytes', after: 100_000, reply: 'stream: Test.Early FOUND' });
+    let closed = false;
+    let produced = 0;
+    async function* source(): AsyncIterable<Uint8Array> {
+      try {
+        for (produced = 0; produced < 2000; produced += 1) yield randomBytes(65_536);
+      } finally {
+        closed = true;
+      }
+    }
+    const roomy = scanner(address, { maxStreamBytes: 1024 * 1024 * 1024 });
+    expect(await roomy.scan(source())).toEqual({ status: 'found', signature: 'Test.Early' });
+    expect(closed).toBe(true);
+    expect(produced).toBeLessThan(2000);
+  });
+
+  it.each(['échéance', 'annulation'] as const)('termine l analyse quand la source se bloque, à l %s', async (stop) => {
+    const { address } = await fakeClamd({ at: 'never' });
+    const controller = new AbortController();
+    async function* stuckSource(): AsyncIterable<Uint8Array> {
+      yield randomBytes(1000);
+      await new Promise(() => undefined);
+    }
+    const timeoutMs = stop === 'échéance' ? 300 : 60_000;
+    if (stop === 'annulation') setTimeout(() => controller.abort(), 300);
+    const started = Date.now();
+    const code = await codeOf(() => scanner(address, { timeoutMs }).scan(stuckSource(), controller.signal));
+    expect(code).toBe(stop === 'échéance' ? 'CLAMAV_TIMEOUT' : 'CLAMAV_ABORTED');
+    expect(Date.now() - started).toBeLessThan(3000);
   });
 
   it('refuse une réponse illisible (CLAMAV_BAD_RESPONSE)', async () => {

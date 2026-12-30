@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
 import { LockmasterError } from '#domain/errors.js';
 import {
@@ -56,17 +55,27 @@ async function instream(
   maxStreamBytes: number,
 ): Promise<MalwareVerdict> {
   await connection.write(Buffer.from('zINSTREAM\0', 'latin1'));
+  const source = data[Symbol.asyncIterator]();
   let total = 0;
-  for await (const chunk of data) {
-    total += chunk.length;
-    if (total > maxStreamBytes) {
-      throw new LockmasterError('CLAMAV_STREAM_TOO_LARGE', 'flux plus grand que scanners.clamav.max_stream_bytes');
+  try {
+    for (;;) {
+      // clamd répond avant la fin quand il refuse le flux (taille) : son verdict prime. Testé avant la
+      // lecture : face à une source toujours prête, l'attente ci-dessous la donnerait gagnante.
+      connection.throwIfFailed();
+      if (connection.replied) break;
+      // L'attente du morceau suivant cède à la fin de la connexion (échéance, annulation, coupure,
+      // réponse anticipée) : une source bloquée ne retient pas l'analyse.
+      const next = await nextOrSettled(source, connection);
+      connection.throwIfFailed();
+      if (next === CONNECTION_SETTLED || next.done === true) break;
+      total += next.value.length;
+      if (total > maxStreamBytes) {
+        throw new LockmasterError('CLAMAV_STREAM_TOO_LARGE', 'flux plus grand que scanners.clamav.max_stream_bytes');
+      }
+      await sendChunk(connection, next.value);
     }
-    // clamd répond avant la fin quand il refuse le flux (taille) : son verdict prime.
-    if (connection.replied) break;
-    for (let offset = 0; offset < chunk.length; offset += INSTREAM_CHUNK_BYTES) {
-      await connection.write(instreamFrame(chunk.subarray(offset, offset + INSTREAM_CHUNK_BYTES)));
-    }
+  } finally {
+    closeQuietly(source);
   }
   const replyBeforeEnd = connection.replied;
   if (!replyBeforeEnd) await connection.write(END_OF_STREAM);
@@ -74,6 +83,47 @@ async function instream(
   // Un verdict rendu avant la fin du flux ne porte pas sur tout le flux : jamais « propre ».
   if (replyBeforeEnd && verdict.status === 'clean') throw badResponse('verdict avant la fin du flux');
   return verdict;
+}
+
+const CONNECTION_SETTLED = Symbol('connexion terminée');
+
+/**
+ * Morceau suivant de la source, ou CONNECTION_SETTLED si la connexion se termine avant. L'écouteur est
+ * retiré à chaque morceau : rien ne s'accumule sur un flux de plusieurs Gio.
+ */
+function nextOrSettled(
+  source: AsyncIterator<Uint8Array>,
+  connection: ClamdConnection,
+): Promise<IteratorResult<Uint8Array> | typeof CONNECTION_SETTLED> {
+  return new Promise((resolve, reject) => {
+    const stopListening = connection.onSettled(() => resolve(CONNECTION_SETTLED));
+    source.next().then(
+      (result) => {
+        stopListening();
+        resolve(result);
+      },
+      (error: unknown) => {
+        stopListening();
+        reject(error);
+      },
+    );
+  });
+}
+
+async function sendChunk(connection: ClamdConnection, chunk: Uint8Array): Promise<void> {
+  for (let offset = 0; offset < chunk.length; offset += INSTREAM_CHUNK_BYTES) {
+    await connection.write(instreamFrame(chunk.subarray(offset, offset + INSTREAM_CHUNK_BYTES)));
+  }
+}
+
+/** Ferme la source sans l'attendre : une source bloquée ne doit pas retenir la fin de l'analyse. */
+function closeQuietly(source: AsyncIterator<Uint8Array>): void {
+  try {
+    const closing = source.return?.();
+    closing?.catch(() => undefined);
+  } catch {
+    // ignoré : la source est abandonnée, son erreur de fermeture n'a plus de destinataire
+  }
 }
 
 const unavailable = (reason: string) => new LockmasterError('CLAMAV_UNAVAILABLE', `clamd injoignable (${reason})`);
@@ -85,6 +135,8 @@ class ClamdConnection {
   readonly #reader = new ReplyReader();
   readonly #timer: NodeJS.Timeout;
   readonly #signal: AbortSignal | undefined;
+  /** Attentes à réveiller à la réponse ou à l'échec ; chacune se retire elle-même. */
+  readonly #settleListeners = new Set<() => void>();
   #failure: unknown;
   #replied = false;
   #resolve: (reply: string) => void = () => undefined;
@@ -118,15 +170,39 @@ class ClamdConnection {
     return this.#replied;
   }
 
+  throwIfFailed(): void {
+    if (this.#failure !== undefined) throw this.#failure;
+  }
+
+  /** Appelle `listener` à la réponse ou à l'échec (tout de suite si c'est déjà le cas) ; rend son retrait. */
+  onSettled(listener: () => void): () => void {
+    if (this.#replied || this.#failure !== undefined) {
+      listener();
+      return () => undefined;
+    }
+    this.#settleListeners.add(listener);
+    return () => {
+      this.#settleListeners.delete(listener);
+    };
+  }
+
   /** Écrit des octets ; attend que le tampon se vide si le socket le demande. */
   async write(bytes: Uint8Array): Promise<void> {
-    if (this.#failure !== undefined) throw this.#failure;
+    this.throwIfFailed();
     if (this.#replied) return;
     if (this.#socket.write(bytes)) return;
     // Tampon plein : reprise au vidage, ou dès que clamd a répondu (plus rien à envoyer) ou échoué.
-    const drained = once(this.#socket, 'drain').then(() => undefined);
-    await Promise.race([drained, this.reply.then(() => undefined)]);
-    if (this.#failure !== undefined) throw this.#failure;
+    await new Promise<void>((resolve) => {
+      let stopListening = () => {};
+      const wake = () => {
+        this.#socket.off('drain', wake);
+        stopListening();
+        resolve();
+      };
+      this.#socket.on('drain', wake);
+      stopListening = this.onSettled(wake);
+    });
+    this.throwIfFailed();
   }
 
   close(): void {
@@ -144,6 +220,7 @@ class ClamdConnection {
       this.#replied = true;
       clearTimeout(this.#timer);
       this.#resolve(reply);
+      this.#wakeListeners();
     } catch (error) {
       this.#fail(error);
     }
@@ -156,5 +233,12 @@ class ClamdConnection {
     clearTimeout(this.#timer);
     this.#socket.destroy();
     this.#reject(error);
+    this.#wakeListeners();
+  }
+
+  #wakeListeners(): void {
+    const listeners = [...this.#settleListeners];
+    this.#settleListeners.clear();
+    for (const listener of listeners) listener();
   }
 }

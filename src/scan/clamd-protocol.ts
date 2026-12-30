@@ -96,13 +96,31 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const VERSION =
   /^ClamAV ([0-9][0-9A-Za-z.+~-]{0,63})\/([0-9]{1,10})\/[A-Z][a-z]{2} ([A-Z][a-z]{2}) +([0-9]{1,2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}) ([0-9]{4})$/;
 
-/** Version rendue par `zVERSION` ; la date (format ctime, sans fuseau) est lue en UTC. */
+/**
+ * Version rendue par `zVERSION`. La date est au format ctime, à l'heure locale du conteneur clamav :
+ * elle est lue en UTC, ce qui suppose `TZ=UTC` pour clamav (docs/08). Une date impossible est refusée.
+ */
 export function signatureVersionOf(reply: string): SignatureVersion {
   const match = VERSION.exec(reply);
   if (match === null) throw badResponse('version illisible');
-  const [, engine, database, monthName, day, hours, minutes, seconds, year] = match;
+  const [, engine, database, monthName, ...fields] = match;
+  const [day, hours, minutes, seconds, year] = fields.map(Number);
   const month = MONTHS.indexOf(monthName ?? '');
   if (engine === undefined || month < 0) throw badResponse('version illisible');
-  const date = Date.UTC(Number(year), month, Number(day), Number(hours), Number(minutes), Number(seconds));
-  return { engine, databaseVersion: Number(database), databaseDate: new Date(date) };
+  const date = new Date(Date.UTC(year ?? 0, month, day, hours, minutes, seconds));
+  if (!isSameUtcDate(date, [year, month, day, hours, minutes, seconds])) throw badResponse('date de base impossible');
+  return { engine, databaseVersion: Number(database), databaseDate: date };
+}
+
+/** Vrai si `Date.UTC` n'a rien normalisé (31 février, 29 h, jour 0...). */
+function isSameUtcDate(date: Date, expected: ReadonlyArray<number | undefined>): boolean {
+  const actual = [
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
+    date.getUTCHours(),
+    date.getUTCMinutes(),
+    date.getUTCSeconds(),
+  ];
+  return actual.every((value, index) => value === expected[index]);
 }
