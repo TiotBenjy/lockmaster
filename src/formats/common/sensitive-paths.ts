@@ -26,6 +26,10 @@ const SENSITIVE_PREFIXES: readonly string[] = [
   '/etc/logrotate',
   '/etc/xdg/autostart/',
   '/etc/X11/Xsession.d/',
+  '/etc/acpi/',
+  '/etc/ppp/',
+  '/etc/xinetd',
+  '/etc/inetd.conf',
   '/root/',
   // Comptes, authentification, élévation.
   '/etc/passwd',
@@ -43,10 +47,14 @@ const SENSITIVE_PREFIXES: readonly string[] = [
   '/etc/ssh/',
   '/etc/polkit-1/',
   '/usr/share/polkit-1/',
+  '/var/lib/polkit-1/',
+  '/etc/selinux/',
+  '/etc/apparmor',
   '/etc/fstab',
   // Éditeur de liens, noyau, systemd, udev, D-Bus.
   '/etc/ld.so.preload',
   '/etc/ld.so.conf',
+  '/usr/lib/environment.d/',
   '/etc/udev/',
   '/lib/udev/',
   '/usr/lib/udev/',
@@ -101,8 +109,12 @@ const SENSITIVE_PREFIXES: readonly string[] = [
   '/usr/lib/rpm/',
   '/var/lib/rpm/',
   '/usr/lib/sysimage/',
+  '/usr/lib/libdnf5/',
+  '/usr/lib64/libdnf5/',
+  '/usr/lib64/libdnf/',
   '/etc/apk/',
   '/lib/apk/',
+  '/usr/lib/apk/',
   '/usr/share/keyrings/',
   // Confiance TLS.
   '/etc/ssl/',
@@ -111,18 +123,37 @@ const SENSITIVE_PREFIXES: readonly string[] = [
   '/usr/local/share/ca-certificates/',
   // Interdit aux paquets par la Debian Policy, avant /usr dans le PATH de root.
   '/usr/local/',
+  // Personnalisation de Python par Debian (sitecustomize.py, lu au démarrage de l'interpréteur).
+  '/etc/python',
+];
+
+/**
+ * Code que Python exécute au démarrage de tout interpréteur (documentation du module `site`,
+ * « Site-specific configuration hook ») : lignes `import` des `.pth` d'un dossier de modules, et
+ * `sitecustomize.py` / `usercustomize.py`. unattended-upgrade (Debian) et dnf 4 (Rocky 9) sont des
+ * programmes Python lancés en root, comme les greffons dnf, chargés à chaque transaction.
+ */
+const PYTHON_STARTUP_HOOKS: readonly RegExp[] = [
+  /^\/usr\/lib(?:64)?\/python3[^/]*\/(?:site|dist)-packages\/[^/]+\.pth$/,
+  /^\/usr\/lib(?:64)?\/python3[^/]*\/(?:(?:site|dist)-packages\/)?(?:site|user)customize\.py$/,
+  /^\/usr\/lib(?:64)?\/python3[^/]*\/site-packages\/dnf-plugins\//,
 ];
 
 /** Dossiers de données, où un propriétaire autre que root est l'usage (hors chemins sensibles). */
 const DATA_PREFIXES: readonly string[] = ['/home', '/srv', '/tmp', '/var'];
+/** Dossiers où ces fichiers prennent effet : les modifier, c'est pouvoir les y déposer. */
+const PYTHON_HOOK_DIRECTORY = /^\/usr\/lib(?:64)?\/python3[^/]*(?:\/(?:site|dist)-packages(?:\/dnf-plugins)?)?$/;
 
 export function isSensitivePath(path: string): boolean {
-  return SENSITIVE_PREFIXES.some((prefix) => path === prefix.replace(/\/$/, '') || path.startsWith(prefix));
+  const underPrefix = SENSITIVE_PREFIXES.some(
+    (prefix) => path === prefix.replace(/\/$/, '') || path.startsWith(prefix),
+  );
+  return underPrefix || PYTHON_STARTUP_HOOKS.some((pattern) => pattern.test(path));
 }
 
 /** Dossier qui contient un chemin sensible (`/`, `/etc`, `/usr/lib`) : le modifier, c'est y écrire. */
 export function containsSensitivePaths(directory: string): boolean {
-  if (directory === '/') return true;
+  if (directory === '/' || PYTHON_HOOK_DIRECTORY.test(directory)) return true;
   return SENSITIVE_PREFIXES.some((prefix) => prefix.startsWith(`${directory}/`));
 }
 

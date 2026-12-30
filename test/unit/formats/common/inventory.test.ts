@@ -91,16 +91,37 @@ describe('isSensitivePath', () => {
     '/usr/local/share/ca-certificates/x.crt',
     '/usr/share/ca-certificates/x.crt',
     '/usr/local/bin/ls',
+    '/usr/lib/python3/dist-packages/zz.pth',
+    '/usr/lib/python3.11/site-packages/zz.pth',
+    '/usr/lib64/python3.9/site-packages/sitecustomize.py',
+    '/usr/lib/python3.12/usercustomize.py',
+    '/etc/python3.11/sitecustomize.py',
+    '/usr/lib/python3.9/site-packages/dnf-plugins/x.py',
+    '/usr/lib64/libdnf5/plugins/x.so',
+    '/usr/lib/apk/db/installed',
+    '/etc/selinux/config',
+    '/etc/apparmor.d/x',
+    '/etc/xinetd.d/x',
+    '/etc/inetd.conf',
+    '/etc/acpi/events/x',
+    '/etc/ppp/ip-up.d/x',
+    '/var/lib/polkit-1/localauthority/50-local.d/x.pkla',
+    '/usr/lib/environment.d/x.conf',
   ])('sensible : %s', (path) => {
     expect(isSensitivePath(path)).toBe(true);
   });
 
-  it.each(['/usr/bin/hello', '/etc/hello.conf', '/usr/share/doc/x', '/etc/c', '/var/lib/x'])(
-    'ordinaire : %s',
-    (path) => {
-      expect(isSensitivePath(path)).toBe(false);
-    },
-  );
+  it.each([
+    '/usr/bin/hello',
+    '/etc/hello.conf',
+    '/usr/share/doc/x',
+    '/etc/c',
+    '/var/lib/x',
+    '/usr/lib/python3/dist-packages/torch/models/resnet.pth',
+    '/usr/lib/python3/dist-packages/acme/site.py',
+  ])('ordinaire : %s', (path) => {
+    expect(isSensitivePath(path)).toBe(false);
+  });
 });
 
 describe('InventoryBuilder', () => {
@@ -265,9 +286,17 @@ describe('InventoryBuilder', () => {
     expect(() => inventoryOf(entry(`/usr/${'a'.repeat(4100)}`))).toThrow(
       expect.objectContaining({ code: 'FORMAT_LIMIT_EXCEEDED' }),
     );
-    const builder = new InventoryBuilder({ maxRetainedBytes: 100 });
+    const builder = new InventoryBuilder({ maxRetainedBytes: 1000 });
     expect(() => {
       for (let index = 0; index < 20; index += 1) builder.add(entry(`/usr/lib/fichier-${index}`));
     }).toThrow(expect.objectContaining({ code: 'FORMAT_LIMIT_EXCEEDED' }));
+  });
+
+  it('sans liens durs (RPM) : refuse un lien dur et ne garde aucun fichier en mémoire', () => {
+    const builder = new InventoryBuilder({ hardlinks: false, maxRetainedBytes: 1000 });
+    for (let index = 0; index < 100; index += 1) builder.add(entry(`/usr/lib/fichier-${index}`));
+    expect(() => builder.add(entry('/usr/bin/b', { type: 'hardlink', linkTarget: 'usr/lib/fichier-1' }))).toThrow(
+      expect.objectContaining({ code: 'FORMAT_INVALID' }),
+    );
   });
 });

@@ -13,8 +13,13 @@ import { safeRelativePath } from './tar.js';
 export const MAX_LISTED_PATHS = 64;
 /** PATH_MAX de Linux : au-delà, aucun outil n'installe le fichier. */
 const MAX_PATH_BYTES = 4096;
-/** Chemins gardés pour les liens (symboliques et durs) : borne la mémoire du worker. */
-const DEFAULT_MAX_RETAINED_BYTES = 64 * 1024 * 1024;
+/**
+ * Mémoire gardée pour résoudre les liens (symboliques et durs) : borne celle du worker, tout en laissant
+ * passer `maxInstalledFiles` (500 000) fichiers aux chemins de taille usuelle.
+ */
+const DEFAULT_MAX_RETAINED_BYTES = 192 * 1024 * 1024;
+/** Coût estimé d'une entrée gardée en plus de son chemin (objet, clé de table). */
+const ENTRY_OVERHEAD_BYTES = 256;
 
 const CAPABILITY_XATTR = 'security.capability';
 const SETUID = 0o4000;
@@ -75,6 +80,14 @@ function requirePathLength(value: string): void {
   }
 }
 
+/** Ce qu'un lien dur partage avec sa cible (même inode). */
+interface HardlinkTarget {
+  readonly mode: number;
+  readonly xattrs: readonly string[];
+  readonly userIsRoot: boolean;
+  readonly groupIsRoot: boolean;
+}
+
 class BoundedList {
   readonly items: string[] = [];
   overflow = false;
@@ -90,8 +103,12 @@ export class InventoryBuilder {
   #retainedBytes = 0;
   #entries = 0;
   readonly #symlinks = new Set<string>();
-  /** Fichiers ordinaires vus, cibles possibles d'un lien dur (qui doit les suivre dans l'archive). */
-  readonly #files = new Map<string, InstalledEntry>();
+  readonly #hardlinks: boolean;
+  /**
+   * Fichiers ordinaires vus, cibles possibles d'un lien dur (qui doit les suivre dans l'archive) : seuls
+   * les bits et faits qu'un lien partage avec sa cible sont gardés.
+   */
+  readonly #files = new Map<string, HardlinkTarget>();
   readonly #setuid = new BoundedList();
   readonly #setgid = new BoundedList();
   readonly #devices = new BoundedList();
@@ -102,8 +119,10 @@ export class InventoryBuilder {
   readonly #sensitiveWritable = new BoundedList();
   readonly #nonRootOwned = new BoundedList();
 
-  constructor(options: { readonly maxRetainedBytes?: number } = {}) {
+  /** `hardlinks` faux (RPM, sans entrée de ce type) : aucun fichier gardé, un lien dur est refusé. */
+  constructor(options: { readonly maxRetainedBytes?: number; readonly hardlinks?: boolean } = {}) {
     this.#maxRetainedBytes = options.maxRetainedBytes ?? DEFAULT_MAX_RETAINED_BYTES;
+    this.#hardlinks = options.hardlinks ?? true;
   }
 
   add(declared: InstalledEntry): void {
@@ -113,7 +132,15 @@ export class InventoryBuilder {
     const entry = declared.type === 'hardlink' ? this.#resolveHardlink(declared) : declared;
     this.#recordFacts(entry);
     if (entry.type === 'symlink') this.#retain(entry.path, () => this.#symlinks.add(entry.path));
-    if (entry.type === 'file') this.#retain(entry.path, () => this.#files.set(entry.path, entry));
+    if (entry.type === 'file' && this.#hardlinks) {
+      const shared = {
+        mode: entry.mode & SHARED_BITS,
+        xattrs: entry.xattrs,
+        userIsRoot: entry.userIsRoot,
+        groupIsRoot: entry.groupIsRoot,
+      };
+      this.#retain(entry.path, () => this.#files.set(entry.path, shared));
+    }
   }
 
   /**
@@ -122,12 +149,13 @@ export class InventoryBuilder {
    * ordinaire déjà installé par le paquet, jamais un fichier du système.
    */
   #resolveHardlink(link: InstalledEntry): InstalledEntry {
+    if (!this.#hardlinks) throw new FormatError('FORMAT_INVALID', 'lien dur inattendu');
     const target = this.#files.get(installedPath(link.linkTarget ?? ''));
     if (target === undefined) throw new FormatError('FORMAT_INVALID', 'lien dur vers un fichier absent du paquet');
     return {
       path: link.path,
       type: 'file',
-      mode: link.mode | (target.mode & SHARED_BITS),
+      mode: link.mode | target.mode,
       xattrs: [...new Set([...link.xattrs, ...target.xattrs])],
       userIsRoot: link.userIsRoot && target.userIsRoot,
       groupIsRoot: link.groupIsRoot && target.groupIsRoot,
@@ -148,7 +176,7 @@ export class InventoryBuilder {
   }
 
   #retain(path: string, store: () => void): void {
-    this.#retainedBytes += path.length;
+    this.#retainedBytes += ENTRY_OVERHEAD_BYTES + path.length;
     if (this.#retainedBytes > this.#maxRetainedBytes) {
       throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'inventaire : trop de chemins à garder en mémoire');
     }

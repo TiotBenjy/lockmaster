@@ -70,7 +70,7 @@ export function rpmInventory(header: RpmHeader, files: readonly string[]): Conte
   });
   // L'en-tête est lu en entier : les liens d'abord, pour qu'une entrée placée sous un lien déclaré après
   // elle (en-tête forgé, non trié) soit vue comme telle.
-  const builder = new InventoryBuilder();
+  const builder = new InventoryBuilder({ hardlinks: false });
   for (const entry of entries) if (entry.type === 'symlink') builder.add(entry);
   for (const entry of entries) if (entry.type !== 'symlink') builder.add(entry);
   return builder.build();
