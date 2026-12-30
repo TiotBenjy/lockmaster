@@ -30,17 +30,28 @@ function matchesNothing(pattern: string): boolean {
 }
 
 function pointsNowhere(path: string): boolean {
-  const isPlanned = PLANNED.some((planned) => path.startsWith(planned.replace(/\/$/, '')));
-  return !isPlanned && !existsSync(join(REPO_ROOT, path));
+  const target = path.replace(/\/$/, '');
+  const isPlanned = PLANNED.map((planned) => planned.replace(/\/$/, '')).some(
+    (planned) => target === planned || target.startsWith(`${planned}/`),
+  );
+  return !isPlanned && !existsSync(join(REPO_ROOT, target));
 }
 
-/** `^src/(a|b)/` -> `^src/a/` et `^src/b/` : une seule branche morte suffit à affaiblir une règle. */
+/**
+ * `^src/(a|b)/` -> `^src/a/` et `^src/b/` : une seule branche morte suffit à affaiblir une règle. Une
+ * alternative imbriquée ou hors d'un groupe simple masquerait une branche morte : elle est refusée.
+ */
 function alternatives(pattern: string): string[] {
   const group = /\(([\w|-]+)\)/.exec(pattern);
-  if (group?.[1] === undefined) return [pattern];
+  if (group?.[1] === undefined) {
+    if (pattern.includes('|')) throw new Error(`motif trop complexe pour être vérifié : ${pattern}`);
+    return [pattern];
+  }
   const [whole, names] = group;
   return names.split('|').flatMap((name) => alternatives(pattern.replace(whole, name)));
 }
+
+const deadPatterns = (patterns: string[]) => patterns.flatMap(alternatives).filter(matchesNothing);
 
 interface RuleSide {
   readonly path?: string | string[];
@@ -55,7 +66,7 @@ function layerPatterns(): string[] {
     .flatMap((rule) => [rule.from, rule.to])
     .flatMap((side) => [side.path, side.pathNot])
     .flatMap((pattern) => pattern ?? [])
-    .filter((pattern) => pattern.startsWith('^src/') && !pattern.includes('$1'));
+    .filter((pattern) => pattern.includes('src') && !pattern.includes('$1'));
 }
 
 /** Chemins `src/...` écrits entre apostrophes ou guillemets, sans joker. */
@@ -67,7 +78,20 @@ describe('chemins cités par les contrôles', () => {
   it('règles de couches (.dependency-cruiser.cjs)', () => {
     const patterns = layerPatterns();
     expect(patterns.length).toBeGreaterThan(10);
-    expect(patterns.flatMap(alternatives).filter(matchesNothing)).toEqual([]);
+    expect(patterns.filter((pattern) => !pattern.startsWith('^src/'))).toEqual([]);
+    expect(deadPatterns(patterns)).toEqual([]);
+  });
+
+  it('une seule branche morte est détectée, un motif imbriqué est refusé', () => {
+    expect(deadPatterns(['^src/(cli|disparu)/', '^src/(app|main)\\.ts$'])).toEqual(['^src/disparu/']);
+    expect(() => deadPatterns(['^src/((cli|http)/|(app|main)\\.ts$)'])).toThrow('trop complexe');
+  });
+
+  it("un chemin disparu est détecté, même s'il commence comme un emplacement prévu", () => {
+    expect(['src/disparu/', 'src/infra/network/', 'src/infra/net/', 'src/main.ts'].filter(pointsNowhere)).toEqual([
+      'src/disparu/',
+      'src/infra/network/',
+    ]);
   });
 
   it.each(['scripts/check-forbidden.mjs', 'scripts/build.mjs', 'biome.json'])('%s', (file) => {

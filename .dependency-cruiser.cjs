@@ -4,7 +4,7 @@
 // Un module cité ici existe, ou figure parmi les emplacements prévus de test/integration/guard-paths.test.ts.
 const MODULES = '^src/modules/';
 const INFRA = '^src/infra/';
-const ENTRIES = '^src/((cli|http|web|signer)/|(app|main)\\.ts$)';
+const ENTRIES = ['^src/(cli|http|web|signer)/', '^src/(app|main)\\.ts$'];
 const SIGNER_FORBIDDEN = [MODULES, '^src/(cli|http|web)/', '^src/infra/(db|jobs|net|signer-client|storage)/'];
 const NODE_IO = '^(node:)?(fs|fs/promises|net|child_process|http|https|http2|dgram|tls|dns|worker_threads)$';
 
@@ -31,14 +31,14 @@ module.exports = {
       severity: 'error',
       comment: "domain/ et formats/ restent purs : ni infra/, ni modules/, ni point d'entrée (docs/01 §6).",
       from: { path: '^src/(domain|formats)/' },
-      to: { path: [INFRA, MODULES, ENTRIES] },
+      to: { path: [INFRA, MODULES, ...ENTRIES] },
     },
     {
       name: 'infra-no-module',
       severity: 'error',
       comment: "infra/ ne connaît ni les fonctionnalités ni les points d'entrée (ADR-0019).",
       from: { path: INFRA },
-      to: { path: [MODULES, ENTRIES] },
+      to: { path: [MODULES, ...ENTRIES] },
     },
     {
       name: 'modules-no-entry',
