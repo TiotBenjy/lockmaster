@@ -1,8 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { WorkerPool } from '#pipeline/sandbox/pool.js';
+import { buildDeb } from '#test/fixtures/builders/deb.js';
 import { REPO_ROOT, runScript } from '#test/helpers/run-script.js';
 import packageJson from '../../package.json' with { type: 'json' };
 
@@ -41,6 +45,26 @@ describe('scripts/build.mjs', () => {
 
   it('produit le bundle du signataire, exécutable', () => {
     expect(run('lockmaster-signer.mjs', ['--help']).stdout).toContain('lockmaster signer init');
+  });
+
+  it("produit le worker d'analyse, sans base, serveur HTTP ni OpenPGP, utilisable par le pool", async () => {
+    const worker = readFileSync(join(out, 'analysis-worker.mjs'), 'utf8');
+    for (const forbidden of ['better-sqlite3', 'fastify', 'openpgp']) expect(worker, forbidden).not.toContain(forbidden);
+    const deb = buildDeb();
+    const path = join(out, 'paquet.deb');
+    writeFileSync(path, deb);
+    const pool = new WorkerPool({
+      size: 1,
+      deadlineMs: 20_000,
+      heapMb: 128,
+      script: { url: pathToFileURL(join(out, 'analysis-worker.mjs')), execArgv: [] },
+    });
+    try {
+      const parsed = await pool.parse({ format: 'deb', path, size: deb.length, limits: DEFAULT_LIMITS });
+      expect(parsed).toMatchObject({ name: 'hello' });
+    } finally {
+      await pool.close();
+    }
   });
 
   it("n'embarque aucun code du signataire dans l'application, ni de serveur HTTP dans le signataire", () => {

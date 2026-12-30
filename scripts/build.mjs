@@ -3,6 +3,8 @@
 //  - dist/lockmaster.mjs         : application (src/main.ts) ;
 //  - dist/lockmaster-signer.mjs  : service de signature (src/signer/main.ts), bundle DISTINCT : aucun
 //                                  code du signataire dans l'application, et inversement (ADR-0009) ;
+//  - dist/analysis-worker.mjs    : worker d'analyse des paquets non fiables (docs/01 §4), sans base,
+//                                  secrets ni réseau ;
 //  - dist/node_modules/openpgp  : module externe copié tel quel (paquet entier, non modifié, avec sa
 //                                  licence) : exception LGPL de CONVENTIONS.md §Licence, remplaçable ;
 //  - dist/node_modules/better-sqlite3 : module externe natif, avec le binaire fourni par
@@ -96,6 +98,8 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 await bundle('src/main.ts', 'lockmaster.mjs');
 await bundle('src/signer/main.ts', 'lockmaster-signer.mjs');
+// Worker d'analyse des paquets (src/pipeline/sandbox/worker-script.ts le cherche à côté de l'application).
+await bundle('src/pipeline/sandbox/worker.ts', 'analysis-worker.mjs');
 copySqlite(native);
 copyOpenpgp();
 if (existsSync(join(root, 'src/web/static')))
