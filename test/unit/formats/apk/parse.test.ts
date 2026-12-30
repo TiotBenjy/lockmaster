@@ -96,6 +96,11 @@ describe('parseApk : métadonnées', () => {
     ]);
   });
 
+  it('lit un remplacement versionné (abuild : glib, icu-data-full sur Alpine 3.20 et 3.22)', async () => {
+    const parsed = await parse(withLine('replaces', 'gobject-introspection<1.80.0'));
+    expect(parsed.replaces).toEqual([{ name: 'gobject-introspection', operator: 'lt', version: '1.80.0' }]);
+  });
+
   it('prend le paquet lui-même comme source quand origin est absent', async () => {
     expect(await parse(withLine('origin', undefined))).toMatchObject({ sourceName: 'hello', sourceVersion: '2.10-r3' });
   });
@@ -114,7 +119,8 @@ describe('parseApk : métadonnées', () => {
     ['origine invalide', withLine('origin', 'hel lo')],
     ['dépendance invalide', withLine('depend', 'a>=')],
     ['fourniture invalide', withLine('provides', 'a>1')],
-    ['remplacement avec version', withLine('replaces', 'a=1')],
+    ['remplacement en conflit', withLine('replaces', '!a')],
+    ['remplacement à version invalide', withLine('replaces', 'a<1.0bc')],
     ['.PKGINFO absent', { controlEntries: [{ path: '.post-install', data: SCRIPT }] }],
     [
       'fichier de données dans le contrôle',

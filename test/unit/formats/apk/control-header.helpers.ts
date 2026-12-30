@@ -9,7 +9,7 @@ import { buildTar, type TarSpec } from '#test/fixtures/builders/tar.js';
 // Outils communs aux tests du premier en-tête du membre contrôle APK (script forgé, ADR-0017).
 
 const data = gzipSync(buildTar(DEFAULT_DATA));
-const datahash = createHash('sha256').update(data).digest('hex');
+export const datahash = createHash('sha256').update(data).digest('hex');
 
 export const pkginfo: TarSpec = { path: '.PKGINFO', data: pkginfoText(DEFAULT_PKGINFO, datahash) };
 export const ELF = '\x7fELF\x02\x01\x01';

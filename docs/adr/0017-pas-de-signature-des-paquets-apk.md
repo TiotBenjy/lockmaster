@@ -183,3 +183,27 @@ Aucun `#!`, aucun en-tête ELF ni aucune magie binaire ne peut alors commencer l
 script commence au moins à l'octet 512 et n'est pas touché. Ce contrôle couvre les en-têtes stricts de la
 décision 3. L'interdiction de la substitution de commande dans les valeurs de `.PKGINFO` n'est nécessaire
 que si l'e2e montre un repli sur un shell. L'e2e de M5 essaie aussi la variante ELF, pas seulement `#!`.
+
+## Précision (2026-12-30) : liste de la décision 3, lecture qui déborde dans les données
+
+La revue de sécurité de la garde (M4) a montré que les contrôles de lignes ne portaient que sur le contenu
+des fichiers de contrôle. Le bourrage qui suit chaque fichier et les données des en-têtes pax (`comment`,
+`uname`... acceptent un texte libre, sauts de ligne compris) restaient libres : un uploader complice y
+plaçait `datahash = <autre empreinte>`, qu'une entrée `.PKGINFO` forgée par un réécrivain du fichier publié
+relisait après la vraie ligne. La liste retenue (`docs/03` §4.3, `src/formats/apk/control-guard.ts`)
+impose donc que tout octet du membre contrôle soit dans un en-tête strict, dans le contenu contrôlé d'un
+fichier, dans un en-tête pax limité aux clés d'abuild (`atime`, `ctime`, `mtime` décimaux, `path` et
+`size`), ou nul. `.PKGINFO` doit aussi être la première entrée, comme chez abuild : une entrée `.SIGN.*`
+forgée ne peut plus sauter que lui, et apk échoue faute de `datahash`. Aucun refus sur 235 paquets
+officiels d'Alpine 3.20 et 3.22.
+
+**Risque ouvert, à prouver par l'e2e de M5.** D'après la lecture d'apk-tools 2.14, non vérifiée dans les
+sources : la frontière entre membre contrôle et membre de données déclenche la vérification de `C:` quelle
+que soit la position du lecteur tar. Une entrée forgée (à cheval sur la fin du membre de signature) qui
+déborde dans le membre de données ferait alors relire à apk, sur une grille décalée, des lignes de
+`.PKGINFO` (`replaces`, `triggers`) et un tar caché dans le contenu d'un fichier de données, sans qu'échouent
+`C:` ni `datahash`. Les entrées cachées échapperaient à l'inventaire et à la revue. Conditions : un uploader
+complice et la réécriture du fichier publié (serveur de dépôt, miroir). Refuser tout `ustar` dans les
+données refuserait busybox et libarchive ; la voie 2 (reconstruction du membre contrôle) ne ferme pas ce
+cas. L'e2e de M5 ajoute donc ce cas à la décision 7 ; s'il se confirme, un nouvel ADR choisit la réponse
+(par exemple un inventaire qui lit chaque `ustar` du membre de données comme le ferait apk).

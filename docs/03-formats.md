@@ -340,7 +340,8 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
    `replaces`, `install_if`, `triggers` se répètent. Obligatoires : `pkgname`, `pkgver` (version APK
    valide), `arch` (`[a-z0-9_]+`), `datahash` (64 hexadécimaux). Nombres (`size`, `builddate`...)
    décimaux. Dépendances `[!]nom[@étiquette][op version]`, `op` parmi `< <= = >= > ~` (`~` ->
-   `fuzzy`) ; `!` -> `conflicts` ; `provides` sans opérateur autre que `=`, `replaces` sans version.
+   `fuzzy`) ; `!` -> `conflicts` ; `provides` sans opérateur autre que `=`, `replaces` sans `!` mais
+   éventuellement versionné (`gobject-introspection<1.80.0` dans glib d'Alpine 3.20).
    `install_if` est validé et gardé brut (signal SEC-02). Sans `origin`, la source est le paquet.
 5. `datahash` = SHA-256 de **tout ce qui suit le membre contrôle** (un ou plusieurs membres de
    données), comparé en flux. Un paquet sans `datahash` (ancien format où la signature couvre aussi
@@ -380,11 +381,23 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
 - `C:` ne couvre ni le membre de signature ni celui des données : une réécriture du fichier publié peut
   décaler la lecture d'apk dans le membre contrôle. La validation (`docs/04` §2.2) refuse donc tout
   `.apk` dont le membre contrôle pourrait être relu autrement après un décalage (ADR-0017,
-  décision 3) : `ustar` hors de la place d'un en-tête, ligne `clé = ` ou `X:` dans un script, octet nul
-  dans `.PKGINFO`, `datahash` absent, répété ou pas en dernière ligne (liste exacte fixée en M4).
-  Déjà en place dans le parseur : premier en-tête du membre contrôle strict, sans aucun octet libre
-  (noms exacts, nombres octaux, zéros ailleurs), là où commencerait un script forgé exécuté par
-  `execve` : ni `#!` ni en-tête ELF (ADR-0017, précision du 2026-12-19).
+  décision 3). Liste fixée en M4 (`src/formats/apk/control-guard.ts`, appelée par le parseur, donc
+  pour tout `.apk` lu) :
+  - chaque en-tête du membre contrôle, en-têtes pax compris, a la forme stricte : noms exacts, nombres
+    octaux, `uname` et `gname` en `[a-z0-9_-]`, lien, préfixe et bourrage nuls, une seule magie ;
+  - le bourrage qui suit chaque fichier est nul, et un en-tête pax n'a que les clés d'abuild (`atime`,
+    `ctime`, `mtime` décimaux, `path` égal à un nom de contrôle, `size`) : tout octet du membre est dans un
+    en-tête, dans le contenu contrôlé d'un fichier, ou nul ;
+  - `.PKGINFO` est la première entrée (ordre d'abuild) ;
+  - `ustar` n'apparaît qu'à la place de la magie de ces en-têtes ;
+  - aucun script ne contient une ligne `clé = ` (`^[a-z][a-z0-9_]* = `) ou `X:` (`^[A-Za-z]:`) ;
+  - `.PKGINFO` n'a ni octet nul, ni `$`, ni accent grave, et `datahash = <64 hex>` y figure une seule fois,
+    en dernière ligne, suivi de son seul saut de ligne.
+  Le premier en-tête, là où commencerait un script forgé exécuté par `execve`, ne contient en outre
+  aucun `#!` (ni donc d'en-tête ELF, exclu par la forme stricte ; ADR-0017, précision du 2026-12-19).
+  Aucun refus par ces contrôles sur 235 paquets officiels d'Alpine 3.20 et 3.22 (dont 144 avec
+  scripts), relevés le 2026-12-30 ; l'e2e des formats en garde treize par version. Une lecture décalée
+  qui déborde dans le membre de données reste à éprouver en M5 (ADR-0017, précision du 2026-12-30).
 - L'e2e de M5 sur Alpine 3.20+ (apk-tools 2.x) vérifie qu'un paquet dont la clé d'origine est inconnue
   du client s'installe depuis le dépôt, qu'un paquet dont le membre contrôle ne correspond pas à `C:`
   est refusé, qu'un paquet piégé par un tar caché dans un script est refusé à l'upload, et si apk exécute

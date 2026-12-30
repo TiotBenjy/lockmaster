@@ -257,7 +257,7 @@ describe.each(['ROCKY_9', 'ROCKY_10'])('.rpm réels (%s)', (image) => {
 const APK_SETUP = `set -e
 apk update -q
 mkdir -p /pkgs
-apk fetch -q -o /pkgs busybox musl zlib bash ca-certificates sudo
+apk fetch -q -o /pkgs busybox musl zlib bash ca-certificates sudo openrc dbus nginx chrony openssh-server shadow glib
 apk index -q --allow-untrusted -o /tmp/APKINDEX.tar.gz /pkgs/*.apk`;
 
 const APK_DESCRIBE = `cd /pkgs
@@ -281,7 +281,10 @@ describe.each(['ALPINE_3_20', 'ALPINE_3_22'])('.apk réels (%s)', (image) => {
 
   it('lit chaque paquet comme apk index, identifiant C: compris', async () => {
     const { container, rows: packages } = fixture();
-    expect(packages.length).toBe(6);
+    // Dont des paquets à scripts (busybox, openrc, dbus, nginx, chrony, openssh-server, shadow, glib) :
+    // membre contrôle accepté par la garde contre les lectures décalées (ADR-0017, décision 3) ; glib
+    // porte un `replaces` versionné.
+    expect(packages.length).toBe(13);
     const index = readApkIndex(await container.sh('tar -xzOf /tmp/APKINDEX.tar.gz APKINDEX'));
     for (const [file = '', entries, setuid] of packages) {
       const bytes = await container.read(`/pkgs/${file}`);
