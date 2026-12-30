@@ -159,11 +159,15 @@ const clamav = z.strictObject({
   max_signature_age: duration('48h'),
 });
 
+const HOUR_MS = 3_600_000;
+const requiredPath = (fallback: string) => path(fallback).refine((value) => value !== '', 'chemin obligatoire');
+
 const grype = z.strictObject({
-  binary: path('/usr/lib/lockmaster/bin/grype'),
-  db_dir: path('/var/lib/lockmaster/vulndb'),
-  timeout: duration('300s'),
-  max_db_age: duration('5d'),
+  binary: requiredPath('/usr/lib/lockmaster/bin/grype'),
+  db_dir: requiredPath('/var/lib/lockmaster/vulndb'),
+  timeout: duration('300s').refine((ms) => ms >= 1000 && ms <= HOUR_MS, 'délai grype entre 1s et 1h'),
+  // Borne haute : une durée sans limite désactiverait le refus d'une base trop vieille (piège A9).
+  max_db_age: duration('5d').refine((ms) => ms >= HOUR_MS && ms <= 90 * 24 * HOUR_MS, 'âge de base entre 1h et 90d'),
   auto_update: z.boolean().default(true),
 });
 
