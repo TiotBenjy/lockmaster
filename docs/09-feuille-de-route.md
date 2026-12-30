@@ -339,6 +339,9 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
       sans rien enregistrer ; tests de la boucle, de la mémoire épuisée et de la bombe avec le fil
       principal disponible. Reste le passage en `error` au scan, avec le pipeline.)
 - [ ] Client clamd `zINSTREAM` (tests réels avec EICAR dans un conteneur clamav, ADR-0016) ; fail-closed
+      (2026-12-30 : client et tests faits, EICAR détecté par un vrai clamd chargé d'une base de test ;
+      à cocher après la revue de sécurité. Le canari périodique et le durcissement du service clamav
+      restent pour la dernière tâche de M4.)
 - [ ] SBOM CycloneDX + client grype (`execFile`, timeout, zod sur la sortie) ; base locale
 - [ ] Flux KEV et EPSS (téléchargement, validation, swap atomique) ; job `feeds.refresh`
 - [ ] Moteur de politique pur + document par défaut + tables de cas ; décisions enregistrées

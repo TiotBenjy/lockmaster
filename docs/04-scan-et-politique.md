@@ -85,6 +85,12 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   envoyant un fichier de test légèrement plus gros que la limite déclarée au démarrage).
   Une réponse `Heuristics.Limits.Exceeded... FOUND` est traitée comme **error** (paquet trop gros
   pour être analysé, refus explicite), pas comme malware ; toute autre signature `FOUND` = malware.
+- Client (`src/scan/clamd.ts`, `clamd-protocol.ts`) : une connexion par commande, échéance
+  `scanners.clamav.timeout`, morceaux de 64 Kio, réponse lue jusqu'à l'octet nul (1 Kio au plus, ASCII
+  imprimable, rien après). Seul `stream: OK` reçu après la fin du flux vaut « propre » ; un verdict reçu
+  avant la fin, une réponse inconnue, une coupure, un délai ou une annulation lèvent une erreur.
+  Testé contre un faux clamd scripté et contre le clamd de l'image épinglée chargé d'une base de test
+  (EICAR, motif maison ; `test/e2e/scan/clamd.test.ts`).
 - Version des signatures (`zVERSION`) enregistrée dans `scan_run.db_version` ; si la base a plus
   de 48 h, l'état de santé passe à `degraded` et une notification part (politique configurable :
   `clamav_stale: block_new_uploads | warn`).

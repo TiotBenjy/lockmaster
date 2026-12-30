@@ -25,6 +25,7 @@
     "#pipeline/*": "./src/pipeline/*",
     "#publish/*": "./src/publish/*",
     "#repos/*": "./src/repos/*",
+    "#scan/*": "./src/scan/*",
     "#signer/*": "./src/signer/*",
     "#signer-client/*": "./src/signer-client/*",
     "#storage/*": "./src/storage/*",

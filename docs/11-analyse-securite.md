@@ -62,6 +62,11 @@ Conclusion : ClamAV ne reconnaît ni l'enveloppe `ar` des `.deb`, ni le conteneu
 documentation ne liste pas zstd parmi les formats décompressés. Il analyse correctement tar, cpio,
 gzip et xz. **Lockmaster doit donc extraire lui-même les flux internes et les envoyer à clamd.**
 
+Constat complémentaire (2026-12-30, clamd 1.4.6 de l'image épinglée, `test/e2e/scan/clamd.test.ts`) :
+sur un `.deb` construit par les générateurs de test, le motif d'un `data.tar.xz` est trouvé en brut,
+celui d'un `data.tar` en gzip ou zstd ne l'est pas. La conclusion ne change pas : Lockmaster envoie
+toujours les flux décompressés, quelle que soit la version de ClamAV.
+
 ## 4. Frontières de confiance
 
 ```

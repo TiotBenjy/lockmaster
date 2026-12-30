@@ -10,6 +10,7 @@
   "CheckpointVerifier": "describeCheckpointVerifierContract",
   "CheckpointWriter": "describeAuditRecorderContract",
   "KeyStore": "describeKeyStoreContract",
+  "MalwareScanner": "describeMalwareScannerContract",
   "PackageAnalyzer": "describePackageAnalyzerContract",
   "PackageFormat": "describePackageFormatContract",
   "PublishTarget": "describePublishTargetContract"
