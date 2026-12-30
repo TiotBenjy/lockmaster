@@ -1,9 +1,9 @@
 import { Worker } from 'node:worker_threads';
 import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
-import type { TaskMessage } from './protocol.types.js';
-import { TaskSession } from './task-session.js';
+import { type AnalysisTask, TaskSession } from './task-session.js';
 import type {
+  AnalysisOptions,
   AnalysisTarget,
   InnerStreamConsumer,
   InspectionResult,
@@ -16,7 +16,8 @@ import { defaultWorkerScript } from './worker-script.js';
 // Pool de worker_threads pour l'analyse des paquets non fiables (docs/01 §4). Chaque worker a un tas
 // borné (`resourceLimits`) et chaque tâche une échéance : un paquet qui épuise la mémoire ou boucle
 // fait terminer son worker, la tâche échoue (ANALYSIS_CRASHED ou ANALYSIS_TIMEOUT, le paquet passe en
-// `error`) et un nouveau worker est créé à la tâche suivante. Le fil principal reste disponible.
+// `error`) et un nouveau worker est créé à la tâche suivante. Le fil principal reste disponible. La file
+// d'attente est bornée (ANALYSIS_BUSY au-delà) et l'échéance court à partir de l'obtention d'un worker.
 //
 // Limite connue (docs/09, M4) : les ArrayBuffer (dictionnaire xz, tableau BWT de bzip2) et la mémoire
 // native de zstd échappent à `resourceLimits` ; les limites des décodeurs (limits.ts) les bornent, et
@@ -34,20 +35,28 @@ export class WorkerPool implements PackageAnalyzer {
 
   constructor(options: WorkerPoolOptions) {
     if (!Number.isSafeInteger(options.size) || options.size < 1) throw new RangeError('taille de pool invalide');
+    if (!Number.isSafeInteger(options.maxQueued) || options.maxQueued < 0) {
+      throw new RangeError('file d attente invalide');
+    }
     this.#options = options;
     const script = options.script ?? defaultWorkerScript();
     for (let index = 0; index < options.size; index += 1) this.#idle.push(new AnalysisSlot(script, options.heapMb));
   }
 
-  async parse(target: AnalysisTarget, signal?: AbortSignal): Promise<ParsedPackage> {
-    const result = await this.#run({ type: 'parse', target }, undefined, signal);
+  async parse(target: AnalysisTarget, options: AnalysisOptions = {}): Promise<ParsedPackage> {
+    const result = await this.#run({ type: 'parse', target }, undefined, options);
     if (result.type !== 'parsed') throw new LockmasterError('ANALYSIS_PROTOCOL', 'réponse inattendue du worker');
     return result.parsed;
   }
 
-  async inspect(target: AnalysisTarget, consume: InnerStreamConsumer, signal?: AbortSignal): Promise<InspectionResult> {
-    const result = await this.#run({ type: 'inspect', target }, consume, signal);
+  async inspect(
+    target: AnalysisTarget,
+    consume: InnerStreamConsumer,
+    options: AnalysisOptions = {},
+  ): Promise<InspectionResult> {
+    const result = await this.#run({ type: 'inspect', target }, consume, options);
     if (result.type !== 'inspected') throw new LockmasterError('ANALYSIS_PROTOCOL', 'réponse inattendue du worker');
+    // La session a vérifié que cette liste est celle des flux relayés et lus en entier.
     return { streams: result.streams, inventory: result.inventory };
   }
 
@@ -58,13 +67,19 @@ export class WorkerPool implements PackageAnalyzer {
     await Promise.all(this.#idle.map((slot) => slot.terminate()));
   }
 
-  async #run(task: TaskMessage, consume: InnerStreamConsumer | undefined, signal: AbortSignal | undefined) {
-    const slot = await this.#acquire(signal);
+  async #run(task: AnalysisTask, consume: InnerStreamConsumer | undefined, options: AnalysisOptions) {
+    const slot = await this.#acquire(options.signal);
     try {
-      return await slot.run(task, consume, this.#options.deadlineMs, signal);
+      return await slot.run(task, consume, this.#deadlineOf(options), options.signal);
     } finally {
       await this.#release(slot);
     }
+  }
+
+  /** Échéance de la tâche : la sienne si elle est plus courte que celle du pool. */
+  #deadlineOf(options: AnalysisOptions): number {
+    if (options.deadlineMs === undefined) return this.#options.deadlineMs;
+    return Math.min(this.#options.deadlineMs, options.deadlineMs);
   }
 
   #acquire(signal: AbortSignal | undefined): Promise<AnalysisSlot> {
@@ -72,6 +87,9 @@ export class WorkerPool implements PackageAnalyzer {
     signal?.throwIfAborted();
     const idle = this.#idle.pop();
     if (idle !== undefined) return Promise.resolve(idle);
+    if (this.#waiting.length >= this.#options.maxQueued) {
+      return Promise.reject(new LockmasterError('ANALYSIS_BUSY', 'trop d analyses en attente'));
+    }
     return new Promise((resolve, reject) => {
       const waiter = { resolve, reject };
       this.#waiting.push(waiter);
@@ -112,7 +130,7 @@ class AnalysisSlot {
   }
 
   async run(
-    task: TaskMessage,
+    task: AnalysisTask,
     consume: InnerStreamConsumer | undefined,
     deadlineMs: number,
     signal: AbortSignal | undefined,
@@ -125,6 +143,8 @@ class AnalysisSlot {
     );
     const onAbort = () => session.fail(signal?.reason);
     signal?.addEventListener('abort', onAbort, { once: true });
+    // Annulé entre la remise de la place et ici : l'écouteur ne se déclencherait jamais.
+    if (signal?.aborted) onAbort();
     try {
       return await session.run(task);
     } finally {

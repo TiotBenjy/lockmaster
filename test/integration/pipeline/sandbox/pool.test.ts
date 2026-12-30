@@ -17,7 +17,7 @@ afterAll(async () => {
 });
 
 function pool(options: Partial<ConstructorParameters<typeof WorkerPool>[0]> = {}): WorkerPool {
-  const created = new WorkerPool({ size: 2, deadlineMs: 20_000, heapMb: 256, ...options });
+  const created = new WorkerPool({ size: 2, maxQueued: 16, deadlineMs: 20_000, heapMb: 256, ...options });
   pools.push(created);
   return created;
 }
@@ -64,6 +64,51 @@ describe('WorkerPool : isolation', () => {
     expect(await analyzer.parse(target('paquet.deb'))).toMatchObject({ name: 'hello' });
   }, 30_000);
 
+  it.each([
+    ['un résultat d inspection en réponse à une lecture', 'paquet.wrongfinal', 'parse'],
+    ['un format rendu différent de celui demandé', 'paquet.format', 'parse'],
+    ['une liste de flux qui ne correspond pas aux flux relayés', 'paquet.streams', 'inspect'],
+    ['des morceaux envoyés sans crédit', 'paquet.flood', 'inspect'],
+    ['un morceau plus grand que la limite', 'paquet.bigchunk', 'inspect'],
+  ] as const)(
+    'refuse %s (ANALYSIS_PROTOCOL), puis recrée le worker',
+    async (_case, name, task) => {
+      const analyzer = pool({ size: 1, script: hostileScript });
+      const consume = async (_stream: string, data: AsyncIterable<Uint8Array>) => {
+        for await (const _chunk of data) await new Promise((resolve) => setTimeout(resolve, 50));
+      };
+      const run = task === 'parse' ? analyzer.parse(target(name)) : analyzer.inspect(target(name), consume);
+      expect(codeOf(await run.catch((caught: unknown) => caught))).toBe('ANALYSIS_PROTOCOL');
+      expect(await analyzer.parse(target('paquet.deb'))).toMatchObject({ name: 'hello' });
+    },
+    30_000,
+  );
+
+  it('fait courir l échéance d une tâche à partir de l obtention du worker, pas de l attente', async () => {
+    const analyzer = pool({ size: 1, deadlineMs: 2000, script: hostileScript });
+    const looping = analyzer.parse(target('occupe.loop')).catch((caught: unknown) => caught);
+    const parsed = await analyzer.parse(target('patient.deb'), { deadlineMs: 1000 });
+    expect(parsed).toMatchObject({ name: 'hello' });
+    expect(codeOf(await looping)).toBe('ANALYSIS_TIMEOUT');
+  }, 30_000);
+
+  it('applique l échéance propre à une tâche si elle est plus courte que celle du pool', async () => {
+    const analyzer = pool({ size: 1, deadlineMs: 20_000, script: hostileScript });
+    const started = Date.now();
+    const error = await analyzer.parse(target('court.loop'), { deadlineMs: 800 }).catch((caught: unknown) => caught);
+    expect(codeOf(error)).toBe('ANALYSIS_TIMEOUT');
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 30_000);
+
+  it('refuse une tâche quand la file d attente est pleine (ANALYSIS_BUSY)', async () => {
+    const analyzer = pool({ size: 1, maxQueued: 1, deadlineMs: 1500, script: hostileScript });
+    const looping = analyzer.parse(target('plein.loop')).catch((caught: unknown) => caught);
+    const queued = analyzer.parse(target('plein.deb'));
+    expect(codeOf(await analyzer.parse(target('refuse.deb')).catch((caught: unknown) => caught))).toBe('ANALYSIS_BUSY');
+    expect(codeOf(await looping)).toBe('ANALYSIS_TIMEOUT');
+    expect(await queued).toMatchObject({ name: 'hello' });
+  }, 30_000);
+
   it('refuse une réponse hors protocole (fail closed)', async () => {
     const analyzer = pool({ size: 1, script: hostileScript });
     expect(codeOf(await analyzer.parse(target('paquet.garbage')).catch((caught: unknown) => caught))).toBe(
@@ -87,7 +132,9 @@ describe('WorkerPool : isolation', () => {
     const analyzer = pool({ size: 1, deadlineMs: 2000, script: hostileScript });
     const looping = analyzer.parse(target('attente.loop')).catch((caught: unknown) => caught);
     const controller = new AbortController();
-    const waiting = analyzer.parse(target('attente.deb'), controller.signal).catch((caught: unknown) => caught);
+    const waiting = analyzer
+      .parse(target('attente.deb'), { signal: controller.signal })
+      .catch((caught: unknown) => caught);
     controller.abort(new Error('annulé'));
     expect(((await waiting) as Error).message).toBe('annulé');
     expect(codeOf(await looping)).toBe('ANALYSIS_TIMEOUT');

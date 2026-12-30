@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -87,6 +88,26 @@ export function describePackageAnalyzerContract(name: string, create: () => Pack
         .inspect(target('deb', buildDeb()), async () => undefined)
         .catch((caught: unknown) => caught);
       expect(codeOf(error)).toBe('ANALYSIS_STREAM_ABANDONED');
+    });
+
+    it('échoue sans attendre l échéance si le lecteur rend la main au milieu d un long flux', async () => {
+      // 3 Mio incompressibles : bien plus de morceaux que la fenêtre d'avance du worker.
+      const large = buildDeb({
+        dataCompression: 'gzip',
+        dataFiles: [{ path: './usr/lib/blob', data: randomBytes(3 * 1024 * 1024) }],
+      });
+      const started = Date.now();
+      const error = await analyzer
+        .inspect(target('deb', large), async (stream, data) => {
+          if (stream !== 'data.tar') {
+            await collect(data);
+            return;
+          }
+          for await (const _chunk of data) break;
+        })
+        .catch((caught: unknown) => caught);
+      expect(codeOf(error)).toBe('ANALYSIS_STREAM_ABANDONED');
+      expect(Date.now() - started).toBeLessThan(5000);
     });
 
     it('rend une FormatError pour une bombe de décompression, après l avoir signalée au lecteur', async () => {

@@ -26,11 +26,21 @@ export interface InspectionResult {
   readonly inventory: ContentInventory;
 }
 
+export interface AnalysisOptions {
+  /** Annulation par l'appelant (attente dans la file comprise). */
+  readonly signal?: AbortSignal;
+  /**
+   * Échéance propre à cette tâche, comptée à partir de l'obtention d'un worker (pas de l'attente dans
+   * la file) ; la plus courte de celle-ci et de celle du pool s'applique.
+   */
+  readonly deadlineMs?: number;
+}
+
 export interface PackageAnalyzer {
   /** Lit et valide le paquet ; une anomalie du paquet lève une `FormatError`. */
-  parse(target: AnalysisTarget, signal?: AbortSignal): Promise<ParsedPackage>;
+  parse(target: AnalysisTarget, options?: AnalysisOptions): Promise<ParsedPackage>;
   /** Diffuse chaque flux interne à `consume`, un à la fois, puis rend l'inventaire. */
-  inspect(target: AnalysisTarget, consume: InnerStreamConsumer, signal?: AbortSignal): Promise<InspectionResult>;
+  inspect(target: AnalysisTarget, consume: InnerStreamConsumer, options?: AnalysisOptions): Promise<InspectionResult>;
 }
 
 export interface WorkerPoolOptions {
@@ -40,6 +50,8 @@ export interface WorkerPoolOptions {
   readonly deadlineMs: number;
   /** Tas V8 maximal d'un worker (`[limits] analysis_heap_mb`). */
   readonly heapMb: number;
+  /** Tâches en attente d'un worker au-delà desquelles une tâche est refusée (ANALYSIS_BUSY). */
+  readonly maxQueued: number;
   /** Script du worker et options de Node ; par défaut celui livré à côté du code (worker-script.ts). */
   readonly script?: WorkerScript;
 }

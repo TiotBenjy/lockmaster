@@ -163,14 +163,19 @@ Promotion par lot (toutes les versions d'un snapshot de `testing`) possible.
 - **Analyse des paquets non fiables dans un pool de `worker_threads`** (`src/pipeline/sandbox/`,
   `node:worker_threads` sans dépendance) : parsing, décompression des flux internes pour clamd et
   extraction des métadonnées tournent hors du fil principal, chaque tâche avec `resourceLimits`
-  (mémoire bornée), une échéance (le worker est terminé au-delà) et aucun accès à la base ni aux
-  secrets. Un paquet piégé qui épuise la mémoire ou boucle tue son worker, pas l'application, et
+  (mémoire bornée) et une échéance (le worker est terminé au-delà). Le code des workers n'importe ni la
+  base, ni les secrets, ni le réseau : garantie statique (dependency-cruiser, contrôle du bundle), pas
+  une barrière à l'exécution, car un worker partage le processus, l'uid et donc les fichiers lisibles
+  par l'application ; le pool protège la disponibilité, il n'isole pas les privilèges. Un paquet piégé qui épuise la mémoire ou boucle tue son worker, pas l'application, et
   le worker est recréé. À la réception, son identité n'est pas encore connue : l'upload est refusé
   (`PKG_ANALYSIS_FAILED`, 422) sans rien enregistrer ; pendant le scan, le paquet passe en `error`
   (fail-closed). Le worker ne reçoit que le chemin du blob (calculé depuis le sha256), le format et
-  les limites, avec un environnement vide ; ses messages sont validés par zod (`protocol.ts`) et un
-  message non conforme le fait terminer. Les flux internes décompressés remontent par morceaux avec
-  un crédit de quatre morceaux (la mémoire du fil principal reste bornée). Réglages : `[limits]`
+  les limites, avec un environnement vide ; ses messages sont validés par zod (`protocol.ts`) et
+  recoupés avec la demande (type de résultat, format, taille, liste des flux relayés) : un message
+  non conforme le fait terminer. Les flux internes décompressés remontent par morceaux d'au plus
+  1 Mio, quatre d'avance au plus, limites imposées par le fil principal ; un lecteur qui rend la main
+  avant la fin d'un flux fait échouer la tâche aussitôt. La file d'attente est bornée (huit tâches par
+  worker, puis 503) et l'échéance d'une tâche court à partir de l'obtention d'un worker. Réglages : `[limits]`
   `analysis_workers`, `analysis_heap_mb`, `analysis_timeout` ; les tampons des décodeurs xz, bzip2 et
   zstd échappent à `resourceLimits` (jusqu'à ~200 Mio par worker). La génération des métadonnées
   publiées (jusqu'à 100 000 paquets) utilisera le même pool.

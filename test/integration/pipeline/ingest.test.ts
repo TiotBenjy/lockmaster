@@ -167,6 +167,16 @@ describe('limites de la réception (SEC-22, R4)', () => {
     },
   );
 
+  it('demande de réessayer quand le pool d analyse est saturé (UPLOAD_RETRY), sans accuser le paquet', async () => {
+    const busy: PackageAnalyzer = {
+      parse: () => Promise.reject(new LockmasterError('ANALYSIS_BUSY', 'file pleine')),
+      inspect: () => Promise.reject(new LockmasterError('ANALYSIS_BUSY', 'file pleine')),
+    };
+    const bytes = deb();
+    expect(await codeOf(() => ingestPackage(deps({ analyzer: busy }), input(bytes)))).toBe('UPLOAD_RETRY');
+    expect(await blobCount(bytes)).toBe(false);
+  });
+
   it('passe au pool le fichier du blob, le format du dépôt et les limites configurées', async () => {
     const seen: AnalysisTarget[] = [];
     const recording = new InProcessAnalyzer();

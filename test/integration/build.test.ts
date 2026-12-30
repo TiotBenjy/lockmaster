@@ -56,6 +56,7 @@ describe('scripts/build.mjs', () => {
     writeFileSync(path, deb);
     const pool = new WorkerPool({
       size: 1,
+      maxQueued: 0,
       deadlineMs: 20_000,
       heapMb: 128,
       script: { url: pathToFileURL(join(out, 'analysis-worker.mjs')), execArgv: [] },

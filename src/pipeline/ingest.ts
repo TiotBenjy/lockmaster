@@ -43,23 +43,14 @@ function repositoryFor(deps: IngestDeps, name: string): RepositoryRecord {
   return repo;
 }
 
-/**
- * Échéance de l'analyse à la réception, plus courte que celle du pool (qui couvre aussi l'antivirus) :
- * le worker est terminé et l'upload refusé (PKG_ANALYSIS_FAILED).
- */
-function parseDeadline(signal: AbortSignal | undefined): { signal: AbortSignal; clear: () => void } {
-  const deadline = new AbortController();
-  const timer = setTimeout(
-    () => deadline.abort(new LockmasterError('ANALYSIS_TIMEOUT', 'analyse plus longue que son échéance')),
-    PARSE_TIMEOUT_MS,
-  );
-  const combined = signal === undefined ? deadline.signal : AbortSignal.any([signal, deadline.signal]);
-  return { signal: combined, clear: () => clearTimeout(timer) };
-}
-
 /** Le paquet a fait terminer son worker (boucle, mémoire) : refusé, jamais enregistré (fail closed). */
 function isHostileAnalysis(error: unknown): boolean {
   return error instanceof LockmasterError && (error.code === 'ANALYSIS_TIMEOUT' || error.code === 'ANALYSIS_CRASHED');
+}
+
+/** Le pool n'a pas pu prendre la tâche (file pleine, arrêt) : rien n'est reproché au paquet. */
+function isPoolUnavailable(error: unknown): boolean {
+  return error instanceof LockmasterError && (error.code === 'ANALYSIS_BUSY' || error.code === 'ANALYSIS_POOL_CLOSED');
 }
 
 async function parseStored(
@@ -68,7 +59,6 @@ async function parseStored(
   blob: StoredBlob,
   signal?: AbortSignal,
 ): Promise<ParsedPackage> {
-  const deadline = parseDeadline(signal);
   try {
     const target = {
       format: repo.format,
@@ -76,7 +66,10 @@ async function parseStored(
       size: blob.size,
       limits: deps.formatLimits,
     };
-    const parsed = await deps.analyzer.parse(target, deadline.signal);
+    // Échéance de la lecture seule, plus courte que celle du pool (qui couvre aussi l'antivirus), comptée
+    // à partir de l'obtention d'un worker : l'attente dans la file n'est pas reprochée au paquet.
+    const options = signal === undefined ? { deadlineMs: PARSE_TIMEOUT_MS } : { deadlineMs: PARSE_TIMEOUT_MS, signal };
+    const parsed = await deps.analyzer.parse(target, options);
     // Le blob a pu changer entre l'écriture et la lecture : le contenu analysé doit être celui stocké.
     if (parsed.digests.sha256 !== blob.sha256) {
       throw new LockmasterError('BLOB_CORRUPT', 'blob modifié pendant l analyse');
@@ -89,13 +82,14 @@ async function parseStored(
         cause: error,
       });
     }
+    if (isPoolUnavailable(error)) {
+      throw new LockmasterError('UPLOAD_RETRY', 'analyses saturées : réessayer plus tard', { cause: error });
+    }
     // Course étroite : un upload refusé du même contenu a supprimé le blob juste après notre écriture.
     if (error instanceof LockmasterError && error.code === 'BLOB_NOT_FOUND') {
       throw new LockmasterError('UPLOAD_RETRY', 'réception concurrente du même contenu : réessayer', { cause: error });
     }
     throw error;
-  } finally {
-    deadline.clear();
   }
 }
 

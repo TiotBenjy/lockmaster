@@ -36,6 +36,8 @@ import type { ServeServiceOptions, ServeServices } from './serve-services.types.
 // pour tout le processus.
 
 const PROBE = { timeoutMs: 10_000, maxBytes: 16 * 1024 * 1024 };
+/** Analyses en attente d'un worker, par worker : au-delà, l'upload reçoit 503 (UPLOAD_RETRY). */
+const QUEUED_ANALYSES_PER_WORKER = 8;
 
 /**
  * Limites des parseurs : la taille d'un paquet suit http.max_upload_bytes (choix de l'opérateur) ; la
@@ -100,6 +102,7 @@ export function createServeServices(
 
   const analyzer = new WorkerPool({
     size: config.limits.analysis_workers,
+    maxQueued: config.limits.analysis_workers * QUEUED_ANALYSES_PER_WORKER,
     heapMb: config.limits.analysis_heap_mb,
     deadlineMs: config.limits.analysis_timeout,
   });

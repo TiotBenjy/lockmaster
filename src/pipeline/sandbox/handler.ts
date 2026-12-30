@@ -5,15 +5,13 @@ import type { ByteSource } from '#formats/common/source.js';
 import { PACKAGE_FORMATS } from '#formats/registry.js';
 import { FileByteSource } from '#storage/file-source.js';
 import type { TaskMessage, WorkerFailureCode, WorkerMessage } from './protocol.types.js';
+import { CHUNK_WINDOW, MAX_CHUNK_BYTES } from './protocol-limits.js';
 import type { AnalysisTarget } from './types.js';
 
 // Ce qui tourne dans un worker d'analyse (docs/01 §4) : lecture du blob, parsing, décompression des
 // flux internes. Aucun accès à la base, aux secrets ni au réseau (dependency-cruiser,
 // `sandbox-no-secrets`). Une tâche à la fois ; les morceaux de flux partent au rythme où le fil
 // principal les lit (crédits), pour que la mémoire du worker reste bornée.
-
-/** Morceaux envoyés sans attendre de crédit. */
-export const CHUNK_WINDOW = 4;
 
 export interface WorkerPort {
   postMessage(message: WorkerMessage, transfer?: readonly ArrayBuffer[]): void;
@@ -56,12 +54,7 @@ async function inspect(port: WorkerPort, credits: Credits, target: AnalysisTarge
   const format = PACKAGE_FORMATS[target.format];
   for await (const stream of format.innerStreams(sourceOf(target), { limits: target.limits })) {
     port.postMessage({ type: 'stream', name: stream.name });
-    for await (const chunk of stream.data) {
-      await credits.take();
-      // Copie : un morceau peut être une vue sur un tampon partagé, qu'un transfert détacherait.
-      const data = new Uint8Array(chunk);
-      port.postMessage({ type: 'chunk', data }, [data.buffer]);
-    }
+    for await (const chunk of stream.data) await sendChunk(port, credits, chunk);
     port.postMessage({ type: 'stream-end' });
     streams.push(stream.name);
     if (stream.inventory !== undefined) inventories.push(stream.inventory());
@@ -71,6 +64,17 @@ async function inspect(port: WorkerPort, credits: Credits, target: AnalysisTarge
     throw new LockmasterError('ANALYSIS_FAILED', 'inventaire des fichiers absent ou multiple');
   }
   port.postMessage({ type: 'inspected', streams, inventory });
+}
+
+/** Envoie un morceau en parts d'au plus MAX_CHUNK_BYTES, chacune contre un crédit. */
+async function sendChunk(port: WorkerPort, credits: Credits, chunk: Uint8Array): Promise<void> {
+  for (let offset = 0; offset < chunk.length; offset += MAX_CHUNK_BYTES) {
+    await credits.take();
+    // Copie (pas `slice`, qui rend une vue pour un Buffer) : un morceau peut être une vue sur un tampon
+    // partagé, qu'un transfert détacherait.
+    const data = new Uint8Array(chunk.subarray(offset, offset + MAX_CHUNK_BYTES));
+    port.postMessage({ type: 'chunk', data }, [data.buffer]);
+  }
 }
 
 /** Échec rendu au fil principal : codes connus seulement, message générique pour l'inattendu. */
