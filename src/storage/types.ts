@@ -37,6 +37,14 @@ export interface DiskSpace {
   freeBytes(): Promise<number>;
 }
 
+/**
+ * Fichier d'un blob, lu par les workers d'analyse (docs/01 §4), qui ne reçoivent aucun objet de
+ * stockage : seulement ce chemin, calculé depuis le sha256, jamais depuis le paquet.
+ */
+export interface BlobFiles {
+  filePath(sha256: string): string;
+}
+
 /** Écriture d'un blob : tout ou rien, jamais de remplacement d'un blob existant. */
 export interface BlobWriter {
   write(source: AsyncIterable<Uint8Array>, options: BlobWriteOptions): Promise<StoredBlob>;

@@ -4,7 +4,7 @@ import { MemoryBlobs, SizedSource } from '#test/fakes/blobs.js';
 
 describeBlobStoreContract(() => {
   const blobs = new MemoryBlobs();
-  return { store: blobs, writer: blobs, remover: blobs };
+  return { store: blobs, writer: blobs, remover: blobs, files: blobs };
 });
 
 describeByteSourceContract((content) => new SizedSource(content, content.length));

@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { BlobRemover, BlobStore, BlobWriter } from '#storage/types.js';
+import type { BlobFiles, BlobRemover, BlobStore, BlobWriter } from '#storage/types.js';
 import { expectSameBytes } from '#test/helpers/bytes.js';
 
 export interface BlobStorage {
   store: BlobStore;
   writer: BlobWriter;
   remover: BlobRemover;
+  files: BlobFiles;
 }
 
 const CONTENT = Uint8Array.from({ length: 300_000 }, (_, index) => (index * 13 + 5) % 251);
@@ -41,6 +43,12 @@ async function codeOf(action: () => Promise<unknown>): Promise<string> {
 /** Suite de conformité de `BlobStore` et `BlobWriter` : stockage sur disque et faux en mémoire. */
 export function describeBlobStoreContract(make: () => BlobStorage): void {
   describe('contrat BlobStore / BlobWriter', () => {
+    it('donne le fichier d un blob stocké, au contenu du blob', async () => {
+      const { writer, files } = make();
+      const stored = await writer.write(chunksOf(CONTENT), LIMIT);
+      expectSameBytes(new Uint8Array(readFileSync(files.filePath(stored.sha256))), CONTENT);
+    });
+
     it("stocke le contenu, rend ses empreintes et le relit à l'identique", async () => {
       const { store, writer } = make();
       const stored = await writer.write(chunksOf(CONTENT), LIMIT);

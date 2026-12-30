@@ -9,7 +9,15 @@ import type { ByteSource } from '#formats/common/source.js';
 import { FileByteSource } from './file-source.js';
 import { assertMaxBytes } from './limits.js';
 import { assertSha256, blobRelativePath } from './paths.js';
-import type { BlobDigests, BlobRemover, BlobStore, BlobWriteOptions, BlobWriter, StoredBlob } from './types.js';
+import type {
+  BlobDigests,
+  BlobFiles,
+  BlobRemover,
+  BlobStore,
+  BlobWriteOptions,
+  BlobWriter,
+  StoredBlob,
+} from './types.js';
 
 // Blobs sur disque (ADR-0002, docs/04 §2.1) : écriture dans tmp/ (O_EXCL, empreintes calculées à la
 // volée, fsync), puis lien dur vers blobs/sha256/ab/cd/<sha256>. link() échoue si la cible existe,
@@ -57,7 +65,7 @@ async function fsyncDirectory(dir: string): Promise<void> {
   }
 }
 
-export class FsBlobs implements BlobStore, BlobWriter, BlobRemover {
+export class FsBlobs implements BlobStore, BlobWriter, BlobRemover, BlobFiles {
   readonly #options: FsBlobsOptions;
 
   constructor(options: FsBlobsOptions) {
@@ -66,6 +74,10 @@ export class FsBlobs implements BlobStore, BlobWriter, BlobRemover {
 
   #path(sha256: string): string {
     return join(this.#options.blobsDir, blobRelativePath(sha256));
+  }
+
+  filePath(sha256: string): string {
+    return this.#path(assertSha256(sha256));
   }
 
   source(sha256: string, size: number): ByteSource {

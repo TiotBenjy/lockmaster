@@ -1,10 +1,13 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { LockmasterError } from '#domain/errors.js';
 import { DigestAccumulator } from '#formats/common/digests.js';
 import { FormatError } from '#formats/common/errors.js';
 import { BufferSource, type ByteSource } from '#formats/common/source.js';
 import { assertMaxBytes } from '#storage/limits.js';
 import { assertSha256 } from '#storage/paths.js';
-import type { BlobRemover, BlobStore, BlobWriteOptions, BlobWriter, StoredBlob } from '#storage/types.js';
+import type { BlobFiles, BlobRemover, BlobStore, BlobWriteOptions, BlobWriter, StoredBlob } from '#storage/types.js';
 
 /** Source en mémoire qui annonce la taille connue à l'écriture, comme la source sur fichier. */
 export class SizedSource implements ByteSource {
@@ -28,9 +31,22 @@ export class SizedSource implements ByteSource {
   }
 }
 
-/** Blobs en mémoire, mêmes règles que le stockage sur disque (suite blob-store.contract.ts). */
-export class MemoryBlobs implements BlobStore, BlobWriter, BlobRemover {
+/**
+ * Blobs en mémoire, mêmes règles que le stockage sur disque (suite blob-store.contract.ts). `filePath`
+ * recopie le blob dans un dossier temporaire, pour les workers d'analyse qui lisent un fichier.
+ */
+export class MemoryBlobs implements BlobStore, BlobWriter, BlobRemover, BlobFiles {
   readonly #blobs = new Map<string, Uint8Array>();
+  #filesDir: string | undefined;
+
+  filePath(sha256: string): string {
+    const content = this.#blobs.get(assertSha256(sha256));
+    if (!content) throw new LockmasterError('BLOB_NOT_FOUND', 'blob absent');
+    this.#filesDir ??= mkdtempSync(join(tmpdir(), 'lockmaster-memory-blobs-'));
+    const path = join(this.#filesDir, sha256);
+    writeFileSync(path, content);
+    return path;
+  }
 
   source(sha256: string, size: number): ByteSource {
     const content = this.#blobs.get(assertSha256(sha256));

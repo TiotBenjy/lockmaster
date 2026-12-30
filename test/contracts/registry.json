@@ -1,6 +1,7 @@
 {
   "AuditReader": "describeAuditRecorderContract",
   "AuditRecorder": "describeAuditRecorderContract",
+  "BlobFiles": "describeBlobStoreContract",
   "BlobRemover": "describeBlobStoreContract",
   "BlobStore": "describeBlobStoreContract",
   "BlobWriter": "describeBlobStoreContract",
