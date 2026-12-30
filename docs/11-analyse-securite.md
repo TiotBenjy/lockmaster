@@ -280,8 +280,9 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
 ### SEC-15 (H) : Grype
 - **Constat vérifié** : Grype charge `./.grype.yaml`, `./.grype/config.yaml`, `~/.grype.yaml` puis
   `$XDG_CONFIG_HOME/grype/config.yaml` ; une règle `ignore:` y masque des vulnérabilités.
-- **Exigence** (intégrée dans ADR-0005) : exécution avec répertoire courant, `HOME` et `XDG_CONFIG_HOME`
-  pointant vers un répertoire vide appartenant à Lockmaster ; `GRYPE_DB_AUTO_UPDATE=false`,
+  `$XDG_CONFIG_DIRS` (par défaut `/etc/xdg/grype/config.yaml`) est lu aussi : constaté avec Grype 0.120.1.
+- **Exigence** (intégrée dans ADR-0005) : exécution avec répertoire courant, `HOME`, `XDG_CONFIG_HOME` et
+  `XDG_CONFIG_DIRS` pointant vers un répertoire vide appartenant à Lockmaster ; `GRYPE_DB_AUTO_UPDATE=false`,
   `GRYPE_CHECK_FOR_APP_UPDATE=false`, `GRYPE_DB_VALIDATE_AGE=true`, `GRYPE_DB_UPDATE_URL` épinglé ;
   mises à jour uniquement dans le job `feeds.refresh`.
 

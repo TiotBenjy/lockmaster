@@ -1,0 +1,33 @@
+// Types du faux binaire Grype (implémentation : fake-grype.ts, test/fixtures/scan/fake-grype.mjs).
+
+/** Réponse d'une commande ; sans champ, elle sort à 0 sans rien écrire. */
+export interface FakeGrypeReply {
+  readonly stdout?: string;
+  readonly stderr?: string;
+  readonly exitCode?: number;
+  /** Ne répond jamais et ignore SIGTERM. */
+  readonly hang?: true;
+  /** Écrit ce nombre d'octets sur la sortie standard. */
+  readonly floodBytes?: number;
+}
+
+export interface FakeGrypeScenario {
+  readonly scan?: FakeGrypeReply;
+  readonly status?: FakeGrypeReply;
+  readonly search?: FakeGrypeReply;
+}
+
+export interface FakeGrypeCall {
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+  readonly cwd: string;
+  readonly cwdEntries: readonly string[];
+  readonly sbom: unknown;
+  readonly sbomMode: number | null;
+}
+
+export interface FakeGrype {
+  /** Chemin absolu du lanceur, à donner comme `scanners.grype.binary`. */
+  readonly binary: string;
+  calls(): readonly FakeGrypeCall[];
+}

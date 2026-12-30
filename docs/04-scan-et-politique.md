@@ -97,15 +97,36 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   `clamav_stale: block_new_uploads | warn`).
 
 ### 2.4 Analyse CVE (`src/modules/scan/grype.ts`, `src/modules/scan/sbom.ts`)
-- SBOM CycloneDX 1.5 minimal : un composant par paquet (purl + `distro` du dépôt), plus
-  le paquet source en propriété (`syft:package:metadataType` non requis ; tester ce que Grype
-  attend réellement et figer le format dans des fixtures).
-- `grype sbom:<fichier> -o json --by-cve --add-cpes-if-none=false` (options exactes à valider
-  contre la version épinglée) ; parsing zod de la sortie ; `matches[].vulnerability` ->
-  `finding` (id, sévérité, CVSS max par version, fix state/versions).
+Comportements relevés sur Grype 0.120.1 et la base du 2026-12-30, rejoués par `test/e2e/scan/grype.test.ts`.
+
+- SBOM CycloneDX 1.5 (`buildSbom`, fonction pure, sans date ni numéro aléatoire) : un seul composant, tout ce
+  que Grype utilise est dans son purl, chaque champ échappé :
+  - `distro` : identifiant du dépôt (`debian-12`, `rocky-9`, `alpine-3.20`) ;
+  - `epoch` : RPM seulement ; l'epoch Debian reste dans la version ;
+  - `upstream` : paquet source, sous la forme `openssl@3.0.9-1` (deb), `openssl-3.0.1-43.el9_0.src.rpm` (rpm) ou
+    `openssl` (apk). Il est indispensable : les avis visent le paquet source, et sans lui `libssl3` ne donne
+    **aucun** résultat.
+- Distributions acceptées (liste fermée, avec une version numérique) : `debian`, `ubuntu` ; `rocky`,
+  `almalinux`, `rhel`, `centos`, `fedora`, `ol`, `amzn` ; `alpine`. Toute autre (`debian-sid`, `alpine-edge`,
+  `centos-stream-9`...) lève `SBOM_DISTRO_UNSUPPORTED`.
+- Commande : `grype sbom:<fichier> -o json --by-cve`. Le fichier est écrit par Lockmaster dans un dossier au nom
+  aléatoire de `data/tmp`, supprimé ensuite ; aucune donnée de paquet dans les arguments. Isolement : SEC-15.
+- **Piège : Grype sort à 0 avec une liste vide quand il n'a rien pu chercher.** Une liste vide n'est donc
+  acceptée qu'après deux contrôles :
+  - la distribution rendue dans la sortie est celle du SBOM (vide si le composant ou son `distro` a été
+    ignoré), sinon `GRYPE_DISTRO_MISMATCH` ;
+  - la base couvre cette distribution : `grype db search --distro <id>` échoue pour une distribution absente
+    (`debian-99`), d'où `GRYPE_DISTRO_UNKNOWN`. Vérifié une fois par distribution et par base.
+- Lecture zod stricte sur les champs utilisés : un identifiant, une sévérité ou un état de correctif inconnu fait
+  échouer l'analyse (`GRYPE_BAD_OUTPUT`). Chaque vulnérabilité donne un constat : sévérité **de la distribution**
+  (elle connaît ses correctifs rétroportés), score CVSS le plus haut entre distribution et NVD (CVSS 2 seulement
+  en l'absence de score plus récent), état et versions du correctif.
+- Fail closed, toujours une erreur typée : `GRYPE_UNAVAILABLE`, `GRYPE_TIMEOUT` (échéance commune à toute
+  l'analyse, SIGKILL), `GRYPE_ABORTED`, `GRYPE_OUTPUT_TOO_LARGE` (64 Mio), `GRYPE_FAILED`, `GRYPE_DB_MISSING`,
+  `GRYPE_DB_STALE` (plus vieille que `max_db_age`, 5 j par défaut, contrôlé par Grype puis par le client),
+  `GRYPE_DB_INVALID` (altérée ou datée du futur). Il n'y a pas d'analyse en mode dégradé sur une base trop
+  vieille.
 - Enrichissement : EPSS (score, percentile) et KEV depuis la base locale.
-- Timeout -> `error`. Base Grype absente ou plus vieille que `max_db_age` (défaut 5 j) -> `error`
-  (fail closed) sauf politique explicite `vulndb_stale: warn`.
 
 ## 3. Politique (document JSON/YAML validé par zod, versionné, audité)
 
