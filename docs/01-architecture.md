@@ -160,7 +160,7 @@ Promotion par lot (toutes les versions d'un snapshot de `testing`) possible.
   contiennent jamais d'`await`. Helper `db.tx(fn)` qui refuse une fonction async (vérif. runtime).
 - Travaux lourds : file `job` avec N workers (défaut 2 pour le pipeline, 1 pour la publication
   par canal, 1 pour les flux). Le calcul de hash et la décompression utilisent les flux Node.
-- **Analyse des paquets non fiables dans un pool de `worker_threads`** (`src/pipeline/sandbox/`,
+- **Analyse des paquets non fiables dans un pool de `worker_threads`** (`src/modules/pipeline/sandbox/`,
   `node:worker_threads` sans dépendance) : parsing, décompression des flux internes pour clamd et
   extraction des métadonnées tournent hors du fil principal, chaque tâche avec `resourceLimits`
   (mémoire bornée) et une échéance (le worker est terminé au-delà). Le code des workers n'importe ni la

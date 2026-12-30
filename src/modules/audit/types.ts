@@ -82,7 +82,7 @@ export interface CheckpointWriter {
   /**
    * Enregistre un point de contrôle signé ; son hachage doit être celui de l'entrée `seq`. La signature
    * n'est PAS vérifiée ici : l'appelant vérifie, avant `append`, la signature (CheckpointVerifier, clé
-   * d'audit active) et l'écart entre sa date et `at`, comme le fera verifyAudit (src/audit/verify.ts).
+   * d'audit active) et l'écart entre sa date et `at`, comme le fera verifyAudit (src/modules/audit/verify.ts).
    */
   append(t: Tx, checkpoint: CheckpointRecord & { keyId: string }): void;
 }

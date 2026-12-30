@@ -5,7 +5,7 @@ import { AUDIT_GENESIS, auditHash, validateAuditEvent } from '#domain/audit.js';
 // Enregistreur d'audit de test qui écrit dans la table audit_event de la base même (règles de
 // src/domain/audit.ts, triggers de chaînage des migrations) : il prouve qu'une entrée est annulée avec la
 // transaction du changement audité. Provisoire : l'implémentation SQLite d'AuditRecorder
-// (src/audit/, branche parallèle) le remplacera dans les tests qui l'utilisent.
+// (src/modules/audit/, branche parallèle) le remplacera dans les tests qui l'utilisent.
 
 interface HeadRow {
   seq: number;

@@ -362,7 +362,7 @@ expressions complexes dans les attributs, `unsafe-eval`/`unsafe-inline` dans la 
 - Conseiller aux clients de télécharger une clé depuis le serveur de dépôt (SEC-03).
 - Désactiver un contrôle de sécurité « temporairement » ou par variable d'environnement
   (du type `WEBHOOK_SIGNATURE_SKIP`) : ce type de commutateur n'existe pas ici (piège A9).
-- Écrire vers une cible de publication ou dans `data/staging/` ailleurs que dans `src/publish/`.
+- Écrire vers une cible de publication ou dans `data/staging/` ailleurs que dans `src/modules/publish/`.
 - Faire servir des fichiers de dépôt par l'application, ou mettre une clé privée, la base ou du
   code Lockmaster sur le serveur de dépôt (ADR-0008).
 - Écraser un fichier de paquet existant sur une cible (immuable : erreur et alerte).

@@ -187,7 +187,7 @@ verts (3166 tests) ; revues de sécurité au verdict OK pour le journal d'audit,
 l'admin de secours, `init` (clé d'audit et admin), `audit verify | export` et les points de contrôle
 périodiques de `serve` ; les constats bloquants et importants sont corrigés.
 - `db/` : réglages `recursive_triggers` et `trusted_schema`, repositories des comptes, groupes, réglages
-  et clés ; l'audit a le sien (`src/audit/sqlite-audit-log.ts`).
+  et clés ; l'audit a le sien (`src/modules/audit/sqlite-audit-log.ts`).
 - `storage/` : dossiers créés synchronisés sur disque (fsync).
 - Signataire et SEC-07 : clé maîtresse par `LoadCredential=` (SEC-29), aucune clé privée dans les
   réponses (détecteur témoin), dépendances réelles de `src/` contrôlées par dependency-cruiser et esbuild.
@@ -396,7 +396,7 @@ de connexions par IP (sinon un client lent occupe les 1024 connexions).
 
 Reporté de M2 (revue de l'admin de secours) : l'administration des groupes interdit de retirer le rôle
 `admin` global à un groupe `break_glass`, et de créer un groupe `break_glass` ailleurs que dans
-`lockmaster init` (`src/auth/bootstrap.ts`). init refuse déjà de promouvoir un compte existant
+`lockmaster init` (`src/modules/auth/bootstrap.ts`). init refuse déjà de promouvoir un compte existant
 (`BREAK_GLASS_ACCOUNT_EXISTS`) et de rendre le rôle à un groupe de secours peuplé
 (`BREAK_GLASS_ROLE_MISSING`) : l'ajout d'un compte existant au groupe de secours passe par
 l'administration avec 4 yeux (SEC-18).
@@ -471,7 +471,7 @@ l'audit, qui ne garde que l'identifiant du canal de notification.
 - [ ] Canaux, promotion (unitaire et par lot), approbation 4 yeux
 - [ ] Snapshots nommés, rollback audité
 - [ ] Rétention : versions par canal, blobs orphelins, audit (avec checkpoint), générations
-- [ ] Statistiques de téléchargement : écoute syslog UDP (`src/stats/`), sources autorisées, parsing
+- [ ] Statistiques de téléchargement : écoute syslog UDP (`src/modules/stats/`), sources autorisées, parsing
       du format `lockmaster_json`, agrégation ; `/metrics` (dont `lockmaster_target_*`) ; alertes d'exemple
 - [ ] UI : panneau « cibles de publication » de la page Santé (génération active par canal, retard,
       dernière vérification, dérive, bouton « resynchroniser ») ; notification sur dérive ou échec

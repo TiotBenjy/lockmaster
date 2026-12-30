@@ -10,9 +10,9 @@ import vitestConfig from '../../vitest.config.js';
 // désigne donc un fichier existant, ou un emplacement prévu et pas encore créé, listé ici.
 const PLANNED = [
   'src/infra/net/',
-  'src/notify/',
-  'src/stats/',
-  'src/upstream/',
+  'src/modules/notify/',
+  'src/modules/stats/',
+  'src/modules/upstream/',
   'src/web/client/',
   'src/web/static/vendor',
 ];

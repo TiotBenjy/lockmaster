@@ -98,8 +98,8 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 await bundle('src/main.ts', 'lockmaster.mjs');
 await bundle('src/signer/main.ts', 'lockmaster-signer.mjs');
-// Worker d'analyse des paquets (src/pipeline/sandbox/worker-script.ts le cherche à côté de l'application).
-await bundle('src/pipeline/sandbox/worker.ts', 'analysis-worker.mjs');
+// Worker d'analyse des paquets (src/modules/pipeline/sandbox/worker-script.ts le cherche à côté de l'application).
+await bundle('src/modules/pipeline/sandbox/worker.ts', 'analysis-worker.mjs');
 copySqlite(native);
 copyOpenpgp();
 if (existsSync(join(root, 'src/web/static')))

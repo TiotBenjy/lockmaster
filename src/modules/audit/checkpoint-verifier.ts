@@ -2,7 +2,7 @@ import { verifyDetachedSignedAt } from '#crypto/openpgp.js';
 import { LockmasterError } from '#domain/errors.js';
 
 // Vérification de la signature d'un point de contrôle d'audit (SEC-21, ADR-0009 `audit-checkpoint`) :
-// interface injectée dans verifyAudit (src/audit/verify.ts), implémentée en OpenPGP. Toute implémentation
+// interface injectée dans verifyAudit (src/modules/audit/verify.ts), implémentée en OpenPGP. Toute implémentation
 // (faux de test/fakes/checkpoint-verifier.ts compris) passe test/contracts/checkpoint-verifier.contract.ts.
 
 export interface CheckpointSignatureInput {

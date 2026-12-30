@@ -79,7 +79,7 @@ export interface PublishDeps {
   targets: readonly PublishTarget[];
   clock: Clock;
   logger: Logger;
-  /** Dossier `data/staging` de l'application : seul src/publish/ y écrit. */
+  /** Dossier `data/staging` de l'application : seul src/modules/publish/ y écrit. */
   stagingDir: string;
   /** Générations conservées sur chaque cible (publish.generations_kept). */
   generationsKept: number;

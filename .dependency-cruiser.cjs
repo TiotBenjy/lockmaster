@@ -2,7 +2,7 @@
 // Une règle ajoutée ici se teste dans test/integration/dependency-rules.test.ts.
 
 // Un module cité ici existe, ou figure parmi les emplacements prévus de test/integration/guard-paths.test.ts.
-const MODULES = '^src/(audit|auth|notify|pipeline|publish|repos|scan|stats|upstream)/';
+const MODULES = '^src/modules/';
 const INFRA = '^src/infra/';
 const ENTRIES = '^src/((cli|http|web|signer)/|(app|main)\\.ts$)';
 const SIGNER_FORBIDDEN = [MODULES, '^src/(cli|http|web)/', '^src/infra/(db|jobs|net|signer-client|storage)/'];
@@ -108,17 +108,17 @@ module.exports = {
       name: 'sandbox-no-secrets',
       severity: 'error',
       comment: "Le code qui analyse les paquets non fiables n'accède ni à la base, ni aux secrets, ni au réseau.",
-      from: { path: '^src/pipeline/sandbox/' },
+      from: { path: '^src/modules/pipeline/sandbox/' },
       to: { path: ['^src/infra/(crypto|db|net|signer-client)/', '^src/(config|signer)/'] },
     },
     {
       name: 'targets-independent',
       severity: 'error',
       comment: 'Les cibles de publication sont indépendantes les unes des autres.',
-      from: { path: '^src/publish/targets/([^/]+)\\.ts$' },
+      from: { path: '^src/modules/publish/targets/([^/]+)\\.ts$' },
       to: {
-        path: '^src/publish/targets/',
-        pathNot: ['^src/publish/targets/$1\\.ts$', '^src/publish/targets/types\\.ts$'],
+        path: '^src/modules/publish/targets/',
+        pathNot: ['^src/modules/publish/targets/$1\\.ts$', '^src/modules/publish/targets/types\\.ts$'],
       },
     },
     {

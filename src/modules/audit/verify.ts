@@ -22,7 +22,7 @@ import type { AuditHead, AuditVerification } from './types.js';
 // existe encore. Une tête en deçà du dernier point de contrôle est une troncature ; une ancre exportée hors
 // hôte (entrée ou point de contrôle, retrouvé avec son hachage) détecte aussi la troncature au-delà. La
 // première anomalie rencontrée, dans l'ordre des numéros, est rendue. Un résultat OK dit ce qu'il garantit
-// (`anchored`, `keysPinned`, `uncovered`, src/audit/types.ts). Codes d'erreur des options :
+// (`anchored`, `keysPinned`, `uncovered`, src/modules/audit/types.ts). Codes d'erreur des options :
 // AUDIT_VERIFY_OPTIONS.
 // Les signatures sont vérifiées à leur propre date : une clé d'audit expirée ou retirée depuis garde ses
 // points vérifiables ; une révocation forte (compromission, sans motif) les invalide tous, une révocation

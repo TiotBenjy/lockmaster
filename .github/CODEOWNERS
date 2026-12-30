@@ -16,10 +16,10 @@
 /src/infra/crypto/        @TiotBenjy
 /src/signer/              @TiotBenjy
 /src/infra/signer-client/ @TiotBenjy
-/src/auth/                @TiotBenjy
-/src/pipeline/            @TiotBenjy
-/src/scan/                @TiotBenjy
+/src/modules/auth/        @TiotBenjy
+/src/modules/pipeline/    @TiotBenjy
+/src/modules/scan/        @TiotBenjy
 /src/formats/             @TiotBenjy
-/src/publish/             @TiotBenjy
+/src/modules/publish/     @TiotBenjy
 /src/infra/net/           @TiotBenjy
 /deploy/nginx/            @TiotBenjy

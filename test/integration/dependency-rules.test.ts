@@ -45,7 +45,10 @@ describe('règles de couches (dependency-cruiser)', () => {
     ],
     [
       'infra-no-module',
-      { 'src/infra/a.ts': "import { x } from '../audit/b.js';\nexport const a = x;\n", 'src/audit/b.ts': exporting },
+      {
+        'src/infra/a.ts': "import { x } from '../modules/audit/b.js';\nexport const a = x;\n",
+        'src/modules/audit/b.ts': exporting,
+      },
     ],
     [
       'infra-no-module',
@@ -53,11 +56,17 @@ describe('règles de couches (dependency-cruiser)', () => {
     ],
     [
       'modules-no-entry',
-      { 'src/audit/a.ts': "import { x } from '../http/b.js';\nexport const a = x;\n", 'src/http/b.ts': exporting },
+      {
+        'src/modules/audit/a.ts': "import { x } from '../../http/b.js';\nexport const a = x;\n",
+        'src/http/b.ts': exporting,
+      },
     ],
     [
       'signer-isolated',
-      { 'src/signer/a.ts': "import { x } from '../audit/b.js';\nexport const a = x;\n", 'src/audit/b.ts': exporting },
+      {
+        'src/signer/a.ts': "import { x } from '../modules/audit/b.js';\nexport const a = x;\n",
+        'src/modules/audit/b.ts': exporting,
+      },
     ],
     [
       'http-web-no-db',
@@ -69,7 +78,7 @@ describe('règles de couches (dependency-cruiser)', () => {
     [
       'only-signer-imports-signer',
       {
-        'src/publish/a.ts': "import { x } from '../signer/b.js';\nexport const a = x;\n",
+        'src/modules/publish/a.ts': "import { x } from '../../signer/b.js';\nexport const a = x;\n",
         'src/signer/b.ts': exporting,
       },
     ],
@@ -104,15 +113,15 @@ describe('règles de couches (dependency-cruiser)', () => {
     [
       'sandbox-no-secrets',
       {
-        'src/pipeline/sandbox/a.ts': "import { x } from '../../infra/crypto/b.js';\nexport const a = x;\n",
+        'src/modules/pipeline/sandbox/a.ts': "import { x } from '../../../infra/crypto/b.js';\nexport const a = x;\n",
         'src/infra/crypto/b.ts': exporting,
       },
     ],
     [
       'targets-independent',
       {
-        'src/publish/targets/local.ts': "import { x } from './rsync.js';\nexport const a = x;\n",
-        'src/publish/targets/rsync.ts': exporting,
+        'src/modules/publish/targets/local.ts': "import { x } from './rsync.js';\nexport const a = x;\n",
+        'src/modules/publish/targets/rsync.ts': exporting,
       },
     ],
     [
@@ -139,7 +148,7 @@ describe('règles de couches (dependency-cruiser)', () => {
     [
       'only-signer-imports-signer',
       {
-        'src/publish/a.ts': "import { x } from '#signer/b.js';\nexport const a = x;\n",
+        'src/modules/publish/a.ts': "import { x } from '#signer/b.js';\nexport const a = x;\n",
         'src/signer/b.ts': exporting,
       },
     ],
@@ -167,8 +176,8 @@ describe('règles de couches (dependency-cruiser)', () => {
 
   it('accepte les imports autorisés', () => {
     const result = cruise({
-      'src/publish/targets/local.ts': "import type { T } from './types.js';\nexport const a: T = 1;\n",
-      'src/publish/targets/types.ts': 'export type T = number;\n',
+      'src/modules/publish/targets/local.ts': "import type { T } from './types.js';\nexport const a: T = 1;\n",
+      'src/modules/publish/targets/types.ts': 'export type T = number;\n',
       'src/http/a.ts': "import { x } from '../infra/signer-client/b.js';\nexport const a = x;\n",
       'src/infra/signer-client/b.ts': exporting,
       'src/signer/a.ts': "import { createServer } from 'node:net';\nexport const a = createServer;\n",

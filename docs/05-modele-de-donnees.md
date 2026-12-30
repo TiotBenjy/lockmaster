@@ -411,7 +411,7 @@ un secret est refusée. Ces contrôles portent sur le texte canonique relu, celu
 `{seq, hash, at}` avec la clé d'audit dédiée du signataire (`key_id`, non retirée). `lockmaster serve`
 fait signer le premier dès son premier démarrage, puis un dès 1000 entrées non couvertes ou 1 h après le
 précédent (vérifié à chaque minute et au démarrage)
-(`src/audit/checkpoint-schedule.ts`, non réglable) ; chacun est journalisé (`audit.checkpoint.created`,
+(`src/modules/audit/checkpoint-schedule.ts`, non réglable) ; chacun est journalisé (`audit.checkpoint.created`,
 avec `seq` et `hash`) : exporté hors hôte par journald, ce journal fournit l'ancre de
 `audit verify --anchor`. La purge ne retire
 que les plus anciennes entrées déjà couvertes par un point de contrôle. Les décisions deviennent aussi
@@ -477,7 +477,7 @@ levée d'un blocage. `validation_started_at` borne les analyses qui comptent pou
 
 ```sql
 -- Garanties de la machine à états des paquets imposées par la base (docs/04 §1, S7, S8, SEC-25).
--- src/pipeline/transition.ts les applique déjà ; ces triggers tiennent face à une écriture directe.
+-- src/modules/pipeline/transition.ts les applique déjà ; ces triggers tiennent face à une écriture directe.
 
 -- Cause d'un rejet, fixée par l'événement qui y mène (format, malware, politique, décision humaine) :
 -- obligatoire pour entrer dans l'état rejected, conservée à la suppression, absente ailleurs.
@@ -538,7 +538,7 @@ CREATE TRIGGER decision_four_eyes_lift BEFORE INSERT ON decision
 
 ## Export et vérification de l'audit
 
-`lockmaster audit export` et `GET /audit/export?format=jsonl` (`src/audit/export.ts`) écrivent une ligne
+`lockmaster audit export` et `GET /audit/export?format=jsonl` (`src/modules/audit/export.ts`) écrivent une ligne
 JSON par entrée, telle que stockée et par numéro croissant, puis une ligne par point de contrôle :
 
 ```
@@ -556,7 +556,7 @@ séquence d'échappement JSON (`\u2028`, `\u2029`, `\u0085`) : la valeur relue e
 fermée avant la fin fait échouer l'export (`AUDIT_EXPORT_DESTINATION`). Un point de contrôle écrit pendant l'export, au-delà de la dernière
 entrée lue, n'est pas exporté (pas de fausse troncature).
 
-`lockmaster audit verify` (`src/audit/verify.ts`) relit la chaîne par tranches et rend la première anomalie,
+`lockmaster audit verify` (`src/modules/audit/verify.ts`) relit la chaîne par tranches et rend la première anomalie,
 par numéro croissant : `CHAIN_BROKEN` (hachage recalculé différent, ou `prev_hash` qui ne prolonge pas
 l'entrée précédente), `SEQ_GAP` (numéro manquant, ou première entrée sans genèse ni point de contrôle
 juste avant elle), `CHECKPOINT_MISMATCH` (point de contrôle différent de l'entrée couverte),
@@ -663,7 +663,7 @@ CREATE TRIGGER master_key_check_no_delete BEFORE DELETE ON master_key_check BEGI
   de ce point de contrôle, ancre de la vérification. La fin de la chaîne ne se tronque jamais. Les points de contrôle
   ne sont jamais purgés ; si toute la chaîne est purgée, c'est que le dernier point de contrôle couvrait
   la tête, et l'entrée suivante reprend après lui sans réutiliser de numéro.
-- `download_stat` est alimenté par `src/stats/` : journaux d'accès JSON envoyés par nginx en syslog
+- `download_stat` est alimenté par `src/modules/stats/` : journaux d'accès JSON envoyés par nginx en syslog
   UDP (ADR-0008), filtrés (sources autorisées, statut 200/206, chemins de paquets uniquement),
   agrégés en mémoire et écrits toutes les 60 s. Facultatif : vide si nginx n'envoie rien.
 - `repository.require_auth` et `repo_credential` pilotent ce que l'application publie dans

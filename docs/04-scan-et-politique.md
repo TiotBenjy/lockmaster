@@ -29,16 +29,16 @@ stateDiagram-v2
 
 - Un paquet `approved` est ajouté à son canal d'entrée (par défaut le premier canal du dépôt)
   et déclenche une publication. Les autres canaux sont atteints par **promotion**.
-- Implémentation : `src/pipeline/state.ts` (table de transitions pure), `src/pipeline/transition.ts`
+- Implémentation : `src/modules/pipeline/state.ts` (table de transitions pure), `src/modules/pipeline/transition.ts`
   (seule voie de changement d'état : état relu dans la transaction, mise à jour conditionnelle, audit
-  `pkg.state`) et `src/pipeline/run.ts` (orchestration, un job par paquet, reprenable après redémarrage).
+  `pkg.state`) et `src/modules/pipeline/run.ts` (orchestration, un job par paquet, reprenable après redémarrage).
 - Une reprise après `error` repart toujours de la validation : aucune étape n'est sautée. Un rejet pour
   malware ou pour format invalide ne se lève jamais (`lift_block` refusé).
 - Chaque étape écrit un `scan_run` et une entrée d'audit dans la même transaction que la transition.
 
 ## 2. Étapes
 
-### 2.1 Réception (`src/pipeline/ingest.ts`)
+### 2.1 Réception (`src/modules/pipeline/ingest.ts`)
 - Upload : `PUT /api/v1/repos/:repo/packages` corps brut (`application/octet-stream`) ou
   multipart, en **flux** vers `data/tmp/<ulid>` en calculant sha256/sha512/sha1/md5 à la volée,
   arrêt immédiat au-delà de `max_upload_bytes`. Hash attendu optionnel
@@ -47,7 +47,7 @@ stateDiagram-v2
 - Doublon `(repo, name, version, arch)` : même sha256 -> idempotent (200, état existant) ;
   sha256 différent -> **409** (on ne remplace jamais silencieusement une version publiée).
 
-### 2.2 Validation (`src/pipeline/validate.ts`)
+### 2.2 Validation (`src/modules/pipeline/validate.ts`)
 - Parseur du format (docs/03) ; format du fichier = format du dépôt ; arch acceptée par le dépôt ;
   champs obligatoires ; regex nom/version ; pour l'import amont : hash = hash de l'index signé.
 - Inventaire des scripts mainteneur (noms + taille + hash ; contenu affiché à la revue,
@@ -57,7 +57,7 @@ stateDiagram-v2
 - APK (upload, import et miroir) : membre contrôle non relisible après un décalage de lecture
   (`docs/03` §4.3, ADR-0017) ; sinon refus de format, qu'aucune décision humaine ne lève.
 
-### 2.3 ClamAV (`src/scan/clamd.ts`)
+### 2.3 ClamAV (`src/modules/scan/clamd.ts`)
 
 **ClamAV ne sait pas ouvrir les `.deb` ni les `.rpm`** (vérifié avec ClamAV 1.5.4 : un motif placé
 dans le binaire ou le `postinst` d'un `.deb`, ou dans un `.rpm`, n'est pas détecté, quelle que soit la
@@ -85,7 +85,7 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   envoyant un fichier de test légèrement plus gros que la limite déclarée au démarrage).
   Une réponse `Heuristics.Limits.Exceeded... FOUND` est traitée comme **error** (paquet trop gros
   pour être analysé, refus explicite), pas comme malware ; toute autre signature `FOUND` = malware.
-- Client (`src/scan/clamd.ts`, `clamd-protocol.ts`) : une connexion par commande, échéance
+- Client (`src/modules/scan/clamd.ts`, `clamd-protocol.ts`) : une connexion par commande, échéance
   `scanners.clamav.timeout` (entre 1 s et 1 h) qui interrompt aussi l'attente d'une source bloquée,
   morceaux de 64 Kio, réponse lue jusqu'à l'octet nul (1 Kio au plus, ASCII imprimable, rien après
   dans le même segment ; la connexion est fermée dès la réponse reçue). Seul `stream: OK` reçu après la fin du flux vaut « propre » ; un verdict reçu
@@ -96,7 +96,7 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   de 48 h, l'état de santé passe à `degraded` et une notification part (politique configurable :
   `clamav_stale: block_new_uploads | warn`).
 
-### 2.4 Analyse CVE (`src/scan/grype.ts`, `src/scan/sbom.ts`)
+### 2.4 Analyse CVE (`src/modules/scan/grype.ts`, `src/modules/scan/sbom.ts`)
 - SBOM CycloneDX 1.5 minimal : un composant par paquet (purl + `distro` du dépôt), plus
   le paquet source en propriété (`syft:package:metadataType` non requis ; tester ce que Grype
   attend réellement et figer le format dans des fixtures).

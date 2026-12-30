@@ -94,7 +94,7 @@ export function isPasswordHash(value: string): value is PasswordHash {
   return hashParams(value) !== undefined;
 }
 
-/** Ce qu'exige le code qui stocke une empreinte : sa forme et les paramètres courants (src/auth/bootstrap.ts). */
+/** Ce qu'exige le code qui stocke une empreinte : sa forme et les paramètres courants (src/modules/auth/bootstrap.ts). */
 export interface PasswordHashPolicy {
   isCurrent(value: string): value is PasswordHash;
 }

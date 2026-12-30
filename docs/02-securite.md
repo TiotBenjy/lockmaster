@@ -40,7 +40,7 @@ pièges recensés dans `docs/00-perimetre-et-pieges.md`.
 ## 3. Invariants (rappel de CONVENTIONS.md, avec détails)
 
 ### 3.1 Pipeline fail-closed
-Machine à états unique `src/pipeline/state.ts` ; transitions explicites et testées.
+Machine à états unique `src/modules/pipeline/state.ts` ; transitions explicites et testées.
 `approved` n'est atteignable que via `policy(allow|warn)` ou `human(allow)` après **tous**
 les scans en `pass`. Un scanner indisponible/timeout -> `error` + job de reprise ; un paquet en
 `error` n'est jamais publié. Le publieur ne lit que `channel_entry` dont le paquet est `approved`
@@ -104,7 +104,7 @@ Rotation : `lockmaster keys rotate-master --new <fichier>` rechiffre tout en une
 
 ### 3.5 Autorisation
 
-Permissions atomiques (`src/auth/permissions.ts`) :
+Permissions atomiques (`src/modules/auth/permissions.ts`) :
 `repo:read`, `pkg:upload`, `pkg:delete`, `pkg:promote`, `review:decide`, `waiver:manage`,
 `policy:manage`, `repo:manage`, `source:manage`, `import:run`, `key:manage`, `user:manage`,
 `audit:read`, `settings:manage`, `system:read`.
@@ -125,7 +125,7 @@ Permissions atomiques (`src/auth/permissions.ts`) :
 - **Portée dépôt** : `pkg:*`, `review:decide`, `repo:read`, `repo:manage` portent sur le dépôt de
   la ressource ; `import:run` sur `upstream_source.target_repo_id` ; `waiver:manage` sur
   `waiver.repo_id` (un waiver global, `repo_id` NULL, exige le rôle global correspondant).
-  Résolution unique dans `src/auth/scope.ts`, testée.
+  Résolution unique dans `src/modules/auth/scope.ts`, testée.
 - **Les rôles s'attribuent uniquement à des groupes** (ADR-0010) : groupes **locaux** (gérés dans
   l'application) et groupes **d'annuaire** (Active Directory en LDAPS, ou claims OIDC). Droits
   effectifs = union des rôles des groupes du compte. Un rôle limité à un dépôt ne peut pas dépasser

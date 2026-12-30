@@ -7,7 +7,7 @@ import type { CheckpointSigner } from './types.js';
 // son socket : seule voie vers une signature. Fail closed : point de contrôle mal formé, aucune clé
 // d'audit active ou contenu rendu différent de celui demandé -> erreur typée, rien n'est rendu. Un refus
 // ou une panne du socket devient AUDIT_CHECKPOINT_SIGN_FAILED, le code reçu restant en `cause`. La
-// vérification cryptographique de la signature est faite par l'appelant (src/audit/checkpoint.ts), avec
+// vérification cryptographique de la signature est faite par l'appelant (src/modules/audit/checkpoint.ts), avec
 // la clé publique gardée dans signing_key.
 
 export interface SignerCheckpointOptions {

@@ -53,7 +53,7 @@ describe('scripts/check-forbidden.mjs', () => {
       "approveWithoutScanForTests: env['LKM_TEST'] === '1',\n",
       'approveWithoutScanForTests',
     ],
-    ['src/pipeline/ingest.ts', 'deps.approveWithoutScanForTests = true;\n', 'approveWithoutScanForTests'],
+    ['src/modules/pipeline/ingest.ts', 'deps.approveWithoutScanForTests = true;\n', 'approveWithoutScanForTests'],
     ['src/cli/commands/serve.ts', "await startServer(cfg, JSON.parse(process.env['X'] ?? '{}'));\n", 'startServer'],
     ['src/main.ts', 'await startServer(loadConfig(path), options);\n', 'startServer'],
   ])('refuse %s contenant un motif interdit (%#)', (path, content, label) => {
@@ -98,33 +98,33 @@ describe('scripts/check-forbidden.mjs', () => {
   });
 
   it.each([
-    ['src/audit/recorder.ts', 'const t = db as Tx;\n'],
+    ['src/modules/audit/recorder.ts', 'const t = db as Tx;\n'],
     ['src/cli/init.ts', 'record(connection as Tx, event);\n'],
     ['src/infra/db/repos/a.ts', 'const t = db as unknown as Tx;\n'],
-    ['src/audit/recorder.ts', 'const t = <Tx>db;\n'],
-    ['src/audit/recorder.ts', 'record(<Tx>db, event);\n'],
-    ['src/audit/recorder.ts', 'return < Tx >db;\n'],
-    ['src/audit/recorder.ts', "import type { Tx as T } from '../db/tx.js';\nconst t = db as unknown as T;\n"],
-    ['src/audit/recorder.ts', "import { type Tx as Transaction } from '../db/tx.js';\n"],
-    ['src/audit/recorder.ts', "import type {\n  Other,\n  Tx as T,\n} from '../db/tx.js';\n"],
-    ['src/audit/recorder.ts', "export type { Tx as T } from '../db/tx.js';\n"],
-    ['src/audit/recorder.ts', "const t = db as import('../db/tx.js').Tx;\n"],
-    ['src/audit/recorder.ts', "import * as tx from '../db/tx.js';\nconst t = db as tx.Tx;\n"],
-    ['src/audit/recorder.ts', 'type Handle = Tx;\nconst t = db as unknown as Handle;\n'],
-    ['src/audit/recorder.ts', '/* note */ const t = db as Tx;\n'],
-    ['src/audit/recorder.ts', '/*\n * note\n */ const t = db as Tx;\n'],
-    ['src/audit/recorder.ts', 'class A {\n  *rows() {\n    yield db as Tx;\n  }\n}\n'],
-    ['src/audit/recorder.ts', "const u = 'http://x'; const t = db as Tx;\n"],
-    ['src/audit/recorder.ts', 'const t = db as (Tx);\n'],
-    ['src/audit/recorder.ts', 'const t = db as ( Tx );\n'],
-    ['src/audit/recorder.ts', 'interface Handle extends Tx {}\nconst t = db as unknown as Handle;\n'],
+    ['src/modules/audit/recorder.ts', 'const t = <Tx>db;\n'],
+    ['src/modules/audit/recorder.ts', 'record(<Tx>db, event);\n'],
+    ['src/modules/audit/recorder.ts', 'return < Tx >db;\n'],
+    ['src/modules/audit/recorder.ts', "import type { Tx as T } from '../db/tx.js';\nconst t = db as unknown as T;\n"],
+    ['src/modules/audit/recorder.ts', "import { type Tx as Transaction } from '../db/tx.js';\n"],
+    ['src/modules/audit/recorder.ts', "import type {\n  Other,\n  Tx as T,\n} from '../db/tx.js';\n"],
+    ['src/modules/audit/recorder.ts', "export type { Tx as T } from '../db/tx.js';\n"],
+    ['src/modules/audit/recorder.ts', "const t = db as import('../db/tx.js').Tx;\n"],
+    ['src/modules/audit/recorder.ts', "import * as tx from '../db/tx.js';\nconst t = db as tx.Tx;\n"],
+    ['src/modules/audit/recorder.ts', 'type Handle = Tx;\nconst t = db as unknown as Handle;\n'],
+    ['src/modules/audit/recorder.ts', '/* note */ const t = db as Tx;\n'],
+    ['src/modules/audit/recorder.ts', '/*\n * note\n */ const t = db as Tx;\n'],
+    ['src/modules/audit/recorder.ts', 'class A {\n  *rows() {\n    yield db as Tx;\n  }\n}\n'],
+    ['src/modules/audit/recorder.ts', "const u = 'http://x'; const t = db as Tx;\n"],
+    ['src/modules/audit/recorder.ts', 'const t = db as (Tx);\n'],
+    ['src/modules/audit/recorder.ts', 'const t = db as ( Tx );\n'],
+    ['src/modules/audit/recorder.ts', 'interface Handle extends Tx {}\nconst t = db as unknown as Handle;\n'],
     // Lectures faussées par une expression régulière ou un gabarit imbriqué : la ligne brute reste contrôlée.
-    ['src/audit/recorder.ts', 'const re = /[/*]/;\nconst t = db as Tx;\n// */\n'],
-    ['src/audit/recorder.ts', 'const re = /[//]/; const t = db as Tx;\n'],
+    ['src/modules/audit/recorder.ts', 'const re = /[/*]/;\nconst t = db as Tx;\n// */\n'],
+    ['src/modules/audit/recorder.ts', 'const re = /[//]/; const t = db as Tx;\n'],
     // Gabarit imbriqué dont l'expression contient un accent grave, écrit en deux morceaux pour le lint.
-    ['src/audit/recorder.ts', ['const x = `$', '{"`"}`; const y = "//"; const t = db as Tx;\n'].join('')],
+    ['src/modules/audit/recorder.ts', ['const x = `$', '{"`"}`; const y = "//"; const t = db as Tx;\n'].join('')],
     // Un commentaire en fin de ligne ne masque pas la ligne : il est contrôlé avec elle.
-    ['src/audit/recorder.ts', 'const a = 1; // db as Tx\n'],
+    ['src/modules/audit/recorder.ts', 'const a = 1; // db as Tx\n'],
   ])('refuse de fabriquer un Tx hors de src/infra/db/tx.ts : %s (%#)', (path, content) => {
     const root = tree({ [path]: content });
     const result = runScript(SCRIPT, [root]);
@@ -145,7 +145,7 @@ describe('scripts/check-forbidden.mjs', () => {
 
   it("accepte l'usage ordinaire du type Tx et les commentaires qui en parlent", () => {
     const root = tree({
-      'src/audit/recorder.ts': [
+      'src/modules/audit/recorder.ts': [
         "import type { Tx, TxOptions as Options } from '../db/tx.js';",
         '// db as Tx, <Tx>db, import type { Tx as T }',
         '/* db as Tx */',
@@ -204,8 +204,8 @@ describe('scripts/check-forbidden.mjs', () => {
 
   it('accepte les seuls usages prévus du drapeau de test de M3, et les tests qui le posent', () => {
     const root = tree({
-      'src/pipeline/ingest.types.ts': 'interface D {\n  approveWithoutScanForTests: boolean;\n}\n',
-      'src/pipeline/ingest.ts':
+      'src/modules/pipeline/ingest.types.ts': 'interface D {\n  approveWithoutScanForTests: boolean;\n}\n',
+      'src/modules/pipeline/ingest.ts':
         "if (deps.approveWithoutScanForTests) state = 'approved';\nif (deps.approveWithoutScanForTests) {\n}\n",
       'src/cli/commands/serve-services.types.ts': 'interface O {\n  approveWithoutScanForTests?: boolean;\n}\n',
       'src/cli/commands/serve-services.ts':

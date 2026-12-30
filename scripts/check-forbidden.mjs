@@ -186,8 +186,8 @@ function approvalFlagFindings(rel, code) {
     ];
   }
   const FLAG_FILES = new Set([
-    'src/pipeline/ingest.ts',
-    'src/pipeline/ingest.types.ts',
+    'src/modules/pipeline/ingest.ts',
+    'src/modules/pipeline/ingest.types.ts',
     'src/cli/commands/serve-services.ts',
     'src/cli/commands/serve-services.types.ts',
   ]);
