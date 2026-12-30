@@ -13,13 +13,13 @@
 /SECURITY.md              @TiotBenjy
 
 # Code sensible (CONVENTIONS.md §Méthode, point 4)
-/src/crypto/              @TiotBenjy
+/src/infra/crypto/        @TiotBenjy
 /src/signer/              @TiotBenjy
-/src/signer-client/       @TiotBenjy
+/src/infra/signer-client/ @TiotBenjy
 /src/auth/                @TiotBenjy
 /src/pipeline/            @TiotBenjy
 /src/scan/                @TiotBenjy
 /src/formats/             @TiotBenjy
 /src/publish/             @TiotBenjy
-/src/net/                 @TiotBenjy
+/src/infra/net/           @TiotBenjy
 /deploy/nginx/            @TiotBenjy

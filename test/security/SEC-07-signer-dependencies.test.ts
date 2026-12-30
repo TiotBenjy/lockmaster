@@ -95,7 +95,7 @@ describe("SEC-07 : l'application n'importe jamais src/signer/", () => {
     const sources = result.modules.map((module) => module.source);
     // Témoins : le graphe couvre bien l'application et le signataire.
     expect(sources).toEqual(expect.arrayContaining(['src/main.ts', 'src/signer/main.ts']));
-    expect(sources.some((source) => source.startsWith('src/signer-client/'))).toBe(true);
+    expect(sources.some((source) => source.startsWith('src/infra/signer-client/'))).toBe(true);
     const violations = result.summary.violations.filter((violation) =>
       (SIGNER_RULES as readonly string[]).includes(violation.rule.name),
     );

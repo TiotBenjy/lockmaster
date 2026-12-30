@@ -5,7 +5,7 @@ const SCRIPT = 'scripts/check-contracts.mjs';
 const REGISTRY = JSON.stringify({ BlobStore: 'describeBlobStoreContract' });
 const IMPL = "import type { BlobStore } from './types.js';\nexport class FsBlobStore implements BlobStore {}\n";
 const FAKE =
-  "import type { BlobStore } from '../../src/storage/types.js';\nexport const memoryBlobs = {} satisfies BlobStore;\n";
+  "import type { BlobStore } from '../../src/infra/storage/types.js';\nexport const memoryBlobs = {} satisfies BlobStore;\n";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -20,9 +20,9 @@ function check(files: Record<string, string>) {
 
 describe('scripts/check-contracts.mjs (Liskov, docs/01 §6)', () => {
   it('refuse une implémentation sans appel à sa suite de conformité', () => {
-    const result = check({ 'src/storage/fs-blobs.ts': IMPL });
+    const result = check({ 'src/infra/storage/fs-blobs.ts': IMPL });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('src/storage/fs-blobs.ts');
+    expect(result.stderr).toContain('src/infra/storage/fs-blobs.ts');
     expect(result.stderr).toContain('describeBlobStoreContract');
   });
 
@@ -34,7 +34,7 @@ describe('scripts/check-contracts.mjs (Liskov, docs/01 §6)', () => {
 
   it("refuse une suite appelée par un test qui n'importe pas l'implémentation", () => {
     const result = check({
-      'src/storage/fs-blobs.ts': IMPL,
+      'src/infra/storage/fs-blobs.ts': IMPL,
       'test/unit/other.test.ts':
         "import { describeBlobStoreContract } from '../contracts/blob-store.contract.js';\n" +
         'describeBlobStoreContract(() => ({}));\n',
@@ -44,10 +44,10 @@ describe('scripts/check-contracts.mjs (Liskov, docs/01 §6)', () => {
 
   it('accepte une implémentation et un faux qui appellent leur suite', () => {
     const result = check({
-      'src/storage/fs-blobs.ts': IMPL,
+      'src/infra/storage/fs-blobs.ts': IMPL,
       'test/fakes/blobs.ts': FAKE,
       'test/unit/storage/fs-blobs.test.ts':
-        "import { FsBlobStore } from '../../../src/storage/fs-blobs.js';\n" +
+        "import { FsBlobStore } from '../../../src/infra/storage/fs-blobs.js';\n" +
         "import { describeBlobStoreContract } from '../../contracts/blob-store.contract.js';\n" +
         'describeBlobStoreContract(() => new FsBlobStore());\n',
       'test/unit/fakes/blobs.test.ts':

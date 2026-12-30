@@ -3,7 +3,7 @@ import type { Db } from '../connection.js';
 import { first, qb, run } from '../query.js';
 
 // Comptes (docs/05). Les droits ne sont jamais portés par le compte : ils viennent de ses groupes
-// (src/db/repos/groups.ts, ADR-0010).
+// (src/infra/db/repos/groups.ts, ADR-0010).
 
 export interface NewLocalAccount {
   id: string;

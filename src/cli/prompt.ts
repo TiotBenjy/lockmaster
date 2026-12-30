@@ -10,7 +10,7 @@ import type { Output } from './context.js';
 // passe n'apparaît dans aucun message ni journal. Entrée et sortie injectées (tests).
 
 export const MIN_ADMIN_PASSWORD_LENGTH = 12;
-/** Longueur brute maximale acceptée par PasswordHasher (src/crypto/password.ts). */
+/** Longueur brute maximale acceptée par PasswordHasher (src/infra/crypto/password.ts). */
 export const MAX_ADMIN_PASSWORD_LENGTH = 1024;
 const MAX_ATTEMPTS = 3;
 

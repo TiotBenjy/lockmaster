@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { LockmasterError } from './errors.js';
 
-// Protocole du socket du signataire (ADR-0009), partagé par src/signer/ et src/signer-client/ :
+// Protocole du socket du signataire (ADR-0009), partagé par src/signer/ et src/infra/signer-client/ :
 // une requête par connexion, message JSON précédé de sa longueur (4 octets big-endian), 16 Mio au
 // plus, validé par zod des deux côtés (schémas stricts : tout champ inconnu est refusé). Opérations :
 // ping, status, list-keys, generate-key, rotate-key, retire-key, log ; sign arrive avec ses contrôles par
@@ -87,7 +87,7 @@ export type SignerRequest = z.infer<typeof requestSchema>;
 export type GenerateKeyRequest = Extract<SignerRequest, { op: 'generate-key' }>;
 export type SignRequest = Extract<SignerRequest, { op: 'sign' }>;
 
-// Résultats, validés par le client (src/signer-client/).
+// Résultats, validés par le client (src/infra/signer-client/).
 export const publicKeySchema = z.strictObject({
   id: keyId,
   kind: z.enum(['openpgp', 'apk-rsa']),

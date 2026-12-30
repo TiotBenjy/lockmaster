@@ -39,7 +39,7 @@ async function bundle(entry, file) {
     target: 'node24',
     format: 'esm',
     external: ['better-sqlite3', 'openpgp'],
-    // Migrations SQL embarquées comme texte (src/db/migrations/*.sql), comme sous vitest et pnpm dev.
+    // Migrations SQL embarquées comme texte (src/infra/db/migrations/*.sql), comme sous vitest et pnpm dev.
     loader: { '.sql': 'text' },
     banner: { js: banner },
     legalComments: 'none',

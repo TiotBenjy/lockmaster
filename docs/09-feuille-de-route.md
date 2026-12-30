@@ -164,7 +164,7 @@ s'initialise au démarrage de son service (ADR-0018).
       30 s), opérations `ping/status/list-keys/generate-key/rotate-key/retire-key/sign/log` et rien
       d'autre, contrôles par type de demande, identité liée à chaque clé, limites de débit, base
       `signer.db` (clés chiffrées, journal chaîné append-only), écoute par activation systemd ou socket
-      créé (vérification 0660 + groupe), CLI `lockmaster signer ...` ; `src/signer-client/` côté application.
+      créé (vérification 0660 + groupe), CLI `lockmaster signer ...` ; `src/infra/signer-client/` côté application.
       Les types de demande `rpm-repomd` et `rpm-header` sont reportés en M5 (ADR-0009, amendement du
       2026-12-19) : en M2, `sign` couvre `apt-release`, `apk-index` et `audit-checkpoint`
 - [x] Tests (`test/security/SEC-07*`) : demande non conforme (mauvais `Origin`, contenu arbitraire,

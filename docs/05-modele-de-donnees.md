@@ -668,5 +668,5 @@ CREATE TRIGGER master_key_check_no_delete BEFORE DELETE ON master_key_check BEGI
   agrégés en mémoire et écrits toutes les 60 s. Facultatif : vide si nginx n'envoie rien.
 - `repository.require_auth` et `repo_credential` pilotent ce que l'application publie dans
   `private/` sur les cibles (htpasswd, marqueur public) ; nginx applique (ADR-0008).
-- Les champs `*_enc` sont chiffrés par `src/crypto/seal.ts` (AES-256-GCM, AAD = nom de table +
+- Les champs `*_enc` sont chiffrés par `src/infra/crypto/seal.ts` (AES-256-GCM, AAD = nom de table +
   colonne + clé primaire, pour empêcher le déplacement d'un chiffré vers une autre ligne).

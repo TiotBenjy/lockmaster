@@ -43,7 +43,7 @@ const WEB_RULES = [
 // Kysely) supprime puis insère : il contournerait les triggers d'ajout seul (audit, décisions). Un
 // commentaire sur sa propre ligne peut en parler (voir `codeToCheck`).
 const REPLACE = /\bOR\s+REPLACE\b|\bREPLACE\s+INTO\b|\bON\s+CONFLICT\s+REPLACE\b|\.orReplace\s*\(|\.replaceInto\s*\(/i;
-// `Tx` n'est qu'un marquage de type : seul src/db/tx.ts en fabrique un (invariant 9 tenu par le compilateur).
+// `Tx` n'est qu'un marquage de type : seul src/infra/db/tx.ts en fabrique un (invariant 9 tenu par le compilateur).
 // Formes refusées ailleurs : `as Tx` (ou `as espace.Tx`, `as (Tx)`), conversion `<Tx>valeur`,
 // `import('...').Tx`, alias d'import ou d'export (`Tx as T`), alias de type (`type T = Tx`) et type qui
 // étend Tx (`extends Tx`, aucun usage dans src/), qui permettraient ensuite `as T`.
@@ -135,9 +135,9 @@ for (const rel of walk(root)) {
     );
   }
   if (!isSource) continue;
-  if (rel !== 'src/db/tx.ts' && TX_FORGERIES.some((pattern) => pattern.test(code))) {
+  if (rel !== 'src/infra/db/tx.ts' && TX_FORGERIES.some((pattern) => pattern.test(code))) {
     findings.push(
-      `${rel} : as Tx, <Tx>, extends Tx, alias de Tx ou import('...').Tx réservés à src/db/tx.ts (invariant 9)`,
+      `${rel} : as Tx, <Tx>, extends Tx, alias de Tx ou import('...').Tx réservés à src/infra/db/tx.ts (invariant 9)`,
     );
   }
   const rules = rel.startsWith('src/web/') ? [...SRC_RULES, ...WEB_RULES] : SRC_RULES;
@@ -147,8 +147,8 @@ for (const rel of walk(root)) {
   }
   // Remplacer la synchronisation de dossier des blobs supprimerait leur durabilité sans bruit (piège A9) :
   // l'option n'est utilisée que par les tests.
-  if (rel !== 'src/storage/fs-blobs.ts' && /\bsyncDirectory\b/.test(text)) {
-    findings.push(`${rel} : syncDirectory réservé à src/storage/fs-blobs.ts et aux tests (piège A9)`);
+  if (rel !== 'src/infra/storage/fs-blobs.ts' && /\bsyncDirectory\b/.test(text)) {
+    findings.push(`${rel} : syncDirectory réservé à src/infra/storage/fs-blobs.ts et aux tests (piège A9)`);
   }
   // Drapeau de test de M3 (approbation sans scan, supprimé en M4) : seuls les tests le posent, en appelant
   // startServer. Aucun code de src/ ne peut l'activer ni le relier à la CLI, la configuration ou l'environnement.

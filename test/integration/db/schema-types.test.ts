@@ -3,7 +3,7 @@ import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
 import type { Database } from '#db/schema.js';
 
-// Les types Kysely (src/db/schema.ts) suivent le SQL des migrations. La liste ci-dessous est liée
+// Les types Kysely (src/infra/db/schema.ts) suivent le SQL des migrations. La liste ci-dessous est liée
 // aux types par le compilateur (`pnpm check`) : une table ou une colonne inconnue des types est
 // refusée par `satisfies`, une colonne des types absente de la liste par `expectTypeOf`. Le test
 // compare ensuite la liste aux colonnes réelles de la base, après toutes les migrations : une
@@ -218,7 +218,7 @@ type MissingColumns = {
 
 /** Tables ordinaires que les types ne décrivent pas, avec leur raison. */
 const NOT_TYPED: Record<string, string> = {
-  schema_migration: 'suivi des migrations, propre au moteur (src/system/sqlite-migrations.ts)',
+  schema_migration: 'suivi des migrations, propre au moteur (src/infra/system/sqlite-migrations.ts)',
 };
 
 const NOW = 1_800_000_000_000;

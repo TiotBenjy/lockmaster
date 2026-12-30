@@ -3,7 +3,7 @@ import { type CommandContext, loadContextConfig } from '../context.js';
 
 // `lockmaster healthcheck` : sonde du HEALTHCHECK conteneur (forme exec, sans curl) et des tests de
 // livraison. Interroge /healthz sur l'adresse d'écoute ; code 0 si « ok », 1 sinon. Hors du périmètre
-// du client sortant de src/net/ parce qu'elle ne joint qu'une adresse IP littérale (boucle locale
+// du client sortant de src/infra/net/ parce qu'elle ne joint qu'une adresse IP littérale (boucle locale
 // pour 0.0.0.0 et ::), sans résolution DNS, et ne lit que quelques octets de réponse.
 
 const TIMEOUT_MS = 3_000;

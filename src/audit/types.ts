@@ -10,7 +10,7 @@ import type { AuditEventInput, CheckpointFields } from '#domain/audit.js';
 //   AuditRecorder.record(t, event)        -> AuditRecord   (dans la transaction du changement audité)
 //   AuditReader.head() / list(filter, page) / lastCheckpoint()
 //   CheckpointWriter.append(t, checkpoint)                 (point de contrôle déjà signé)
-//   CheckpointSigner.sign({seq, hash, at}) -> {keyId, payload, signature} (via src/signer-client/)
+//   CheckpointSigner.sign({seq, hash, at}) -> {keyId, payload, signature} (via src/infra/signer-client/)
 //   AuditVerification : résultat de `lockmaster audit verify`
 // Codes d'erreur stables : AUDIT_EVENT_INVALID, AUDIT_DETAILS_INVALID (src/domain/audit.ts), AUDIT_NO_TX
 // (Tx d'une transaction déjà close), AUDIT_PAGE_INVALID, AUDIT_CHECKPOINT_INVALID (forme),

@@ -68,7 +68,7 @@ const SECRET_KEY =
 const SECRET_WORDS = new Set(['otp', 'totp', 'seed', 'pwd', 'pass']);
 const SECRET_KEY_EXCEPTIONS = new Set(['tokenId', 'token_id', 'keyId', 'key_id']);
 // Secrets reconnaissables à leur forme, refusés dans toute chaîne de `details` (nom de clé ou valeur, même
-// derrière un nom accepté) et dans `target` : jeton d'API (préfixe `lkm_`, src/crypto/tokens.ts), URI
+// derrière un nom accepté) et dans `target` : jeton d'API (préfixe `lkm_`, src/infra/crypto/tokens.ts), URI
 // d'inscription TOTP, clé privée PEM ou OpenPGP armurée.
 const SECRET_VALUE = /lkm_|otpauth:|-----BEGIN [A-Z0-9 ]*PRIVATE KEY/i;
 // Caractères invisibles ou trompeurs une fois le texte relu et affiché : contrôle, format, ignorables par

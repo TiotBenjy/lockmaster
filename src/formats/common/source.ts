@@ -1,6 +1,6 @@
 // Accès en lecture à un paquet non fiable, par plages : les parseurs lisent des en-têtes à des
 // positions connues et diffusent les gros membres sans tout charger. L'implémentation sur fichier
-// (blob stocké) vit dans src/storage/ ; src/formats/ ne touche jamais au système de fichiers.
+// (blob stocké) vit dans src/infra/storage/ ; src/formats/ ne touche jamais au système de fichiers.
 
 import { FormatError, throwIfAborted } from './errors.js';
 

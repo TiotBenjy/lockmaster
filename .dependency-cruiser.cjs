@@ -1,7 +1,11 @@
 // Règles de couches de lockmaster (docs/01 §6). Exécuté par `pnpm check` et en CI.
 // Une règle ajoutée ici se teste dans test/integration/dependency-rules.test.ts.
 
-const IO_MODULES = '^src/(db|net|storage|publish|scan|signer-client|jobs|http|cli|notify|stats|upstream)/';
+// Un module cité ici existe, ou figure parmi les emplacements prévus de test/integration/guard-paths.test.ts.
+const MODULES = '^src/(audit|auth|notify|pipeline|publish|repos|scan|stats|upstream)/';
+const INFRA = '^src/infra/';
+const ENTRIES = '^src/((cli|http|web|signer)/|(app|main)\\.ts$)';
+const SIGNER_FORBIDDEN = [MODULES, '^src/(cli|http|web)/', '^src/infra/(db|jobs|net|signer-client|storage)/'];
 const NODE_IO = '^(node:)?(fs|fs/promises|net|child_process|http|https|http2|dgram|tls|dns|worker_threads)$';
 
 /** @type {import('dependency-cruiser').IConfiguration} */
@@ -25,9 +29,23 @@ module.exports = {
     {
       name: 'pure-core-no-io-module',
       severity: 'error',
-      comment: "domain/ et formats/ restent purs : aucun module d'infrastructure (docs/01 §6).",
+      comment: "domain/ et formats/ restent purs : ni infra/, ni modules/, ni point d'entrée (docs/01 §6).",
       from: { path: '^src/(domain|formats)/' },
-      to: { path: IO_MODULES },
+      to: { path: [INFRA, MODULES, ENTRIES] },
+    },
+    {
+      name: 'infra-no-module',
+      severity: 'error',
+      comment: "infra/ ne connaît ni les fonctionnalités ni les points d'entrée (ADR-0019).",
+      from: { path: INFRA },
+      to: { path: [MODULES, ENTRIES] },
+    },
+    {
+      name: 'modules-no-entry',
+      severity: 'error',
+      comment: "Les points d'entrée assemblent les modules, jamais l'inverse (ADR-0019).",
+      from: { path: MODULES },
+      to: { path: ENTRIES },
     },
     {
       name: 'pure-core-no-node-io',
@@ -41,13 +59,13 @@ module.exports = {
       severity: 'error',
       comment: 'Les routes et pages appellent des services, jamais la base (CONVENTIONS.md).',
       from: { path: '^src/(http|web)/' },
-      to: { path: '^src/db/' },
+      to: { path: '^src/infra/db/' },
     },
     {
       name: 'only-signer-imports-signer',
       severity: 'error',
       comment:
-        "ADR-0009 : l'application passe par src/signer-client/, jamais par src/signer/ (point d'entrée et bundle distincts).",
+        "ADR-0009 : l'application passe par src/infra/signer-client/, jamais par src/signer/ (point d'entrée et bundle distincts).",
       from: { path: '^src/', pathNot: '^src/signer/' },
       to: { path: '^src/signer/' },
     },
@@ -56,17 +74,14 @@ module.exports = {
       severity: 'error',
       comment: "ADR-0009 : le signataire n'a ni réseau, ni HTTP, ni accès à la base de l'application.",
       from: { path: '^src/signer/' },
-      to: { path: '^src/(net|http|db|web|publish|pipeline|auth|jobs|upstream|scan|storage|signer-client)/' },
+      to: { path: SIGNER_FORBIDDEN },
     },
     {
       name: 'signer-isolated-transitive',
       severity: 'error',
       comment: 'ADR-0009 : même règle à travers les modules partagés (config, log...) que le signataire importe.',
       from: { path: '^src/signer/' },
-      to: {
-        path: '^src/(net|http|db|web|publish|pipeline|auth|jobs|upstream|scan|storage|signer-client)/',
-        reachable: true,
-      },
+      to: { path: SIGNER_FORBIDDEN, reachable: true },
     },
     {
       name: 'signer-no-network-api',
@@ -94,7 +109,7 @@ module.exports = {
       severity: 'error',
       comment: "Le code qui analyse les paquets non fiables n'accède ni à la base, ni aux secrets, ni au réseau.",
       from: { path: '^src/pipeline/sandbox/' },
-      to: { path: '^src/(db|crypto|signer-client|signer|net|config)/' },
+      to: { path: ['^src/infra/(crypto|db|net|signer-client)/', '^src/(config|signer)/'] },
     },
     {
       name: 'targets-independent',

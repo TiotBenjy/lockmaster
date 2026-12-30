@@ -167,7 +167,7 @@ Détail et justification : `docs/02-securite.md`. Tout code qui en viole un est 
    d'hôte épinglée). `exec`, `eval`, `new Function`, `vm` sont interdits.
 4. **Chemins** : aucun nom de fichier venant d'un utilisateur ou d'un paquet ne sert à
    construire un chemin. Les fichiers stockés sont nommés par leur sha256 ; les chemins
-   publiés (`pool/...`) sont calculés et validés par `src/storage/paths.ts` (regex stricte,
+   publiés (`pool/...`) sont calculés et validés par `src/infra/storage/paths.ts` (regex stricte,
    pas de `..`, pas de `/` initial, pas d'octet nul).
 5. **SQL** : uniquement via Kysely ou requêtes préparées. Jamais de concaténation.
 6. **Secrets** : jamais en clair dans la base, les logs, les messages d'erreur, l'URL.

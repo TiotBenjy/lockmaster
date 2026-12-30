@@ -14,7 +14,7 @@ import { compareDebVersion, parseDebVersion } from './version.js';
 export interface DebIndexEntry {
   /** Champs bruts du contrôle, tels que lus et validés au parsing (ParsedPackage.control). */
   readonly control: Readonly<Record<string, string>>;
-  /** Chemin du paquet relatif à la racine du dépôt APT (pool/...), calculé par src/storage/paths.ts. */
+  /** Chemin du paquet relatif à la racine du dépôt APT (pool/...), calculé par src/infra/storage/paths.ts. */
   readonly filename: string;
   readonly size: number;
   readonly digests: { readonly md5: string; readonly sha1: string; readonly sha256: string; readonly sha512: string };
@@ -71,7 +71,7 @@ const RESERVED_FIELDS = new Set(
 
 const REQUIRED = ['package', 'version', 'architecture', 'maintainer', 'description'];
 const DIGEST = { md5: /^[0-9a-f]{32}$/, sha1: /^[0-9a-f]{40}$/, sha256: /^[0-9a-f]{64}$/, sha512: /^[0-9a-f]{128}$/ };
-// Même règle que les segments de chemin publiés (src/storage/paths.ts), sous pool/.
+// Même règle que les segments de chemin publiés (src/infra/storage/paths.ts), sous pool/.
 const FILENAME = /^pool(?:\/[A-Za-z0-9_][A-Za-z0-9._+~^-]*){4}\.deb$/;
 
 const invalid = (reason: string) => new FormatError('FORMAT_INVALID', `Packages : ${reason}`);

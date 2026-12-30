@@ -261,7 +261,7 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   (identifiants, codes de récupération, QR TOTP, jetons) ne transitent jamais par une réponse cachable.
 
 ### SEC-13 (H) : Garde SSRF
-- **Exigence** (M7) : `src/net/` utilise un `Agent` undici dont la résolution DNS valide **et épingle**
+- **Exigence** (M7) : `src/infra/net/` utilise un `Agent` undici dont la résolution DNS valide **et épingle**
   l'adresse (pas de seconde résolution) ; liste d'interdiction complète (dont `::ffff:0:0/96`,
   `64:ff9b::/96`, `fc00::/7`, `fe80::/10`, `0.0.0.0/8`, `100.64.0.0/10`, notations décimales/octales) ;
   `redirect: 'manual'` avec revalidation de chaque saut (schéma, hôte, port, pas de https->http) ;

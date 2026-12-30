@@ -11,7 +11,7 @@ declare const inTransaction: unique symbol;
  */
 export type Tx = Db & { readonly [inTransaction]: true };
 
-/** Transaction synchrone de la base de l'application (docs/01 §4) ; voir src/system/sqlite-tx.ts. */
+/** Transaction synchrone de la base de l'application (docs/01 §4) ; voir src/infra/system/sqlite-tx.ts. */
 export function tx<T>(db: Db, fn: (t: Tx) => T): T {
   // `bind` garde le prototype de `fn` : une fonction async reste reconnue et refusée avant d'être exécutée.
   return runTransaction(db, fn.bind(undefined, db as Tx));

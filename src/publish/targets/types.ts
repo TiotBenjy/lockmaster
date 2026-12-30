@@ -3,7 +3,7 @@
 // de paquets (immuables, jamais écrasés), envoyer une génération complète, basculer un lien de façon
 // atomique, publier la zone privée (htpasswd, marqueurs publics), garder l'état de la cible, ramasser.
 // Tous les chemins sont relatifs à `public/` (ou à `private/` pour la zone privée), calculés par
-// l'application et validés (src/storage/paths.ts) : jamais un nom venant d'un paquet ou d'un utilisateur.
+// l'application et validés (src/infra/storage/paths.ts) : jamais un nom venant d'un paquet ou d'un utilisateur.
 // Chaque implémentation (local, rsync en M9, faux en mémoire) passe test/contracts/publish-target.contract.ts.
 
 /** Source d'un fichier de paquet : ouverte autant de fois que nécessaire (relecture, reprise). */

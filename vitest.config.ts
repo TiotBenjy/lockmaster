@@ -31,7 +31,7 @@ export default defineConfig({
         lines: 80,
         branches: 80,
         'src/formats/**': { lines: 90, branches: 90 },
-        'src/crypto/**': { lines: 90, branches: 90 },
+        'src/infra/crypto/**': { lines: 90, branches: 90 },
         'src/auth/**': { lines: 90, branches: 90 },
         'src/pipeline/**': { lines: 90, branches: 90 },
       },

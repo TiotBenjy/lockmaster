@@ -26,7 +26,7 @@ import type { AuditHead, AuditVerification } from './types.js';
 // AUDIT_VERIFY_OPTIONS.
 // Les signatures sont vérifiées à leur propre date : une clé d'audit expirée ou retirée depuis garde ses
 // points vérifiables ; une révocation forte (compromission, sans motif) les invalide tous, une révocation
-// « retirée » ou « remplacée » ne vaut qu'à partir de sa date (src/crypto/openpgp.ts). Ces révocations sont
+// « retirée » ou « remplacée » ne vaut qu'à partir de sa date (src/infra/crypto/openpgp.ts). Ces révocations sont
 // lues dans signing_key, que réécrit qui accède au fichier : face à lui, révoquer une clé épinglée, c'est
 // retirer son empreinte de `trustedFingerprints` (tous ses points sont alors refusés).
 // Les tranches sont lues hors transaction : à lancer sur une connexion dédiée, sans purge concurrente.

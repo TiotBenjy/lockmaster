@@ -7,7 +7,7 @@ Chaque implémentation (`src/`) et chaque faux (`test/fakes/`) a un test qui imp
 appelle la suite de son interface :
 
 ```ts
-import { FsBlobStore } from '../../../src/storage/fs-blobs.js';
+import { FsBlobStore } from '../../../src/infra/storage/fs-blobs.js';
 import { describeBlobStoreContract } from '../../contracts/blob-store.contract.js';
 
 describeBlobStoreContract(() => new FsBlobStore(tmpDir()));
