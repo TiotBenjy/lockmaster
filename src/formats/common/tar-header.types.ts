@@ -17,6 +17,15 @@ export interface RawTarHeader {
   readonly typeflag: string;
   readonly mode: number;
   readonly size: number;
+  readonly owner: TarOwner;
+}
+
+/** Propriétaire déclaré (ustar ou pax) : nom et identifiant, chacun absent s'il n'est pas écrit. */
+export interface TarOwner {
+  readonly uid?: number;
+  readonly gid?: number;
+  readonly uname?: string;
+  readonly gname?: string;
 }
 
 /**
@@ -31,6 +40,8 @@ export interface TarPending {
   readonly size?: number;
   /** Noms des attributs étendus déclarés (`security.capability`...). */
   readonly xattrs: readonly string[];
+  /** Propriétaire déclaré en pax : il s'ajoute à celui de l'en-tête ustar, sans le remplacer. */
+  readonly owner: TarOwner;
 }
 
 export interface ResolvedTarHeader {
@@ -40,6 +51,9 @@ export interface ResolvedTarHeader {
   readonly size: number;
   readonly linkTarget?: string;
   readonly xattrs: readonly string[];
+  /** Root selon toutes les sources (ustar et pax, nom et identifiant) : un seul écart suffit à le nier. */
+  readonly userIsRoot: boolean;
+  readonly groupIsRoot: boolean;
 }
 
 /** Bornes et politique appliquées aux en-têtes étendus (pax, GNU). */

@@ -18,6 +18,11 @@ export interface TarSpec {
   /** Taille écrite dans l'en-tête à la place de la vraie (corpus malformé). */
   readonly declaredSize?: string;
   readonly corruptChecksum?: boolean;
+  /** Propriétaire écrit dans l'en-tête (défaut : root, 0). */
+  readonly uname?: string;
+  readonly uid?: number;
+  readonly gname?: string;
+  readonly gid?: number;
 }
 
 const bytesOf = (data: Uint8Array | string | undefined): Uint8Array =>
@@ -33,15 +38,15 @@ export function tarHeader(spec: TarSpec, size: number): Uint8Array {
   const header = Buffer.alloc(BLOCK);
   writeField(header, 0, 100, spec.path);
   writeField(header, 100, 8, octal(spec.mode ?? 0o644, 8));
-  writeField(header, 108, 8, octal(0, 8));
-  writeField(header, 116, 8, octal(0, 8));
+  writeField(header, 108, 8, octal(spec.uid ?? 0, 8));
+  writeField(header, 116, 8, octal(spec.gid ?? 0, 8));
   writeField(header, 124, 12, spec.declaredSize ?? octal(size, 12));
   writeField(header, 136, 12, octal(0, 12));
   writeField(header, 156, 1, spec.type ?? '0');
   writeField(header, 157, 100, spec.linkTarget ?? '');
   writeField(header, 257, 8, spec.format === 'gnu' ? 'ustar  \0' : 'ustar\u000000');
-  writeField(header, 265, 32, 'root');
-  writeField(header, 297, 32, 'root');
+  writeField(header, 265, 32, spec.uname ?? 'root');
+  writeField(header, 297, 32, spec.gname ?? 'root');
   writeField(header, 345, 155, spec.prefix ?? '');
   header.fill(0x20, 148, 156);
   const sum = header.reduce((total, byte) => total + byte, 0) + (spec.corruptChecksum ? 1 : 0);

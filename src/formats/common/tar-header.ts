@@ -11,6 +11,7 @@ import type {
   RawTarHeader,
   ResolvedTarHeader,
   TarEntryType,
+  TarOwner,
   TarPending,
 } from './tar-header.types.js';
 
@@ -44,7 +45,7 @@ const XATTR_PREFIXES = ['SCHILY.xattr.', 'LIBARCHIVE.xattr.'];
 const APK_CHECKSUM = /^APK-TOOLS\.checksum\.[A-Z0-9]+$/;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
-export const NO_PENDING: TarPending = { kinds: new Set(), xattrs: [] };
+export const NO_PENDING: TarPending = { kinds: new Set(), xattrs: [], owner: {} };
 
 export function isExtended(typeflag: string): boolean {
   return EXTENDED.has(typeflag);
@@ -59,6 +60,9 @@ export function readHeader(header: Uint8Array, offset: number): RawTarHeader {
   const posix = magic === 'ustar\u000000';
   if (!posix && magic !== 'ustar  \0') throw tarInvalid(offset, 'magie ustar absente');
   if (!checksumMatches(header)) throw tarInvalid(offset, 'somme de contrôle fausse');
+  // apk-tools prend un nom qui commence par NUL pour un bloc de fin et lit le bloc suivant sans sauter
+  // les données (src/io_archive.c) : un en-tête caché dans ces données serait installé sans être vu ici.
+  if (header[0] === 0) throw tarInvalid(offset, 'nom vide');
   const name = fieldText(header.subarray(0, 100), offset);
   // Sous la magie GNU, la zone 345-500 n'est pas un préfixe pour GNU tar, mais apk-tools l'y lit quand
   // elle n'est pas vide (src/io_archive.c) : elle doit être nulle pour que tous lisent le même nom.
@@ -72,6 +76,26 @@ export function readHeader(header: Uint8Array, offset: number): RawTarHeader {
     typeflag: String.fromCharCode(at(header, 156)),
     mode: octalNumber(header.subarray(100, 108), offset) & 0o7777,
     size: sizeField(header.subarray(124, 136), offset),
+    owner: {
+      uid: octalNumber(header.subarray(108, 116), offset),
+      gid: octalNumber(header.subarray(116, 124), offset),
+      uname: fieldText(header.subarray(265, 297), offset),
+      gname: fieldText(header.subarray(297, 329), offset),
+    },
+  };
+}
+
+/** Nom root ou absent, identifiant 0 ou absent : `root` au sens de dpkg et d'apk, qui préfèrent le nom. */
+function isRootIdentity(name: string | undefined, id: number | undefined): boolean {
+  const nameIsRoot = name === undefined || name === '' || name === 'root';
+  const idIsRoot = id === undefined || id === 0;
+  return nameIsRoot && idIsRoot;
+}
+
+function ownerIsRoot(ustar: TarOwner, pax: TarOwner): { userIsRoot: boolean; groupIsRoot: boolean } {
+  return {
+    userIsRoot: isRootIdentity(ustar.uname, ustar.uid) && isRootIdentity(pax.uname, pax.uid),
+    groupIsRoot: isRootIdentity(ustar.gname, ustar.gid) && isRootIdentity(pax.gname, pax.gid),
   };
 }
 
@@ -83,7 +107,14 @@ export function resolveHeader(raw: RawTarHeader, pending: TarPending): ResolvedT
   const path = reconcile(pending.path, raw.path, raw.pathFieldFull);
   if (path === '') throw tarInvalid(-1, 'chemin vide');
   if (type !== 'file' && raw.size > 0) throw tarInvalid(-1, "données sur une entrée qui n'en a pas");
-  const resolved = { path, type, mode: raw.mode, size: raw.size, xattrs: pending.xattrs };
+  const resolved = {
+    path,
+    type,
+    mode: raw.mode,
+    size: raw.size,
+    xattrs: pending.xattrs,
+    ...ownerIsRoot(raw.owner, pending.owner),
+  };
   if (type === 'symlink' || type === 'hardlink') {
     return { ...resolved, linkTarget: reconcile(pending.linkTarget, raw.linkTarget, raw.linkFieldFull) };
   }
@@ -128,7 +159,12 @@ export function applyExtended(
   }
   if (typeflag === 'g') {
     const global = parsePax(data, offset, 'control');
-    const hasValues = global.path !== undefined || global.linkTarget !== undefined || global.size !== undefined;
+    // Un propriétaire global vaudrait pour toutes les entrées suivantes (POSIX) : refusé comme le chemin.
+    const hasValues =
+      global.path !== undefined ||
+      global.linkTarget !== undefined ||
+      global.size !== undefined ||
+      Object.keys(global.owner).length > 0;
     if (pending.kinds.size > 0 || hasValues) throw tarInvalid(offset, 'en-tête pax global inattendu');
     return pending;
   }
@@ -141,7 +177,13 @@ export function applyExtended(
   ) {
     throw tarInvalid(offset, 'deux en-têtes étendus pour le même chemin');
   }
-  return { ...pending, ...values, xattrs: [...pending.xattrs, ...values.xattrs], kinds };
+  return {
+    ...pending,
+    ...values,
+    xattrs: [...pending.xattrs, ...values.xattrs],
+    owner: { ...pending.owner, ...values.owner },
+    kinds,
+  };
 }
 
 interface PaxValues {
@@ -149,11 +191,12 @@ interface PaxValues {
   linkTarget?: string;
   size?: number;
   xattrs: string[];
+  owner: { uid?: number; gid?: number; uname?: string; gname?: string };
 }
 
 function extendedValues(typeflag: string, data: Uint8Array, pax: PaxPolicy, offset: number): PaxValues {
-  if (typeflag === 'L') return { path: fieldText(data, offset), xattrs: [] };
-  if (typeflag === 'K') return { linkTarget: fieldText(data, offset), xattrs: [] };
+  if (typeflag === 'L') return { path: fieldText(data, offset), xattrs: [], owner: {} };
+  if (typeflag === 'K') return { linkTarget: fieldText(data, offset), xattrs: [], owner: {} };
   return parsePax(data, offset, pax);
 }
 
@@ -166,7 +209,7 @@ function xattrName(key: string): string | undefined {
 
 /** Enregistrements pax `"<longueur> <clé>=<valeur>\n"` ; seules path, linkpath et size servent. */
 function parsePax(data: Uint8Array, offset: number, policy: PaxPolicy): PaxValues {
-  const result: PaxValues = { xattrs: [] };
+  const result: PaxValues = { xattrs: [], owner: {} };
   let position = 0;
   while (position < data.length) {
     const space = data.indexOf(0x20, position);
@@ -179,6 +222,10 @@ function parsePax(data: Uint8Array, offset: number, policy: PaxPolicy): PaxValue
     if (key === 'path') result.path = value;
     else if (key === 'linkpath') result.linkTarget = value;
     else if (key === 'size') result.size = decimalOrThrow(value, offset);
+    else if (key === 'uid') result.owner.uid = decimalOrThrow(value, offset);
+    else if (key === 'gid') result.owner.gid = decimalOrThrow(value, offset);
+    else if (key === 'uname') result.owner.uname = value;
+    else if (key === 'gname') result.owner.gname = value;
     else {
       const xattr = xattrName(key);
       if (xattr !== undefined) result.xattrs.push(xattr);
@@ -241,7 +288,7 @@ function decimal(value: string): number {
 
 function decimalOrThrow(value: string, offset: number): number {
   const parsed = decimal(value);
-  if (Number.isNaN(parsed)) throw tarInvalid(offset, 'taille pax non décimale');
+  if (Number.isNaN(parsed)) throw tarInvalid(offset, 'nombre pax non décimal');
   return parsed;
 }
 

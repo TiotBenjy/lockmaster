@@ -217,6 +217,14 @@ describe('parseTar', () => {
     }
   });
 
+  it('refuse un nom qui commence par un octet nul, même avec un préfixe (bloc de fin pour apk)', () => {
+    // apk-tools prend un tel en-tête pour un bloc de fin et lit le bloc suivant sans sauter les données :
+    // un en-tête caché dans ces données serait installé sans être vu ici (docs/09 M4).
+    const hidden = tarEntry({ path: 'etc/cron.d/x', data: '* * * * * root id\n' });
+    const archive = buildTar([{ path: '', prefix: 'usr/share/doc/x', data: hidden }]);
+    expect(codeOf(archive)).toBe('FORMAT_INVALID');
+  });
+
   it('refuse des données après le premier bloc nul (entrée cachée)', () => {
     const hidden = Buffer.concat([
       tarEntry({ path: '.PKGINFO', data: 'pkgname = a\n' }),

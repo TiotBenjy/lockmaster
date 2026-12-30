@@ -118,6 +118,17 @@ describe('scanTarStream', () => {
     expect(await codeOf(buildTar(specs as readonly TarSpec[]))).toBe('FORMAT_INVALID');
   });
 
+  it('refuse un nom qui commence par un octet nul, même avec un préfixe (bloc de fin pour apk)', async () => {
+    const hidden = tarEntry({ path: 'usr/bin/su', data: 'binaire', mode: 0o4755 });
+    expect(await codeOf(buildTar([{ path: '', prefix: 'usr/share/doc/x', data: hidden }]))).toBe('FORMAT_INVALID');
+  });
+
+  it('borne le nombre d en-têtes étendus, pax globaux compris', async () => {
+    const global = { path: 'G', type: 'g', data: paxRecords({ comment: 'x' }) };
+    const archive = buildTar([global, global, global, { path: 'a' }]);
+    expect(await codeOf(archive, { maxEntries: 2 })).toBe('FORMAT_LIMIT_EXCEEDED');
+  });
+
   it('refuse les attributs étendus dans une archive de contrôle', async () => {
     const archive = buildTar([
       { path: 'P', type: 'x', data: paxRecords({ 'SCHILY.xattr.security.capability': 'v' }) },

@@ -38,6 +38,8 @@ export class TarStreamScanner {
   #extendedType = '';
   #pending: TarPending = NO_PENDING;
   #entries = 0;
+  /** En-têtes étendus, pax globaux compris : bornés comme les entrées (coût de lecture). */
+  #extendedHeaders = 0;
   /** Position dans l'archive (messages d'erreur). */
   #offset = 0;
   #zeroBytes = 0;
@@ -97,6 +99,10 @@ export class TarStreamScanner {
     }
     const raw = readHeader(this.#header, headerOffset);
     if (isExtended(raw.typeflag)) {
+      this.#extendedHeaders += 1;
+      if (this.#extendedHeaders > this.#options.maxEntries) {
+        throw new FormatError('FORMAT_LIMIT_EXCEEDED', `tar : plus de ${this.#options.maxEntries} en-têtes étendus`);
+      }
       if (raw.size > this.#options.maxExtendedHeaderBytes) {
         throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'tar : en-tête étendu trop grand');
       }
