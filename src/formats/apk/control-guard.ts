@@ -5,7 +5,14 @@
 // relecture. Appliqué à tout .apk reçu : un échec est un refus de format, qu'aucune décision humaine ne lève.
 
 import { FormatError } from '../common/errors.js';
-import { isStrictHeader, isZeroBlock, MAGIC_OFFSET, strictHeaderSize, TAR_BLOCK } from './control-header.js';
+import {
+  CONTROL_FILES,
+  isAllZeros,
+  isStrictHeader,
+  MAGIC_OFFSET,
+  strictHeaderSize,
+  TAR_BLOCK,
+} from './control-header.js';
 
 /** Ligne lisible comme une clé de .PKGINFO (`clé = valeur`, read_info_line d'apk). */
 const PKGINFO_LINE = /^[a-z][a-z0-9_]* = /m;
@@ -16,6 +23,22 @@ const FINAL_DATAHASH = /(?:^|\n)datahash = [0-9a-f]{64}\n$/;
 const DATAHASH_LINE = /^datahash/gm;
 /** Substitution de commande, au cas où une valeur serait relue par un shell. */
 const COMMAND_SUBSTITUTION = /[$`]/;
+/** Date pax (secondes, fraction facultative), sans saut de ligne. */
+const PAX_TIME = /^[0-9]{1,20}(?:\.[0-9]{1,9})?$/;
+/**
+ * Clés pax admises dans le contrôle : celles qu'écrit abuild (`atime`, `ctime`, relevées sur les paquets
+ * officiels), `mtime`, et `path` et `size` réécrits à l'identique. Toute autre clé (`comment`, `uname`...)
+ * accepterait un texte libre, sauts de ligne compris, qu'une lecture décalée prendrait pour une ligne de
+ * .PKGINFO.
+ */
+const PAX_VALUES: ReadonlyMap<string, (value: string) => boolean> = new Map([
+  ['atime', (value: string) => PAX_TIME.test(value)],
+  ['ctime', (value: string) => PAX_TIME.test(value)],
+  ['mtime', (value: string) => PAX_TIME.test(value)],
+  ['size', (value: string) => /^[0-9]{1,20}$/.test(value)],
+  ['path', (value: string) => CONTROL_FILES.has(value)],
+]);
+const PAX_LENGTH = /^([1-9][0-9]{0,6}) /;
 
 const invalid = (reason: string): FormatError =>
   new FormatError('FORMAT_INVALID', `paquet APK : membre contrôle relisible après décalage (${reason})`);
@@ -29,22 +52,45 @@ export function checkControlMember(control: Uint8Array, files: ReadonlyMap<strin
 }
 
 /**
- * Chaque en-tête est strict, et la magie tar n'apparaît qu'à sa place dans chacun : une lecture décalée
- * ne retrouve aucun en-tête caché dans un fichier de contrôle. Le membre n'a pas de bloc de fin (docs/03
- * §4.1) ; un bloc nul éventuel termine la lecture.
+ * Tout octet du membre est dans un en-tête strict, dans le contenu d'un fichier de contrôle (contrôlé
+ * ensuite), dans un en-tête pax d'abuild, ou nul (bourrage) : une lecture décalée ne trouve aucun texte
+ * libre. La magie tar n'apparaît qu'à sa place dans chaque en-tête. Le membre n'a pas de bloc de fin
+ * (docs/03 §4.1) ; un bloc nul éventuel termine la lecture (`parseTar` impose des zéros ensuite).
  */
 function requireStrictHeaders(control: string): void {
   const magicPositions = new Set<number>();
   let offset = 0;
   while (offset + TAR_BLOCK <= control.length) {
     const header = control.slice(offset, offset + TAR_BLOCK);
-    if (isZeroBlock(header)) break;
+    if (isAllZeros(header)) break;
     if (!isStrictHeader(header)) throw invalid('en-tête hors de sa forme stricte');
     magicPositions.add(offset + MAGIC_OFFSET);
-    offset += TAR_BLOCK + Math.ceil(strictHeaderSize(header) / TAR_BLOCK) * TAR_BLOCK;
+    const size = strictHeaderSize(header);
+    const dataStart = offset + TAR_BLOCK;
+    const next = dataStart + Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
+    if (!isAllZeros(control.slice(dataStart + size, next))) throw invalid('bourrage non nul');
+    if (header[156] === 'x') requireAbuildPax(control.slice(dataStart, dataStart + size));
+    offset = next;
   }
   for (let index = control.indexOf('ustar'); index >= 0; index = control.indexOf('ustar', index + 1)) {
     if (!magicPositions.has(index)) throw invalid('magie tar hors d un en-tête');
+  }
+}
+
+/** Enregistrements `<longueur> <clé>=<valeur>\n` : clés et valeurs de `PAX_VALUES` seulement. */
+function requireAbuildPax(records: string): void {
+  let position = 0;
+  while (position < records.length) {
+    const length = PAX_LENGTH.exec(records.slice(position, position + 8));
+    if (length === null) throw invalid('enregistrement pax illisible');
+    const record = records.slice(position, position + Number(length[1]));
+    const body = record.slice(length[0].length, -1);
+    const equals = body.indexOf('=');
+    const accepts = PAX_VALUES.get(body.slice(0, equals));
+    const isComplete = record.length === Number(length[1]) && record.endsWith('\n');
+    const isAccepted = isComplete && equals > 0 && accepts?.(body.slice(equals + 1)) === true;
+    if (!isAccepted) throw invalid('clé pax hors de celles d abuild');
+    position += record.length;
   }
 }
 

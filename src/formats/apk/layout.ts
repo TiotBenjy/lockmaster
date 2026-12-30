@@ -96,8 +96,13 @@ function readSignature(entry: TarEntry): ApkSignature {
   return { algorithm: String(match[1]), keyName: String(match[2]) };
 }
 
-/** Noms exacts (apk compare `.PKGINFO` à la lettre ; `./.PKGINFO` serait un fichier de données). */
+/**
+ * Noms exacts (apk compare `.PKGINFO` à la lettre ; `./.PKGINFO` serait un fichier de données), et
+ * `.PKGINFO` en premier comme l'écrit abuild : une entrée `.SIGN.*` forgée qui couvrirait le début du
+ * contrôle ne peut alors sauter que `.PKGINFO`, et apk échoue faute de `datahash` (ADR-0017).
+ */
 function readControlFiles(entries: readonly TarEntry[]): Map<string, Uint8Array> {
+  if (entries[0]?.path !== '.PKGINFO') throw invalid('.PKGINFO absent ou pas en première entrée');
   const files = new Map<string, Uint8Array>();
   for (const entry of entries) {
     if (entry.type !== 'file' || !CONTROL_FILES.has(entry.path)) throw invalid('entrée de contrôle inattendue');

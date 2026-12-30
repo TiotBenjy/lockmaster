@@ -16,9 +16,9 @@ describe('premier en-tête du membre contrôle APK (script forgé)', () => {
     expect(await codeOf(patchedFirstHeader(156, '\0'))).toBe('aucune erreur');
   });
 
-  it('accepte un script en première entrée et un en-tête pax nommé comme ceux de GNU tar', async () => {
+  it('accepte .PKGINFO puis un script, et un en-tête pax nommé comme ceux de GNU tar', async () => {
     const script: TarSpec = { path: '.post-install', data: '#!/bin/sh\nexit 0\n', mode: 0o755 };
-    expect(await codeOf(apkWith([script, pkginfo]))).toBe('aucune erreur');
+    expect(await codeOf(apkWith([pkginfo, script]))).toBe('aucune erreur');
     for (const name of ['./PaxHeaders/.PKGINFO', './PaxHeaders.4242/.PKGINFO', 'PaxHeaders/.PKGINFO']) {
       const pax: TarSpec = { path: name, type: 'x', data: paxRecords({ mtime: '1718000000' }) };
       expect(await codeOf(apkWith([pax, pkginfo])), name).toBe('aucune erreur');

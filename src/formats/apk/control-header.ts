@@ -52,9 +52,9 @@ export function isStrictHeader(header: string): boolean {
   );
 }
 
-/** Bloc entièrement nul (fin d'archive). */
-export function isZeroBlock(block: string): boolean {
-  return ZEROS.test(block);
+/** Octets tous nuls (bloc de fin d'archive, bourrage). */
+export function isAllZeros(bytes: string): boolean {
+  return ZEROS.test(bytes);
 }
 
 /** Taille déclarée par un en-tête strict (champ octal ; espaces et nuls de remplissage ignorés). */
