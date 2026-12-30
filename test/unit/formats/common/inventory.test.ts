@@ -107,6 +107,13 @@ describe('isSensitivePath', () => {
     '/etc/ppp/ip-up.d/x',
     '/var/lib/polkit-1/localauthority/50-local.d/x.pkla',
     '/usr/lib/environment.d/x.conf',
+    '/usr/bin/apt.py',
+    '/usr/sbin/dnf.pyc',
+    '/bin/x.so',
+    '/usr/bin/apt/__init__.py',
+    '/usr/lib/python3.11/apt.py',
+    '/usr/lib/python3.11/lib-dynload/sitecustomize.py',
+    '/usr/lib/python3/apt/__init__.py',
   ])('sensible : %s', (path) => {
     expect(isSensitivePath(path)).toBe(true);
   });
@@ -119,6 +126,8 @@ describe('isSensitivePath', () => {
     '/var/lib/x',
     '/usr/lib/python3/dist-packages/torch/models/resnet.pth',
     '/usr/lib/python3/dist-packages/acme/site.py',
+    '/usr/lib64/python3.9/site-packages/acme/__init__.py',
+    '/usr/bin/apt-get',
   ])('ordinaire : %s', (path) => {
     expect(isSensitivePath(path)).toBe(false);
   });
@@ -242,6 +251,8 @@ describe('InventoryBuilder', () => {
       ['un dossier sensible modifiable par le groupe', '/etc/cron.d', 0o775],
       ['un dossier qui contient des chemins sensibles', '/etc', 0o777],
       ['la racine', '/', 0o775],
+      ['un dossier d exécutables', '/usr/bin', 0o775],
+      ['un dossier de la bibliothèque Python', '/usr/lib/python3.11/lib-dynload', 0o777],
     ])('relève %s', (_label, path, mode) => {
       expect(inventoryOf(entry(path, { type: 'directory', mode })).sensitiveWritable).toEqual([path]);
     });

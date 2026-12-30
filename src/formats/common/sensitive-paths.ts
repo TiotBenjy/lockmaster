@@ -137,12 +137,24 @@ const PYTHON_STARTUP_HOOKS: readonly RegExp[] = [
   /^\/usr\/lib(?:64)?\/python3[^/]*\/(?:site|dist)-packages\/[^/]+\.pth$/,
   /^\/usr\/lib(?:64)?\/python3[^/]*\/(?:(?:site|dist)-packages\/)?(?:site|user)customize\.py$/,
   /^\/usr\/lib(?:64)?\/python3[^/]*\/site-packages\/dnf-plugins\//,
+  // Python place en tête de sys.path le dossier du script lancé (`/usr/bin` pour unattended-upgrade et
+  // dnf) : un module ou un paquet Python posé là passe devant le vrai.
+  /^\/(?:usr\/)?s?bin\/(?:[^/]+\.(?:py|pyc|so)$|[^/]+\/)/,
+  // La bibliothèque standard et lib-dynload précèdent site-packages et dist-packages dans sys.path.
+  /^\/usr\/lib(?:64)?\/python3[^/]*\/(?!(?:site|dist)-packages(?:\/|$))/,
 ];
 
 /** Dossiers de données, où un propriétaire autre que root est l'usage (hors chemins sensibles). */
 const DATA_PREFIXES: readonly string[] = ['/home', '/srv', '/tmp', '/var'];
-/** Dossiers où ces fichiers prennent effet : les modifier, c'est pouvoir les y déposer. */
-const PYTHON_HOOK_DIRECTORY = /^\/usr\/lib(?:64)?\/python3[^/]*(?:\/(?:site|dist)-packages(?:\/dnf-plugins)?)?$/;
+/**
+ * Dossiers où ces fichiers prennent effet : les modifier, c'est pouvoir les y déposer. Dossiers
+ * d'exécutables, bibliothèque Python hors des dossiers de modules tiers, et ces dossiers eux-mêmes.
+ */
+const HOOK_DIRECTORIES: readonly RegExp[] = [
+  /^\/(?:usr\/)?s?bin$/,
+  /^\/usr\/lib(?:64)?\/python3[^/]*(?:\/(?:site|dist)-packages(?:\/dnf-plugins)?)?$/,
+  /^\/usr\/lib(?:64)?\/python3[^/]*\/(?!(?:site|dist)-packages(?:\/|$))/,
+];
 
 export function isSensitivePath(path: string): boolean {
   const underPrefix = SENSITIVE_PREFIXES.some(
@@ -153,7 +165,7 @@ export function isSensitivePath(path: string): boolean {
 
 /** Dossier qui contient un chemin sensible (`/`, `/etc`, `/usr/lib`) : le modifier, c'est y écrire. */
 export function containsSensitivePaths(directory: string): boolean {
-  if (directory === '/' || PYTHON_HOOK_DIRECTORY.test(directory)) return true;
+  if (directory === '/' || HOOK_DIRECTORIES.some((pattern) => pattern.test(directory))) return true;
   return SENSITIVE_PREFIXES.some((prefix) => prefix.startsWith(`${directory}/`));
 }
 

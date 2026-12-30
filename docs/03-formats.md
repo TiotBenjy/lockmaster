@@ -114,7 +114,10 @@ apk-tools `test/version.data`) : copier les fichiers de données de test avec le
      au-delà de 2097151) est refusé.
    - Python : les `.pth` d'un dossier de modules, `sitecustomize.py` et `usercustomize.py` (exécutés au
      démarrage de tout interpréteur, dont unattended-upgrade et dnf en root) et les greffons dnf sont des
-     chemins sensibles, par motif (`sensitive-paths.ts`).
+     chemins sensibles, par motif (`sensitive-paths.ts`), comme tout module qui passerait devant le vrai
+     dans `sys.path` : `.py`, `.pyc`, `.so` ou sous-dossier dans `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`
+     (dossier du script lancé), et toute entrée de `/usr/lib*/python3*/` hors de `site-packages` et
+     `dist-packages` (bibliothèque standard, `lib-dynload`).
 4. Parser `control` (format RFC 822 Debian : champs, continuation par espace, ` .` = ligne vide).
    Champs requis : `Package`, `Version`, `Architecture`, `Maintainer`, `Description`.
    Regex `Package` : `^[a-z0-9][a-z0-9+.-]+$`. `Architecture` dans la liste du dépôt ou `all`.
