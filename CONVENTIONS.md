@@ -105,40 +105,52 @@ npm : `packaging/package.sh` télécharge la version épinglée et vérifie son 
 
 ## Arborescence cible
 
+`src/` sépare les entrées, le socle partagé, les fonctionnalités (`modules/`) et les moyens techniques
+(`infra/`) : ADR-0019. La doc cite souvent un module par son nom court (`publish/` pour
+`src/modules/publish/`, `db/` pour `src/infra/db/`), comme les alias.
+
 ```
 src/
   main.ts        point d'entrée : analyse de la ligne de commande, délègue à cli/
+  app.ts         objet Deps : dépendances injectées dans les services
   cli/           commandes `lockmaster ...` (liste complète : docs/06-api-et-cli.md §4)
+  http/          serveur Fastify, plugins sécurité, routes API (/api/v1) et UI : aucun service de fichiers de dépôt
+  web/           pages/<module>/ (TSX), components/, client/ (composants Alpine.data en TS, compilés en
+                 static/app.js), i18n/, icons/ (icônes Phosphor générées), static/ (htmx vendorisé, app.js
+                 généré, app.css, fonts/ : Inter et JetBrains Mono, ne pas modifier)
+  signer/        service de signature (ADR-0009) : serveur du socket, contrôles par type de demande,
+                 base propre (clés chiffrées, journal de signatures), CLI `lockmaster signer ...`
   config/        chargement lockmaster.toml + env LOCKMASTER__*, schéma zod, durées, adresses, secrets *_file
-  db/            connexion, migrations/*.sql, repos/*.ts (accès données typé Kysely)
   domain/        types métier purs, sans I/O (Package, Repo, Policy, Decision...)
   formats/
     deb/         lecture .deb (ar, control.tar.*), version dpkg, génération Packages/Release
     rpm/         lecture en-têtes RPM, rpmvercmp, génération repodata, signature
     apk/         lecture .apk (segments gzip), version apk, APKINDEX, signature RSA
     common/      lecteurs bornés (taille, profondeur), tar, compression
-  crypto/        primitives : OpenPGP/RSA, chiffrement au repos (AES-256-GCM), TOTP, hash de mots de passe
-  signer/        service de signature (ADR-0009) : serveur du socket, contrôles par type de demande,
-                 base propre (clés chiffrées, journal de signatures), CLI `lockmaster signer ...`
-  signer-client/ client du socket utilisé par l'application (publish/, audit/) : seule voie vers une signature
-  repos/         dépôts et canaux : création (clé du dépôt demandée au signataire), lecture
-  storage/       blobs adressés par contenu, fichiers temporaires, quarantaine
-  pipeline/      ingestion -> validation -> scans -> politique -> décision -> promotion ;
+  modules/       fonctionnalités :
+    audit/       journal chaîné par hachage, export, vérification
+    auth/        sessions, jetons d'API, OIDC, RBAC (rôles + portée par dépôt), MFA
+    notify/      e-mail (SMTP), webhooks sortants signés HMAC
+    pipeline/    ingestion -> validation -> scans -> politique -> décision -> promotion ;
                  sandbox/ : pool de worker_threads qui analyse les paquets non fiables (docs/01 §4)
-  scan/          clients clamd et grype, SBOM CycloneDX, flux KEV/EPSS
-  publish/       générations par canal, envoi vers les cibles (targets/local.ts, rsync.ts ; s3.ts après la v1),
+    publish/     générations par canal, envoi vers les cibles (targets/local.ts, rsync.ts ; s3.ts après la v1),
                  bascule atomique, vérification HTTP, ramassage, snapshots, rollback, htpasswd
-  upstream/      sources amont : index signés, résolution de dépendances, import, miroir
-  auth/          sessions, jetons d'API, OIDC, RBAC (rôles + portée par dépôt), MFA
-  audit/         journal chaîné par hachage, export, vérification
-  jobs/          file de jobs persistante + planification (croner), SSE de progression
-  http/          serveur Fastify, plugins sécurité, routes API (/api/v1) et UI : aucun service de fichiers de dépôt
-  stats/         réception syslog UDP des journaux nginx (facultatif), agrégation des téléchargements
-  web/           pages TSX, composants, client/ (composants Alpine.data en TS, compilés en static/app.js),
-                 icons/ (icônes Phosphor générées), static/ (htmx vendorisé, app.js généré, app.css,
-                 fonts/ : Inter et JetBrains Mono, ne pas modifier)
-  net/           client HTTP sortant unique (fetch + garde SSRF, limites de taille/durée)
-  notify/        e-mail (SMTP), webhooks sortants signés HMAC
+    repos/       dépôts et canaux : création (clé du dépôt demandée au signataire), lecture
+    scan/        clients clamd et grype, SBOM CycloneDX, flux KEV/EPSS
+    stats/       réception syslog UDP des journaux nginx (facultatif), agrégation des téléchargements
+    upstream/    sources amont : index signés, résolution de dépendances, import, miroir
+  infra/         moyens techniques, sans règle métier :
+    crypto/      primitives : OpenPGP/RSA, chiffrement au repos (AES-256-GCM), TOTP, hash de mots de passe
+    db/          connexion, migrations/*.sql, repos/*.ts (accès données typé Kysely)
+    jobs/        file de jobs persistante + planification (croner), SSE de progression ; chaque tâche vit
+                 dans son module
+    net/         client HTTP sortant unique (fetch + garde SSRF, limites de taille/durée)
+    process/     cycle de vie du processus, surveillance de la boucle d'événements
+    signer-client/ client du socket utilisé par l'application (publish/, audit/) : seule voie vers une signature
+    storage/     blobs adressés par contenu, fichiers temporaires, quarantaine
+    system/      fichiers, groupes, codes de sortie, moteur de migrations partagé avec le signataire
+    log.ts       journal pino
+  types/         déclarations globales .d.ts seulement
 test/            fakes, fixtures (paquets de test générés), e2e/
 packaging/       nfpm.yaml (app), nfpm-repo.yaml (lockmaster-repo), Containerfile, systemd/, scripts de maintenance
 deploy/          compose.yaml (lockmaster + clamav + repo), quadlet/, nginx/lockmaster-repo.conf, lockmaster.example.toml
@@ -146,7 +158,9 @@ deploy/          compose.yaml (lockmaster + clamav + repo), quadlet/, nginx/lock
 
 Règle de dépendance entre modules : `domain` et `formats` ne dépendent de rien d'autre
 (aucune I/O réseau, aucun accès base). `http` et `web` n'accèdent jamais à la base
-directement : ils appellent des services de `pipeline/`, `publish/`, `auth/`... 
+directement : ils appellent des services de `pipeline/`, `publish/`, `auth/`...
+`infra/` n'importe jamais `modules/` ni un point d'entrée ; `modules/` n'importe jamais `cli/`, `http/`
+ni `web/`.
 
 ## Invariants de sécurité : NON NÉGOCIABLES
 
@@ -228,8 +242,9 @@ Détail et justification : `docs/02-securite.md`. Tout code qui en viole un est 
 - Fichiers <= ~400 lignes, fonctions <= ~50 lignes ; une page UI <= ~250 lignes (découper en composants).
 - Imports : un import qui sort de son module passe par un alias du champ `imports` de `package.json`
   (`#auth/bootstrap.js`, `#db/connection.js`, `#log`, `#test/helpers/cli.js`) ; un import interne au
-  module (même dossier de premier niveau sous `src/` ou `test/`) reste relatif. Un nouveau module de
-  premier niveau ajoute son alias `#module/*` ; un alias absent fait échouer `pnpm check`
+  module (même dossier sous `src/`, `src/modules/`, `src/infra/` ou `test/`) reste relatif. L'alias porte le
+  nom court du module, sans `modules/` ni `infra/`. Un nouveau module ajoute son alias `#module/*` ; un
+  alias absent fait échouer `pnpm check`
   (règle `not-to-unresolvable`).
 - Nommage explicite, pas d'abréviations obscures ; pas de code mort ni de code commenté.
 - Commentaires et doc en français ; noms en anglais.

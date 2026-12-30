@@ -88,6 +88,11 @@ Choix structurants, face aux pièges de `docs/00` :
 
 ## 2. Modules et responsabilités
 
+Les modules sont cités par leur nom court ; emplacement dans `src/` (ADR-0019) : fonctionnalités dans
+`modules/` (`audit`, `auth`, `notify`, `pipeline`, `publish`, `repos`, `scan`, `stats`, `upstream`), moyens
+techniques dans `infra/` (`crypto`, `db`, `jobs`, `net`, `process`, `signer-client`, `storage`, `system`),
+les autres à la racine.
+
 | Module | Rôle | Dépend de |
 |---|---|---|
 | `config/` | charge `lockmaster.toml` + env, valide (zod), lit les `*_file` avec contrôle des permissions | - |
@@ -213,7 +218,7 @@ Ces principes sont **vérifiés**, pas seulement souhaités : par les suites de 
 
 ### Interfaces et implémentations
 
-| Interface (`src/<module>/types.ts`) | Implémentations | Faux de test | Suite de conformité |
+| Interface (`types.ts` du module) | Implémentations | Faux de test | Suite de conformité |
 |---|---|---|---|
 | `PackageFormat` (lire, valider, générer les métadonnées) | `formats/deb`, `formats/rpm`, `formats/apk` | - | `package-format.contract.ts` |
 | `PublishTarget` (préparer, envoyer, basculer, vérifier, ramasser) | `targets/local.ts`, `targets/rsync.ts` (`targets/s3.ts` après la v1) | `fakes/memory-target.ts` | `publish-target.contract.ts` |
@@ -241,11 +246,16 @@ Ces principes sont **vérifiés**, pas seulement souhaités : par les suites de 
 
 | Interdit | Raison |
 |---|---|
-| `domain/`, `formats/` -> tout module d'I/O (`db/`, `net/`, `storage/`, `node:fs`, `node:net`, `node:child_process`) | cœur pur, testable sans infrastructure |
+| `domain/`, `formats/` -> `infra/`, `modules/`, points d'entrée, API d'I/O de Node (`node:fs`, `node:net`, `node:child_process`) | cœur pur, testable sans infrastructure |
+| `infra/` -> `modules/`, points d'entrée | les moyens techniques ignorent les fonctionnalités (ADR-0019) |
+| `modules/` -> `cli/`, `http/`, `web/`, `signer/`, `app.ts`, `main.ts` | les points d'entrée assemblent, jamais l'inverse (ADR-0019) |
 | `http/`, `web/` -> `db/` | les routes appellent des services |
 | tout module sauf `signer/` -> `signer/` | ADR-0009 : l'application passe par `signer-client/` |
-| `signer/` -> `net/`, `http/`, `db/` de l'application | le signataire n'a ni réseau ni accès à la base de l'application |
+| `signer/` -> `modules/`, `cli/`, `http/`, `web/`, `db/`, `jobs/`, `net/`, `signer-client/`, `storage/` | le signataire n'a ni réseau ni accès à la base de l'application |
 | `web/client/` -> tout module serveur | code navigateur isolé (ADR-0011) |
 | `pipeline/sandbox/` (code des workers) -> `db/`, `crypto/`, `signer-client/`, `net/`, `config/` | le code qui touche aux paquets non fiables n'a accès ni à la base, ni aux secrets, ni au réseau |
 | `publish/targets/*` -> un autre `targets/*` | cibles indépendantes |
 | cycles | tous interdits |
+
+Un contrôle qui cite un chemin de `src/` disparu ne vérifierait plus rien : `test/integration/guard-paths.test.ts`
+échoue dans ce cas (règles de couches, motifs interdits, build, seuils de couverture, `CODEOWNERS`).
