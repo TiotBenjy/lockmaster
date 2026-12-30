@@ -326,7 +326,8 @@ le script forgé étant déjà refusé par le parseur (premier en-tête du membr
 ni en-tête ELF possible, ADR-0017, précision du 2026-12-19). L'e2e de M5 essaie les variantes `#!` et
 ELF.
 Validée sur les vrais paquets d'Alpine 3.20 et 3.22 sans refus à tort ; sinon, nouvel ADR (ADR-0017,
-décision 7). SEC-02 n'est pas fermée sans elle.
+décision 7). SEC-02 n'est pas fermée sans elle. Fait le 2026-12-30 (`src/formats/apk/control-guard.ts`,
+liste exacte dans `docs/03` §4.3) : aucun refus sur 235 paquets officiels, dont 142 à scripts.
 
 - [ ] Machine à états + table de vérité testée ; jobs persistants (`jobs/`) avec reprise
 - [ ] Pool de `worker_threads` pour l'analyse des paquets (`resourceLimits`, échéance, recréation) ;

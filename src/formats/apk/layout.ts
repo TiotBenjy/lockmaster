@@ -9,6 +9,10 @@ import { type GzipMember, readGzipMember } from '../common/gzip-member.js';
 import type { ByteSource } from '../common/source.js';
 import { parseTar, type TarEntry } from '../common/tar.js';
 import type { ParseOptions } from '../package-format.js';
+import { checkControlMember } from './control-guard.js';
+import { CONTROL_FILES, isStrictHeader } from './control-header.js';
+
+export { APK_SCRIPTS } from './control-header.js';
 
 export interface ApkSignature {
   readonly algorithm: string;
@@ -25,27 +29,6 @@ export interface ApkLayout {
   readonly dataStart: number;
 }
 
-/** Scripts exécutés par apk, dans l'ordre de apk_script_types (src/package.c) ; seul autre fichier : `.PKGINFO`. */
-export const APK_SCRIPTS = [
-  '.pre-install',
-  '.post-install',
-  '.pre-deinstall',
-  '.post-deinstall',
-  '.pre-upgrade',
-  '.post-upgrade',
-  '.trigger',
-] as const;
-const CONTROL_FILES = new Set<string>(['.PKGINFO', ...APK_SCRIPTS]);
-// Premier en-tête strict du contrôle (requireStrictFirstHeader). Les en-têtes pax de GNU tar s'appellent
-// `%d/PaxHeaders.%p/%f` par défaut, `%d/PaxHeaders/%f` chez abuild (exthdr.name).
-const PAX_NAME = new RegExp(
-  `^(?:\\./)?PaxHeaders(?:\\.[0-9]+)?/(?:${[...CONTROL_FILES].map((name) => name.replaceAll('.', '\\.')).join('|')})$`,
-);
-const OCTAL_FIELD = /^[0-7 \0]*$/;
-const USER_NAME = /^[a-z0-9_-]*$/;
-const ZEROS = /^\0*$/;
-/** Magie POSIX (`ustar\0` + `00`) ou GNU (`ustar ` + ` \0`). */
-const MAGIC = new Set(['ustar\u000000', 'ustar  \0']);
 /** Types de signature reconnus par apk 2.14 ; le nom de clé devient un nom de fichier sous /etc/apk/keys. */
 const SIGNATURE = /^\.SIGN\.(RSA512|RSA256|RSA|DSA)\.([A-Za-z0-9][A-Za-z0-9._@+-]*)$/;
 /** apk ignore une signature plus grande (apk_sign_ctx_process_file). */
@@ -67,6 +50,7 @@ export async function readApkLayout(source: ByteSource, options: ParseOptions): 
   }
   requireStrictFirstHeader(control.member.data);
   const controlFiles = readControlFiles(control.entries);
+  checkControlMember(control.member.data, controlFiles);
   const pkginfo = controlFiles.get('.PKGINFO');
   if (pkginfo === undefined) throw invalid('.PKGINFO absent');
   const dataStart = control.member.offset + control.member.length;
@@ -104,34 +88,6 @@ function requireStrictFirstHeader(control: Uint8Array): void {
   if (header.length < 512 || header.includes('#!') || !isStrictHeader(header)) {
     throw invalid('premier en-tête du contrôle hors de sa forme stricte');
   }
-}
-
-function isStrictHeader(header: string): boolean {
-  const name = fieldText(header, 0, 100);
-  const type = header[156];
-  const nameAllowed =
-    type === 'x' ? PAX_NAME.test(name ?? '') : (type === '0' || type === '\0') && CONTROL_FILES.has(name ?? '');
-  return (
-    nameAllowed &&
-    // Une seule magie : une seconde (dans uname ou gname) ferait lire à apk un en-tête décalé dans ce bloc.
-    header.indexOf('ustar') === 257 &&
-    header.lastIndexOf('ustar') === 257 &&
-    OCTAL_FIELD.test(header.slice(100, 156)) &&
-    OCTAL_FIELD.test(header.slice(329, 345)) &&
-    MAGIC.has(header.slice(257, 265)) &&
-    USER_NAME.test(fieldText(header, 265, 297) ?? '!') &&
-    USER_NAME.test(fieldText(header, 297, 329) ?? '!') &&
-    ZEROS.test(header.slice(157, 257)) &&
-    ZEROS.test(header.slice(345, 512))
-  );
-}
-
-/** Texte d'un champ jusqu'à son premier nul, à condition que le reste ne soit que des nuls. */
-function fieldText(header: string, start: number, end: number): string | undefined {
-  const field = header.slice(start, end);
-  const nul = field.indexOf('\0');
-  if (nul < 0) return field;
-  return ZEROS.test(field.slice(nul)) ? field.slice(0, nul) : undefined;
 }
 
 function readSignature(entry: TarEntry): ApkSignature {
