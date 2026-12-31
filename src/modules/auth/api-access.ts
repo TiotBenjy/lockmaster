@@ -1,4 +1,4 @@
-import { findRepository } from '#db/repos/repositories.js';
+import { findRepository, listRepositories } from '#db/repos/repositories.js';
 import type { ApiAccess, ApiAccessOptions } from './api-access.types.js';
 import { authenticateApiToken, tokenCan } from './api-tokens.js';
 
@@ -16,6 +16,10 @@ export function createApiAccess(options: ApiAccessOptions): ApiAccess {
       const repo = findRepository(db, repoName);
       if (repo === undefined) return false;
       return tokenCan(db, principal, permission, { id: repo.id, name: repo.name });
+    },
+    allowsSomewhere(principal, permission) {
+      if (tokenCan(db, principal, permission, null)) return true;
+      return listRepositories(db).some((repo) => tokenCan(db, principal, permission, { id: repo.id, name: repo.name }));
     },
   };
 }

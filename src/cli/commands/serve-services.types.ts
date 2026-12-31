@@ -23,6 +23,9 @@ export interface ServeServices {
   /** Démarre et arrête la planification du job feeds.refresh ([feeds] refresh_at). */
   startFeedsRefresh(): void;
   stopFeedsRefresh(): void;
+  /** Démarre et arrête le contrôle horaire des revues en retard sur `sla.review_hours` (journal pino). */
+  startReviewSlaChecks(): void;
+  stopReviewSlaChecks(): void;
   /** Arrête les workers d'analyse (fin de `serve`). */
   closeAnalyzer(): Promise<void>;
 }

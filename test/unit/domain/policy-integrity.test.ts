@@ -19,6 +19,7 @@ const TRIGGERS: Case[] = [
   ['sensitive-content', { content: { ...PLAIN_CONTENT, setuid: ['/usr/bin/x'] } }, 'review'],
   ['version-jump', { exceedsUpstreamVersion: true }, 'review'],
   ['maintainer-scripts', { hasMaintainerScripts: true }, 'review'],
+  ['distro-eol', { distroEndOfLife: true }, 'review'],
 ];
 
 const MISSING_FACTS: Case[] = [
@@ -31,6 +32,7 @@ const MISSING_FACTS: Case[] = [
   ['sensitive-content', { content: null }, 'review'],
   ['version-jump', { exceedsUpstreamVersion: null }, 'review'],
   ['maintainer-scripts', { hasMaintainerScripts: null }, 'review'],
+  ['distro-eol', { distroEndOfLife: null }, 'review'],
 ];
 
 const EXEMPT_RULES: IntegrityRuleId[] = ['protected-name', 'version-jump', 'maintainer-scripts'];
@@ -59,6 +61,11 @@ describe('integrityMatches', () => {
     it.each([...TRIGGERS, ...MISSING_FACTS].filter((c) => !isExempt(c)))('%s s applique (%j)', (ruleId, patch) => {
       expect(integrityMatches(facts({ ...patch, origin }), NONE).map((match) => match.ruleId)).toEqual([ruleId]);
     });
+  });
+
+  it('distro-eol se déclenche aussi quand le fait n est pas fourni du tout', () => {
+    const { distroEndOfLife: _absent, ...withoutFact } = facts();
+    expect(integrityMatches(withoutFact, NONE)).toEqual([{ ruleId: 'distro-eol', verdict: 'review', vulnIds: [] }]);
   });
 
   it('cumule toutes les règles déclenchées', () => {

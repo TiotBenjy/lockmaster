@@ -9,7 +9,22 @@ import { LockmasterError } from '#domain/errors.js';
 export interface RouteDeclaration {
   public?: boolean;
   perm?: Permission;
+  /** Paramètre de l'URL qui nomme le dépôt visé. */
   repoParam?: string;
+  /**
+   * Dépôt de la ressource visée, lu par le service (paquet, waiver) : nom du dépôt, null pour une ressource
+   * globale, undefined pour une ressource inconnue (refusée comme un dépôt interdit).
+   */
+  repoOf?: (params: unknown) => string | null | undefined;
+  /** Liste filtrée par dépôt (GET seulement) : la permission doit valoir sur un dépôt au moins ; le service filtre. */
+  anyRepo?: true;
+  /**
+   * Écriture dont le dépôt visé est dans le corps, encore illisible au contrôle d'accès : la permission doit
+   * valoir sur un dépôt au moins, et le service DOIT revérifier la portée sur le dépôt du corps.
+   */
+  scopeFromBody?: true;
+  /** Lecture d'administration : `system:read` global suffit aussi (docs/06 §2, GET seulement). */
+  readAlternative?: true;
 }
 
 interface RouteLike {
@@ -28,21 +43,48 @@ function hasParam(url: string, name: string): boolean {
   return url.split('/').some((segment) => segment === `:${name}` || segment.startsWith(`:${name}(`));
 }
 
+const SCOPE_KEYS = ['repoParam', 'repoOf', 'anyRepo', 'scopeFromBody'] as const;
+
+function isReadOnly(route: RouteLike): boolean {
+  const methods = Array.isArray(route.method) ? route.method : [route.method];
+  return methods.every((method) => method === 'GET' || method === 'HEAD');
+}
+
+/** Une seule façon de désigner le dépôt visé, chacune bien formée. */
+function assertScope(route: RouteLike, config: Record<string, unknown>): void {
+  const declared = SCOPE_KEYS.filter((key) => config[key] !== undefined);
+  if (declared.length > 1) throw reject(route, `${declared.join(' et ')} sont exclusifs`);
+  const { repoParam, repoOf, anyRepo, scopeFromBody, readAlternative } = config;
+  if (repoParam !== undefined && (typeof repoParam !== 'string' || !hasParam(route.url, repoParam))) {
+    throw reject(route, `repoParam « ${String(repoParam)} » n'est pas un paramètre de l'URL`);
+  }
+  if (repoOf !== undefined && typeof repoOf !== 'function') throw reject(route, 'repoOf doit être une fonction');
+  if (anyRepo !== undefined && anyRepo !== true) throw reject(route, 'anyRepo doit valoir true ou être absent');
+  // Une écriture vise un dépôt précis : « un dépôt au moins » n'y suffit jamais sans revérification déclarée.
+  if (anyRepo === true && !isReadOnly(route)) throw reject(route, 'anyRepo sur une écriture');
+  if (scopeFromBody !== undefined && scopeFromBody !== true) {
+    throw reject(route, 'scopeFromBody doit valoir true ou être absent');
+  }
+  if (scopeFromBody === true && isReadOnly(route)) throw reject(route, 'scopeFromBody sur une lecture');
+  if (readAlternative !== undefined && readAlternative !== true) {
+    throw reject(route, 'readAlternative doit valoir true ou être absent');
+  }
+  if (readAlternative === true && !isReadOnly(route)) throw reject(route, 'readAlternative sur une écriture');
+}
+
 export function assertRouteDeclared(route: RouteLike): void {
   const config = (route.config ?? {}) as Record<string, unknown>;
   const isPublic = config['public'];
   const perm = config['perm'];
-  const repoParam = config['repoParam'];
   if (isPublic !== undefined && isPublic !== true) throw reject(route, 'public doit valoir true ou être absent');
   if (isPublic === true && perm !== undefined) throw reject(route, 'public et perm sont exclusifs');
   if (isPublic === true) {
-    if (repoParam !== undefined) throw reject(route, 'repoParam sans permission');
+    const extra = [...SCOPE_KEYS, 'readAlternative'].find((key) => config[key] !== undefined);
+    if (extra !== undefined) throw reject(route, `${extra} sans permission`);
     return;
   }
   if (!isPermission(perm)) {
     throw reject(route, 'config.perm (permission de docs/02 §3.5) ou config.public: true obligatoire');
   }
-  if (repoParam !== undefined && (typeof repoParam !== 'string' || !hasParam(route.url, repoParam))) {
-    throw reject(route, `repoParam « ${String(repoParam)} » n'est pas un paramètre de l'URL`);
-  }
+  assertScope(route, config);
 }

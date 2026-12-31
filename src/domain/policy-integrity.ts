@@ -2,7 +2,8 @@ import type { ContentInventory } from './content-inventory.js';
 import type { IntegrityExceptions, IntegrityRuleId, PackageFacts, PolicyVerdict, RuleMatch } from './policy.types.js';
 
 // Règles intégrées « intégrité de la flotte » (SEC-02, docs/04 §3). Elles ne reçoivent que les faits sur le
-// paquet, ni document ni waiver : rien de configurable ne peut donc les désactiver.
+// paquet, ni document ni waiver : aucun document ne peut les désactiver. Seule `maintainer-scripts` peut être
+// écartée, pour un dépôt et explicitement, par `overrides.repos.<dépôt>.allow_maintainer_scripts`.
 //
 // Un fait manquant déclenche sa règle avec son verdict habituel. C'est pourquoi chaque test compare à la
 // seule valeur rassurante (`!== false`, `!== true`) au lieu de chercher la valeur alarmante.
@@ -82,6 +83,14 @@ const INTEGRITY_RULES: readonly IntegrityRule[] = [
     exemptsUpstream: true,
     exemptedBy: 'allowMaintainerScripts',
     isTriggered: (facts) => facts.hasMaintainerScripts !== false,
+  },
+  // Distribution en fin de vie : plus de correctifs de sécurité amont, l'absence de CVE ne rassure pas
+  // (décision du porteur, 2026-12-31). Un fait absent compte comme inconnu.
+  {
+    id: 'distro-eol',
+    verdict: 'review',
+    exemptsUpstream: false,
+    isTriggered: (facts) => facts.distroEndOfLife !== false,
   },
 ];
 

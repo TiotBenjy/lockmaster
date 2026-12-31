@@ -1,3 +1,4 @@
+import { supportedDistro, supportedDistroNames } from './distribution.js';
 import { LockmasterError } from './errors.js';
 import type { RepoFormat } from './signing-key.js';
 
@@ -58,7 +59,7 @@ function list(values: readonly string[], pattern: RegExp, what: string, allowEmp
   }
 }
 
-/** Valide une définition de dépôt ; lève REPO_INVALID au premier écart. */
+/** Valide une définition de dépôt ; lève REPO_INVALID au premier écart, REPO_DISTRO_UNSUPPORTED en dernier. */
 export function validateRepositoryDefinition(definition: RepositoryDefinition): void {
   if (!isRepositoryName(definition.name)) throw invalid('nom non conforme');
   if (!['deb', 'rpm', 'apk'].includes(definition.format)) throw invalid('format inconnu');
@@ -75,6 +76,21 @@ export function validateRepositoryDefinition(definition: RepositoryDefinition): 
   if (definition.archs.includes('all')) throw invalid("« all » n'est pas une architecture de dépôt");
   list(definition.channels, CHANNEL_NAME, 'canal');
   list(definition.allowedNames, NAME_PATTERN, 'motif de nom', true);
+  assertDistroSupported(definition);
+}
+
+/**
+ * Distribution couverte par l'analyse CVE pour ce format (docs/04 §2.4) : sinon chaque paquet du dépôt
+ * finirait en erreur d'analyse (SBOM_DISTRO_UNSUPPORTED). Vérifiée après la forme de la définition.
+ */
+function assertDistroSupported(definition: RepositoryDefinition): void {
+  if (supportedDistro(definition.format, definition.distro) !== undefined) return;
+  const accepted = supportedDistroNames(definition.format).join(', ');
+  throw new LockmasterError(
+    'REPO_DISTRO_UNSUPPORTED',
+    `dépôt : distribution non prise en charge par l'analyse CVE (${JSON.stringify(definition.distro)}) ; ` +
+      `pour ${definition.format}, <nom>-<version numérique> avec un nom parmi : ${accepted}`,
+  );
 }
 
 /** Origin par défaut : unique par dépôt, sans espace. */

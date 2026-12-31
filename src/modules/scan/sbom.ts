@@ -1,3 +1,4 @@
+import { supportedDistro } from '#domain/distribution.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { PackageFormatName } from '#domain/package.js';
 import type { CycloneDxBom, SbomDistro, SbomPackage } from './sbom.types.js';
@@ -7,35 +8,12 @@ import type { CycloneDxBom, SbomDistro, SbomPackage } from './sbom.types.js';
 // paquet source (`upstream`). Aucun composant `operating-system` : la distribution rendue par Grype vient
 // alors du paquet lui-même, ce qui prouve qu'il l'a lu (vérifié dans grype-output.ts).
 
-/**
- * Distributions connues, par format : identifiant (`ID` de /etc/os-release) -> nom rendu par Grype. Liste
- * fermée : pour une distribution qu'il ne connaît pas, Grype sort à 0 sans aucun résultat.
- */
-const DISTROS: Readonly<Record<PackageFormatName, ReadonlyMap<string, string>>> = {
-  deb: new Map([
-    ['debian', 'debian'],
-    ['ubuntu', 'ubuntu'],
-  ]),
-  rpm: new Map([
-    ['rocky', 'rockylinux'],
-    ['almalinux', 'almalinux'],
-    ['rhel', 'redhat'],
-    ['centos', 'centos'],
-    ['fedora', 'fedora'],
-    ['ol', 'oraclelinux'],
-    ['amzn', 'amazonlinux'],
-  ]),
-  apk: new Map([['alpine', 'alpine']]),
-};
-
-/** `<nom>-<version numérique>` : sans version, Grype cherche dans toutes les versions ou dans aucune. */
-const DISTRO_ID = /^([a-z]+)-(\d+(?:\.\d+){0,2})$/;
 const EPOCH_PREFIX = /^(\d+):(.+)$/;
 const PURL = /^pkg:(deb|rpm|apk)\/[^?#]+\?([^#]+)$/;
 
 /** Construit le SBOM d'un paquet ; lève SBOM_DISTRO_UNSUPPORTED si l'analyse CVE ne couvre pas la distribution. */
 export function buildSbom(pkg: SbomPackage, distroId: string): CycloneDxBom {
-  if (readDistro(pkg.format, distroId) === undefined) {
+  if (supportedDistro(pkg.format, distroId) === undefined) {
     throw new LockmasterError(
       'SBOM_DISTRO_UNSUPPORTED',
       `distribution non prise en charge par l'analyse CVE pour ce format (${JSON.stringify(distroId.slice(0, 64))})`,
@@ -55,16 +33,10 @@ export function sbomDistro(sbom: CycloneDxBom): SbomDistro {
   const match = PURL.exec(sbom.components[0].purl);
   const [distroId, ...others] = new URLSearchParams(match?.[2]).getAll('distro');
   if (match !== null && distroId !== undefined && others.length === 0) {
-    const distro = readDistro(match[1] as PackageFormatName, distroId);
+    const distro = supportedDistro(match[1] as PackageFormatName, distroId);
     if (distro !== undefined) return distro;
   }
   throw new LockmasterError('SBOM_INVALID', 'SBOM sans distribution reconnue');
-}
-
-function readDistro(format: PackageFormatName, id: string): SbomDistro | undefined {
-  const [, name = '', version = ''] = DISTRO_ID.exec(id) ?? [];
-  const grypeName = DISTROS[format].get(name);
-  return grypeName === undefined ? undefined : { id, grypeName, version };
 }
 
 /** purl du paquet, chaque champ échappé : aucun ne peut ajouter de qualificatif ni changer la distribution. */

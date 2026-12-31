@@ -106,9 +106,13 @@ Comportements relevés sur Grype 0.120.1 et la base du 2026-12-30, rejoués par 
   - `upstream` : paquet source, sous la forme `openssl@3.0.9-1` (deb), `openssl-3.0.1-43.el9_0.src.rpm` (rpm) ou
     `openssl` (apk). Il est indispensable : les avis visent le paquet source, et sans lui `libssl3` ne donne
     **aucun** résultat.
-- Distributions acceptées (liste fermée, avec une version numérique) : `debian`, `ubuntu` ; `rocky`,
-  `almalinux`, `rhel`, `centos`, `fedora`, `ol`, `amzn` ; `alpine`. Toute autre (`debian-sid`, `alpine-edge`,
-  `centos-stream-9`...) lève `SBOM_DISTRO_UNSUPPORTED`.
+- Distributions acceptées (liste fermée par format, avec une version numérique, `src/domain/distribution.ts`) :
+  `debian`, `ubuntu` (deb) ; `rocky`, `almalinux`, `rhel`, `centos`, `fedora`, `ol`, `amzn` (rpm) ; `alpine` (apk).
+  Toute autre (`debian-sid`, `alpine-edge`, `centos-stream-9`, openSUSE...) est refusée dès la création du dépôt
+  (`REPO_DISTRO_UNSUPPORTED`, `lockmaster repo create`) : sinon chaque paquet du dépôt finirait en erreur
+  d'analyse. Le SBOM la refuse aussi (`SBOM_DISTRO_UNSUPPORTED`) pour un dépôt créé avant ce contrôle.
+  La création ne vérifie que le nom et la forme (version majeure sans zéro en tête) : une version inexistante
+  (`debian-99`) n'est détectée qu'à l'analyse, par la sonde de couverture (`GRYPE_DISTRO_UNKNOWN`).
 - Commande : `grype sbom:<fichier> -o json --by-cve`. Le fichier est écrit par Lockmaster dans un dossier au nom
   aléatoire de `data/tmp`, supprimé ensuite ; aucune donnée de paquet dans les arguments. Isolement : SEC-15.
 - **Piège : Grype sort à 0 avec une liste vide quand il n'a rien pu chercher.** Une liste vide n'est donc
@@ -128,10 +132,12 @@ Comportements relevés sur Grype 0.120.1 et la base du 2026-12-30, rejoués par 
 - Fin de vie : `VulnReport.distroEndOfLife` reprend l'alerte `distro-eol` de Grype, avec ou sans correspondance
   (relevée pour `alpine-3.20`, `debian-9`, `debian-10`, `debian-11`, `amzn-2`). Un autre type d'alerte fait échouer
   l'analyse. L'absence d'alerte ne prouve pas que la distribution est maintenue : `centos-7` n'est pas signalée.
-  Le client signale, il ne décide pas.
+  Le client signale, la politique décide : la règle intégrée `distro-eol` met en revue tout paquet d'une
+  distribution en fin de vie, même sans CVE (décision du porteur, 2026-12-31 ; §3).
 - Constats sans CVE : quand l'avis n'en cite pas, le constat porte l'identifiant de l'avis (`FEDORA-...`, une partie
-  des `ALAS...` d'Amazon). KEV et EPSS sont indexés par CVE : ils ne peuvent pas s'y appliquer, et une règle `in_kev`
-  ou `epss_*` ne se déclenche jamais sur eux. Restent la sévérité et l'état du correctif.
+  des `ALAS...` d'Amazon). KEV et EPSS sont indexés par CVE : ils ne peuvent pas s'y appliquer, et ces faits restent
+  inconnus (`null`) sur ces constats. Comme tout fait manquant, une règle `in_kev` ou `epss_*` qui ne se
+  déclencherait que faute de lui donne `review` au lieu de son verdict (`block` compris), jamais `allow` (§3).
 - Lecture zod stricte sur les champs utilisés : un identifiant, une sévérité ou un état de correctif inconnu fait
   échouer l'analyse (`GRYPE_BAD_OUTPUT`). Chaque vulnérabilité donne un constat : sévérité **de la distribution**
   (elle connaît ses correctifs rétroportés), score CVSS le plus haut entre distribution et NVD (CVSS 2 seulement
@@ -180,6 +186,8 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #   version-jump     version > dernière version amont connue du même nom     -> review
   #   maintainer-scripts upload avec scripts mainteneur (ou non inventoriés)   -> review
   #                    seule exception : allow_maintainer_scripts du dépôt (ci-dessous)
+  #   distro-eol       distribution en fin de vie selon l'analyse CVE (ou non
+  #                    établi), même sans CVE ; jamais exemptée               -> review
 waivers_apply_to: [warn, review, block]   # un waiver actif neutralise la règle pour ce CVE
 sla:                          # délais de traitement de la file de revue
   review_hours: 72
@@ -200,13 +208,20 @@ Faits supplémentaires calculés pour les règles intégrées (SEC-02) : `is_new
 `name_allowed` (motifs `repository.allowed_names`), `epoch_changed`, `shadows` (liste des noms visés
 par `Obsoletes`/`Replaces`/`Provides`/`Conflicts`/`Breaks`/`install_if`), `essential`, `has_setuid`,
 `sensitive_paths` (entrées du contenu sous les chemins listés pour `sensitive-content`),
-`exceeds_upstream_version`. Les paquets importés depuis un amont signé (`origin: import|mirror`)
+`exceeds_upstream_version`, `distro_end_of_life` (`VulnReport.distroEndOfLife`, absent = inconnu). Les paquets importés depuis un amont signé (`origin: import|mirror`)
 sont exemptés de `protected-name`, `version-jump` et `maintainer-scripts` (c'est leur nature) ; une
 origine inconnue n'est jamais exemptée. Les règles intégrées ne lisent ni le document ni les waivers :
 ni une politique de dépôt, ni un document propre rattaché par `repository.policy_id` ne peuvent donc les
 écarter. La seule exception est `overrides.repos.<dépôt>.allow_maintainer_scripts: true`, accordée
 explicitement à un dépôt (la modification de politique qui la pose passe par les 4 yeux, SEC-18) ; elle
 n'existe pas au niveau global.
+
+Waivers et 4 yeux : un waiver créé par le compte qui a déposé le paquet évalué (fait `uploaded_by`) ne
+neutralise rien pour ce paquet, sinon un maintainer qui cumule `pkg:upload` et `waiver:manage` approuverait
+seul sa propre version. Un déposant inconnu ou un waiver sans auteur compte comme le même compte. Un
+paquet de miroir planifié, sans déposant, accepte tout waiver ; un envoi ou un import sans déposant n'en
+accepte aucun. Le réglage `review.allow_self_approval` à 1 (instance mono-utilisateur, audité) lève cette
+restriction, comme les autres 4 yeux.
 
 `vuln_id` et les waivers portent l'identifiant tel que Grype le rend avec `--by-cve` (le CVE quand il
 existe, sinon l'identifiant de l'avis) ; la comparaison ignore la casse mais ne connaît pas les alias
@@ -238,6 +253,33 @@ Malware : rejet **non levable** (seule action : suppression).
 - 4 yeux : celui qui a uploadé/demandé ne peut pas approuver ; trigger SQL `decision_four_eyes`
   et CHECK de `promotion_request` (`docs/05`) + vérification applicative + tests.
 - SLA : notification quand un paquet dépasse `review_hours`.
+
+Mise en oeuvre (M4, API ; la page vient avec les sessions de M6) : `src/modules/pipeline/review.ts`
+et `waivers.ts`, routes de `docs/06` §2.
+- La file est triée par entrée dans l'état (`sort=age`) ou par sévérité la plus haute puis ancienneté
+  (`sort=severity`). L'échéance vaut l'entrée dans la file plus `sla.review_hours` de la politique du
+  dépôt. Les constats viennent de la dernière analyse `grype`, les scripts mainteneur du champ
+  `maintainerScripts` du résumé de la dernière analyse `format`, les règles déclenchées du champ
+  `triggered` (`[{ruleId, vulnIds}]`) du résumé de la dernière analyse `policy` : le pipeline les y écrit.
+- Une décision sur un paquet `pending_review` donne `human_allow` ou `human_block`. Sur un rejet de cause
+  `policy` ou `human`, `allow` lève le blocage (`lift_block`, retour en revue, décision `review`). Toute
+  autre situation (rejet `malware` ou `format`, paquet hors revue) est refusée : `REVIEW_NOT_DECIDABLE`.
+- 4 yeux vérifiés avant la base (`REVIEW_FOUR_EYES`), y compris par un jeton du déposant ; les triggers
+  `decision_four_eyes` et `decision_four_eyes_lift` les imposent aussi. Le déposant peut bloquer son
+  propre paquet. Le réglage audité `review.allow_self_approval` (instance mono-utilisateur) lève les deux.
+- Une approbation ajoute le paquet au premier canal du dépôt et met en file sa publication, dans la
+  transaction de la décision (`admission.ts`, même chemin que le pipeline).
+- Waiver : identifiant ASCII (famille en majuscules, tiret, puis `[A-Za-z0-9:._-]`), périmètre paquet
+  et/ou dépôt (global : rôle global), justification de 20 caractères au moins, expiration obligatoire,
+  future et au plus un an plus tard. Jamais supprimé : révoqué (`revoked_at`) ou expiré, il n'est plus
+  actif. Créé avec une décision, il vaut pour le dépôt du paquet, demande aussi `waiver:manage`, ne se
+  joint qu'à un verdict `allow` et jamais par le déposant du paquet (`REVIEW_FOUR_EYES`, quel que soit le
+  verdict). Le moteur ignore de toute façon un waiver créé par le déposant du paquet évalué (§3).
+  Création, révocation et décision sont auditées dans leur transaction (`waiver.create`,
+  `waiver.revoke`, `pkg.state`).
+- SLA : `serve` relève chaque heure les paquets en retard et les journalise (`event`
+  `review.sla_exceeded`), en attendant les notifications de M8 qui s'y brancheront
+  (`reportOverdueReviews`).
 
 ## 5. Re-matching quotidien
 

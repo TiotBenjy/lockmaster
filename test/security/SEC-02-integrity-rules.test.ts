@@ -125,6 +125,24 @@ describe('SEC-02 : règles d intégrité de la flotte non désactivables', () =>
     );
   });
 
+  it('un paquet d une distribution en fin de vie (ou inconnue) va au moins en revue, quelle que soit l origine', () => {
+    const endOfLife = fc.constantFrom<boolean | null>(true, null);
+    fc.assert(
+      fc.property(policyArbitrary, factsArbitrary, waiversArbitrary, endOfLife, (policy, pkg, waivers, eol) => {
+        const result = evaluate(
+          policy,
+          [finding({ severity: 'critical' })],
+          { ...pkg, distroEndOfLife: eol },
+          waivers,
+          NOW,
+        );
+        expect(rank(result.verdict)).toBeGreaterThanOrEqual(rank('review'));
+        expect(result.triggered.map(({ ruleId }) => ruleId)).toContain('distro-eol');
+      }),
+      RUNS,
+    );
+  });
+
   it.each([...INTEGRITY_RULE_IDS])('l identifiant %s est réservé : ni redéfini, ni désactivé', (id) => {
     const softened = { id, when: { severity: ['low'] }, verdict: 'allow' };
     const override = (content: unknown) => ({ ...DEFAULT_POLICY, overrides: { repos: { [REPO]: content } } });
