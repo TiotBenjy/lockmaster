@@ -1,3 +1,5 @@
+import type { AuditRecorder } from '#audit/types.js';
+import type { Db } from '#db/connection.js';
 import type { Clock, RandomSource } from '#domain/ports.js';
 import type { Logger } from '#log';
 
@@ -16,6 +18,11 @@ export interface GrypeDatabaseOptions {
   readonly maxDbAgeMs: number;
   /** Adresse https des bases (scanners.grype.db_update_url), seule adresse que Grype contacte. */
   readonly dbUpdateUrl: string;
+  /** Certificat d'autorité pour joindre cette adresse (scanners.grype.db_ca_cert), magasin système sinon. */
+  readonly dbCaCert?: string;
+  /** État `feed_state` de la base installée et audit de la bascule (invariant 9). */
+  readonly db: Db;
+  readonly recorder: AuditRecorder;
   readonly clock: Clock;
   readonly random: RandomSource;
   readonly logger: Logger;

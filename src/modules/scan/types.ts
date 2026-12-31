@@ -89,6 +89,8 @@ export interface GrypeOptions {
   readonly maxOutputBytes?: number;
   /** Adresse https des bases, contactée par `db update` seulement (adresse par défaut de Grype sinon). */
   readonly dbUpdateUrl?: string;
+  /** Certificat d'autorité (chemin absolu) pour cette adresse, passé à `db update` seulement. */
+  readonly dbCaCert?: string;
   readonly clock: Clock;
   readonly random: RandomSource;
 }

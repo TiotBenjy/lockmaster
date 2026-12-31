@@ -158,7 +158,8 @@ timeout    = "300s"               # analyse complète, entre 1s et 1h
 max_db_age = "5d"                 # base plus vieille : analyse en échec (fail closed) ; entre 1h et 90d
 auto_update = true                # false en air-gap : utiliser `lockmaster feeds import`
 db_update_url = "https://grype.anchore.io/databases"   # https seulement ; seule adresse contactée par Grype (job feeds.refresh)
-update_timeout = "30m"            # mise à jour de la base, téléchargement compris ; entre 1m et 6h
+db_ca_cert = ""                   # certificat d'autorité pour db_update_url (proxy TLS) ; vide = magasin du système
+update_timeout = "30m"            # mise à jour de la base, téléchargement compris ; entre 1m et 2h
 
 [feeds]
 offline  = false

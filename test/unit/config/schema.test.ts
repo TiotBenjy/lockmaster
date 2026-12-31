@@ -97,7 +97,8 @@ describe('validation', () => {
     ['dossier de base grype vide', { scanners: { grype: { db_dir: '' } } }],
     ['adresse des bases grype en http', { scanners: { grype: { db_update_url: 'http://grype.example/db' } } }],
     ['délai de mise à jour grype sous une minute', { scanners: { grype: { update_timeout: '30s' } } }],
-    ['délai de mise à jour grype au-delà de six heures', { scanners: { grype: { update_timeout: '7h' } } }],
+    ['délai de mise à jour grype au-delà de deux heures', { scanners: { grype: { update_timeout: '3h' } } }],
+    ['certificat de la base grype en chemin relatif', { scanners: { grype: { db_ca_cert: 'ca.crt' } } }],
     ['segment .. dans data_dir', { server: { ...MINIMAL.server, data_dir: '/var/lib/x/../lockmaster' } }],
     ['segment .. dans un chemin de fichier', { security: { master_key_file: '/etc/lockmaster/../master.key' } }],
   ])('refuse : %s', (_label, patch) => {

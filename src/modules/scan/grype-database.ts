@@ -1,5 +1,8 @@
+import { existsSync } from 'node:fs';
 import { lstat, mkdir, open, readdir, readlink, rename, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { feedState, putFeedState } from '#db/repos/feeds.js';
+import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { VulnDatabaseUpdater } from './feeds/types.js';
 import { assertUsable } from './grype.js';
@@ -8,20 +11,40 @@ import { parseDbStatus } from './grype-output.js';
 import { createGrypeRunner } from './grype-process.js';
 import type { GrypeRunner, VulnDatabase } from './types.js';
 
-// Mise à jour de la base Grype (docs/04 §6, SEC-15), appelée par le job feeds.refresh seulement. Grype
+// Mise à jour de la base Grype (docs/04 §6, SEC-15), appelée par le job grype.db_update seulement. Grype
 // télécharge dans une génération neuve (`gen-<32 hex>`), `grype db status` la vérifie hors réseau, puis le
 // lien `current` bascule d'un seul `rename` : une analyse voit l'ancienne base ou la nouvelle, jamais un
-// mélange en cours d'écriture. Tout échec supprime la génération neuve et garde la base en place.
+// mélange en cours d'écriture. Tout échec avant la bascule supprime la génération neuve et garde la base en
+// place. La bascule est ensuite enregistrée (`feed_state` `grype` et audit) dans une transaction.
 // Les noms du dossier sont tous produits ici : aucun ne vient de Grype ni de l'extérieur.
 
 const CURRENT = 'current';
 const GENERATION = /^gen-[0-9a-f]{32}$/;
 /** Lien temporaire laissé par une bascule interrompue entre `symlink` et `rename`. */
 const PENDING_LINK = /^current\.next-[0-9a-f]{32}$/;
+/** Nom de la base dans `feed_state` et cible de son audit. */
+export const GRYPE_FEED_NAME = 'grype';
 
 /** Dossier de la base installée, à donner comme `GrypeOptions.dbDir` au client d'analyse. */
 export function currentDatabaseDir(rootDir: string): string {
   return join(rootDir, CURRENT);
+}
+
+/** Vrai si une base a déjà été installée (lien `current` présent). */
+export function isDatabaseInstalled(rootDir: string): boolean {
+  return existsSync(currentDatabaseDir(rootDir));
+}
+
+/** Version enregistrée dans `feed_state` : schéma et date de construction, comme le nom des archives de Grype. */
+function databaseVersion(database: VulnDatabase): string {
+  return `${database.schemaVersion} ${database.builtAt.toISOString()}`;
+}
+
+/** Date de construction relue dans `feed_state`, ou null si elle manque ou est illisible. */
+function recordedBuiltAt(version: string | null | undefined): Date | null {
+  const builtAt = new Date(version?.split(' ')[1] ?? '');
+  if (Number.isNaN(builtAt.getTime())) return null;
+  return builtAt;
 }
 
 const layoutInvalid = (reason: string) =>
@@ -31,16 +54,44 @@ export function createGrypeDatabaseUpdater(options: GrypeDatabaseOptions): VulnD
   const runner = createGrypeRunner({ ...options, dbDir: options.rootDir });
   const randomHex = () => Buffer.from(options.random.bytes(16)).toString('hex');
 
-  async function install(generation: string, previous: VulnDatabase | null, signal?: AbortSignal) {
+  /**
+   * Plancher de l'anti-retour : la date de la base en place, et celle enregistrée à la dernière bascule
+   * (sans quoi une base en place illisible laisserait passer n'importe quelle base).
+   */
+  async function rollbackFloor(installed: string | null, signal?: AbortSignal): Promise<Date | null> {
+    const recorded = recordedBuiltAt(feedState(options.db, GRYPE_FEED_NAME)?.version);
+    const current = installed === null ? null : await builtAt(runner, options, installed, signal);
+    if (recorded === null) return current;
+    if (current === null) return recorded;
+    return current > recorded ? current : recorded;
+  }
+
+  async function install(generation: string, floor: Date | null, signal?: AbortSignal) {
     const cacheDir = join(options.rootDir, generation);
     const deadline = performance.now() + options.timeoutMs;
     await runner.run({ kind: 'db-update', cacheDir }, deadline, signal);
     const database = parseDbStatus(await runner.run({ kind: 'db-status', cacheDir }, deadline, signal));
     assertUsable(database, options);
     // Une base plus ancienne que celle en place viendrait d'une source rejouée ou altérée.
-    const isRollback = previous !== null && database.builtAt < previous.builtAt;
+    const isRollback = floor !== null && database.builtAt < floor;
     if (isRollback) throw new LockmasterError('GRYPE_DB_ROLLBACK', 'base Grype plus ancienne que celle en place');
     return database;
+  }
+
+  function recordSwitch(database: VulnDatabase, generation: string): void {
+    const now = options.clock.now().getTime();
+    const version = databaseVersion(database);
+    tx(options.db, (t) => {
+      putFeedState(t, { name: GRYPE_FEED_NAME, version, fetchedAt: now, sha256: null });
+      options.recorder.record(t, {
+        at: now,
+        actor: 'system',
+        ip: null,
+        action: 'feeds.refresh',
+        target: GRYPE_FEED_NAME,
+        details: { schemaVersion: database.schemaVersion, builtAt: database.builtAt.toISOString(), generation },
+      });
+    });
   }
 
   return {
@@ -49,21 +100,25 @@ export function createGrypeDatabaseUpdater(options: GrypeDatabaseOptions): VulnD
       await mkdir(options.rootDir, { recursive: true, mode: 0o750 });
       const installed = await installedGeneration(options.rootDir);
       await removeGenerationsExcept(options.rootDir, installed);
-      const previous = installed === null ? null : await builtDatabase(runner, options, installed, signal);
+      const floor = await rollbackFloor(installed, signal);
       const generation = `gen-${randomHex()}`;
       await mkdir(join(options.rootDir, generation), { mode: 0o750 });
+      let database: VulnDatabase;
       try {
-        const database = await install(generation, previous, signal);
+        database = await install(generation, floor, signal);
         await switchCurrent(options.rootDir, generation, randomHex());
-        options.logger.info({
-          event: 'grype.db_updated',
-          schemaVersion: database.schemaVersion,
-          builtAt: database.builtAt.toISOString(),
-        });
       } catch (error) {
         await rm(join(options.rootDir, generation), { recursive: true, force: true });
         throw error;
       }
+      // Après la bascule, la génération neuve est celle de `current` : elle n'est plus jamais supprimée ici.
+      await fsyncDirectory(options.rootDir);
+      recordSwitch(database, generation);
+      options.logger.info({
+        event: 'grype.db_updated',
+        schemaVersion: database.schemaVersion,
+        builtAt: database.builtAt.toISOString(),
+      });
       // Une analyse lancée avant la bascule garde ses fichiers ouverts : supprimer l'ancienne base ne la gêne pas.
       await removeGenerationsExcept(options.rootDir, generation);
     },
@@ -85,16 +140,16 @@ async function installedGeneration(rootDir: string): Promise<string | null> {
 }
 
 /** Date de la base en place, sans exiger qu'elle soit encore fraîche ; null si elle est illisible. */
-async function builtDatabase(
+async function builtAt(
   runner: GrypeRunner,
   options: GrypeDatabaseOptions,
   generation: string,
   signal?: AbortSignal,
-): Promise<VulnDatabase | null> {
+): Promise<Date | null> {
   const cacheDir = join(options.rootDir, generation);
   try {
     const output = await runner.run({ kind: 'db-status', cacheDir }, performance.now() + options.timeoutMs, signal);
-    return parseDbStatus(output);
+    return parseDbStatus(output).builtAt;
   } catch (error) {
     if (signal?.aborted) throw error;
     return null;
@@ -114,6 +169,10 @@ async function switchCurrent(rootDir: string, generation: string, suffix: string
   const pending = join(rootDir, `${CURRENT}.next-${suffix}`);
   await symlink(generation, pending);
   await rename(pending, currentDatabaseDir(rootDir));
+}
+
+/** Rend la bascule durable : le `rename` est écrit sur disque avant d'être enregistré en base. */
+async function fsyncDirectory(rootDir: string): Promise<void> {
   const directory = await open(rootDir, 'r');
   try {
     await directory.sync();

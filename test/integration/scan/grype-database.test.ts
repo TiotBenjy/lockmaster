@@ -12,8 +12,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import type { AuditRecorder } from '#audit/types.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { all, qb } from '#db/query.js';
+import { feedState } from '#db/repos/feeds.js';
 import { createGrypeScanner } from '#scan/grype.js';
-import { createGrypeDatabaseUpdater, currentDatabaseDir } from '#scan/grype-database.js';
+import { createGrypeDatabaseUpdater, currentDatabaseDir, isDatabaseInstalled } from '#scan/grype-database.js';
 import type { GrypeDatabaseOptions } from '#scan/grype-database.types.js';
 import { describeVulnDatabaseUpdaterContract } from '#test/contracts/vuln-database-updater.contract.js';
 import { FakeClock } from '#test/fakes/clock.js';
@@ -35,14 +41,20 @@ const GENERATION = /^gen-[0-9a-f]{32}$/;
 const root = mkdtempSync(join(tmpdir(), 'lockmaster-grype-db-'));
 const workDir = join(root, 'tmp');
 let dbDir: string;
+let db: Db;
 let testIndex = 0;
 
 beforeEach(() => {
   testIndex++;
   dbDir = join(root, `vulndb-${testIndex}`);
   mkdirSync(workDir, { recursive: true });
+  db = openDatabase(':memory:', { create: true });
+  migrateDatabase(db, NOW.getTime());
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  db.close();
+});
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 function dbStatus(built: string, valid = true): string {
@@ -63,12 +75,20 @@ function setup(scenario: FakeGrypeScenario, patch: Partial<GrypeDatabaseOptions>
     timeoutMs: 20_000,
     maxDbAgeMs: 5 * DAY,
     dbUpdateUrl: PINNED_URL,
+    db,
+    recorder: new SqliteAuditLog(db),
     clock: new FakeClock(NOW),
     random: new FakeRandom(`grype-db-${testIndex}-${fake.binary}`),
     logger,
     ...patch,
   });
   return { updater, calls: fake.calls, logs };
+}
+
+/** Entrées d'audit de la base Grype : détails de chaque bascule enregistrée. */
+function grypeAudits(): unknown[] {
+  const query = qb.selectFrom('audit_event').select(['details']).where('action', '=', 'feeds.refresh');
+  return all(db, query.where('target', '=', 'grype')).map((row) => JSON.parse(row.details));
 }
 
 async function codeOf(action: () => Promise<unknown>): Promise<string> {
@@ -118,6 +138,19 @@ describe('mise à jour de la base Grype : bascule', () => {
     expect(generations()).toEqual([second]);
   });
 
+  it('enregistre la bascule : état grype dans feed_state et audit dans la même transaction', async () => {
+    await setup(INSTALLS_FRESH).updater.update();
+    expect(feedState(db, 'grype')).toEqual({
+      name: 'grype',
+      version: 'v6.1.11 2026-12-30T06:20:26.000Z',
+      fetchedAt: NOW.getTime(),
+      sha256: null,
+    });
+    expect(grypeAudits()).toEqual([
+      { schemaVersion: 'v6.1.11', builtAt: '2026-12-30T06:20:26.000Z', generation: installedGeneration() },
+    ]);
+  });
+
   it('journalise la base installée', async () => {
     const { updater, logs } = setup(INSTALLS_FRESH);
     await updater.update();
@@ -160,6 +193,16 @@ describe('mise à jour de la base Grype : échecs (base en place gardée)', () =
     expect(await codeOf(() => setup(scenario).updater.update())).toBe(expected);
     expect(installedGeneration()).toBe(before);
     expect(generations()).toEqual([before]);
+    expect(grypeAudits()).toHaveLength(1);
+  });
+
+  it('base en place illisible : la date enregistrée à la dernière bascule sert de plancher (GRYPE_DB_ROLLBACK)', async () => {
+    await setup(INSTALLS_FRESH).updater.update();
+    const before = installedGeneration();
+    rmSync(join(dbDir, before, 'status.json'));
+    const older = setup({ update: { installs: dbStatus('2026-12-29T00:00:00Z') } });
+    expect(await codeOf(() => older.updater.update())).toBe('GRYPE_DB_ROLLBACK');
+    expect(installedGeneration()).toBe(before);
   });
 
   it('délai dépassé -> GRYPE_TIMEOUT, base en place gardée', async () => {
@@ -170,11 +213,39 @@ describe('mise à jour de la base Grype : échecs (base en place gardée)', () =
     expect(generations()).toEqual([before]);
   });
 
-  it('première installation en échec : ni lien current ni génération', async () => {
+  it('première installation en échec : ni lien current ni génération ni audit', async () => {
     const { updater } = setup({ update: { exitCode: 1 } });
     expect(await codeOf(() => updater.update())).toBe('GRYPE_FAILED');
-    expect(existsSync(currentDatabaseDir(dbDir))).toBe(false);
+    expect(isDatabaseInstalled(dbDir)).toBe(false);
     expect(generations()).toEqual([]);
+    expect(grypeAudits()).toEqual([]);
+    expect(feedState(db, 'grype')).toBeUndefined();
+  });
+
+  it('enregistrement de la bascule en échec : la mise à jour échoue, rien n est enregistré', async () => {
+    const recorder: AuditRecorder = {
+      record() {
+        throw new Error('base indisponible');
+      },
+    };
+    const { updater } = setup(INSTALLS_FRESH, { recorder });
+    await expect(updater.update()).rejects.toThrow('base indisponible');
+    expect(feedState(db, 'grype')).toBeUndefined();
+  });
+
+  it('les fichiers temporaires d une mise à jour interrompue ne restent nulle part', async () => {
+    const { updater } = setup({ update: { writesTemp: 4096, hang: true } }, { timeoutMs: 1000 });
+    expect(await codeOf(() => updater.update())).toBe('GRYPE_TIMEOUT');
+    expect(generations()).toEqual([]);
+    expect(readdirSync(workDir).filter((name) => !name.startsWith('fake-grype-'))).toEqual([]);
+  });
+
+  it('les fichiers temporaires de db update vont dans la génération et sont supprimés après succès', async () => {
+    const { updater, calls } = setup({ update: { installs: FRESH, writesTemp: 4096 } });
+    await updater.update();
+    const installed = installedGeneration();
+    expect(calls()[0]?.env).toMatchObject({ TMPDIR: join(dbDir, installed, '.download') });
+    expect(readdirSync(join(dbDir, installed))).not.toContain('.download');
   });
 });
 
@@ -226,6 +297,15 @@ describe('mise à jour de la base Grype : isolement (SEC-15)', () => {
       expect(update?.env[name], name).toBe(update?.cwd);
     }
     expect(update?.cwdEntries).toEqual([]);
+  });
+
+  it('le certificat d autorité configuré ne va qu à db update', async () => {
+    const caFile = '/etc/lockmaster/grype-ca.crt';
+    const { updater, calls } = setup(INSTALLS_FRESH, { dbCaCert: caFile });
+    await updater.update();
+    const [update, status] = calls();
+    expect(update?.env).toMatchObject({ GRYPE_DB_CA_CERT: caFile });
+    expect(status?.env).not.toHaveProperty('GRYPE_DB_CA_CERT');
   });
 
   it('la vérification de la génération neuve se fait sans réseau', async () => {

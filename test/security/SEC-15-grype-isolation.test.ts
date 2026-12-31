@@ -2,6 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import { openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
 import { createGrypeScanner } from '#scan/grype.js';
 import { createGrypeDatabaseUpdater, currentDatabaseDir } from '#scan/grype-database.js';
 import { FakeClock } from '#test/fakes/clock.js';
@@ -89,8 +92,12 @@ describe('SEC-15 : mise à jour de la base Grype, seul appel réseau', () => {
     const clock = new FakeClock(new Date('2026-12-31T00:00:00Z'));
     const fake = installFakeGrype(root, { update: { installs: status }, scan: { stdout: grypeOutput('deb') } });
     const options = { binary: fake.binary, workDir, maxDbAgeMs: 5 * 24 * 3600 * 1000, clock };
+    const db = openDatabase(':memory:', { create: true });
+    migrateDatabase(db, clock.now().getTime());
     const updater = createGrypeDatabaseUpdater({
       ...options,
+      db,
+      recorder: new SqliteAuditLog(db),
       rootDir: updateRoot,
       timeoutMs: 20_000,
       dbUpdateUrl: 'https://grype.anchore.io/databases',
@@ -111,5 +118,6 @@ describe('SEC-15 : mise à jour de la base Grype, seul appel réseau', () => {
     for (const name of ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY']) expect(update?.env).not.toHaveProperty(name);
     expect(fake.calls().filter((call) => call.args[1] === 'update')).toHaveLength(1);
     expect(scan?.env).toMatchObject({ GRYPE_DB_AUTO_UPDATE: 'false', HTTPS_PROXY: DEAD_PROXY });
+    db.close();
   });
 });

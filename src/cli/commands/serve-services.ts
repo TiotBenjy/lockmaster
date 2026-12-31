@@ -27,10 +27,16 @@ import {
 import { KeyedLocks } from '#publish/locks.js';
 import type { PublishDeps } from '#publish/types.js';
 import type { VerifyDeps } from '#publish/verify.types.js';
+import {
+  createVulnDatabaseSchedule,
+  GRYPE_DB_UPDATE_JOB_KIND,
+  grypeDbUpdateJobHandler,
+} from '#scan/feeds/grype-job.js';
 import { FEEDS_REFRESH_JOB_KIND } from '#scan/feeds/job.js';
 import { createFeedsRefresh } from '#scan/feeds/service.js';
-import type { FeedsJobDeps, VulnDatabaseUpdater } from '#scan/feeds/types.js';
+import type { FeedsJobDeps, VulnDatabaseSchedule } from '#scan/feeds/types.js';
 import { createGrypeDatabaseUpdater } from '#scan/grype-database.js';
+import type { GrypeDatabaseOptions } from '#scan/grype-database.types.js';
 import type { SignerClient } from '#signer-client/client.js';
 import { createDiskSpace } from '#storage/disk-space.js';
 import { FsBlobs } from '#storage/fs-blobs.js';
@@ -61,25 +67,48 @@ function formatLimits(config: Config): FormatLimits {
   };
 }
 
+interface GrypeDatabaseLane {
+  readonly schedule: VulnDatabaseSchedule;
+  readonly runner: JobRunner;
+}
+
 /**
- * Mise à jour de la base Grype par le job feeds.refresh (SEC-15) : absente si `scanners.grype.auto_update`
- * est faux ou en mode hors ligne, la base venant alors d'un import.
+ * Mise à jour de la base Grype (SEC-15) : job grype.db_update mis en file par feeds.refresh et traité par son
+ * propre exécuteur, pour qu'un long téléchargement ne retarde pas la publication. Absente si
+ * `scanners.grype.auto_update` est faux ou en mode hors ligne, la base venant alors d'un import.
  */
-function grypeDatabaseUpdater(deps: Deps): VulnDatabaseUpdater | undefined {
-  const { config } = deps;
+function grypeDatabaseLane(deps: Deps, db: Db, recorder: SqliteAuditLog, newId: () => string) {
+  const { config, clock, logger } = deps;
   const { grype } = config.scanners;
   if (!grype.auto_update || config.feeds.offline) return undefined;
-  return createGrypeDatabaseUpdater({
+  const updaterOptions: GrypeDatabaseOptions = {
     binary: grype.binary,
     rootDir: grype.db_dir,
     workDir: join(config.server.data_dir, 'tmp'),
     timeoutMs: grype.update_timeout,
     maxDbAgeMs: grype.max_db_age,
     dbUpdateUrl: grype.db_update_url,
-    clock: deps.clock,
+    db,
+    recorder,
+    clock,
     random: deps.random,
-    logger: deps.logger,
+    logger,
+  };
+  const hasCaCertificate = grype.db_ca_cert !== '';
+  const updater = createGrypeDatabaseUpdater(
+    hasCaCertificate ? { ...updaterOptions, dbCaCert: grype.db_ca_cert } : updaterOptions,
+  );
+  const handlers = { [GRYPE_DB_UPDATE_JOB_KIND]: grypeDbUpdateJobHandler({ updater, logger }) };
+  const runner = new JobRunner({ db, clock, logger, handlers });
+  const schedule = createVulnDatabaseSchedule({
+    db,
+    clock,
+    newId,
+    rootDir: grype.db_dir,
+    notify: () => runner.notify(),
   });
+  const lane: GrypeDatabaseLane = { schedule, runner };
+  return lane;
 }
 
 export function createServeServices(
@@ -137,9 +166,9 @@ export function createServeServices(
       timeoutMs: config.feeds.timeout,
     },
   };
-  const vulnDatabase = grypeDatabaseUpdater(deps);
+  const grypeLane = grypeDatabaseLane(deps, db, recorder, newId);
   const feeds = createFeedsRefresh({
-    jobDeps: vulnDatabase === undefined ? feedsJobDeps : { ...feedsJobDeps, vulnDatabase },
+    jobDeps: grypeLane === undefined ? feedsJobDeps : { ...feedsJobDeps, vulnDatabase: grypeLane.schedule },
     newId,
     refreshAt: parseDailyTime(config.feeds.refresh_at),
     notifyJobs: () => jobs.notify(),
@@ -209,6 +238,7 @@ export function createServeServices(
     access,
     api,
     jobs,
+    grypeJobs: grypeLane?.runner,
     startTargetChecks() {
       checkTimer = setInterval(enqueueTargetChecks, config.publish.verify_interval);
       checkTimer.unref();

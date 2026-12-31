@@ -171,10 +171,13 @@ const grype = z.strictObject({
   auto_update: z.boolean().default(true),
   // Adresse par défaut de Grype 0.120.1 (`grype config`) : seule adresse que Grype contacte, par `db update`.
   db_update_url: httpUrl({ httpsOnly: true }).default('https://grype.anchore.io/databases'),
-  // Téléchargement et décompression de la base (plusieurs Gio une fois décompressée).
+  // Certificat d'autorité pour joindre db_update_url (proxy TLS d'entreprise) ; vide = magasin du système.
+  db_ca_cert: path(),
+  // Téléchargement et décompression de la base (plusieurs Gio une fois décompressée), par un exécuteur de
+  // jobs à part : la borne évite qu'une mise à jour bloquée ne retienne ce job plus de deux heures.
   update_timeout: duration('30m').refine(
-    (ms) => ms >= 60_000 && ms <= 6 * HOUR_MS,
-    'délai de mise à jour grype entre 1m et 6h',
+    (ms) => ms >= 60_000 && ms <= 2 * HOUR_MS,
+    'délai de mise à jour grype entre 1m et 2h',
   ),
 });
 

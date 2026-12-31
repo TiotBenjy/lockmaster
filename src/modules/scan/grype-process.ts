@@ -23,14 +23,21 @@ const MAX_CAUSE_LENGTH = 2048;
  * `db update` seulement, dans le job feeds.refresh ; l'analyse a la mise à jour automatique coupée.
  */
 export const DEFAULT_DB_UPDATE_URL = 'https://grype.anchore.io/databases';
+/** Dossier des fichiers temporaires de `db update`, dans la génération téléchargée. */
+const DOWNLOAD_TEMP_DIR = '.download';
 /** Nom qu'aucune base ne contient : seule compte la présence de la distribution. */
 const COVERAGE_PROBE_PACKAGE = 'lockmaster-coverage-probe';
 
 const aborted = () => new LockmasterError('GRYPE_ABORTED', 'analyse annulée');
 
 export function createGrypeRunner(options: GrypeOptions): GrypeRunner {
-  const paths = { binary: options.binary, db_dir: options.dbDir, 'dossier de travail': options.workDir };
-  for (const [label, path] of Object.entries(paths)) {
+  const paths: Array<readonly [string, string]> = [
+    ['binary', options.binary],
+    ['db_dir', options.dbDir],
+    ['dossier de travail', options.workDir],
+  ];
+  if (options.dbCaCert !== undefined) paths.push(['db_ca_cert', options.dbCaCert]);
+  for (const [label, path] of paths) {
     if (!isAbsolute(path))
       throw new LockmasterError('GRYPE_CONFIG_INVALID', `Grype : chemin absolu attendu (${label})`);
   }
@@ -43,7 +50,7 @@ export function createGrypeRunner(options: GrypeOptions): GrypeRunner {
       if (signal?.aborted) throw aborted();
       const callDir = join(options.workDir, Buffer.from(options.random.bytes(16)).toString('hex'));
       const isolatedDir = join(callDir, 'empty');
-      const tempDir = join(callDir, 'tmp');
+      const tempDir = temporaryDirFor(command, callDir);
       await mkdir(options.workDir, { recursive: true, mode: 0o750 });
       await mkdir(callDir, { mode: 0o700 });
       try {
@@ -53,6 +60,7 @@ export function createGrypeRunner(options: GrypeOptions): GrypeRunner {
         const env = environmentFor(command, { options, dbUpdateUrl, isolatedDir, tempDir });
         return await execute(options, args, { cwd: isolatedDir, env, deadline, signal });
       } finally {
+        await rm(tempDir, { recursive: true, force: true });
         await rm(callDir, { recursive: true, force: true });
       }
     },
@@ -70,6 +78,16 @@ async function commandArguments(command: GrypeCommand, callDir: string): Promise
     case 'db-update':
       return ['db', 'update'];
   }
+}
+
+/**
+ * Fichiers temporaires de Grype. Ceux de `db update` (archive de plusieurs centaines de Mio) vont dans la
+ * génération téléchargée : après un arrêt brutal de l'application, ils partent avec elle au nettoyage des
+ * générations, au lieu de rester dans `data/tmp`.
+ */
+function temporaryDirFor(command: GrypeCommand, callDir: string): string {
+  if (command.kind === 'db-update') return join(command.cacheDir, DOWNLOAD_TEMP_DIR);
+  return join(callDir, 'tmp');
 }
 
 function isHttpsUrl(value: string): boolean {
@@ -104,6 +122,7 @@ function environmentFor(command: GrypeCommand, context: EnvironmentContext): Rec
       GRYPE_DB_CACHE_DIR: command.cacheDir,
       // Le téléchargement est borné par l'échéance de la commande, pas par le délai par défaut de Grype (5 min).
       GRYPE_DB_UPDATE_DOWNLOAD_TIMEOUT: `${Math.ceil(context.options.timeoutMs / 1000)}s`,
+      ...caCertificate(context.options),
     };
   }
   const cacheDir = command.kind === 'db-status' ? command.cacheDir : undefined;
@@ -119,6 +138,12 @@ function environmentFor(command: GrypeCommand, context: EnvironmentContext): Rec
     ALL_PROXY: DEAD_PROXY,
     NO_PROXY: '',
   };
+}
+
+/** Sans certificat configuré, Grype (Go) lit le magasin du système. */
+function caCertificate(options: GrypeOptions): Record<string, string> {
+  if (options.dbCaCert === undefined) return {};
+  return { GRYPE_DB_CA_CERT: options.dbCaCert };
 }
 
 function commonEnvironment({ options, dbUpdateUrl, isolatedDir, tempDir }: EnvironmentContext): Record<string, string> {

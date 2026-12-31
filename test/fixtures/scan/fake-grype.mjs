@@ -29,6 +29,7 @@ function commandName() {
 const installedStatus = join(process.env.GRYPE_DB_CACHE_DIR ?? '', 'status.json');
 const command = commandName();
 const reply = scenario[command] ?? {};
+if (reply.writesTemp) writeFileSync(join(process.env.TMPDIR, 'vulnerability-db.tar.zst'), 'x'.repeat(reply.writesTemp));
 if (command === 'status' && scenario.status === undefined && existsSync(installedStatus)) {
   process.stdout.write(readFileSync(installedStatus, 'utf8'));
 } else if (reply.hang) {

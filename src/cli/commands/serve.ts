@@ -97,6 +97,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
     deps.logger.info({ event: 'server.listening', ...config.http.listen }, 'lockmaster listening');
     checkpoints.start();
     services.jobs.start();
+    services.grypeJobs?.start();
     services.startTargetChecks();
     services.startFeedsRefresh();
     services.startReviewSlaChecks();
@@ -114,6 +115,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
         services.stopFeedsRefresh();
         services.stopReviewSlaChecks();
         await services.jobs.stop();
+        await services.grypeJobs?.stop();
         await services.closeAnalyzer();
         await checkpoints.stop();
         monitor.stop();
@@ -123,6 +125,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
   } catch (error) {
     stopping.abort();
     await services.jobs.stop();
+    await services.grypeJobs?.stop();
     await services.closeAnalyzer();
     await checkpoints.stop();
     monitor.stop();

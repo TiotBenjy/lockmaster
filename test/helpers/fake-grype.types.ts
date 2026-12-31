@@ -20,6 +20,8 @@ export interface FakeGrypeReply {
 /** Réponse de `db update` : en cas de succès, état de la base installée, rendu ensuite par `db status`. */
 export interface FakeGrypeUpdateReply extends FakeGrypeReply {
   readonly installs?: string;
+  /** Écrit d'abord un fichier de ce nombre d'octets dans TMPDIR, comme l'archive téléchargée. */
+  readonly writesTemp?: number;
 }
 
 export interface FakeGrypeScenario {
