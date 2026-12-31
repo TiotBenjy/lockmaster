@@ -101,7 +101,8 @@ export function registerReviewRoutes(app: FastifyInstance, services: ApiServices
     return { items: services.listWaivers(principal) };
   });
 
-  app.post('/api/v1/waivers', { config: { perm: 'waiver:manage', anyRepo: true } }, async (request, reply) => {
+  // Portée dans le corps : createWaiver revérifie waiver:manage sur le dépôt demandé (global : rôle global).
+  app.post('/api/v1/waivers', { config: { perm: 'waiver:manage', scopeFromBody: true } }, async (request, reply) => {
     const body = waiverBody.safeParse(request.body);
     const principal = request.principal;
     if (!body.success || principal === null) return sendError(reply, request, 400);

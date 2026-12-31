@@ -20,6 +20,7 @@ describe('assertRouteDeclared (invariant 7)', () => {
     [{ url: '/api/v1/packages/:id', method: 'POST', config: { perm: 'review:decide', repoOf: (): null => null } }],
     [{ url: '/api/v1/review', method: 'GET', config: { perm: 'review:decide', anyRepo: true } }],
     [{ url: '/api/v1/review', method: 'GET', config: { perm: 'review:decide', anyRepo: true, readAlternative: true } }],
+    [{ url: '/api/v1/waivers', method: 'POST', config: { perm: 'waiver:manage', scopeFromBody: true } }],
   ])('accepte une route déclarée : %j', (route) => {
     expect(() => assertRouteDeclared(route)).not.toThrow();
   });
@@ -59,6 +60,18 @@ describe('assertRouteDeclared (invariant 7)', () => {
     [
       'readAlternative non booléen',
       { url: '/x', method: 'GET', config: { perm: 'waiver:manage', readAlternative: 1 } },
+    ],
+    ['anyRepo sur une écriture', { url: '/x', method: 'POST', config: { perm: 'waiver:manage', anyRepo: true } }],
+    ['anyRepo sur un DELETE', { url: '/x', method: 'DELETE', config: { perm: 'waiver:manage', anyRepo: true } }],
+    ['scopeFromBody sur une lecture', { url: '/x', method: 'GET', config: { perm: 'repo:read', scopeFromBody: true } }],
+    ['scopeFromBody non booléen', { url: '/x', method: 'POST', config: { perm: 'repo:read', scopeFromBody: 'oui' } }],
+    [
+      'scopeFromBody et repoParam ensemble',
+      { url: '/x/:repo', method: 'POST', config: { perm: 'repo:read', scopeFromBody: true, repoParam: 'repo' } },
+    ],
+    [
+      'scopeFromBody sur une route publique',
+      { url: '/x', method: 'POST', config: { public: true, scopeFromBody: true } },
     ],
     ['repoOf sur une route publique', { url: '/x', method: 'GET', config: { public: true, repoOf: (): null => null } }],
   ])('refuse une route %s', (_label, route) => {

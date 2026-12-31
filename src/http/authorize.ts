@@ -52,8 +52,9 @@ function isAllowed(access: ApiAccess, principal: ApiPrincipal, request: FastifyR
   const permission = config.perm;
   if (permission === undefined) return false;
   if (config.readAlternative === true && access.allows(principal, 'system:read', null)) return true;
-  // Liste filtrée : la route ne rend ensuite que les dépôts permis (filtre du service).
-  if (config.anyRepo === true) return access.allowsSomewhere(principal, permission);
+  // Liste filtrée : la route ne rend ensuite que les dépôts permis (filtre du service). Portée lue dans le
+  // corps : le service revérifie sur le dépôt du corps (route-guard.ts).
+  if (config.anyRepo === true || config.scopeFromBody === true) return access.allowsSomewhere(principal, permission);
   const repoName = targetRepository(request);
   if (repoName === undefined) return false;
   return access.allows(principal, permission, repoName);
