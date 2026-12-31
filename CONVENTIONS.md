@@ -116,7 +116,8 @@ src/
   cli/           commandes `lockmaster ...` (liste complète : docs/06-api-et-cli.md §4)
   http/          serveur Fastify, plugins sécurité, routes API (/api/v1) et UI : aucun service de fichiers de dépôt
   web/           pages/<module>/ (TSX), components/, client/ (composants Alpine.data en TS, compilés en
-                 static/app.js), i18n/, icons/ (icônes Phosphor générées), static/ (htmx vendorisé, app.js
+                 static/app.js), contracts/ (types partagés entre serveur et navigateur, sans code),
+                 i18n/, icons/ (icônes Phosphor générées), static/ (htmx vendorisé, app.js
                  généré, app.css, fonts/ : Inter et JetBrains Mono, ne pas modifier)
   signer/        service de signature (ADR-0009) : serveur du socket, contrôles par type de demande,
                  base propre (clés chiffrées, journal de signatures), CLI `lockmaster signer ...`
@@ -253,6 +254,14 @@ Détail et justification : `docs/02-securite.md`. Tout code qui en viole un est 
   aucun code exécutable. Un consommateur qui n'a besoin que d'un type l'importe avec `import type`
   depuis ce fichier, sans charger l'implémentation. Seuls les types internes à un fichier, non exportés,
   restent à côté du code qui les utilise.
+- **Pas de type recopié** : avant de déclarer un type, chercher s'il existe, dans `src/` comme dans
+  `test/`. S'il existe, l'importer par `import type` ; s'il en faut une partie ou une variante, le dériver
+  (`Pick`, `Omit`, `Partial`, `Selectable<...Table>`, `z.infer`, `Parameters`, `ReturnType`). La règle vaut
+  pour les tests : un type recopié y resterait vert quand le vrai change. Deux types qui se ressemblent sans
+  changer pour la même raison restent séparés, par exemple la ligne de base et la réponse de l'API. Un test
+  garde ses propres types pour ce qui n'existe qu'en test (constructeurs de paquets, faux serveurs) ou pour
+  une entrée externe volontairement altérée. Les valeurs attendues s'écrivent en clair, jamais recalculées
+  par le code testé.
 
 ### Lisibilité : du code écrit pour être relu
 

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Db, openDatabase } from '#db/connection.js';
 import { APP_MIGRATIONS, migrateDatabase } from '#db/migrations.js';
+import type { AuditEventTable } from '#db/schema.js';
 import { AUDIT_GENESIS, auditHash, canonicalDetails, validateAuditEvent } from '#domain/audit.js';
 import { applyMigrations } from '#system/sqlite-migrations.js';
 
@@ -17,10 +18,9 @@ afterEach(() => db.close());
 
 const run = (sql: string, ...params: unknown[]) => db.prepare(sql).run(...params);
 
-interface Row {
+/** `seq` nul : ligne invalide que la base doit refuser. */
+interface Row extends Pick<AuditEventTable, 'prev_hash' | 'hash'> {
   seq: number | null;
-  prev_hash: string;
-  hash: string;
 }
 
 function row(seq: number, prevHash: string): Row {
@@ -170,18 +170,6 @@ describe("points de contrôle d'audit", () => {
 });
 
 describe('hachage recalculable après relecture', () => {
-  type Stored = {
-    seq: number;
-    at: number;
-    actor: string;
-    ip: string | null;
-    action: string;
-    target: string | null;
-    details: string;
-    prev_hash: string;
-    hash: string;
-  };
-
   function storeAndRecompute(target: string, details: Record<string, unknown>): { stored: string; recomputed: string } {
     const canonical = validateAuditEvent({
       at: NOW,
@@ -198,7 +186,7 @@ describe('hachage recalculable après relecture', () => {
        VALUES (@seq, @at, @actor, @ip, @action, @target, @details, @prev_hash, @hash)`,
       { ...fields, prev_hash: AUDIT_GENESIS, hash },
     );
-    const row = db.prepare('SELECT * FROM audit_event WHERE seq = 1').get() as Stored;
+    const row = db.prepare('SELECT * FROM audit_event WHERE seq = 1').get() as AuditEventTable;
     const reread = canonicalDetails(JSON.parse(row.details));
     return { stored: row.hash, recomputed: auditHash({ ...row, details: reread, prevHash: row.prev_hash }) };
   }

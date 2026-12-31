@@ -93,9 +93,25 @@ module.exports = {
     {
       name: 'web-client-isolated',
       severity: 'error',
-      comment: "ADR-0011 : le code navigateur n'importe aucun module serveur.",
+      comment:
+        "ADR-0011 : le code navigateur n'importe aucun module serveur, même pour un type ; les types partagés sont dans src/web/contracts/.",
       from: { path: '^src/web/client/' },
-      to: { path: '^src/', pathNot: '^src/web/client/' },
+      to: { path: '^src/', pathNot: ['^src/web/client/', '^src/web/contracts/'] },
+    },
+    {
+      name: 'web-client-contracts-type-only',
+      severity: 'error',
+      comment: "Le code navigateur n'importe un contrat que par `import type`, effacé à la compilation.",
+      from: { path: '^src/web/client/' },
+      to: { path: '^src/web/contracts/', dependencyTypesNot: ['type-only'] },
+    },
+    {
+      name: 'web-contracts-isolated',
+      severity: 'error',
+      comment:
+        "Un contrat décrit ce qui part au navigateur : il ne reprend aucun type interne du serveur, de Node ou d'un paquet.",
+      from: { path: '^src/web/contracts/' },
+      to: { pathNot: '^src/web/contracts/' },
     },
     {
       name: 'web-client-no-node',
