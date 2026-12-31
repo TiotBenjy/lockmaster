@@ -44,7 +44,10 @@ export function createGrypeScanner(options: GrypeOptions): VulnScanner {
 }
 
 /** Âge vérifié ici aussi : le refus d'une base trop vieille ne dépend pas du seul réglage passé à Grype. */
-function assertUsable(database: VulnDatabase, { clock, maxDbAgeMs }: GrypeOptions): void {
+export function assertUsable(
+  database: VulnDatabase,
+  { clock, maxDbAgeMs }: Pick<GrypeOptions, 'clock' | 'maxDbAgeMs'>,
+): void {
   const ageMs = clock.now().getTime() - database.builtAt.getTime();
   if (ageMs > maxDbAgeMs) throw new LockmasterError('GRYPE_DB_STALE', 'base de vulnérabilités trop vieille');
   // Une date future rendrait la base éternellement fraîche.

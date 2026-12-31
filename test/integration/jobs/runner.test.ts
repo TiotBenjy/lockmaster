@@ -129,6 +129,31 @@ describe('file de jobs', () => {
     expect(await runner({ publish: async () => undefined }).drain()).toBe(1);
   });
 
+  it('au démarrage, ne reprend que les jobs de ses propres types', async () => {
+    enqueue('a', 'grype.db_update');
+    tx(db, (t) => claimJob(t, ['grype.db_update'], now));
+    const publisher = runner({ publish: async () => undefined });
+    publisher.start();
+    await publisher.stop();
+    expect(listJobs(db, 'grype.db_update')[0]?.state).toBe('running');
+  });
+
+  it('un exécuteur dédié à un job long ne retarde pas les jobs de l exécuteur principal', async () => {
+    enqueue('grype', 'grype.db_update');
+    let release: () => void = () => undefined;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const updates = runner({ 'grype.db_update': () => blocked });
+    const updating = updates.drain();
+    enqueue('publish:interne:stable');
+    expect(await runner({ publish: async () => undefined }).drain()).toBe(1);
+    expect(listJobs(db, 'publish')[0]?.state).toBe('succeeded');
+    expect(listJobs(db, 'grype.db_update')[0]?.state).toBe('running');
+    release();
+    await updating;
+  });
+
   it('double le délai de rejeu à chaque échec, plafonné à 15 minutes', () => {
     expect(retryDelay(1)).toBe(30_000);
     expect(retryDelay(2)).toBe(60_000);

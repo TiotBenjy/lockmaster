@@ -355,12 +355,14 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
       (2026-12-31 : SBOM deb/rpm/apk, client isolé et fail closed éprouvé contre Grype 0.120.1 et sa base
       officielle, SEC-15 en `test/security/`, revue de sécurité au verdict OK. Restent au branchement dans
       le pipeline : toute erreur de `scan()` mène à `error`, une seule analyse Grype à la fois, SBOM
-      régénéré depuis le paquet pour le re-matching ; mise à jour de la base par `feeds.refresh`.)
+      régénéré depuis le paquet pour le re-matching. 2027-01-01 : base mise à jour par le job `grype.db_update`,
+      mis en file par `feeds.refresh` et traité par son propre exécuteur ; génération neuve validée, bascule
+      atomique auditée, anti-retour ; revue de sécurité au verdict OK.)
 - [x] Flux KEV et EPSS (téléchargement, validation, swap atomique) ; job `feeds.refresh`
       (2026-12-31 : client sortant unique `net/` avec garde SSRF, KEV et EPSS validés et bornés, remplacement
       en une transaction auditée, refus d'une réduction de plus de moitié, job quotidien ; un flux non relu
       depuis 7 jours vaut inconnu (fait `null`, donc revue) ; revue de sécurité au verdict OK. La mise à jour
-      de la base Grype par `feeds.refresh` est faite avec le re-matching.)
+      de la base Grype est faite à part (voir le critère du client Grype).)
 - [ ] Moteur de politique pur + document par défaut + tables de cas ; décisions enregistrées
       (2026-12-31 : moteur pur, règles intégrées SEC-02 dont `maintainer-scripts`, document par défaut,
       tables de cas et propriétés, SEC-02 en `test/security/`, revue de sécurité au verdict OK. Reste

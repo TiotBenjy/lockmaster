@@ -65,6 +65,17 @@ describe('fichiers nfpm', () => {
     for (const reference of references) expect(shipped, reference).toContain(reference);
   });
 
+  it("le paquet de l'application dépend de ca-certificates : Grype (Go) lit le magasin du système", () => {
+    const overrides = read('packaging/nfpm.yaml').split(/^overrides:\n/m)[1] ?? '';
+    for (const format of ['deb', 'rpm']) {
+      const depends = new RegExp(`^ {2}${format}:\\n {4}depends: \\[([^\\]]*)\\]`, 'm').exec(overrides)?.[1] ?? '';
+      expect(
+        depends.split(',').map((name) => name.trim()),
+        format,
+      ).toContain('ca-certificates');
+    }
+  });
+
   it("le paquet lockmaster-repo n'embarque ni code ni clé (ADR-0008)", () => {
     const sources = contents('packaging/nfpm-repo.yaml').map((entry) => entry.src ?? '');
     expect(sources.filter((source) => /out\/|\.mjs$|\.js$|bin\/|\.key$|\.pem$/.test(source))).toEqual([]);

@@ -5,8 +5,8 @@ import type { JobHandler } from '#jobs/types.js';
 import { refreshEpss, refreshKev } from './refresh.js';
 import type { FeedName, FeedRefreshDeps, FeedsJobDeps } from './types.js';
 
-// Job `feeds.refresh` (docs/04 §6) : KEV, puis EPSS, puis la base de Grype si sa mise à jour automatique est
-// active. Chaque étape est indépendante : l'échec de l'une n'empêche pas les suivantes. S'il y a eu un
+// Job `feeds.refresh` (docs/04 §6) : KEV, puis EPSS, puis la mise en file du job grype.db_update si la mise à
+// jour automatique de la base Grype est active (grype-job.ts, exécuteur à part). Chaque étape est indépendante : l'échec de l'une n'empêche pas les suivantes. S'il y a eu un
 // échec, le job échoue à la fin et la file le rejoue avec un délai croissant ; les flux déjà à jour sont
 // alors reconnus à leur sha256 et ne sont pas réécrits.
 
@@ -39,7 +39,7 @@ function steps(deps: FeedsJobDeps): Step[] {
     ['epss', (signal) => refreshEpss(feedDeps, signal)],
   ];
   const { vulnDatabase } = deps;
-  if (vulnDatabase !== undefined) list.push(['grype', (signal) => vulnDatabase.update(signal)]);
+  if (vulnDatabase !== undefined) list.push(['grype', async () => vulnDatabase.enqueue()]);
   return list;
 }
 

@@ -4,8 +4,9 @@ import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { JobRunnerOptions } from './types.js';
 
-// Exécution des jobs persistants (docs/01 §4) : un seul exécuteur, un job à la fois. Reprise au démarrage
-// (running -> queued). Un échec est rejoué avec un délai croissant (30 s, 1 min, 2 min... plafonné à
+// Exécution des jobs persistants (docs/01 §4) : un job à la fois par exécuteur. Un exécuteur ne traite que
+// les types de ses gestionnaires : un job long (mise à jour de la base Grype) a son propre exécuteur et ne
+// retarde pas les autres. Reprise au démarrage (running -> queued), pour ces seuls types. Un échec est rejoué avec un délai croissant (30 s, 1 min, 2 min... plafonné à
 // 15 min) : une cible en panne est retentée sans bloquer la file. Seul le code d'erreur stable est
 // enregistré. L'arrêt annule le job en cours par AbortSignal ; il est repris au démarrage suivant.
 
@@ -41,8 +42,8 @@ export class JobRunner {
   }
 
   start(): void {
-    const { db, clock, logger } = this.#options;
-    const requeued = tx(db, (t) => requeueRunningJobs(t, clock.now().getTime()));
+    const { db, clock, logger, handlers } = this.#options;
+    const requeued = tx(db, (t) => requeueRunningJobs(t, Object.keys(handlers), clock.now().getTime()));
     if (requeued > 0) logger.info({ event: 'jobs.requeued', count: requeued });
     this.#schedule(0);
   }

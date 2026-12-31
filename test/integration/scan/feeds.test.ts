@@ -10,7 +10,7 @@ import { enrichVulnerabilities, FEED_MAX_AGE_MS } from '#scan/feeds/enrichment.j
 import { enqueueFeedsRefresh, feedsRefreshJobHandler } from '#scan/feeds/job.js';
 import { refreshEpss, refreshKev } from '#scan/feeds/refresh.js';
 import { createFeedsRefresh } from '#scan/feeds/service.js';
-import type { FeedFailureObserver, FeedRefreshDeps, FeedsJobDeps } from '#scan/feeds/types.js';
+import type { FeedFailureObserver, FeedRefreshDeps, FeedsJobDeps, VulnDatabaseSchedule } from '#scan/feeds/types.js';
 import { FakeClock } from '#test/fakes/clock.js';
 import { FAKE_HOSTNAMES, FakeOutboundHttp } from '#test/fakes/outbound-http.js';
 import { testDeps } from '#test/helpers/deps.js';
@@ -38,6 +38,18 @@ async function codeOf(promise: Promise<unknown>): Promise<string> {
     throw error;
   }
   throw new Error('aucune erreur levée');
+}
+
+/** Mise en file de la mise à jour de la base Grype, comptée. */
+function scheduleSpy(installed: boolean): VulnDatabaseSchedule & { enqueued: () => number } {
+  let enqueued = 0;
+  return {
+    enqueue: () => {
+      enqueued++;
+    },
+    isInstalled: () => installed,
+    enqueued: () => enqueued,
+  };
 }
 
 let db: Db;
@@ -205,29 +217,17 @@ describe('job feeds.refresh', () => {
     http.serve(site({ [EPSS_PATH]: body(epssOf(5)) }));
     const failures: string[] = [];
     const observer: FeedFailureObserver = { feedFailed: (feed, code) => failures.push(`${feed} ${code}`) };
-    let updates = 0;
-    const vulnDatabase = {
-      update: async () => {
-        updates++;
-      },
-    };
+    const vulnDatabase = scheduleSpy(true);
     expect(await codeOf(run({ ...deps, offline: false, observer, vulnDatabase }))).toBe('FEEDS_REFRESH_FAILED');
     expect(failures).toEqual(['kev NET_HTTP_STATUS']);
     expect(countEpss(db)).toBe(5);
-    expect(updates).toBe(1);
+    expect(vulnDatabase.enqueued()).toBe(1);
   });
 
-  it('signale l échec de la mise à jour de la base de Grype', async () => {
-    const failures: string[] = [];
-    const observer: FeedFailureObserver = { feedFailed: (feed, code) => failures.push(`${feed} ${code}`) };
-    const vulnDatabase = {
-      update: async () => {
-        throw new LockmasterError('GRYPE_DB_UPDATE_FAILED', 'échec');
-      },
-    };
-    expect(await codeOf(run({ ...deps, offline: false, observer, vulnDatabase }))).toBe('FEEDS_REFRESH_FAILED');
-    expect(failures).toEqual(['grype GRYPE_DB_UPDATE_FAILED']);
-    expect(countKev(db)).toBe(10);
+  it('met la mise à jour de la base Grype en file au lieu de l exécuter : le job ne l attend pas', async () => {
+    const vulnDatabase = scheduleSpy(true);
+    await run({ ...deps, offline: false, vulnDatabase });
+    expect(vulnDatabase.enqueued()).toBe(1);
   });
 
   it('hors ligne : aucun téléchargement', async () => {
@@ -245,11 +245,12 @@ describe('job feeds.refresh', () => {
 
 describe('planification de feeds.refresh', () => {
   const queued = () => all(db, qb.selectFrom('job').select('kind').where('kind', '=', 'feeds.refresh')).length;
-  const service = (offline: boolean) => {
+  const service = (offline: boolean, vulnDatabase?: VulnDatabaseSchedule) => {
     let notified = 0;
     let ids = 0;
+    const jobDeps: FeedsJobDeps = { ...deps, offline };
     const feeds = createFeedsRefresh({
-      jobDeps: { ...deps, offline },
+      jobDeps: vulnDatabase === undefined ? jobDeps : { ...jobDeps, vulnDatabase },
       newId: () => `job-${ids++}`,
       refreshAt: { hour: 3, minute: 0 },
       notifyJobs: () => {
@@ -277,9 +278,26 @@ describe('planification de feeds.refresh', () => {
   });
 
   it('hors ligne : rien au démarrage', () => {
-    const { feeds } = service(true);
+    const vulnDatabase = scheduleSpy(false);
+    const { feeds } = service(true, vulnDatabase);
     feeds.start();
     feeds.stop();
     expect(queued()).toBe(0);
+    expect(vulnDatabase.enqueued()).toBe(0);
+  });
+
+  it('met la mise à jour de la base Grype en file au démarrage si aucune base n est installée', async () => {
+    await refreshKev(deps);
+    await refreshEpss(deps);
+    const missing = scheduleSpy(false);
+    const { feeds } = service(false, missing);
+    feeds.start();
+    feeds.stop();
+    expect(missing.enqueued()).toBe(1);
+    const installed = scheduleSpy(true);
+    const second = service(false, installed);
+    second.feeds.start();
+    second.feeds.stop();
+    expect(installed.enqueued()).toBe(0);
   });
 });

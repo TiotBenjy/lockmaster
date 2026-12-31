@@ -76,6 +76,33 @@ export interface VulnDatabaseUpdater {
 }
 
 /**
+ * Mise à jour de la base Grype vue de feeds.refresh : elle part dans son propre job (grype.db_update), traité
+ * par un exécuteur à part, car un téléchargement de plusieurs Gio retarderait la publication.
+ */
+export interface VulnDatabaseSchedule {
+  /** Met le job en file s'il n'y est pas déjà, et réveille son exécuteur. */
+  enqueue(): void;
+  /** Vrai si une base est installée (lien `current`). */
+  isInstalled(): boolean;
+}
+
+export interface VulnDatabaseScheduleOptions {
+  readonly db: Db;
+  readonly clock: Clock;
+  readonly newId: () => string;
+  /** scanners.grype.db_dir. */
+  readonly rootDir: string;
+  /** Réveille l'exécuteur du job grype.db_update. */
+  readonly notify: () => void;
+}
+
+export interface GrypeDbUpdateJobDeps {
+  readonly updater: VulnDatabaseUpdater;
+  readonly logger: Logger;
+  readonly observer?: FeedFailureObserver;
+}
+
+/**
  * Prévenu de l'échec d'un flux après sa journalisation. Point d'extension des notifications (tâche
  * re-matching de M4) : aucun envoi n'existe encore.
  */
@@ -86,8 +113,8 @@ export interface FeedFailureObserver {
 export interface FeedsJobDeps extends FeedRefreshDeps {
   /** `[feeds] offline` : aucun téléchargement, les flux viennent des bundles air-gap. */
   readonly offline: boolean;
-  /** Présent si `scanners.grype.auto_update` est vrai et que le client Grype est branché. */
-  readonly vulnDatabase?: VulnDatabaseUpdater;
+  /** Présent si `scanners.grype.auto_update` est vrai, hors mode hors ligne. */
+  readonly vulnDatabase?: VulnDatabaseSchedule;
   readonly observer?: FeedFailureObserver;
 }
 

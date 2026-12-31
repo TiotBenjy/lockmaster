@@ -3,7 +3,9 @@
 # par git) :
 #   out/grype/bin/grype   binaire épinglé, vérifié par SHA-256 (packaging/versions.env) ;
 #   out/grype/db/         base de vulnérabilités officielle, seulement avec --db (environ 4 Gio).
-# Le client de l'application ne télécharge jamais la base lui-même (SEC-15) : ce script est manuel.
+# L'analyse ne télécharge jamais la base (SEC-15) ; en service, le job feeds.refresh la met à jour dans
+# vulndb/gen-* (lien current). Ce script est manuel et installe directement dans out/grype/db, que les tests
+# e2e donnent comme dossier de base au client d'analyse.
 # Usage : sh packaging/grype-dev.sh [--db]
 set -eu
 . "$(dirname "$0")/lib.sh"

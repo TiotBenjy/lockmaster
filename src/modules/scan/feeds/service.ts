@@ -33,6 +33,10 @@ export function createFeedsRefresh(options: FeedsRefreshOptions): FeedsRefreshSe
       if (jobDeps.offline) return;
       const neverFetched = FEEDS.some((feed) => (feedState(db, feed)?.fetchedAt ?? null) === null);
       if (neverFetched) enqueue();
+      // Sans base, toute analyse échoue (GRYPE_DB_MISSING) : la télécharger sans attendre la nuit.
+      const { vulnDatabase } = jobDeps;
+      const isGrypeDatabaseMissing = vulnDatabase !== undefined && !vulnDatabase.isInstalled();
+      if (isGrypeDatabaseMissing) vulnDatabase.enqueue();
     },
     stop() {
       schedule.stop();

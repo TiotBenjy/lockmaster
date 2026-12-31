@@ -118,8 +118,14 @@ export function failJob(
 }
 
 /** Reprise au démarrage : les jobs interrompus repassent en file (dedupe_key déjà effacée). */
-export function requeueRunningJobs(t: Tx, now: number): number {
-  const query = qb.updateTable('job').set({ state: 'queued', run_after: now }).where('state', '=', 'running');
+/** Remet en file les jobs `running` de ces types : un exécuteur ne reprend pas ceux d'un autre. */
+export function requeueRunningJobs(t: Tx, kinds: readonly string[], now: number): number {
+  if (kinds.length === 0) return 0;
+  const query = qb
+    .updateTable('job')
+    .set({ state: 'queued', run_after: now })
+    .where('state', '=', 'running')
+    .where('kind', 'in', kinds);
   return run(t, query).changes;
 }
 

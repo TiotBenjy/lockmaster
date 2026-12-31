@@ -28,8 +28,16 @@ import {
 import { KeyedLocks } from '#publish/locks.js';
 import type { PublishDeps } from '#publish/types.js';
 import type { VerifyDeps } from '#publish/verify.types.js';
+import {
+  createVulnDatabaseSchedule,
+  GRYPE_DB_UPDATE_JOB_KIND,
+  grypeDbUpdateJobHandler,
+} from '#scan/feeds/grype-job.js';
 import { FEEDS_REFRESH_JOB_KIND } from '#scan/feeds/job.js';
 import { createFeedsRefresh } from '#scan/feeds/service.js';
+import type { FeedsJobDeps, VulnDatabaseSchedule } from '#scan/feeds/types.js';
+import { createGrypeDatabaseUpdater } from '#scan/grype-database.js';
+import type { GrypeDatabaseOptions } from '#scan/grype-database.types.js';
 import type { SignerClient } from '#signer-client/client.js';
 import { createDiskSpace } from '#storage/disk-space.js';
 import { FsBlobs } from '#storage/fs-blobs.js';
@@ -59,6 +67,50 @@ function formatLimits(config: Config): FormatLimits {
     zstdWindowLog: Math.min(DEFAULT_LIMITS.zstdWindowLog, config.limits.zstd_window_log_max),
     xzMaxDictionaryBytes: Math.min(DEFAULT_LIMITS.xzMaxDictionaryBytes, config.limits.xz_memory_limit_bytes),
   };
+}
+
+interface GrypeDatabaseLane {
+  readonly schedule: VulnDatabaseSchedule;
+  readonly runner: JobRunner;
+}
+
+/**
+ * Mise à jour de la base Grype (SEC-15) : job grype.db_update mis en file par feeds.refresh et traité par son
+ * propre exécuteur, pour qu'un long téléchargement ne retarde pas la publication. Absente si
+ * `scanners.grype.auto_update` est faux ou en mode hors ligne, la base venant alors d'un import.
+ */
+function grypeDatabaseLane(deps: Deps, db: Db, recorder: SqliteAuditLog, newId: () => string) {
+  const { config, clock, logger } = deps;
+  const { grype } = config.scanners;
+  if (!grype.auto_update || config.feeds.offline) return undefined;
+  const updaterOptions: GrypeDatabaseOptions = {
+    binary: grype.binary,
+    rootDir: grype.db_dir,
+    workDir: join(config.server.data_dir, 'tmp'),
+    timeoutMs: grype.update_timeout,
+    maxDbAgeMs: grype.max_db_age,
+    dbUpdateUrl: grype.db_update_url,
+    db,
+    recorder,
+    clock,
+    random: deps.random,
+    logger,
+  };
+  const hasCaCertificate = grype.db_ca_cert !== '';
+  const updater = createGrypeDatabaseUpdater(
+    hasCaCertificate ? { ...updaterOptions, dbCaCert: grype.db_ca_cert } : updaterOptions,
+  );
+  const handlers = { [GRYPE_DB_UPDATE_JOB_KIND]: grypeDbUpdateJobHandler({ updater, logger }) };
+  const runner = new JobRunner({ db, clock, logger, handlers });
+  const schedule = createVulnDatabaseSchedule({
+    db,
+    clock,
+    newId,
+    rootDir: grype.db_dir,
+    notify: () => runner.notify(),
+  });
+  const lane: GrypeDatabaseLane = { schedule, runner };
+  return lane;
 }
 
 export function createServeServices(
@@ -102,23 +154,23 @@ export function createServeServices(
     probe: createHttpProbe(PROBE),
     actor: 'system',
   };
-  // Grype analyse les paquets (pipeline) ; la mise à jour de sa base (scanners.grype.auto_update) reste à
-  // brancher, par `vulnDatabase`.
-  const feeds = createFeedsRefresh({
-    jobDeps: {
-      db,
-      http: createOutboundHttp(),
-      recorder,
-      clock,
-      logger,
-      offline: config.feeds.offline,
-      sources: {
-        kevUrl: config.feeds.kev_url,
-        epssUrl: config.feeds.epss_url,
-        redirectHosts: config.feeds.redirect_hosts,
-        timeoutMs: config.feeds.timeout,
-      },
+  const feedsJobDeps: FeedsJobDeps = {
+    db,
+    http: createOutboundHttp(),
+    recorder,
+    clock,
+    logger,
+    offline: config.feeds.offline,
+    sources: {
+      kevUrl: config.feeds.kev_url,
+      epssUrl: config.feeds.epss_url,
+      redirectHosts: config.feeds.redirect_hosts,
+      timeoutMs: config.feeds.timeout,
     },
+  };
+  const grypeLane = grypeDatabaseLane(deps, db, recorder, newId);
+  const feeds = createFeedsRefresh({
+    jobDeps: grypeLane === undefined ? feedsJobDeps : { ...feedsJobDeps, vulnDatabase: grypeLane.schedule },
     newId,
     refreshAt: parseDailyTime(config.feeds.refresh_at),
     notifyJobs: () => jobs.notify(),
@@ -203,6 +255,7 @@ export function createServeServices(
     access,
     api,
     jobs,
+    grypeJobs: grypeLane?.runner,
     startTargetChecks() {
       checkTimer = setInterval(enqueueTargetChecks, config.publish.verify_interval);
       checkTimer.unref();

@@ -15,5 +15,6 @@
   "PackageAnalyzer": "describePackageAnalyzerContract",
   "PackageFormat": "describePackageFormatContract",
   "PublishTarget": "describePublishTargetContract",
+  "VulnDatabaseUpdater": "describeVulnDatabaseUpdaterContract",
   "VulnScanner": "describeVulnScannerContract"
 }

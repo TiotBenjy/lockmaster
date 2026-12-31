@@ -153,10 +153,13 @@ max_signature_age = "48h"         # au-delà : état dégradé + notification
 
 [scanners.grype]
 binary     = "/usr/lib/lockmaster/bin/grype"   # image OCI : "/app/bin/grype" (fixé par `lockmaster init`)
-db_dir     = "/var/lib/lockmaster/vulndb"          # prévoir 10 Gio : environ 4 Gio par base, deux pendant une mise à jour
+db_dir     = "/var/lib/lockmaster/vulndb"          # prévoir 10 Gio : environ 4 Gio par base, deux pendant une mise à jour (gen-*, lien current)
 timeout    = "300s"               # analyse complète, entre 1s et 1h
 max_db_age = "5d"                 # base plus vieille : analyse en échec (fail closed) ; entre 1h et 90d
 auto_update = true                # false en air-gap : utiliser `lockmaster feeds import`
+db_update_url = "https://grype.anchore.io/databases"   # https seulement ; seule adresse contactée par Grype (job feeds.refresh)
+db_ca_cert = ""                   # certificat d'autorité pour db_update_url (proxy TLS) ; vide = magasin du système
+update_timeout = "30m"            # mise à jour de la base, téléchargement compris ; entre 1m et 2h
 
 [feeds]
 offline  = false

@@ -34,8 +34,14 @@ const matchSchema = z.object({
   relatedVulnerabilities: z.array(z.object({ cvss: cvssList })).nullish(),
 });
 
+/**
+ * Version du schéma de la base (`v6.1.11`) : chiffres et points seulement, pour qu'elle ne puisse pas
+ * imiter la date de construction enregistrée à côté d'elle dans `feed_state`.
+ */
+const SCHEMA_VERSION = /^v?[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}$/;
+
 const databaseSchema = z.object({
-  schemaVersion: z.string().min(1).max(64),
+  schemaVersion: z.string().regex(SCHEMA_VERSION),
   built: z.iso.datetime({ offset: true }),
   valid: z.literal(true),
 });

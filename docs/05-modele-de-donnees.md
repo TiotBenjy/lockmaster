@@ -172,6 +172,7 @@ CREATE TABLE policy (
 CREATE TABLE kev (cve_id TEXT PRIMARY KEY, date_added TEXT, due_date TEXT, ransomware INTEGER);
 CREATE TABLE epss (cve_id TEXT PRIMARY KEY, score REAL NOT NULL, percentile REAL NOT NULL);
 CREATE TABLE feed_state (name TEXT PRIMARY KEY, version TEXT, fetched_at INTEGER, sha256 TEXT);
+-- name : kev, epss, grype (base Grype : version '<schéma> <date de construction>', plancher de l'anti-retour)
 
 -- ─── Publication ────────────────────────────────────────────────────────
 CREATE TABLE generation (

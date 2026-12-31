@@ -30,6 +30,8 @@ export interface ServeServices {
   access: ApiAccess;
   api: ApiServices;
   jobs: JobRunner;
+  /** Exécuteur du seul job grype.db_update, absent si la base Grype n'est pas mise à jour en ligne. */
+  grypeJobs: JobRunner | undefined;
   /** Démarre et arrête la vérification périodique des cibles (publish.verify_interval). */
   startTargetChecks(): void;
   stopTargetChecks(): void;
