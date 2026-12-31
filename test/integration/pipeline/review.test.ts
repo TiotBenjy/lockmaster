@@ -338,6 +338,23 @@ describe('décision humaine', () => {
     expect(actions).toEqual(expect.arrayContaining([{ action: 'waiver.create' }, { action: 'pkg.state' }]));
   });
 
+  it('4 yeux : le déposant ne joint pas d exception, même à un blocage ; rien n est écrit', async () => {
+    const id = await pendingPackage();
+    const before = snapshot();
+    const waiver = { vulnId: 'CVE-2024-0001', expiresAt: clock + 30 * 24 * HOUR };
+    const attempt = decision(id, { verdict: 'block', author: asUploader, waiver });
+    expect(codeOf(() => decidePackage(deps(), attempt))).toBe('REVIEW_FOUR_EYES');
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('une exception ne se joint qu à un verdict allow', async () => {
+    const id = await pendingPackage();
+    const before = snapshot();
+    const waiver = { vulnId: 'CVE-2024-0001', expiresAt: clock + 30 * 24 * HOUR };
+    expect(codeOf(() => decidePackage(deps(), decision(id, { verdict: 'block', waiver })))).toBe('WAIVER_INVALID');
+    expect(snapshot()).toEqual(before);
+  });
+
   it('une exception invalide annule la décision entière', async () => {
     const id = await pendingPackage();
     const before = snapshot();

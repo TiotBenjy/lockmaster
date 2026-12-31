@@ -125,12 +125,22 @@ function eventFor(pkg: PackageRecord, verdict: ReviewDecisionInput['verdict']): 
   throw new LockmasterError('REVIEW_NOT_DECIDABLE', 'aucune décision humaine possible dans cet état');
 }
 
-/** 4 yeux, vérifiés avant la base (qui les impose aussi par trigger) : le déposant n'approuve pas. */
-function assertFourEyes(t: Tx, pkg: PackageRecord, event: PipelineEvent, accountId: string): void {
+/**
+ * 4 yeux, vérifiés avant la base (qui les impose aussi par trigger) : le déposant n'approuve pas, et ne joint
+ * pas d'exception, quel que soit le verdict (elle lèverait la règle pour ses versions suivantes).
+ */
+function assertFourEyes(t: Tx, pkg: PackageRecord, event: PipelineEvent, input: ReviewDecisionInput): void {
   const approves = event === 'human_allow' || event === 'lift_block';
-  if (!approves || pkg.uploadedBy !== accountId) return;
+  const waives = input.waiver !== undefined;
+  if (!(approves || waives) || pkg.uploadedBy !== input.author.accountId) return;
   if (getSetting(t, SELF_APPROVAL_SETTING) === '1') return;
-  throw new LockmasterError('REVIEW_FOUR_EYES', 'le déposant ne peut ni approuver ni lever son blocage');
+  throw new LockmasterError('REVIEW_FOUR_EYES', 'le déposant ne peut ni approuver, ni lever son blocage, ni exempter');
+}
+
+/** Une exception ne motive qu'une acceptation : jointe à un blocage, elle lèverait la règle en silence. */
+function assertWaiverAllowed(input: ReviewDecisionInput): void {
+  if (input.waiver === undefined || input.verdict === 'allow') return;
+  throw new LockmasterError('WAIVER_INVALID', 'exception invalide : jointe à un verdict allow seulement');
 }
 
 function decisionOf(event: PipelineEvent, input: ReviewDecisionInput): DecisionInput {
@@ -155,7 +165,8 @@ export function decidePackage(deps: ReviewDeps, input: ReviewDecisionInput): Rev
     const pkg = findPackageById(t, input.packageId);
     if (pkg === undefined) throw new LockmasterError('PKG_NOT_FOUND', 'paquet inconnu');
     const event = eventFor(pkg, input.verdict);
-    assertFourEyes(t, pkg, event, input.author.accountId);
+    assertFourEyes(t, pkg, event, input);
+    assertWaiverAllowed(input);
     const repo = repositoryOf(t, pkg);
     const { author, now } = input;
 
