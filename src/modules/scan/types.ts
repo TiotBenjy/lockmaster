@@ -87,6 +87,8 @@ export interface GrypeOptions {
   readonly maxDbAgeMs: number;
   /** Taille maximale de chaque sortie de Grype (128 Mio par défaut, docs/02 §3.7). */
   readonly maxOutputBytes?: number;
+  /** Adresse https des bases, contactée par `db update` seulement (adresse par défaut de Grype sinon). */
+  readonly dbUpdateUrl?: string;
   readonly clock: Clock;
   readonly random: RandomSource;
 }
@@ -97,8 +99,13 @@ export interface GrypeRunner {
   run(command: GrypeCommand, deadline: number, signal?: AbortSignal): Promise<string>;
 }
 
-/** Commandes lancées par le client : jamais de donnée de paquet, seulement un fichier SBOM et une distribution. */
+/**
+ * Commandes lancées par le client : jamais de donnée de paquet, seulement un fichier SBOM et une distribution.
+ * `cacheDir` désigne une génération de base précise (mise à jour) ; sans lui, la base est `GrypeOptions.dbDir`.
+ * Seule `db-update` a accès au réseau (SEC-15).
+ */
 export type GrypeCommand =
   | { readonly kind: 'scan'; readonly sbom: CycloneDxBom }
-  | { readonly kind: 'db-status' }
-  | { readonly kind: 'distro-coverage'; readonly distroId: string };
+  | { readonly kind: 'db-status'; readonly cacheDir?: string }
+  | { readonly kind: 'distro-coverage'; readonly distroId: string }
+  | { readonly kind: 'db-update'; readonly cacheDir: string };

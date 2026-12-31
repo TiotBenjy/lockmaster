@@ -18,8 +18,11 @@ export const DEFAULT_MAX_OUTPUT_BYTES = 128 * 1024 * 1024;
 /** Proxy sans écoute (port discard, boucle locale) : tout appel réseau de Grype échoue (SEC-15). */
 const DEAD_PROXY = 'http://127.0.0.1:9';
 const MAX_CAUSE_LENGTH = 2048;
-/** Adresse par défaut de Grype 0.120.1 ; jamais contactée ici, la mise à jour automatique étant coupée. */
-const DB_UPDATE_URL = 'https://grype.anchore.io/databases';
+/**
+ * Adresse par défaut des bases dans Grype 0.120.1 (lue dans `grype config` du binaire épinglé). Contactée par
+ * `db update` seulement, dans le job feeds.refresh ; l'analyse a la mise à jour automatique coupée.
+ */
+export const DEFAULT_DB_UPDATE_URL = 'https://grype.anchore.io/databases';
 /** Nom qu'aucune base ne contient : seule compte la présence de la distribution. */
 const COVERAGE_PROBE_PACKAGE = 'lockmaster-coverage-probe';
 
@@ -30,6 +33,10 @@ export function createGrypeRunner(options: GrypeOptions): GrypeRunner {
   for (const [label, path] of Object.entries(paths)) {
     if (!isAbsolute(path))
       throw new LockmasterError('GRYPE_CONFIG_INVALID', `Grype : chemin absolu attendu (${label})`);
+  }
+  const dbUpdateUrl = options.dbUpdateUrl ?? DEFAULT_DB_UPDATE_URL;
+  if (!isHttpsUrl(dbUpdateUrl)) {
+    throw new LockmasterError('GRYPE_CONFIG_INVALID', 'Grype : adresse https attendue (db_update_url)');
   }
   return {
     async run(command, deadline, signal) {
@@ -43,7 +50,7 @@ export function createGrypeRunner(options: GrypeOptions): GrypeRunner {
         await mkdir(isolatedDir, { mode: 0o700 });
         await mkdir(tempDir, { mode: 0o700 });
         const args = await commandArguments(command, callDir);
-        const env = isolatedEnvironment(options, isolatedDir, tempDir);
+        const env = environmentFor(command, { options, dbUpdateUrl, isolatedDir, tempDir });
         return await execute(options, args, { cwd: isolatedDir, env, deadline, signal });
       } finally {
         await rm(callDir, { recursive: true, force: true });
@@ -60,6 +67,16 @@ async function commandArguments(command: GrypeCommand, callDir: string): Promise
       return ['db', 'status', '-o', 'json'];
     case 'distro-coverage':
       return ['db', 'search', '--distro', command.distroId, '--pkg', COVERAGE_PROBE_PACKAGE, '-o', 'json'];
+    case 'db-update':
+      return ['db', 'update'];
+  }
+}
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === 'https:';
+  } catch {
+    return false;
   }
 }
 
@@ -69,8 +86,42 @@ async function writeSbom(sbom: CycloneDxBom, callDir: string): Promise<string> {
   return path;
 }
 
-/** Environnement complet du processus : rien n'est hérité de l'application. */
-function isolatedEnvironment(options: GrypeOptions, isolatedDir: string, tempDir: string): Record<string, string> {
+interface EnvironmentContext {
+  readonly options: GrypeOptions;
+  readonly dbUpdateUrl: string;
+  readonly isolatedDir: string;
+  readonly tempDir: string;
+}
+
+/**
+ * Environnement complet du processus : rien n'est hérité de l'application, proxy compris. Seule `db update`
+ * garde le réseau, vers l'adresse épinglée ; toute autre commande passe par un proxy sans écoute.
+ */
+function environmentFor(command: GrypeCommand, context: EnvironmentContext): Record<string, string> {
+  if (command.kind === 'db-update') {
+    return {
+      ...commonEnvironment(context),
+      GRYPE_DB_CACHE_DIR: command.cacheDir,
+      // Le téléchargement est borné par l'échéance de la commande, pas par le délai par défaut de Grype (5 min).
+      GRYPE_DB_UPDATE_DOWNLOAD_TIMEOUT: `${Math.ceil(context.options.timeoutMs / 1000)}s`,
+    };
+  }
+  const cacheDir = command.kind === 'db-status' ? command.cacheDir : undefined;
+  return {
+    ...commonEnvironment(context),
+    // Sinon Grype écarte toutes les CVE du noyau pour les paquets d'en-têtes (linux-libc-dev) : liste vide.
+    GRYPE_MATCH_UPSTREAM_KERNEL_HEADERS: 'true',
+    GRYPE_DB_CACHE_DIR: cacheDir ?? context.options.dbDir,
+    GRYPE_DB_AUTO_UPDATE: 'false',
+    // Défense en profondeur : une version future qui ajouterait un appel réseau échouerait au lieu de sortir.
+    HTTP_PROXY: DEAD_PROXY,
+    HTTPS_PROXY: DEAD_PROXY,
+    ALL_PROXY: DEAD_PROXY,
+    NO_PROXY: '',
+  };
+}
+
+function commonEnvironment({ options, dbUpdateUrl, isolatedDir, tempDir }: EnvironmentContext): Record<string, string> {
   return {
     HOME: isolatedDir,
     XDG_CONFIG_HOME: isolatedDir,
@@ -80,19 +131,10 @@ function isolatedEnvironment(options: GrypeOptions, isolatedDir: string, tempDir
     XDG_DATA_HOME: isolatedDir,
     TMPDIR: tempDir,
     GRYPE_CHECK_FOR_APP_UPDATE: 'false',
-    // Sinon Grype écarte toutes les CVE du noyau pour les paquets d'en-têtes (linux-libc-dev) : liste vide.
-    GRYPE_MATCH_UPSTREAM_KERNEL_HEADERS: 'true',
-    GRYPE_DB_CACHE_DIR: options.dbDir,
-    GRYPE_DB_AUTO_UPDATE: 'false',
-    GRYPE_DB_UPDATE_URL: DB_UPDATE_URL,
+    GRYPE_DB_UPDATE_URL: dbUpdateUrl,
     GRYPE_DB_VALIDATE_AGE: 'true',
     GRYPE_DB_VALIDATE_BY_HASH_ON_START: 'true',
     GRYPE_DB_MAX_ALLOWED_BUILT_AGE: `${Math.floor(options.maxDbAgeMs / 1000)}s`,
-    // Défense en profondeur : une version future qui ajouterait un appel réseau échouerait au lieu de sortir.
-    HTTP_PROXY: DEAD_PROXY,
-    HTTPS_PROXY: DEAD_PROXY,
-    ALL_PROXY: DEAD_PROXY,
-    NO_PROXY: '',
   };
 }
 

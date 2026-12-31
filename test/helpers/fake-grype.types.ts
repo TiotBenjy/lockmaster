@@ -17,10 +17,17 @@ export interface FakeGrypeReply {
   readonly padToBytes?: number;
 }
 
+/** Réponse de `db update` : en cas de succès, état de la base installée, rendu ensuite par `db status`. */
+export interface FakeGrypeUpdateReply extends FakeGrypeReply {
+  readonly installs?: string;
+}
+
 export interface FakeGrypeScenario {
   readonly scan?: FakeGrypeReply;
   readonly status?: FakeGrypeReply;
   readonly search?: FakeGrypeReply;
+  /** Sans `status`, `db status` rend l'état écrit par `db update` dans le dossier de la base. */
+  readonly update?: FakeGrypeUpdateReply;
 }
 
 export interface FakeGrypeCall {

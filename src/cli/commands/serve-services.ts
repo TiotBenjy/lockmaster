@@ -29,6 +29,8 @@ import type { PublishDeps } from '#publish/types.js';
 import type { VerifyDeps } from '#publish/verify.types.js';
 import { FEEDS_REFRESH_JOB_KIND } from '#scan/feeds/job.js';
 import { createFeedsRefresh } from '#scan/feeds/service.js';
+import type { FeedsJobDeps, VulnDatabaseUpdater } from '#scan/feeds/types.js';
+import { createGrypeDatabaseUpdater } from '#scan/grype-database.js';
 import type { SignerClient } from '#signer-client/client.js';
 import { createDiskSpace } from '#storage/disk-space.js';
 import { FsBlobs } from '#storage/fs-blobs.js';
@@ -57,6 +59,27 @@ function formatLimits(config: Config): FormatLimits {
     zstdWindowLog: Math.min(DEFAULT_LIMITS.zstdWindowLog, config.limits.zstd_window_log_max),
     xzMaxDictionaryBytes: Math.min(DEFAULT_LIMITS.xzMaxDictionaryBytes, config.limits.xz_memory_limit_bytes),
   };
+}
+
+/**
+ * Mise à jour de la base Grype par le job feeds.refresh (SEC-15) : absente si `scanners.grype.auto_update`
+ * est faux ou en mode hors ligne, la base venant alors d'un import.
+ */
+function grypeDatabaseUpdater(deps: Deps): VulnDatabaseUpdater | undefined {
+  const { config } = deps;
+  const { grype } = config.scanners;
+  if (!grype.auto_update || config.feeds.offline) return undefined;
+  return createGrypeDatabaseUpdater({
+    binary: grype.binary,
+    rootDir: grype.db_dir,
+    workDir: join(config.server.data_dir, 'tmp'),
+    timeoutMs: grype.update_timeout,
+    maxDbAgeMs: grype.max_db_age,
+    dbUpdateUrl: grype.db_update_url,
+    clock: deps.clock,
+    random: deps.random,
+    logger: deps.logger,
+  });
 }
 
 export function createServeServices(
@@ -100,23 +123,23 @@ export function createServeServices(
     probe: createHttpProbe(PROBE),
     actor: 'system',
   };
-  // Grype n'est pas encore branché : la mise à jour de sa base (scanners.grype.auto_update) viendra
-  // avec son client, par `vulnDatabase`.
-  const feeds = createFeedsRefresh({
-    jobDeps: {
-      db,
-      http: createOutboundHttp(),
-      recorder,
-      clock,
-      logger,
-      offline: config.feeds.offline,
-      sources: {
-        kevUrl: config.feeds.kev_url,
-        epssUrl: config.feeds.epss_url,
-        redirectHosts: config.feeds.redirect_hosts,
-        timeoutMs: config.feeds.timeout,
-      },
+  const feedsJobDeps: FeedsJobDeps = {
+    db,
+    http: createOutboundHttp(),
+    recorder,
+    clock,
+    logger,
+    offline: config.feeds.offline,
+    sources: {
+      kevUrl: config.feeds.kev_url,
+      epssUrl: config.feeds.epss_url,
+      redirectHosts: config.feeds.redirect_hosts,
+      timeoutMs: config.feeds.timeout,
     },
+  };
+  const vulnDatabase = grypeDatabaseUpdater(deps);
+  const feeds = createFeedsRefresh({
+    jobDeps: vulnDatabase === undefined ? feedsJobDeps : { ...feedsJobDeps, vulnDatabase },
     newId,
     refreshAt: parseDailyTime(config.feeds.refresh_at),
     notifyJobs: () => jobs.notify(),
