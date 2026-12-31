@@ -18,9 +18,13 @@ declare module 'fastify' {
 
 const API_PREFIX = '/api/v1/';
 
-/** Nom de dépôt visé par la route (`config.repoParam`), null pour une permission globale. */
+/**
+ * Nom de dépôt visé par la route : paramètre de l'URL (`repoParam`) ou dépôt de la ressource (`repoOf`) ;
+ * null pour une permission globale, undefined pour une ressource inconnue.
+ */
 function targetRepository(request: FastifyRequest): string | null | undefined {
-  const repoParam = request.routeOptions.config.repoParam;
+  const { repoParam, repoOf } = request.routeOptions.config;
+  if (repoOf !== undefined) return repoOf(request.params);
   if (repoParam === undefined) return null;
   const value = (request.params as Record<string, unknown> | undefined)?.[repoParam];
   if (typeof value !== 'string') return undefined;
@@ -37,11 +41,20 @@ export function registerAuthorization(app: FastifyInstance, access: ApiAccess | 
 
     const principal = access.authenticate(request.headers.authorization);
     if (principal === null) return sendError(reply, request, 401);
-    // Toujours défini : le hook onRoute refuse une route sans permission ni `public`.
-    const permission = config.perm;
-    const repoName = targetRepository(request);
-    if (permission === undefined || repoName === undefined) return sendError(reply, request, 403);
-    if (!access.allows(principal, permission, repoName)) return sendError(reply, request, 403);
+    if (!isAllowed(access, principal, request)) return sendError(reply, request, 403);
     request.principal = principal;
   });
+}
+
+function isAllowed(access: ApiAccess, principal: ApiPrincipal, request: FastifyRequest): boolean {
+  const config = request.routeOptions.config;
+  // Toujours défini : le hook onRoute refuse une route sans permission ni `public`.
+  const permission = config.perm;
+  if (permission === undefined) return false;
+  if (config.readAlternative === true && access.allows(principal, 'system:read', null)) return true;
+  // Liste filtrée : la route ne rend ensuite que les dépôts permis (filtre du service).
+  if (config.anyRepo === true) return access.allowsSomewhere(principal, permission);
+  const repoName = targetRepository(request);
+  if (repoName === undefined) return false;
+  return access.allows(principal, permission, repoName);
 }
