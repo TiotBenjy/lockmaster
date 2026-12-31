@@ -1,5 +1,9 @@
 // Types du faux binaire Grype (implémentation : fake-grype.ts, test/fixtures/scan/fake-grype.mjs).
 
+/** Sorties réelles réduites (test/fixtures/scan/README.md). */
+export type GrypeOutputName =
+  'deb' | 'rpm' | 'apk' | 'empty' | 'no-distro' | 'eol-rpm' | 'eol-empty' | 'ignored' | 'db-status';
+
 /** Réponse d'une commande ; sans champ, elle sort à 0 sans rien écrire. */
 export interface FakeGrypeReply {
   readonly stdout?: string;

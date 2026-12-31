@@ -95,6 +95,7 @@ describe('client Grype : isolement (SEC-15)', () => {
       XDG_DATA_HOME: isolated,
       TMPDIR: expect.stringContaining(workDir),
       GRYPE_CHECK_FOR_APP_UPDATE: 'false',
+      GRYPE_MATCH_UPSTREAM_KERNEL_HEADERS: 'true',
       GRYPE_DB_CACHE_DIR: dbDir,
       GRYPE_DB_AUTO_UPDATE: 'false',
       GRYPE_DB_UPDATE_URL: 'https://grype.anchore.io/databases',
@@ -156,6 +157,11 @@ describe('client Grype : couverture de la distribution', () => {
 });
 
 describe('client Grype : fail closed', () => {
+  it('refuse une analyse dont des correspondances ont été écartées (GRYPE_MATCHES_IGNORED)', async () => {
+    const { scanner } = setup({ scan: { stdout: grypeOutput('ignored') }, ...COVERED });
+    expect(await codeOf(() => scanner.scan(vulnerableSbom('deb')))).toBe('GRYPE_MATCHES_IGNORED');
+  });
+
   it.each([
     ['base absente', { exitCode: 1, stderr: STDERR.missing }, 'GRYPE_DB_MISSING'],
     ['base trop vieille', { exitCode: 1, stderr: STDERR.stale }, 'GRYPE_DB_STALE'],

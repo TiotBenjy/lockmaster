@@ -74,6 +74,8 @@ function isolatedEnvironment(options: GrypeOptions, isolatedDir: string, tempDir
     XDG_DATA_HOME: isolatedDir,
     TMPDIR: tempDir,
     GRYPE_CHECK_FOR_APP_UPDATE: 'false',
+    // Sinon Grype écarte toutes les CVE du noyau pour les paquets d'en-têtes (linux-libc-dev) : liste vide.
+    GRYPE_MATCH_UPSTREAM_KERNEL_HEADERS: 'true',
     GRYPE_DB_CACHE_DIR: options.dbDir,
     GRYPE_DB_AUTO_UPDATE: 'false',
     GRYPE_DB_UPDATE_URL: DB_UPDATE_URL,

@@ -112,11 +112,26 @@ Comportements relevés sur Grype 0.120.1 et la base du 2026-12-30, rejoués par 
 - Commande : `grype sbom:<fichier> -o json --by-cve`. Le fichier est écrit par Lockmaster dans un dossier au nom
   aléatoire de `data/tmp`, supprimé ensuite ; aucune donnée de paquet dans les arguments. Isolement : SEC-15.
 - **Piège : Grype sort à 0 avec une liste vide quand il n'a rien pu chercher.** Une liste vide n'est donc
-  acceptée qu'après deux contrôles :
+  acceptée qu'après trois contrôles :
   - la distribution rendue dans la sortie est celle du SBOM (vide si le composant ou son `distro` a été
     ignoré), sinon `GRYPE_DISTRO_MISMATCH` ;
   - la base couvre cette distribution : `grype db search --distro <id>` échoue pour une distribution absente
-    (`debian-99`), d'où `GRYPE_DISTRO_UNKNOWN`. Vérifié une fois par distribution et par base.
+    (`debian-99`), d'où `GRYPE_DISTRO_UNKNOWN`. Vérifié une fois par distribution et par base ;
+  - Grype n'a écarté aucune correspondance (`ignoredMatches`), sinon `GRYPE_MATCHES_IGNORED`.
+
+  Ces contrôles prouvent que la recherche a eu lieu, pas que le paquet est sain : la base peut ignorer le paquet, sa
+  version ou sa distribution précise (`alpine-3.99` est comparée à toutes les versions d'Alpine), et Grype applique
+  en interne des exclusions qu'il ne montre pas (avis « non affecté » de la distribution, faux positifs connus).
+- En-têtes du noyau : par défaut, Grype écarte toutes les CVE du noyau pour `linux-libc-dev`, `linux-headers-*` ou
+  `kernel-headers` (13 365 exclusions et aucun résultat pour `linux-libc-dev` 6.1.1-1 sur debian-12).
+  `GRYPE_MATCH_UPSTREAM_KERNEL_HEADERS=true` coupe ces règles : ces paquets rendent les mêmes CVE que le noyau.
+- Fin de vie : `VulnReport.distroEndOfLife` reprend l'alerte `distro-eol` de Grype, avec ou sans correspondance
+  (relevée pour `alpine-3.20`, `debian-9`, `debian-10`, `debian-11`, `amzn-2`). Un autre type d'alerte fait échouer
+  l'analyse. L'absence d'alerte ne prouve pas que la distribution est maintenue : `centos-7` n'est pas signalée.
+  Le client signale, il ne décide pas.
+- Constats sans CVE : quand l'avis n'en cite pas, le constat porte l'identifiant de l'avis (`FEDORA-...`, une partie
+  des `ALAS...` d'Amazon). KEV et EPSS sont indexés par CVE : ils ne peuvent pas s'y appliquer, et une règle `in_kev`
+  ou `epss_*` ne se déclenche jamais sur eux. Restent la sévérité et l'état du correctif.
 - Lecture zod stricte sur les champs utilisés : un identifiant, une sévérité ou un état de correctif inconnu fait
   échouer l'analyse (`GRYPE_BAD_OUTPUT`). Chaque vulnérabilité donne un constat : sévérité **de la distribution**
   (elle connaît ses correctifs rétroportés), score CVSS le plus haut entre distribution et NVD (CVSS 2 seulement

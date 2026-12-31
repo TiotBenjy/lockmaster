@@ -40,8 +40,13 @@ const databaseSchema = z.object({
   valid: z.literal(true),
 });
 
+/** Seul type d'alerte de la version épinglée ; un autre fait échouer l'analyse au lieu d'être perdu. */
+const packageAlertsSchema = z.object({ alerts: z.array(z.object({ type: z.literal('distro-eol') })) });
+
 const scanSchema = z.object({
   matches: z.array(matchSchema),
+  ignoredMatches: z.array(z.unknown()).nullish(),
+  alertsByPackage: z.array(packageAlertsSchema).nullish(),
   distro: z.object({ name: z.string(), version: z.string() }),
   descriptor: z.object({
     name: z.literal('grype'),
@@ -55,15 +60,22 @@ type CvssScore = z.output<typeof cvssSchema>;
 
 /** Lit une analyse et vérifie qu'elle porte bien sur la distribution attendue. */
 export function parseScanOutput(output: string, expected: SbomDistro): VulnReport {
-  const { matches, distro, descriptor } = parseWith(scanSchema, output);
+  const { matches, ignoredMatches, alertsByPackage, distro, descriptor } = parseWith(scanSchema, output);
   // Grype rend ici la distribution du paquet qu'il a lu : vide si le paquet ou son purl a été ignoré,
   // auquel cas il sort à 0 sans aucun résultat.
   if (distro.name !== expected.grypeName || distro.version !== expected.version) {
     throw new LockmasterError('GRYPE_DISTRO_MISMATCH', "Grype n'a pas analysé le paquet pour sa distribution");
   }
+  // Les règles d'exclusion intégrées sont coupées (grype-process.ts) : une exclusion vient d'une configuration
+  // étrangère ou d'un changement de version, et cacherait des vulnérabilités.
+  const ignoredCount = ignoredMatches?.length ?? 0;
+  if (ignoredCount > 0) {
+    throw new LockmasterError('GRYPE_MATCHES_IGNORED', `Grype a écarté ${ignoredCount} correspondance(s)`);
+  }
   return {
     scannerVersion: descriptor.version,
     database: toDatabase(descriptor.db.status),
+    distroEndOfLife: (alertsByPackage ?? []).some(({ alerts }) => alerts.length > 0),
     findings: mergeById(matches.map(toFinding)),
   };
 }

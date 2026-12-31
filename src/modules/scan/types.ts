@@ -59,6 +59,11 @@ export interface VulnDatabase {
 export interface VulnReport {
   readonly scannerVersion: string;
   readonly database: VulnDatabase;
+  /**
+   * Distribution en fin de vie d'après la base : ses avis ne sont plus tenus à jour, une liste courte ou vide
+   * ne prouve donc rien. Signalé seulement : la suite à donner relève de la politique, pas de l'analyseur.
+   */
+  readonly distroEndOfLife: boolean;
   readonly findings: readonly VulnFinding[];
 }
 
