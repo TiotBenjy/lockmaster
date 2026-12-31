@@ -29,9 +29,10 @@ const DISTROS: Readonly<Record<PackageFormatName, ReadonlyMap<string, string>>> 
 
 /**
  * `<nom>-<version numérique>` : sans version (`debian-sid`, `alpine-edge`, `centos-stream-9`), Grype
- * cherche dans toutes les versions ou dans aucune.
+ * cherche dans toutes les versions ou dans aucune. La version majeure n'a pas de zéro en tête (`debian-012`
+ * désignerait une version inexistante) ; les suivantes peuvent en avoir (`ubuntu-24.04`).
  */
-const DISTRO_ID = /^([a-z]+)-(\d+(?:\.\d+){0,2})$/;
+const DISTRO_ID = /^([a-z]+)-([1-9]\d*(?:\.\d+){0,2})$/;
 
 /** Distribution `id` si l'analyse CVE la couvre pour ce format, sinon `undefined`. */
 export function supportedDistro(format: PackageFormatName, id: string): SupportedDistro | undefined {

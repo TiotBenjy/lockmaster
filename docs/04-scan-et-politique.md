@@ -111,6 +111,8 @@ Comportements relevés sur Grype 0.120.1 et la base du 2026-12-30, rejoués par 
   Toute autre (`debian-sid`, `alpine-edge`, `centos-stream-9`, openSUSE...) est refusée dès la création du dépôt
   (`REPO_DISTRO_UNSUPPORTED`, `lockmaster repo create`) : sinon chaque paquet du dépôt finirait en erreur
   d'analyse. Le SBOM la refuse aussi (`SBOM_DISTRO_UNSUPPORTED`) pour un dépôt créé avant ce contrôle.
+  La création ne vérifie que le nom et la forme (version majeure sans zéro en tête) : une version inexistante
+  (`debian-99`) n'est détectée qu'à l'analyse, par la sonde de couverture (`GRYPE_DISTRO_UNKNOWN`).
 - Commande : `grype sbom:<fichier> -o json --by-cve`. Le fichier est écrit par Lockmaster dans un dossier au nom
   aléatoire de `data/tmp`, supprimé ensuite ; aucune donnée de paquet dans les arguments. Isolement : SEC-15.
 - **Piège : Grype sort à 0 avec une liste vide quand il n'a rien pu chercher.** Une liste vide n'est donc

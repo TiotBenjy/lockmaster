@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { supportedDistro, supportedDistroNames } from '#domain/distribution.js';
 
@@ -30,8 +31,24 @@ describe('supportedDistro', () => {
     ['apk', 'debian-12'],
     ['deb', 'constructor-1'],
     ['deb', 'debian-1.2.3.4'],
+    ['deb', 'debian-012'],
+    ['deb', 'debian-0'],
+    ['deb', 'debian-12\n'],
+    ['deb', ' debian-12'],
   ] as const)('refuse %s sur %s', (format, id) => {
     expect(supportedDistro(format, id)).toBeUndefined();
+  });
+
+  it('rend un identifiant recopiable tel quel dans le purl et dans --distro', () => {
+    const formats = fc.constantFrom('deb' as const, 'rpm' as const, 'apk' as const);
+    fc.assert(
+      fc.property(formats, fc.string({ maxLength: 40 }), (format, id) => {
+        const distro = supportedDistro(format, id);
+        if (distro === undefined) return;
+        expect(encodeURIComponent(distro.id)).toBe(distro.id);
+        expect(distro.id.startsWith('-')).toBe(false);
+      }),
+    );
   });
 
   it('donne la liste des noms acceptés par format, pour les messages', () => {
