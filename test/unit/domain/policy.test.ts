@@ -267,7 +267,11 @@ describe('waivers', () => {
     });
 
     it('vaut quand aucun compte n a déposé le paquet (miroir planifié)', () => {
-      expect(verdictFor({ uploadedBy: null }, byUploader)).toBe('allow');
+      expect(verdictFor({ origin: 'mirror', uploadedBy: null }, byUploader)).toBe('allow');
+    });
+
+    it.each(['upload', 'import'] as const)('un paquet %s sans déposant n accepte aucun waiver', (origin) => {
+      expect(verdictFor({ origin, uploadedBy: null }, waiver())).toBe('block');
     });
 
     it('ne neutralise rien si le déposant ou l auteur du waiver est inconnu', () => {

@@ -74,8 +74,8 @@ export interface PackageFacts {
    */
   readonly distroEndOfLife?: boolean | null;
   /**
-   * Compte qui a déposé le paquet ou demandé son import ; `null` si aucun compte (miroir planifié). Absent :
-   * déposant inconnu, aucun waiver ne s'applique (4 yeux, voir policy.ts).
+   * Compte qui a déposé le paquet ou demandé son import ; `null` si aucun compte (miroir planifié seulement,
+   * sinon traité comme inconnu). Absent : déposant inconnu, aucun waiver ne s'applique (4 yeux, voir policy.ts).
    */
   readonly uploadedBy?: string | null;
   /** Réglage `review.allow_self_approval` à 1 (instance mono-utilisateur) ; absent vaut faux. */

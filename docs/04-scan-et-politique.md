@@ -214,9 +214,10 @@ n'existe pas au niveau global.
 
 Waivers et 4 yeux : un waiver créé par le compte qui a déposé le paquet évalué (fait `uploaded_by`) ne
 neutralise rien pour ce paquet, sinon un maintainer qui cumule `pkg:upload` et `waiver:manage` approuverait
-seul sa propre version. Un déposant inconnu ou un waiver sans auteur compte comme le même compte ; un
-paquet sans déposant (miroir planifié) accepte tout waiver. Le réglage `review.allow_self_approval` à 1
-(instance mono-utilisateur, audité) lève cette restriction, comme les autres 4 yeux.
+seul sa propre version. Un déposant inconnu ou un waiver sans auteur compte comme le même compte. Un
+paquet de miroir planifié, sans déposant, accepte tout waiver ; un envoi ou un import sans déposant n'en
+accepte aucun. Le réglage `review.allow_self_approval` à 1 (instance mono-utilisateur, audité) lève cette
+restriction, comme les autres 4 yeux.
 
 `vuln_id` et les waivers portent l'identifiant tel que Grype le rend avec `--by-cve` (le CVE quand il
 existe, sinon l'identifiant de l'avis) ; la comparaison ignore la casse mais ne connaît pas les alias

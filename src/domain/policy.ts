@@ -41,11 +41,14 @@ function verdictFor(rule: PolicyRule, answer: Exclude<ConditionAnswer, 'no'>): P
 /**
  * 4 yeux (S7) : un waiver créé par le déposant du paquet ne lève rien pour ce paquet, sinon un maintainer
  * approuverait seul sa propre version. Un déposant ou un auteur inconnu compte comme le même compte.
+ * Seul un miroir planifié n'a pas de déposant : un envoi ou un import sans déposant est un déposant inconnu.
  */
 function isIndependentOfUploader(waiver: PolicyWaiver, facts: PackageFacts): boolean {
   if (facts.allowSelfApproval === true) return true;
-  if (facts.uploadedBy === null) return true;
-  if (facts.uploadedBy === undefined || waiver.createdBy === undefined) return false;
+  const isScheduledMirror = facts.origin === 'mirror' && facts.uploadedBy === null;
+  if (isScheduledMirror) return true;
+  const isUploaderUnknown = facts.uploadedBy === undefined || facts.uploadedBy === null;
+  if (isUploaderUnknown || waiver.createdBy === undefined) return false;
   return waiver.createdBy !== facts.uploadedBy;
 }
 
