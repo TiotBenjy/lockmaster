@@ -239,6 +239,31 @@ Malware : rejet **non levable** (seule action : suppression).
   et CHECK de `promotion_request` (`docs/05`) + vérification applicative + tests.
 - SLA : notification quand un paquet dépasse `review_hours`.
 
+Mise en oeuvre (M4, API ; la page vient avec les sessions de M6) : `src/modules/pipeline/review.ts`
+et `waivers.ts`, routes de `docs/06` §2.
+- La file est triée par entrée dans l'état (`sort=age`) ou par sévérité la plus haute puis ancienneté
+  (`sort=severity`). L'échéance vaut l'entrée dans la file plus `sla.review_hours` de la politique du
+  dépôt. Les constats viennent de la dernière analyse `grype`, les scripts mainteneur du champ
+  `maintainerScripts` du résumé de la dernière analyse `format`, les règles déclenchées du champ
+  `triggered` (`[{ruleId, vulnIds}]`) du résumé de la dernière analyse `policy` : le pipeline les y écrit.
+- Une décision sur un paquet `pending_review` donne `human_allow` ou `human_block`. Sur un rejet de cause
+  `policy` ou `human`, `allow` lève le blocage (`lift_block`, retour en revue, décision `review`). Toute
+  autre situation (rejet `malware` ou `format`, paquet hors revue) est refusée : `REVIEW_NOT_DECIDABLE`.
+- 4 yeux vérifiés avant la base (`REVIEW_FOUR_EYES`), y compris par un jeton du déposant ; les triggers
+  `decision_four_eyes` et `decision_four_eyes_lift` les imposent aussi. Le déposant peut bloquer son
+  propre paquet. Le réglage audité `review.allow_self_approval` (instance mono-utilisateur) lève les deux.
+- Une approbation ajoute le paquet au premier canal du dépôt et met en file sa publication, dans la
+  transaction de la décision (`admission.ts`, même chemin que le pipeline).
+- Waiver : identifiant ASCII (famille en majuscules, tiret, puis `[A-Za-z0-9:._-]`), périmètre paquet
+  et/ou dépôt (global : rôle global), justification de 20 caractères au moins, expiration obligatoire,
+  future et au plus un an plus tard. Jamais supprimé : révoqué (`revoked_at`) ou expiré, il n'est plus
+  actif. Créé avec une décision, il vaut pour le dépôt du paquet et demande aussi `waiver:manage`.
+  Création, révocation et décision sont auditées dans leur transaction (`waiver.create`,
+  `waiver.revoke`, `pkg.state`).
+- SLA : `serve` relève chaque heure les paquets en retard et les journalise (`event`
+  `review.sla_exceeded`), en attendant les notifications de M8 qui s'y brancheront
+  (`reportOverdueReviews`).
+
 ## 5. Re-matching quotidien
 
 Job `cve.rematch` (après la mise à jour des bases) : pour chaque paquet `approved`, réanalyse du

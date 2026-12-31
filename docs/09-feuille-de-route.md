@@ -355,6 +355,12 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
       tables de cas et propriétés, SEC-02 en `test/security/`, revue de sécurité au verdict OK. Reste
       l'enregistrement des décisions, avec le pipeline.)
 - [ ] File de revue (API), décisions humaines justifiées, waivers à expiration, 4 yeux (SQL + test)
+      (2026-12-31 : service et routes `/review`, `/packages/:id/decisions`, `/waivers` ; 4 yeux
+      applicatifs et SQL testés, y compris par le jeton du déposant ; malware et format non levables ;
+      waivers datés au plus un an, révocables, audités ; SLA journalisé chaque heure. Restent la revue de
+      sécurité, l'écriture par le pipeline des résumés `maintainerScripts` et `triggered` lus par la file,
+      la lecture des waivers actifs par le moteur de politique, la notification SLA (M8) et la page de
+      revue (M6).)
 - [ ] Re-matching quotidien ; notifications « nouvelle CVE bloquante sur paquet publié »
 - [ ] Suppression du drapeau de test de M3 ; e2e : EICAR rejeté, paquet vulnérable en revue puis approuvé par un second utilisateur
 
