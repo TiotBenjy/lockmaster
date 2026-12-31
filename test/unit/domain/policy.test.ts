@@ -253,6 +253,35 @@ describe('waivers', () => {
     expect(verdictWith(waiver(patch))).toBe(expected);
   });
 
+  describe('4 yeux : waiver créé par le déposant', () => {
+    const byUploader = waiver({ createdBy: 'account-uploader' });
+    const verdictFor = (pkg: Partial<PackageFacts>, ...waivers: PolicyWaiver[]) =>
+      evaluate(DEFAULT_POLICY, [kev], facts(pkg), waivers, NOW).verdict;
+
+    it('ne neutralise rien', () => {
+      expect(verdictWith(byUploader)).toBe('block');
+    });
+
+    it('neutralise si l auto-approbation est autorisée par le réglage', () => {
+      expect(verdictFor({ allowSelfApproval: true }, byUploader)).toBe('allow');
+    });
+
+    it('vaut quand aucun compte n a déposé le paquet (miroir planifié)', () => {
+      expect(verdictFor({ uploadedBy: null }, byUploader)).toBe('allow');
+    });
+
+    it('ne neutralise rien si le déposant ou l auteur du waiver est inconnu', () => {
+      const { uploadedBy: _unknown, ...withoutUploader } = facts();
+      expect(evaluate(DEFAULT_POLICY, [kev], withoutUploader, [waiver()], NOW).verdict).toBe('block');
+      const { createdBy: _author, ...anonymous } = waiver();
+      expect(verdictWith(anonymous)).toBe('block');
+    });
+
+    it('n empêche pas le waiver d un autre compte de valoir', () => {
+      expect(verdictWith(byUploader, waiver())).toBe('allow');
+    });
+  });
+
   it('un waiver expiré n annule pas un waiver actif', () => {
     expect(verdictWith(waiver({ expiresAt: NOW - 1 }), waiver())).toBe('allow');
   });
@@ -287,6 +316,15 @@ describe('waivers', () => {
       'maintainer-scripts',
       'default',
     ]);
+  });
+});
+
+describe('distribution en fin de vie', () => {
+  it('met en revue même sans vulnérabilité, sans adoucir un blocage', () => {
+    expect(evaluate(DEFAULT_POLICY, [], facts({ distroEndOfLife: true }), [], NOW).verdict).toBe('review');
+    const blocked = evaluate(DEFAULT_POLICY, [finding({ inKev: true })], facts({ distroEndOfLife: true }), [], NOW);
+    expect(blocked.verdict).toBe('block');
+    expect(blocked.triggered.map(({ ruleId }) => ruleId)).toEqual(['kev', 'distro-eol']);
   });
 });
 

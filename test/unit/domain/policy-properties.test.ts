@@ -59,12 +59,16 @@ const factsArbitrary: fc.Arbitrary<PackageFacts> = fc.record({
   essential: nullable(fc.boolean()),
   content: nullable(contentArbitrary),
   exceedsUpstreamVersion: nullable(fc.boolean()),
+  distroEndOfLife: nullable(fc.boolean()),
+  uploadedBy: nullable(fc.constantFrom('account-1', 'account-2')),
+  allowSelfApproval: fc.boolean(),
 });
 
 const waiverArbitrary: fc.Arbitrary<PolicyWaiver> = fc.record({
   vulnId: fc.constantFrom(...VULN_IDS),
   packageName: nullable(fc.constantFrom('acme-agent', 'openssl')),
   repoId: nullable(fc.constantFrom('repo-1', 'repo-2')),
+  createdBy: fc.constantFrom('account-1', 'account-2', 'account-3'),
   expiresAt: fc.constantFrom(NOW - 1, NOW, NOW + 1),
   revokedAt: nullable(fc.constant(NOW - 1)),
 });
@@ -176,6 +180,27 @@ describe('evaluate (propriétés)', () => {
           expect(rank(after.verdict)).toBeLessThanOrEqual(rank(before.verdict));
           const isInactive = added.expiresAt <= NOW || added.revokedAt !== null;
           if (isInactive) expect(after).toEqual(before);
+        },
+      ),
+      RUNS,
+    );
+  });
+
+  it('4 yeux : un waiver créé par le déposant ne change rien, sauf auto-approbation autorisée', () => {
+    fc.assert(
+      fc.property(
+        policyArbitrary,
+        findingsArbitrary,
+        factsArbitrary,
+        waiversArbitrary,
+        waiverArbitrary,
+        (policy, found, anyPkg, waivers, anyWaiver) => {
+          const pkg = { ...anyPkg, uploadedBy: 'account-1', allowSelfApproval: false };
+          // Waiver actif et couvrant le paquet : seul son auteur, le déposant, l'écarte.
+          const added = { ...anyWaiver, createdBy: 'account-1', packageName: null, repoId: null, expiresAt: NOW + 1 };
+          const selfWaiver = { ...added, revokedAt: null };
+          const before = evaluate(policy, found, pkg, waivers, NOW);
+          expect(evaluate(policy, found, pkg, [...waivers, selfWaiver], NOW)).toEqual(before);
         },
       ),
       RUNS,

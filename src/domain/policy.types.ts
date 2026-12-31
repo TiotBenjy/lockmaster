@@ -68,6 +68,18 @@ export interface PackageFacts {
   readonly content: ContentInventory | null;
   /** Version supérieure à la dernière version amont connue du même nom ; faux si le nom est inconnu en amont. */
   readonly exceedsUpstreamVersion: boolean | null;
+  /**
+   * Distribution du dépôt en fin de vie selon l'analyse CVE (`VulnReport.distroEndOfLife`). Absent vaut
+   * `null` : la règle `distro-eol` se déclenche.
+   */
+  readonly distroEndOfLife?: boolean | null;
+  /**
+   * Compte qui a déposé le paquet ou demandé son import ; `null` si aucun compte (miroir planifié). Absent :
+   * déposant inconnu, aucun waiver ne s'applique (4 yeux, voir policy.ts).
+   */
+  readonly uploadedBy?: string | null;
+  /** Réglage `review.allow_self_approval` à 1 (instance mono-utilisateur) ; absent vaut faux. */
+  readonly allowSelfApproval?: boolean;
 }
 
 /** Exception datée sur une vulnérabilité (docs/05 waiver). */
@@ -77,6 +89,8 @@ export interface PolicyWaiver {
   readonly packageName: string | null;
   /** Identifiant du dépôt ; `null` = tous. */
   readonly repoId: string | null;
+  /** Compte qui l'a créé ; absent = auteur inconnu, le waiver ne vaut que si le paquet n'a pas de déposant. */
+  readonly createdBy?: string;
   /** Premier instant où l'exception ne vaut plus. */
   readonly expiresAt: number;
   readonly revokedAt: number | null;

@@ -36,6 +36,9 @@ const PLAIN_FACTS: PackageFacts = {
   essential: false,
   content: PLAIN_CONTENT,
   exceedsUpstreamVersion: false,
+  distroEndOfLife: false,
+  uploadedBy: 'account-uploader',
+  allowSelfApproval: false,
 };
 
 const PLAIN_FINDING: PolicyFinding = {
@@ -53,6 +56,7 @@ const PLAIN_WAIVER: PolicyWaiver = {
   vulnId: 'CVE-2026-0001',
   packageName: null,
   repoId: null,
+  createdBy: 'account-security',
   expiresAt: NOW + DAY_MS,
   revokedAt: null,
 };
