@@ -38,10 +38,25 @@ function verdictFor(rule: PolicyRule, answer: Exclude<ConditionAnswer, 'no'>): P
   return isPresumedBlock ? 'review' : rule.verdict;
 }
 
+/**
+ * 4 yeux (S7) : un waiver créé par le déposant du paquet ne lève rien pour ce paquet, sinon un maintainer
+ * approuverait seul sa propre version. Un déposant ou un auteur inconnu compte comme le même compte.
+ * Seul un miroir planifié n'a pas de déposant : un envoi ou un import sans déposant est un déposant inconnu.
+ */
+function isIndependentOfUploader(waiver: PolicyWaiver, facts: PackageFacts): boolean {
+  if (facts.allowSelfApproval === true) return true;
+  const isScheduledMirror = facts.origin === 'mirror' && facts.uploadedBy === null;
+  if (isScheduledMirror) return true;
+  const isUploaderUnknown = facts.uploadedBy === undefined || facts.uploadedBy === null;
+  if (isUploaderUnknown || waiver.createdBy === undefined) return false;
+  return waiver.createdBy !== facts.uploadedBy;
+}
+
 function isWaiverActive(waiver: PolicyWaiver, facts: PackageFacts, now: number): boolean {
   const coversPackage = waiver.packageName === null || waiver.packageName === facts.name;
   const coversRepository = waiver.repoId === null || waiver.repoId === facts.repoId;
-  return coversPackage && coversRepository && waiver.revokedAt === null && now < waiver.expiresAt;
+  const isCurrent = waiver.revokedAt === null && now < waiver.expiresAt;
+  return coversPackage && coversRepository && isCurrent && isIndependentOfUploader(waiver, facts);
 }
 
 /** Vulnérabilités que la règle doit examiner : toutes, moins celles qu'un waiver couvre. */

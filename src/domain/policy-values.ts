@@ -18,6 +18,7 @@ export const INTEGRITY_RULE_IDS = [
   'sensitive-content',
   'version-jump',
   'maintainer-scripts',
+  'distro-eol',
 ] as const;
 
 /** Identifiant sous lequel `defaults.verdict` figure parmi les règles déclenchées. */

@@ -10,6 +10,7 @@ import { DEFAULT_LIMITS, type FormatLimits } from '#formats/common/limits.js';
 import { JobRunner } from '#jobs/runner.js';
 import type { IngestDeps } from '#pipeline/ingest.types.js';
 import { BlobClaims, UploadQuota } from '#pipeline/limits.js';
+import { reportOverdueReviews } from '#pipeline/review.js';
 import { WorkerPool } from '#pipeline/sandbox/pool.js';
 import { createHttpProbe } from '#publish/http-probe.js';
 import {
@@ -34,6 +35,8 @@ import type { ServeServiceOptions, ServeServices } from './serve-services.types.
 // Assemblage des services de `serve` (docs/01 §6, D) : blobs, contrôle d'accès de l'API, réception des
 // paquets, publication, vérification des cibles et file de jobs. Un seul jeu de verrous de publication
 // pour tout le processus.
+
+const REVIEW_SLA_CHECK_INTERVAL_MS = 3600 * 1000;
 
 const PROBE = { timeoutMs: 10_000, maxBytes: 16 * 1024 * 1024 };
 /** Analyses en attente d'un worker, par worker : au-delà, l'upload reçoit 503 (UPLOAD_RETRY). */
@@ -144,6 +147,15 @@ export function createServeServices(
     });
     jobs.notify();
   };
+  let reviewSlaTimer: NodeJS.Timeout | undefined;
+  /** Revues en retard : journalisées (`review.sla_exceeded`) en attendant les notifications de M8. */
+  const checkReviewSla = () => {
+    try {
+      reportOverdueReviews(db, logger, clock.now().getTime());
+    } catch (error) {
+      logger.error({ event: 'review.sla_check_failed', err: error }, 'review SLA check failed');
+    }
+  };
   return {
     access,
     api,
@@ -154,6 +166,13 @@ export function createServeServices(
     },
     stopTargetChecks() {
       clearInterval(checkTimer);
+    },
+    startReviewSlaChecks() {
+      reviewSlaTimer = setInterval(checkReviewSla, REVIEW_SLA_CHECK_INTERVAL_MS);
+      reviewSlaTimer.unref();
+    },
+    stopReviewSlaChecks() {
+      clearInterval(reviewSlaTimer);
     },
     closeAnalyzer: () => analyzer.close(),
   };

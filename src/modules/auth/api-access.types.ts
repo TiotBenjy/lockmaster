@@ -21,4 +21,6 @@ export interface ApiAccess {
    * donne faux, comme un dépôt interdit : la réponse ne révèle pas son existence.
    */
   allows(principal: ApiPrincipal, permission: Permission, repoName: string | null): boolean;
+  /** Vrai si l'appelant a la permission globalement ou sur un dépôt au moins (listes filtrées par dépôt). */
+  allowsSomewhere(principal: ApiPrincipal, permission: Permission): boolean;
 }

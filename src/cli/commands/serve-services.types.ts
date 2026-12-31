@@ -20,6 +20,9 @@ export interface ServeServices {
   /** Démarre et arrête la vérification périodique des cibles (publish.verify_interval). */
   startTargetChecks(): void;
   stopTargetChecks(): void;
+  /** Démarre et arrête le contrôle horaire des revues en retard sur `sla.review_hours` (journal pino). */
+  startReviewSlaChecks(): void;
+  stopReviewSlaChecks(): void;
   /** Arrête les workers d'analyse (fin de `serve`). */
   closeAnalyzer(): Promise<void>;
 }
