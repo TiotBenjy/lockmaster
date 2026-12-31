@@ -88,6 +88,8 @@ export function parseEpss(bytes: Uint8Array): EpssScores {
   const { modelVersion, scoreDate } = parseComment(comment);
   if (header !== HEADER) throw feedInvalid('EPSS : en-tête inattendu');
   if (rows.length === 0) throw feedInvalid('EPSS : aucun score');
+  // Le comptage des sauts de ligne laisse passer un score de plus quand le fichier ne finit pas par un saut de ligne.
+  if (rows.length > EPSS_MAX_ENTRIES) throw feedInvalid('EPSS : trop de scores');
   const entries = new Map<string, EpssEntry>();
   rows.forEach((row, index) => {
     const entry = parseRow(row, index + 3);

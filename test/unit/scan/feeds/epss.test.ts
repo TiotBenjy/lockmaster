@@ -97,6 +97,11 @@ describe('parseEpss', () => {
       );
     });
 
+    it('refuse un score de trop même sans saut de ligne final (FEED_INVALID)', () => {
+      const rows = 'CVE-2026-1000,0.1,0.2\n'.repeat(EPSS_MAX_ENTRIES) + 'CVE-2026-1001,0.1,0.2';
+      expect(() => parseEpss(stored(header + rows))).toThrow(expect.objectContaining({ code: 'FEED_INVALID' }));
+    });
+
     it('refuse un fichier de lignes vides sans les découper (FEED_INVALID)', () => {
       expect(() => parseEpss(stored('\n'.repeat(EPSS_MAX_ENTRIES + 10)))).toThrow(
         expect.objectContaining({ code: 'FEED_INVALID', message: expect.stringMatching(/trop de lignes/) }),
