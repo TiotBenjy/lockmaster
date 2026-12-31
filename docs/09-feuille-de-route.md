@@ -332,18 +332,25 @@ aucun refus sur 235 paquets officiels, dont 144 à scripts. Reste à prouver en 
 qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
 
 - [ ] Machine à états + table de vérité testée ; jobs persistants (`jobs/`) avec reprise
+      (2026-12-31 : job `pipeline.run` enfilé à la réception, reprise d'un paquet resté en `validating`
+      ou `scanning`, retry qui repart de la validation, idempotence, testés. À cocher à l'intégration.)
 - [ ] Pool de `worker_threads` pour l'analyse des paquets (`resourceLimits`, échéance, recréation) ;
       test : bombe de décompression et paquet qui boucle -> worker terminé, paquet en `error`,
       application toujours disponible
       (2026-12-30 : pool fait et branché sur la réception, où un worker terminé refuse l'upload
       sans rien enregistrer ; tests de la boucle, de la mémoire épuisée et de la bombe avec le fil
-      principal disponible. Reste le passage en `error` au scan, avec le pipeline.)
+      principal disponible. 2026-12-31 : au scan, un worker terminé mène le paquet à `error` sans
+      rejouer le job, testé dans `test/integration/pipeline/run.test.ts`.)
 - [x] Client clamd `zINSTREAM` (tests réels avec EICAR dans un conteneur clamav, ADR-0016) ; fail-closed
       (2026-12-30 : EICAR détecté par le clamd de l'image épinglée chargé d'une base de test ; revue de
       sécurité au verdict OK. Restent au branchement dans le pipeline : `AlertExceedsMax yes` et limites
       de clamd >= `max_stream_bytes` dans compose et les quadlets, sonde de dépassement dans `/readyz`
       et `doctor` avant toute publication, test `test/security/SEC-01*` ; puis canari périodique et
-      durcissement du service clamav, dernière tâche de M4.)
+      durcissement du service clamav, dernière tâche de M4. 2026-12-31 : branché dans le pipeline,
+      chaque flux analysé, `deploy/clamav/clamd.conf` (4000M, `AlertExceedsMax yes`, socket seul),
+      sonde au démarrage et chaque jour qui bloque `/readyz` et l'antivirus, SEC-01 en `test/security/`
+      et e2e du pipeline avec le vrai clamd. Restent `doctor` (commande absente), le canari SEC-14 et le
+      durcissement du service clamav.)
 - [x] SBOM CycloneDX + client grype (`execFile`, timeout, zod sur la sortie) ; base locale
       (2026-12-31 : SBOM deb/rpm/apk, client isolé et fail closed éprouvé contre Grype 0.120.1 et sa base
       officielle, SEC-15 en `test/security/`, revue de sécurité au verdict OK. Restent au branchement dans
@@ -357,7 +364,9 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
 - [ ] Moteur de politique pur + document par défaut + tables de cas ; décisions enregistrées
       (2026-12-31 : moteur pur, règles intégrées SEC-02 dont `maintainer-scripts`, document par défaut,
       tables de cas et propriétés, SEC-02 en `test/security/`, revue de sécurité au verdict OK. Reste
-      l'enregistrement des décisions, avec le pipeline.)
+      l'enregistrement des décisions, avec le pipeline. 2026-12-31 : décision, scan_run `policy` et
+      transition dans la même transaction, faits du paquet calculés depuis la base, waivers actifs, règle
+      `distro-eol`. À cocher à l'intégration.)
 - [ ] File de revue (API), décisions humaines justifiées, waivers à expiration, 4 yeux (SQL + test)
       (2026-12-31 : service et routes `/review`, `/packages/:id/decisions`, `/waivers` ; 4 yeux
       applicatifs et SQL testés, y compris par le jeton du déposant ; malware et format non levables ;

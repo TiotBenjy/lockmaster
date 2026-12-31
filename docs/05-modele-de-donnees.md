@@ -123,7 +123,7 @@ CREATE TABLE finding (
   vuln_id     TEXT NOT NULL,          -- CVE-..., GHSA-..., ALSA-..., ou signature ClamAV
   severity    TEXT NOT NULL CHECK (severity IN ('unknown','negligible','low','medium','high','critical')),
   cvss        REAL, epss REAL, epss_percentile REAL,
-  in_kev      INTEGER NOT NULL DEFAULT 0,
+  in_kev      INTEGER CHECK (in_kev IN (0, 1)),  -- NULL : catalogue KEV jamais chargé ou périmé (inconnu, migration 0004)
   fix_state   TEXT, fix_versions TEXT,
   first_seen  INTEGER NOT NULL
 );

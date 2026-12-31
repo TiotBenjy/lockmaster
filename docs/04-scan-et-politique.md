@@ -32,6 +32,17 @@ stateDiagram-v2
 - Implémentation : `src/modules/pipeline/state.ts` (table de transitions pure), `src/modules/pipeline/transition.ts`
   (seule voie de changement d'état : état relu dans la transaction, mise à jour conditionnelle, audit
   `pkg.state`) et `src/modules/pipeline/run.ts` (orchestration, un job par paquet, reprenable après redémarrage).
+- Le job `pipeline.run` est enfilé à la réception, dans la transaction qui enregistre le paquet (clé de
+  déduplication `pipeline:<id>`). Il enchaîne validation (format relu par l'analyseur isolé, scan_run
+  `format` avec `summary.maintainerScripts`), antivirus (§2.3), Grype (§2.4), puis faits du paquet,
+  politique (`policy-store.ts`), waivers actifs et décision (scan_run `policy` avec `summary.triggered`,
+  décision et transition dans la même transaction). Un paquet trouvé en `validating` ou `scanning` au
+  redémarrage repasse par `error` (`fail`, motif `resumed`) puis `retry` : rien n'est sauté. Un échec
+  transitoire (clamd injoignable, délai) est rejoué par la file de jobs ; un échec permanent (worker
+  d'analyse terminé, limite atteinte, distribution inconnue de Grype, format invalide) laisse le paquet
+  en `error` jusqu'à une nouvelle analyse demandée. `approved` entre dans le canal d'entrée
+  (`admission.ts`) et déclenche la publication.
+- La file de jobs traite un job à la fois : une analyse longue retarde les publications en attente.
 - Une reprise après `error` repart toujours de la validation : aucune étape n'est sautée. Un rejet pour
   malware ou pour format invalide ne se lève jamais (`lift_block` refusé).
 - Chaque étape écrit un `scan_run` et une entrée d'audit dans la même transaction que la transition.
@@ -80,9 +91,14 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   réponse `stream: OK` / `stream: <Signature> FOUND` / `INSTREAM size limit exceeded` / `ERROR`.
 - Taille > `max_stream_bytes` ou réponse « size limit » -> **error** (pas « propre »).
 - Piège ClamAV : un fichier qui dépasse `MaxFileSize`/`MaxScanSize` de clamd revient `OK`
-  **sans avoir été analysé**, sauf si `AlertExceedsMax yes` est configuré. `lockmaster doctor` et
-  `/readyz` exigent `AlertExceedsMax yes` et des limites clamd >= `max_stream_bytes` (vérifiable en
-  envoyant un fichier de test légèrement plus gros que la limite déclarée au démarrage).
+  **sans avoir été analysé**, sauf si `AlertExceedsMax yes` est configuré. `deploy/clamav/clamd.conf`
+  le configure, avec des limites de 4000M. La sonde de `src/modules/scan/clamd-probe.ts` le vérifie au
+  démarrage de `serve`, puis chaque jour (toutes les 30 s tant que clamd est injoignable) : un flux de
+  `max_stream_bytes` octets, archive tar dont l'unique membre est un tar (remplissage, puis le fichier de
+  test EICAR assemblé à l'exécution). `FOUND` ou `Heuristics.Limits` : limites sûres ; `OK` : clamd
+  tairait un contenu non analysé ; `size limit` : nouvel essai à la moitié, jusqu'à 1 Mio. Tant que la
+  sonde n'a pas réussi, `/readyz` répond 503 et l'étape antivirus échoue (`CLAMAV_LIMITS_UNVERIFIED`,
+  paquet en `error`). La commande `lockmaster doctor` n'existe pas encore : elle reprendra cette sonde.
   Une réponse `Heuristics.Limits.Exceeded... FOUND` est traitée comme **error** (paquet trop gros
   pour être analysé, refus explicite), pas comme malware ; toute autre signature `FOUND` = malware.
 - Client (`src/modules/scan/clamd.ts`, `clamd-protocol.ts`) : une connexion par commande, échéance
@@ -92,9 +108,11 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   avant la fin, une réponse inconnue, une coupure, un délai ou une annulation lèvent une erreur.
   Testé contre un faux clamd scripté et contre le clamd de l'image épinglée chargé d'une base de test
   (EICAR, motif maison ; `test/e2e/scan/clamd.test.ts`).
-- Version des signatures (`zVERSION`) enregistrée dans `scan_run.db_version` ; si la base a plus
-  de 48 h, l'état de santé passe à `degraded` et une notification part (politique configurable :
-  `clamav_stale: block_new_uploads | warn`).
+- Version des signatures (`zVERSION`, `<moteur>/<version de la base>`) enregistrée dans
+  `scan_run.db_version` ; relue à chaque `canary_interval`, une base plus vieille que
+  `max_signature_age` (48 h) est journalisée (`clamav.signatures_stale`). Restent l'état `degraded`
+  exposé, la notification (M8) et la politique `clamav_stale: block_new_uploads | warn`, absente de la
+  configuration.
 
 ### 2.4 Analyse CVE (`src/modules/scan/grype.ts`, `src/modules/scan/sbom.ts`)
 Comportements relevés sur Grype 0.120.1 et la base du 2026-12-30, rejoués par `test/e2e/scan/grype.test.ts`.
