@@ -1,0 +1,112 @@
+import type {
+  ConditionAnswer,
+  PackageFacts,
+  PolicyDocument,
+  PolicyEvaluation,
+  PolicyFinding,
+  PolicyRule,
+  PolicyVerdict,
+  PolicyWaiver,
+  RepositoryPolicy,
+  RuleMatch,
+} from './policy.types.js';
+import { allOf, answerForFinding, answerForPackage, concernsFindings } from './policy-conditions.js';
+import { integrityMatches } from './policy-integrity.js';
+import { policyForRepository } from './policy-repository.js';
+import { DEFAULT_RULE_ID, POLICY_VERDICTS } from './policy-values.js';
+import { sameVulnerability } from './vulnerability-id.js';
+
+// Moteur de politique (docs/04 §3) : fonction pure, sans I/O ni horloge. Le verdict est le plus sévère parmi
+// les règles intégrées (SEC-02), les règles du document et `defaults.verdict`, qui sert de plancher. Une
+// règle qui se déclenche ne peut donc que durcir le verdict, jamais l'adoucir.
+
+interface RuleContext {
+  readonly policy: RepositoryPolicy;
+  readonly findings: readonly PolicyFinding[];
+  readonly facts: PackageFacts;
+  readonly activeWaivers: readonly PolicyWaiver[];
+  readonly now: number;
+}
+
+function severityRank(verdict: PolicyVerdict): number {
+  return POLICY_VERDICTS.indexOf(verdict);
+}
+
+/** Un fait manquant suffit à faire relire le paquet par un humain, pas à le bloquer. */
+function verdictFor(rule: PolicyRule, answer: Exclude<ConditionAnswer, 'no'>): PolicyVerdict {
+  const isPresumedBlock = answer === 'unknown' && rule.verdict === 'block';
+  return isPresumedBlock ? 'review' : rule.verdict;
+}
+
+function isWaiverActive(waiver: PolicyWaiver, facts: PackageFacts, now: number): boolean {
+  const coversPackage = waiver.packageName === null || waiver.packageName === facts.name;
+  const coversRepository = waiver.repoId === null || waiver.repoId === facts.repoId;
+  return coversPackage && coversRepository && waiver.revokedAt === null && now < waiver.expiresAt;
+}
+
+/** Vulnérabilités que la règle doit examiner : toutes, moins celles qu'un waiver couvre. */
+function findingsSubjectTo(rule: PolicyRule, context: RuleContext): readonly PolicyFinding[] {
+  const isWaivable = context.policy.waivers_apply_to.some((verdict) => verdict === rule.verdict);
+  if (!isWaivable) return context.findings;
+  return context.findings.filter(
+    ({ vulnId }) => !context.activeWaivers.some((waiver) => sameVulnerability(waiver.vulnId, vulnId)),
+  );
+}
+
+function matchRule(rule: PolicyRule, context: RuleContext): RuleMatch | undefined {
+  const packageAnswer = answerForPackage(rule.when, context.facts);
+  if (packageAnswer === 'no') return undefined;
+  if (!concernsFindings(rule.when)) {
+    return { ruleId: rule.id, verdict: verdictFor(rule, packageAnswer), vulnIds: [] };
+  }
+
+  const vulnIds = new Set<string>();
+  let isCertain = false;
+  for (const finding of findingsSubjectTo(rule, context)) {
+    const answer = allOf([packageAnswer, answerForFinding(rule.when, finding, context.now)]);
+    if (answer === 'no') continue;
+    vulnIds.add(finding.vulnId);
+    if (answer === 'yes') isCertain = true;
+  }
+  if (vulnIds.size === 0) return undefined;
+  const verdict = verdictFor(rule, isCertain ? 'yes' : 'unknown');
+  return { ruleId: rule.id, verdict, vulnIds: [...vulnIds].sort() };
+}
+
+function documentMatches(context: RuleContext): RuleMatch[] {
+  const matches: RuleMatch[] = [];
+  for (const rule of context.policy.rules) {
+    const match = matchRule(rule, context);
+    if (match !== undefined) matches.push(match);
+  }
+  const floor = context.policy.defaults.verdict;
+  if (floor !== 'allow') matches.push({ ruleId: DEFAULT_RULE_ID, verdict: floor, vulnIds: [] });
+  return matches;
+}
+
+/**
+ * Évalue un paquet. `policy` vient de `parsePolicy` ; `now` est en millisecondes. Un malware n'arrive jamais
+ * ici : il est rejeté avant la politique, sans levée possible (docs/04 §1).
+ */
+export function evaluate(
+  policy: PolicyDocument,
+  findings: readonly PolicyFinding[],
+  pkgFacts: PackageFacts,
+  waivers: readonly PolicyWaiver[],
+  now: number,
+): PolicyEvaluation {
+  const context: RuleContext = {
+    policy: policyForRepository(policy, pkgFacts.repoName),
+    findings,
+    facts: pkgFacts,
+    activeWaivers: waivers.filter((waiver) => isWaiverActive(waiver, pkgFacts, now)),
+    now,
+  };
+  const matches = [...integrityMatches(pkgFacts), ...documentMatches(context)];
+  // Tri stable, du plus sévère au moins sévère : à égalité, règles intégrées puis ordre du document.
+  matches.sort((left, right) => severityRank(right.verdict) - severityRank(left.verdict));
+  return {
+    verdict: matches[0]?.verdict ?? 'allow',
+    triggered: matches.map(({ ruleId, vulnIds }) => ({ ruleId, vulnIds })),
+  };
+}

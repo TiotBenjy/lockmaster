@@ -167,6 +167,13 @@ Moteur : `src/domain/policy.ts`, **fonction pure** `evaluate(policy, findings, p
 -> `{ verdict, triggered: [{ruleId, vulnIds}] }`. Le verdict et la règle déclenchante sont
 enregistrés dans `decision` (source `policy`) et affichés dans l'UI.
 
+Fait manquant (catalogue KEV non chargé, état de correctif inconnu, inventaire tronqué...) : il ne vaut
+jamais « non ». Une règle intégrée se déclenche alors avec son verdict habituel ; une règle du document
+qui ne se déclencherait que faute de ce fait donne `review` au lieu de `block`, jamais `allow`.
+`defaults.verdict` sert de plancher : une règle ne peut que durcir le verdict. Code :
+`src/domain/policy.ts` (moteur), `policy-integrity.ts` (règles intégrées), `policy-schema.ts` (document),
+`policy-default.ts` (politique par défaut).
+
 Verdicts : `allow` (publié), `warn` (publié + bannière + notification), `review`
 (file de revue), `block` (rejeté, levable par un humain avec justification + 4 yeux).
 Malware : rejet **non levable** (seule action : suppression).

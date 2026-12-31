@@ -1,0 +1,95 @@
+import type { z } from 'zod';
+import type { ContentInventory } from './content-inventory.js';
+import type { policyDocumentSchema } from './policy-schema.js';
+import type { INTEGRITY_RULE_IDS, PACKAGE_ORIGINS, POLICY_VERDICTS, SEVERITIES } from './policy-values.js';
+
+// Types de la politique (docs/04 §3). Un fait à `null` n'a pas pu être établi : il ne vaut jamais « non »
+// (voir policy-conditions.ts et policy-integrity.ts). Les dates sont en millisecondes depuis l'époque Unix.
+
+export type PolicyVerdict = (typeof POLICY_VERDICTS)[number];
+export type Severity = (typeof SEVERITIES)[number];
+export type PackageOrigin = (typeof PACKAGE_ORIGINS)[number];
+export type IntegrityRuleId = (typeof INTEGRITY_RULE_IDS)[number];
+
+export type PolicyDocument = z.infer<typeof policyDocumentSchema>;
+export type PolicyRule = PolicyDocument['rules'][number];
+export type PolicyConditions = PolicyRule['when'];
+/** Politique d'un dépôt donné, une fois ses particularités fusionnées sur la politique globale. */
+export type RepositoryPolicy = Pick<PolicyDocument, 'defaults' | 'rules' | 'waivers_apply_to' | 'sla'>;
+
+/** Vulnérabilité relevée par l'analyse CVE : le minimum dont le moteur a besoin. */
+export interface PolicyFinding {
+  /** CVE-..., GHSA-..., ALSA-... */
+  readonly vulnId: string;
+  readonly severity: Severity;
+  /** Score CVSS de base le plus élevé, de 0 à 10. */
+  readonly cvss: number | null;
+  /** Probabilité et centile EPSS, de 0 à 1. */
+  readonly epss: number | null;
+  readonly epssPercentile: number | null;
+  /** `null` si le catalogue KEV n'est pas chargé. */
+  readonly inKev: boolean | null;
+  /** `null` si l'état du correctif est inconnu. */
+  readonly fixAvailable: boolean | null;
+  /** Date de publication de la vulnérabilité. */
+  readonly publishedAt: number | null;
+}
+
+/** Faits sur le paquet, calculés par l'appelant. */
+export interface PackageFacts {
+  readonly repoId: string;
+  readonly repoName: string;
+  readonly name: string;
+  readonly origin: PackageOrigin;
+  readonly hasMaintainerScripts: boolean | null;
+  /** Premier paquet de ce nom dans le dépôt. */
+  readonly isNewName: boolean | null;
+  /** Nom présent dans l'index d'une source amont de la même distribution ; faux si aucune n'est indexée. */
+  readonly isProtectedName: boolean | null;
+  /** Nom conforme à `repository.allowed_names`. */
+  readonly nameAllowed: boolean | null;
+  /** Epoch différent de celui de la version précédente ; faux sans version précédente. */
+  readonly epochChanged: boolean | null;
+  /**
+   * Noms protégés ou possédés par un autre dépôt que visent Obsoletes, Replaces, Provides, Conflicts,
+   * Breaks ou install_if. L'appelant a déjà écarté les autres noms visés.
+   */
+  readonly shadows: readonly string[] | null;
+  /** `Essential: yes` ou `Protected: yes`. */
+  readonly essential: boolean | null;
+  readonly content: ContentInventory | null;
+  /** Version supérieure à la dernière version amont connue du même nom ; faux si le nom est inconnu en amont. */
+  readonly exceedsUpstreamVersion: boolean | null;
+}
+
+/** Exception datée sur une vulnérabilité (docs/05 waiver). */
+export interface PolicyWaiver {
+  readonly vulnId: string;
+  /** Nom exact du paquet ; `null` = tous. */
+  readonly packageName: string | null;
+  /** Identifiant du dépôt ; `null` = tous. */
+  readonly repoId: string | null;
+  /** Premier instant où l'exception ne vaut plus. */
+  readonly expiresAt: number;
+  readonly revokedAt: number | null;
+}
+
+/** Réponse d'une condition ; `unknown` quand le fait manque. */
+export type ConditionAnswer = 'yes' | 'no' | 'unknown';
+
+export interface TriggeredRule {
+  readonly ruleId: string;
+  /** Vulnérabilités en cause, triées et sans doublon ; vide pour une règle qui ne porte que sur le paquet. */
+  readonly vulnIds: readonly string[];
+}
+
+export interface PolicyEvaluation {
+  readonly verdict: PolicyVerdict;
+  /** De la plus sévère à la moins sévère : la première donne son verdict au paquet. */
+  readonly triggered: readonly TriggeredRule[];
+}
+
+/** Règle déclenchée, avec le verdict qu'elle emporte. */
+export interface RuleMatch extends TriggeredRule {
+  readonly verdict: PolicyVerdict;
+}
