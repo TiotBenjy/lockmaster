@@ -23,10 +23,10 @@ description: |-
 depends: [rsync, systemd]
 overrides:
   deb:
-    depends: [rsync, openssh-client, systemd]
+    depends: [rsync, openssh-client, systemd, ca-certificates]
     recommends: [clamav-daemon]
   rpm:
-    depends: [rsync, openssh-clients, systemd]
+    depends: [rsync, openssh-clients, systemd, ca-certificates]
     recommends: [clamd]
 
 contents:
