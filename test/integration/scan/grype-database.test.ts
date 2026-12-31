@@ -16,7 +16,7 @@ import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import type { AuditRecorder } from '#audit/types.js';
 import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
-import { all, qb } from '#db/query.js';
+import { all, qb, run } from '#db/query.js';
 import { feedState } from '#db/repos/feeds.js';
 import { createGrypeScanner } from '#scan/grype.js';
 import { createGrypeDatabaseUpdater, currentDatabaseDir, isDatabaseInstalled } from '#scan/grype-database.js';
@@ -57,8 +57,8 @@ afterEach(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function dbStatus(built: string, valid = true): string {
-  return JSON.stringify({ schemaVersion: 'v6.1.11', from: 'test', built, path: '/db/6/vulnerability.db', valid });
+function dbStatus(built: string, valid = true, schemaVersion = 'v6.1.11'): string {
+  return JSON.stringify({ schemaVersion, from: 'test', built, path: '/db/6/vulnerability.db', valid });
 }
 
 const FRESH = dbStatus('2026-12-30T06:20:26Z');
@@ -187,6 +187,11 @@ describe('mise à jour de la base Grype : échecs (base en place gardée)', () =
       'GRYPE_DB_ROLLBACK',
     ],
     ['aucune base installée malgré la sortie à 0', { update: {} }, 'GRYPE_BAD_OUTPUT'],
+    [
+      'schéma qui imite une date (plancher forgé)',
+      { update: { installs: dbStatus('2026-12-30T18:00:00Z', true, 'v6 2099-01-01T00:00:00Z') } },
+      'GRYPE_BAD_OUTPUT',
+    ],
   ] as const)('%s -> %s', async (_case, scenario, expected) => {
     await setup(INSTALLS_FRESH).updater.update();
     const before = installedGeneration();
@@ -202,6 +207,16 @@ describe('mise à jour de la base Grype : échecs (base en place gardée)', () =
     rmSync(join(dbDir, before, 'status.json'));
     const older = setup({ update: { installs: dbStatus('2026-12-29T00:00:00Z') } });
     expect(await codeOf(() => older.updater.update())).toBe('GRYPE_DB_ROLLBACK');
+    expect(installedGeneration()).toBe(before);
+  });
+
+  it('date enregistrée illisible : la mise à jour échoue au lieu d ignorer le plancher', async () => {
+    await setup(INSTALLS_FRESH).updater.update();
+    const before = installedGeneration();
+    run(db, qb.updateTable('feed_state').set({ version: 'v6 x' }).where('name', '=', 'grype'));
+    expect(await codeOf(() => setup({ update: { installs: FRESHER } }).updater.update())).toBe(
+      'GRYPE_DB_STATE_INVALID',
+    );
     expect(installedGeneration()).toBe(before);
   });
 

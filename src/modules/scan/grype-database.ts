@@ -40,10 +40,19 @@ function databaseVersion(database: VulnDatabase): string {
   return `${database.schemaVersion} ${database.builtAt.toISOString()}`;
 }
 
-/** Date de construction relue dans `feed_state`, ou null si elle manque ou est illisible. */
+/** `<schéma> <date ISO en UTC>`, tel qu'écrit par `databaseVersion`. */
+const RECORDED_VERSION = /^v?[0-9.]+ ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z)$/;
+
+/**
+ * Date de construction relue dans `feed_state`, ou null si aucune base n'a encore été enregistrée. Une
+ * valeur illisible fait échouer la mise à jour : l'ignorer supprimerait l'anti-retour.
+ */
 function recordedBuiltAt(version: string | null | undefined): Date | null {
-  const builtAt = new Date(version?.split(' ')[1] ?? '');
-  if (Number.isNaN(builtAt.getTime())) return null;
+  if (version === null || version === undefined) return null;
+  const builtAt = new Date(RECORDED_VERSION.exec(version)?.[1] ?? '');
+  if (Number.isNaN(builtAt.getTime())) {
+    throw new LockmasterError('GRYPE_DB_STATE_INVALID', 'date de la base Grype enregistrée illisible');
+  }
   return builtAt;
 }
 

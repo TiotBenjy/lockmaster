@@ -328,7 +328,8 @@ conteneur ou le paquet ClamAV, Lockmaster ne fait que vérifier l'âge.
     (`TMPDIR` dans la génération) : après un arrêt brutal, ils partent avec elle au nettoyage suivant.
   - `grype db status` la vérifie hors réseau : base valide, plus jeune que `max_db_age`, pas plus ancienne que la
     base en place ni que la date enregistrée à la dernière bascule (`GRYPE_DB_ROLLBACK` ; ce plancher vaut même si
-    la base en place est illisible).
+    la base en place est illisible, et une date enregistrée illisible fait échouer la mise à jour,
+    `GRYPE_DB_STATE_INVALID`). La version de schéma annoncée n'admet que chiffres et points (`v6.1.11`).
   - Le lien `db_dir/current` bascule alors par un seul `rename`, puis une transaction enregistre `feed_state`
     `grype` (version `<schéma> <date de construction>`) et l'audit `feeds.refresh` de cible `grype` ; si elle
     échoue, le job échoue et sera rejoué. L'ancienne génération est enfin supprimée. L'analyse lit `db_dir/current`
