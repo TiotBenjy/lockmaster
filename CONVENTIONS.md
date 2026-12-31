@@ -254,6 +254,14 @@ Détail et justification : `docs/02-securite.md`. Tout code qui en viole un est 
   aucun code exécutable. Un consommateur qui n'a besoin que d'un type l'importe avec `import type`
   depuis ce fichier, sans charger l'implémentation. Seuls les types internes à un fichier, non exportés,
   restent à côté du code qui les utilise.
+- **Pas de type recopié** : avant de déclarer un type, chercher s'il existe, dans `src/` comme dans
+  `test/`. S'il existe, l'importer par `import type` ; s'il en faut une partie ou une variante, le dériver
+  (`Pick`, `Omit`, `Partial`, `Selectable<...Table>`, `z.infer`, `Parameters`, `ReturnType`). La règle vaut
+  pour les tests : un type recopié y resterait vert quand le vrai change. Deux types qui se ressemblent sans
+  changer pour la même raison restent séparés, par exemple la ligne de base et la réponse de l'API. Un test
+  garde ses propres types pour ce qui n'existe qu'en test (constructeurs de paquets, faux serveurs) ou pour
+  une entrée externe volontairement altérée. Les valeurs attendues s'écrivent en clair, jamais recalculées
+  par le code testé.
 
 ### Lisibilité : du code écrit pour être relu
 
