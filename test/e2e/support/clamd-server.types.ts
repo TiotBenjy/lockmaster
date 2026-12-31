@@ -1,5 +1,13 @@
 // Types du conteneur clamd des tests e2e (implémentation : clamd-server.ts).
 
+/** Limites écrites dans clamd.conf (tailles au format de clamd : `4M`, `1M`...). */
+export interface ClamdLimits {
+  readonly streamMaxLength: string;
+  readonly maxScanSize: string;
+  readonly maxFileSize: string;
+  readonly alertExceedsMax: boolean;
+}
+
 export interface ClamdServer {
   /** Socket Unix monté depuis le conteneur (`unix:///...`). */
   readonly unixAddress: string;

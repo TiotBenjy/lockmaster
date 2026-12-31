@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createClamdScanner } from '#scan/clamd.js';
 import { clamavTestDatabase } from '#test/helpers/malware-samples.js';
-import type { ClamdServer } from './clamd-server.types.js';
+import type { ClamdLimits, ClamdServer } from './clamd-server.types.js';
 import { engineRun, pinnedImage } from './containers.js';
 
 // Vrai clamd (image épinglée CLAMAV de packaging/versions.env) chargé de la seule base de test
@@ -16,17 +16,27 @@ const MOUNT = '/lockmaster-test';
 const TCP_PORT = 3310;
 const READY_TIMEOUT_MS = 120_000;
 
-const CLAMD_CONF = `Foreground yes
+/** Limites de clamd : par défaut celles du fail closed décrites plus haut. */
+const DEFAULT_CLAMD_LIMITS: ClamdLimits = {
+  streamMaxLength: '4M',
+  maxScanSize: '1M',
+  maxFileSize: '1M',
+  alertExceedsMax: true,
+};
+
+function clamdConf(limits: ClamdLimits): string {
+  return `Foreground yes
 DatabaseDirectory ${MOUNT}/db
 LocalSocket ${MOUNT}/run/clamd.sock
 LocalSocketMode 666
 TCPSocket ${TCP_PORT}
 TCPAddr 0.0.0.0
-StreamMaxLength 4M
-MaxScanSize 1M
-MaxFileSize 1M
-AlertExceedsMax yes
+StreamMaxLength ${limits.streamMaxLength}
+MaxScanSize ${limits.maxScanSize}
+MaxFileSize ${limits.maxFileSize}
+AlertExceedsMax ${limits.alertExceedsMax ? 'yes' : 'no'}
 `;
+}
 
 async function publishedPort(container: string): Promise<number> {
   const output = await engineRun(['port', container, `${TCP_PORT}/tcp`]);
@@ -49,7 +59,7 @@ async function waitUntilReady(address: string, readLogs: () => Promise<string>):
   }
 }
 
-export async function startClamd(): Promise<ClamdServer> {
+export async function startClamd(limits: ClamdLimits = DEFAULT_CLAMD_LIMITS): Promise<ClamdServer> {
   const name = `lockmaster-e2e-clamd-${randomBytes(4).toString('hex')}`;
   const work = mkdtempSync(join(tmpdir(), 'lockmaster-clamd-e2e-'));
   const database = clamavTestDatabase();
@@ -59,7 +69,7 @@ export async function startClamd(): Promise<ClamdServer> {
   chmodSync(join(work, 'run'), 0o777);
   writeFileSync(join(work, 'db/lockmaster-test.hdb'), database.hdb, { mode: 0o644 });
   writeFileSync(join(work, 'db/lockmaster-test.ndb'), database.ndb, { mode: 0o644 });
-  writeFileSync(join(work, 'clamd.conf'), CLAMD_CONF, { mode: 0o644 });
+  writeFileSync(join(work, 'clamd.conf'), clamdConf(limits), { mode: 0o644 });
   const readLogs = async () => {
     try {
       return await engineRun(['logs', name]);
