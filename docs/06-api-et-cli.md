@@ -160,7 +160,10 @@ lockmaster repo create --name N --format deb|rpm|apk --distro D --arch A[,A...] 
                                     clé du dépôt générée par le signataire avec son identité (SEC-05),
                                     clé publique et certificat de révocation affichés une seule fois (SEC-06) ;
                                     canaux dans l'ordre de promotion (le premier reçoit les uploads) ; Origin
-                                    par défaut lockmaster-<nom> ; dépôt public par défaut jusqu'à M6
+                                    par défaut lockmaster-<nom> ; dépôt public par défaut jusqu'à M6 ;
+                                    --distro <nom>-<version numérique> d'une distribution couverte par
+                                    l'analyse CVE pour le format (docs/04 §2.4), sinon refus
+                                    REPO_DISTRO_UNSUPPORTED (debian-sid, alpine-edge, centos-stream-9, openSUSE)
 lockmaster repo list ; lockmaster source add|list
 lockmaster keys gen-master [--out F] | list | rotate | retire | export-public
                                     (rotate/retire : demandes au signataire via le socket, 4 yeux SEC-18)

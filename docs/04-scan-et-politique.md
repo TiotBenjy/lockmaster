@@ -106,9 +106,11 @@ Comportements relevés sur Grype 0.120.1 et la base du 2026-12-30, rejoués par 
   - `upstream` : paquet source, sous la forme `openssl@3.0.9-1` (deb), `openssl-3.0.1-43.el9_0.src.rpm` (rpm) ou
     `openssl` (apk). Il est indispensable : les avis visent le paquet source, et sans lui `libssl3` ne donne
     **aucun** résultat.
-- Distributions acceptées (liste fermée, avec une version numérique) : `debian`, `ubuntu` ; `rocky`,
-  `almalinux`, `rhel`, `centos`, `fedora`, `ol`, `amzn` ; `alpine`. Toute autre (`debian-sid`, `alpine-edge`,
-  `centos-stream-9`...) lève `SBOM_DISTRO_UNSUPPORTED`.
+- Distributions acceptées (liste fermée par format, avec une version numérique, `src/domain/distribution.ts`) :
+  `debian`, `ubuntu` (deb) ; `rocky`, `almalinux`, `rhel`, `centos`, `fedora`, `ol`, `amzn` (rpm) ; `alpine` (apk).
+  Toute autre (`debian-sid`, `alpine-edge`, `centos-stream-9`, openSUSE...) est refusée dès la création du dépôt
+  (`REPO_DISTRO_UNSUPPORTED`, `lockmaster repo create`) : sinon chaque paquet du dépôt finirait en erreur
+  d'analyse. Le SBOM la refuse aussi (`SBOM_DISTRO_UNSUPPORTED`) pour un dépôt créé avant ce contrôle.
 - Commande : `grype sbom:<fichier> -o json --by-cve`. Le fichier est écrit par Lockmaster dans un dossier au nom
   aléatoire de `data/tmp`, supprimé ensuite ; aucune donnée de paquet dans les arguments. Isolement : SEC-15.
 - **Piège : Grype sort à 0 avec une liste vide quand il n'a rien pu chercher.** Une liste vide n'est donc
