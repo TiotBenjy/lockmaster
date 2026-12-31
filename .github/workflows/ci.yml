@@ -79,6 +79,8 @@ jobs:
           package-manager-cache: false
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
+      - name: Grype épinglé et base de vulnérabilités officielle (environ 4 Gio, docs/10)
+        run: sh packaging/grype-dev.sh --db
       - name: pnpm test:e2e (podman)
         env:
           LOCKMASTER_E2E_ENGINE: podman
