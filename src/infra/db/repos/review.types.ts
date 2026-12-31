@@ -22,7 +22,8 @@ export interface FindingRow {
   cvss: number | null;
   epss: number | null;
   epssPercentile: number | null;
-  inKev: boolean;
+  /** null : appartenance au catalogue KEV inconnue lors de l'analyse. */
+  inKev: boolean | null;
   fixState: string | null;
   fixVersions: string | null;
 }

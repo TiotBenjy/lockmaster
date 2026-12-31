@@ -1,5 +1,6 @@
 import type { AuditRecorder } from '#audit/types.js';
 import type { Db } from '#db/connection.js';
+import type { RejectionCause } from '#db/repos/packages.types.js';
 import type { IdGenerator } from '#domain/id.js';
 import type { Clock } from '#domain/ports.js';
 import type { FormatLimits } from '#formats/common/limits.js';
@@ -31,6 +32,6 @@ export interface PipelineDeps {
 /** Issue d'un passage du pipeline sur un paquet. */
 export type PipelineOutcome =
   | { readonly status: 'skipped'; readonly state: string }
-  | { readonly status: 'rejected'; readonly cause: 'format' | 'malware' | 'policy' }
+  | { readonly status: 'rejected'; readonly cause: Exclude<RejectionCause, 'human'> }
   | { readonly status: 'pending_review' }
   | { readonly status: 'approved'; readonly channel: string };

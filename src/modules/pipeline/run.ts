@@ -346,7 +346,7 @@ function concludePolicy(deps: PipelineDeps, run: PipelineRun, conclusion: Policy
           cvss: finding.cvss,
           epss: policy.epss,
           epssPercentile: policy.epssPercentile,
-          inKev: policy.inKev === true,
+          inKev: policy.inKev,
           fixState: finding.fixState,
           fixVersions: finding.fixVersions,
           firstSeen: now,

@@ -1,14 +1,20 @@
 import { createReadStream } from 'node:fs';
-import type { Db } from '#db/connection.js';
-import { vulnEnrichment } from '#db/repos/policy-inputs.js';
-import type { VulnEnrichment } from '#db/repos/policy-inputs.types.js';
+import type { VulnEnrichment } from '#db/repos/feeds.types.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
 import type { PolicyFinding } from '#domain/policy.types.js';
+import { enrichVulnerabilities } from '#scan/feeds/enrichment.js';
 import { buildSbom } from '#scan/sbom.js';
-import type { MalwareScanner, VulnFinding, VulnScanner } from '#scan/types.js';
-import type { AnalysisTarget, PackageAnalyzer } from './sandbox/types.js';
-import type { ClamavOutcome, EnrichedFinding, GrypeOutcome, StreamVerdict } from './scan-steps.types.js';
+import type { MalwareScanner, VulnFinding } from '#scan/types.js';
+import type { AnalysisTarget } from './sandbox/types.js';
+import type {
+  ClamavOutcome,
+  ClamavStepDeps,
+  EnrichedFinding,
+  GrypeOutcome,
+  GrypeStepDeps,
+  StreamVerdict,
+} from './scan-steps.types.js';
 
 // Étapes d'analyse du pipeline (docs/04 §2.3, §2.4). ClamAV n'ouvre ni les .deb ni les .rpm (SEC-01) : le
 // fichier reçu PUIS chaque flux interne décompressé par l'analyseur passent chacun dans leur propre session
@@ -16,13 +22,6 @@ import type { ClamavOutcome, EnrichedFinding, GrypeOutcome, StreamVerdict } from
 // Toute autre issue lève une erreur : le paquet passe en `error`, jamais en « propre » (invariant 1).
 
 export const RAW_STREAM = 'raw';
-
-export interface ClamavStepDeps {
-  readonly analyzer: PackageAnalyzer;
-  readonly malware: MalwareScanner;
-  /** Vrai une fois la sonde de limites de clamd réussie (docs/04 §2.3) ; sinon aucun paquet n'est analysé. */
-  readonly clamavReady: () => boolean;
-}
 
 async function signatureVersionOf(malware: MalwareScanner, signal?: AbortSignal): Promise<string | null> {
   try {
@@ -97,11 +96,6 @@ export function enrichFinding(finding: VulnFinding, enrichment: VulnEnrichment |
   return { finding, policy };
 }
 
-export interface GrypeStepDeps {
-  readonly db: Db;
-  readonly vulns: VulnScanner;
-}
-
 /** Analyse CVE du SBOM construit depuis le paquet relu (jamais depuis le binaire), puis enrichissement. */
 export async function grypeStep(
   deps: GrypeStepDeps,
@@ -110,10 +104,8 @@ export async function grypeStep(
   signal?: AbortSignal,
 ): Promise<GrypeOutcome> {
   const report = await deps.vulns.scan(buildSbom(parsed, distro), signal);
-  const enrichment = vulnEnrichment(
-    deps.db,
-    report.findings.map((finding) => finding.vulnId),
-  );
+  const vulnIds = report.findings.map((finding) => finding.vulnId);
+  const enrichment = enrichVulnerabilities(deps.db, vulnIds, deps.clock.now().getTime());
   const findings = report.findings.map((finding) => enrichFinding(finding, enrichment.get(finding.vulnId)));
   return { report, findings };
 }

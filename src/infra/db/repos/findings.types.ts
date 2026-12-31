@@ -10,8 +10,8 @@ export interface NewFinding {
   cvss: number | null;
   epss: number | null;
   epssPercentile: number | null;
-  /** Faux aussi quand le catalogue n'est pas chargé : le fait inconnu n'est porté que par la politique. */
-  inKev: boolean;
+  /** null : catalogue KEV jamais chargé ou périmé, fait inconnu enregistré tel quel. */
+  inKev: boolean | null;
   fixState: string;
   fixVersions: readonly string[];
   firstSeen: number;

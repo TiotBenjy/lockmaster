@@ -1,4 +1,5 @@
 import type { PackageVersionTable } from '../schema.js';
+import type { PackageRecord } from './packages.types.js';
 
 // Types des lectures de la politique. Le code est dans policy-inputs.ts.
 
@@ -9,18 +10,8 @@ export interface PolicyInputPackage {
   arch: string;
 }
 
-export interface PackageProvenance {
-  origin: PackageVersionTable['origin'];
-  /** Compte déposant ; null seulement pour un miroir planifié (sinon déposant inconnu pour la politique). */
-  uploadedBy: string | null;
-}
-
-/** PROVISOIRE : VulnEnrichment de repos/feeds.types.ts (branche des flux). */
-export interface VulnEnrichment {
-  inKev: boolean | null;
-  epss: number | null;
-  epssPercentile: number | null;
-}
+/** `uploadedBy` null seulement pour un miroir planifié (sinon déposant inconnu pour la politique). */
+export type PackageProvenance = Pick<PackageRecord, 'uploadedBy'> & { origin: PackageVersionTable['origin'] };
 
 export interface NameOwnership {
   /** Motifs `allowed_names` des autres dépôts. */

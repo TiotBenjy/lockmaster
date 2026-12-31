@@ -1,33 +1,9 @@
 import type { Db } from '../connection.js';
 import { all, first, qb } from '../query.js';
-import type { NameOwnership, PackageProvenance, PolicyInputPackage, VulnEnrichment } from './policy-inputs.types.js';
+import type { NameOwnership, PackageProvenance, PolicyInputPackage } from './policy-inputs.types.js';
 
 // Faits de la politique qui se lisent en base pour un paquet (docs/04 §3, SEC-02) : provenance, versions
 // déjà approuvées, noms possédés par les autres dépôts, index amont. Aucune écriture.
-
-/** PROVISOIRE : vulnEnrichment de repos/feeds.ts (branche des flux), même signature. */
-export function vulnEnrichment(db: Db, cveIds: readonly string[]): Map<string, VulnEnrichment> {
-  const kevState = first(db, qb.selectFrom('feed_state').select('fetched_at').where('name', '=', 'kev'));
-  const kevLoaded = kevState !== undefined && kevState.fetched_at !== null;
-  const unique = [...new Set(cveIds)];
-  const enrichment = new Map<string, VulnEnrichment>();
-  if (unique.length === 0) return enrichment;
-  const kev = new Set(
-    all(db, qb.selectFrom('kev').select('cve_id').where('cve_id', 'in', unique)).map((row) => row.cve_id),
-  );
-  const scores = new Map(
-    all(db, qb.selectFrom('epss').selectAll().where('cve_id', 'in', unique)).map((row) => [row.cve_id, row] as const),
-  );
-  for (const cveId of unique) {
-    const score = scores.get(cveId);
-    enrichment.set(cveId, {
-      inKev: kevLoaded ? kev.has(cveId) : null,
-      epss: score?.score ?? null,
-      epssPercentile: score?.percentile ?? null,
-    });
-  }
-  return enrichment;
-}
 
 /** Origine et déposant tels qu'enregistrés à la réception (jamais complétés par une valeur par défaut). */
 export function packageProvenance(db: Db, packageId: string): PackageProvenance | undefined {

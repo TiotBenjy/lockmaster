@@ -5,6 +5,7 @@ import { listJobs } from '#db/repos/jobs.js';
 import type { JobRecord } from '#db/repos/jobs.types.js';
 import { findPackageById } from '#db/repos/packages.js';
 import { publishablePackages } from '#db/repos/publication.js';
+import { latestFindings } from '#db/repos/review.js';
 import { LockmasterError } from '#domain/errors.js';
 import { DEFAULT_POLICY } from '#domain/policy-default.js';
 import { ingestPackage } from '#pipeline/ingest.js';
@@ -140,11 +141,11 @@ describe('chemins de décision', () => {
     expect(findPackageById(fx.db, id)).toMatchObject({ state: 'rejected', rejection: 'policy' });
     expect(decisions(id)).toEqual([{ verdict: 'block', rule_id: 'critical-fixable' }]);
     const findings = fx.db.prepare('SELECT vuln_id, severity, in_kev FROM finding WHERE package_id = ?').all(id);
-    expect(findings).toEqual([{ vuln_id: 'CVE-2026-0001', severity: 'critical', in_kev: 0 }]);
+    expect(findings).toEqual([{ vuln_id: 'CVE-2026-0001', severity: 'critical', in_kev: null }]);
   });
 
   it('bloque une CVE du catalogue KEV chargé, enrichie depuis la base locale', async () => {
-    fx.db.prepare("INSERT INTO feed_state (name, version, fetched_at) VALUES ('kev', '1', 1)").run();
+    fx.db.prepare("INSERT INTO feed_state (name, version, fetched_at) VALUES ('kev', '1', ?)").run(Date.now());
     fx.db.prepare("INSERT INTO kev (cve_id) VALUES ('CVE-2026-0002')").run();
     const id = await receiveKnown();
     const deps = pipelineDeps(fx);
@@ -154,6 +155,18 @@ describe('chemins de décision', () => {
     await runPipeline(deps, id);
     expect(decisions(id)).toEqual([{ verdict: 'block', rule_id: 'kev' }]);
     expect(fx.db.prepare('SELECT in_kev FROM finding WHERE package_id = ?').get(id)).toEqual({ in_kev: 1 });
+  });
+
+  it('garde inconnue l appartenance à KEV d un catalogue jamais chargé, en base comme à la relecture', async () => {
+    const id = await receiveKnown();
+    const deps = pipelineDeps(fx);
+    deps.vulns.declare({ name: 'acme-app', version: '1.0' }, [
+      { vulnId: 'CVE-2026-0005', severity: 'low', cvss: 3.1, fixState: 'not-fixed', fixVersions: [] },
+    ]);
+    expect(await runPipeline(deps, id)).toEqual({ status: 'pending_review' });
+    expect(decisions(id)).toEqual([{ verdict: 'review', rule_id: 'kev' }]);
+    expect(fx.db.prepare('SELECT in_kev FROM finding WHERE package_id = ?').get(id)).toEqual({ in_kev: null });
+    expect(latestFindings(fx.db, id)).toEqual([expect.objectContaining({ vulnId: 'CVE-2026-0005', inKev: null })]);
   });
 
   it('applique la politique globale enregistrée en base plutôt que la politique par défaut', async () => {

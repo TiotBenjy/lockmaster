@@ -1,8 +1,25 @@
+import type { Db } from '#db/connection.js';
 import type { ContentInventory } from '#domain/content-inventory.js';
 import type { PolicyFinding } from '#domain/policy.types.js';
-import type { VulnFinding, VulnReport } from '#scan/types.js';
+import type { Clock } from '#domain/ports.js';
+import type { MalwareScanner, VulnFinding, VulnReport, VulnScanner } from '#scan/types.js';
+import type { PackageAnalyzer } from './sandbox/types.js';
 
 // Types des étapes d'analyse du pipeline (docs/04 §2.3 et §2.4). Le code est dans scan-steps.ts.
+
+export interface ClamavStepDeps {
+  readonly analyzer: PackageAnalyzer;
+  readonly malware: MalwareScanner;
+  /** Vrai une fois la sonde de limites de clamd réussie (docs/04 §2.3) ; sinon aucun paquet n'est analysé. */
+  readonly clamavReady: () => boolean;
+}
+
+export interface GrypeStepDeps {
+  readonly db: Db;
+  readonly vulns: VulnScanner;
+  /** Date de l'enrichissement : un flux KEV ou EPSS trop vieux devient inconnu. */
+  readonly clock: Clock;
+}
 
 /** Verdict antivirus d'un flux : `raw` pour le fichier reçu, sinon le nom du flux interne décompressé. */
 export interface StreamVerdict {
