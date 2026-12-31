@@ -347,6 +347,9 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
 - [ ] SBOM CycloneDX + client grype (`execFile`, timeout, zod sur la sortie) ; base locale
 - [ ] Flux KEV et EPSS (téléchargement, validation, swap atomique) ; job `feeds.refresh`
 - [ ] Moteur de politique pur + document par défaut + tables de cas ; décisions enregistrées
+      (2026-12-31 : moteur pur, règles intégrées SEC-02 dont `maintainer-scripts`, document par défaut,
+      tables de cas et propriétés, SEC-02 en `test/security/`, revue de sécurité au verdict OK. Reste
+      l'enregistrement des décisions, avec le pipeline.)
 - [ ] File de revue (API), décisions humaines justifiées, waivers à expiration, 4 yeux (SQL + test)
 - [ ] Re-matching quotidien ; notifications « nouvelle CVE bloquante sur paquet publié »
 - [ ] Suppression du drapeau de test de M3 ; e2e : EICAR rejeté, paquet vulnérable en revue puis approuvé par un second utilisateur
