@@ -122,6 +122,14 @@ describe('createRepository', () => {
     expect((await signer.client.listKeys()).length).toBe(before);
   });
 
+  it("refuse une distribution que l'analyse CVE ne couvre pas, avant de contacter le signataire", async () => {
+    const input = definition({ distro: 'debian-sid' });
+    const before = (await signer.client.listKeys()).length;
+    await expect(createRepository(serviceDeps(), input)).rejects.toMatchObject({ code: 'REPO_DISTRO_UNSUPPORTED' });
+    expect((await signer.client.listKeys()).length).toBe(before);
+    expect(findRepository(db, input.name)).toBeUndefined();
+  });
+
   it('adopte la clé laissée par une création interrompue, et signale le certificat perdu', async () => {
     const input = definition();
     // Interruption : clé générée, transaction jamais écrite.

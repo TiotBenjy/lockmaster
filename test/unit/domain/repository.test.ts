@@ -56,6 +56,37 @@ describe('validateRepositoryDefinition', () => {
   });
 });
 
+describe('distribution prise en charge par l analyse CVE (docs/04 §2.4)', () => {
+  const rpm = { format: 'rpm', codename: null } as const;
+  const apk = { format: 'apk', codename: null } as const;
+
+  it.each([
+    ['debian-12 en deb', { distro: 'debian-12' }],
+    ['ubuntu-24.04 en deb', { distro: 'ubuntu-24.04' }],
+    ['rocky-9 en rpm', { ...rpm, distro: 'rocky-9' }],
+    ['alpine-3.20 en apk', { ...apk, distro: 'alpine-3.20' }],
+  ] as const)('accepte %s', (_label, patch) => {
+    expect(withPatch(patch)).not.toThrow();
+  });
+
+  it.each([
+    ['debian-sid', { distro: 'debian-sid' }],
+    ['debian sans version', { distro: 'debian' }],
+    ['centos-stream-9', { ...rpm, distro: 'centos-stream-9' }],
+    ['opensuse-leap-15.6', { ...rpm, distro: 'opensuse-leap-15.6' }],
+    ['alpine-edge', { ...apk, distro: 'alpine-edge' }],
+    ['rocky-9 pour un dépôt deb', { distro: 'rocky-9' }],
+    ['debian-12 pour un dépôt rpm', { ...rpm, distro: 'debian-12' }],
+    ['debian-12 pour un dépôt apk', { ...apk, distro: 'debian-12' }],
+  ] as const)('refuse %s (REPO_DISTRO_UNSUPPORTED)', (_label, patch) => {
+    expect(withPatch(patch)).toThrow(expect.objectContaining({ code: 'REPO_DISTRO_UNSUPPORTED' }));
+  });
+
+  it('cite les distributions acceptées pour le format', () => {
+    expect(withPatch({ distro: 'debian-sid' })).toThrow(/debian, ubuntu/);
+  });
+});
+
 describe('noms', () => {
   it('Origin par défaut unique par dépôt et valide pour le plus long nom', () => {
     const name = `a${'b'.repeat(63)}`;

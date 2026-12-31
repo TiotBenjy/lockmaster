@@ -1,3 +1,4 @@
+import type { SupportedDistro } from '#domain/distribution.types.js';
 import type { ParsedPackage } from '#domain/package.js';
 
 // Types du SBOM CycloneDX (implémentation : sbom.ts, docs/04 §2.4).
@@ -21,11 +22,5 @@ export interface CycloneDxBom {
   readonly components: readonly [CycloneDxComponent];
 }
 
-/** Distribution prise en charge par l'analyse CVE. */
-export interface SbomDistro {
-  /** Identifiant du dépôt : debian-12, rocky-9, alpine-3.20. */
-  readonly id: string;
-  /** Nom que Grype donne à cette distribution dans sa sortie (rocky -> rockylinux). */
-  readonly grypeName: string;
-  readonly version: string;
-}
+/** Distribution prise en charge par l'analyse CVE (liste fermée : src/domain/distribution.ts). */
+export type SbomDistro = SupportedDistro;

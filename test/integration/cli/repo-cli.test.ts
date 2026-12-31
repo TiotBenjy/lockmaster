@@ -74,6 +74,15 @@ describe('lockmaster repo', () => {
     expect((await create('--name', 'x', '--key-algorithm', 'dsa')).code).toBe(64);
     expect((await create('--name', 'a..b')).code).toBe(1);
   });
+
+  it("refuse une distribution que l'analyse CVE ne couvre pas (code 1)", async () => {
+    const args = ['repo', 'create', '--config', install.config, '--name', 'alpine-edge', '--format', 'apk'];
+    const result = await cli([...args, '--distro', 'alpine-edge', '--arch', 'x86_64']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('non prise en charge');
+    const list = await cli(['repo', 'list', '--config', install.config]);
+    expect(list.stdout).not.toMatch(/^alpine-edge\t/m);
+  });
 });
 
 // `lockmaster token create|list|revoke` (docs/06 §4, M3) : valeur du jeton affichée une seule fois sur
