@@ -1,4 +1,4 @@
-import type { AuditRecord, AuditRecorder } from '#audit/types.js';
+import type { AuditHead, AuditRecord, AuditRecorder } from '#audit/types.js';
 import type { Tx } from '#db/tx.js';
 import { AUDIT_GENESIS, auditHash, validateAuditEvent } from '#domain/audit.js';
 
@@ -7,17 +7,12 @@ import { AUDIT_GENESIS, auditHash, validateAuditEvent } from '#domain/audit.js';
 // transaction du changement audité. Provisoire : l'implémentation SQLite d'AuditRecorder
 // (src/modules/audit/, branche parallèle) le remplacera dans les tests qui l'utilisent.
 
-interface HeadRow {
-  seq: number;
-  hash: string;
-}
-
 export function auditTableRecorder(): AuditRecorder {
   return {
     record(t: Tx, event): AuditRecord {
       const details = validateAuditEvent(event);
       const head = t.prepare('SELECT seq, hash FROM audit_event ORDER BY seq DESC LIMIT 1').get() as
-        | HeadRow
+        | AuditHead
         | undefined;
       const row = {
         seq: (head?.seq ?? 0) + 1,

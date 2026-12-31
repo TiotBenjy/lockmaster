@@ -252,10 +252,19 @@ Ces principes sont **vérifiés**, pas seulement souhaités : par les suites de 
 | `http/`, `web/` -> `db/` | les routes appellent des services |
 | tout module sauf `signer/` -> `signer/` | ADR-0009 : l'application passe par `signer-client/` |
 | `signer/` -> `modules/`, `cli/`, `http/`, `web/`, `db/`, `jobs/`, `net/`, `signer-client/`, `storage/` | le signataire n'a ni réseau ni accès à la base de l'application |
-| `web/client/` -> tout module serveur | code navigateur isolé (ADR-0011) |
+| `web/client/` -> tout module serveur, même par `import type` ; seule exception : `import type` depuis `web/contracts/` | code navigateur isolé (ADR-0011) |
+| `web/contracts/` -> tout ce qui est hors de `web/contracts/` | un contrat ne reprend aucun type interne (ligne de base, objet de service) |
 | `pipeline/sandbox/` (code des workers) -> `db/`, `crypto/`, `signer-client/`, `net/`, `config/` | le code qui touche aux paquets non fiables n'a accès ni à la base, ni aux secrets, ni au réseau |
 | `publish/targets/*` -> un autre `targets/*` | cibles indépendantes |
 | cycles | tous interdits |
+
+### Types partagés avec le navigateur (`web/contracts/`)
+
+Une donnée JSON lue par un composant Alpine a un seul type, dans `src/web/contracts/<sujet>.types.ts`,
+sans code exécutable. Le serveur construit sa donnée avec ce type et le navigateur l'importe par
+`import type` : le type n'est pas recopié et un champ renommé ne compile plus d'un côté ou de l'autre.
+Le contrat ne liste que les champs destinés au navigateur. Il ne valide rien à l'exécution : le serveur
+reste la seule autorité.
 
 Un contrôle qui cite un chemin de `src/` disparu ne vérifierait plus rien : `test/integration/guard-paths.test.ts`
 échoue dans ce cas (règles de couches, motifs interdits, build, seuils de couverture, `CODEOWNERS`).
