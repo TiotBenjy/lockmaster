@@ -89,6 +89,12 @@ describe('validation', () => {
     ['rôle MFA inconnu', { security: { mfa_required_roles: ['root'] } }],
     ['délai clamd nul', { scanners: { clamav: { timeout: '0s' } } }],
     ['délai clamd au-delà d une heure', { scanners: { clamav: { timeout: '2h' } } }],
+    ['délai grype nul', { scanners: { grype: { timeout: '0s' } } }],
+    ['délai grype au-delà d une heure', { scanners: { grype: { timeout: '2h' } } }],
+    ['âge de base grype nul', { scanners: { grype: { max_db_age: '0s' } } }],
+    ['âge de base grype qui désactive le contrôle', { scanners: { grype: { max_db_age: '91d' } } }],
+    ['binaire grype vide', { scanners: { grype: { binary: '' } } }],
+    ['dossier de base grype vide', { scanners: { grype: { db_dir: '' } } }],
     ['segment .. dans data_dir', { server: { ...MINIMAL.server, data_dir: '/var/lib/x/../lockmaster' } }],
     ['segment .. dans un chemin de fichier', { security: { master_key_file: '/etc/lockmaster/../master.key' } }],
   ])('refuse : %s', (_label, patch) => {

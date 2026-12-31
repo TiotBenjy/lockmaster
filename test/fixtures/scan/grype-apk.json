@@ -1,0 +1,182 @@
+{
+  "matches": [
+    {
+      "vulnerability": {
+        "id": "CVE-2024-4741",
+        "dataSource": "https://security.alpinelinux.org/vuln/CVE-2024-4741",
+        "namespace": "alpine:distro:alpine:3.20",
+        "severity": "Critical",
+        "urls": [],
+        "cvss": [
+          {
+            "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+            "type": "Secondary",
+            "version": "3.1",
+            "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            "metrics": {
+              "baseScore": 9.8,
+              "exploitabilityScore": 3.9,
+              "impactScore": 5.9
+            },
+            "vendorMetadata": {}
+          }
+        ],
+        "epss": [
+          {
+            "cve": "CVE-2024-4741",
+            "epss": 0.03276,
+            "percentile": 0.89157,
+            "date": "2026-12-29"
+          }
+        ],
+        "fix": {
+          "versions": ["3.3.0-r3"],
+          "state": "fixed",
+          "available": [
+            {
+              "version": "3.3.0-r3",
+              "date": "2026-02-27",
+              "kind": "first-observed"
+            }
+          ]
+        },
+        "advisories": [],
+        "risk": 3.07944
+      },
+      "relatedVulnerabilities": [
+        {
+          "id": "CVE-2024-4741",
+          "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2024-4741",
+          "namespace": "nvd:cpe",
+          "severity": "Critical",
+          "urls": [],
+          "cvss": [
+            {
+              "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+              "type": "Secondary",
+              "version": "3.1",
+              "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              "metrics": {
+                "baseScore": 9.8,
+                "exploitabilityScore": 3.9,
+                "impactScore": 5.9
+              },
+              "vendorMetadata": {}
+            }
+          ],
+          "epss": [
+            {
+              "cve": "CVE-2024-4741",
+              "epss": 0.03276,
+              "percentile": 0.89157,
+              "date": "2026-12-29"
+            }
+          ]
+        }
+      ],
+      "matchDetails": [
+        {
+          "type": "exact-indirect-match",
+          "matcher": "apk-matcher",
+          "searchedBy": {
+            "distro": {
+              "type": "alpine",
+              "version": "3.20"
+            },
+            "package": {
+              "name": "openssl",
+              "version": "3.3.0-r1"
+            },
+            "namespace": "alpine:distro:alpine:3.20"
+          },
+          "found": {
+            "vulnerabilityID": "CVE-2024-4741",
+            "versionConstraint": "< 3.3.0-r3 (apk)"
+          },
+          "fix": {
+            "suggestedVersion": "3.3.0-r3"
+          }
+        }
+      ],
+      "artifact": {
+        "id": "p",
+        "name": "libcrypto3",
+        "version": "3.3.0-r1",
+        "type": "apk",
+        "locations": null,
+        "language": "",
+        "licenses": [],
+        "cpes": [],
+        "purl": "pkg:apk/alpine/libcrypto3@3.3.0-r1?arch=x86_64&distro=alpine-3.20&upstream=openssl",
+        "upstreams": [
+          {
+            "name": "openssl"
+          }
+        ],
+        "metadataType": "ApkMetadata",
+        "metadata": {
+          "files": [],
+          "Arch": "x86_64"
+        }
+      }
+    }
+  ],
+  "alertsByPackage": [
+    {
+      "package": {
+        "id": "p",
+        "name": "libcrypto3",
+        "version": "3.3.0-r1",
+        "type": "apk",
+        "locations": null,
+        "language": "",
+        "licenses": [],
+        "cpes": [],
+        "purl": "pkg:apk/alpine/libcrypto3@3.3.0-r1?arch=x86_64&distro=alpine-3.20&upstream=openssl",
+        "upstreams": [
+          {
+            "name": "openssl"
+          }
+        ],
+        "metadataType": "ApkMetadata",
+        "metadata": {
+          "files": [],
+          "Arch": "x86_64"
+        }
+      },
+      "alerts": [
+        {
+          "type": "distro-eol",
+          "message": "Package is from end-of-life distro: alpine 3.20",
+          "metadata": {
+            "name": "alpine",
+            "version": "3.20"
+          }
+        }
+      ]
+    }
+  ],
+  "source": {
+    "type": "sbom-file",
+    "target": "/work/sbom.json"
+  },
+  "distro": {
+    "name": "alpine",
+    "version": "3.20",
+    "idLike": ["alpine"]
+  },
+  "descriptor": {
+    "name": "grype",
+    "version": "0.120.1",
+    "configuration": {},
+    "db": {
+      "status": {
+        "schemaVersion": "v6.1.11",
+        "from": "https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.11_2026-12-30T00:19:51Z_1798611626.tar.zst?checksum=sha256%3A6e65f39f5f7d065759e0740004276fe2db30208feae749baeb7a422c10e191df",
+        "built": "2026-12-30T06:20:26Z",
+        "path": "/db/6/vulnerability.db",
+        "valid": true
+      }
+    }
+  }
+}

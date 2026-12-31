@@ -14,5 +14,6 @@
   "OutboundHttp": "describeOutboundHttpContract",
   "PackageAnalyzer": "describePackageAnalyzerContract",
   "PackageFormat": "describePackageFormatContract",
-  "PublishTarget": "describePublishTargetContract"
+  "PublishTarget": "describePublishTargetContract",
+  "VulnScanner": "describeVulnScannerContract"
 }

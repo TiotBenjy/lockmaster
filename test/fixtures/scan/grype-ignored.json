@@ -1,0 +1,133 @@
+{
+  "matches": [],
+  "ignoredMatches": [
+    {
+      "vulnerability": {
+        "id": "CVE-2004-0230",
+        "dataSource": "https://security-tracker.debian.org/tracker/CVE-2004-0230",
+        "namespace": "debian:distro:debian:12",
+        "severity": "Negligible",
+        "urls": [],
+        "cvss": [],
+        "epss": [
+          {
+            "cve": "CVE-2004-0230",
+            "epss": 0.8042,
+            "percentile": 0.99633,
+            "date": "2026-12-29"
+          }
+        ],
+        "fix": {
+          "versions": [],
+          "state": "not-fixed"
+        },
+        "advisories": [],
+        "risk": 4.021
+      },
+      "relatedVulnerabilities": [
+        {
+          "id": "CVE-2004-0230",
+          "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2004-0230",
+          "namespace": "nvd:cpe",
+          "severity": "Medium",
+          "urls": [],
+          "cvss": [
+            {
+              "source": "nvd@nist.gov",
+              "type": "Primary",
+              "version": "2.0",
+              "vector": "AV:N/AC:L/Au:N/C:N/I:N/A:P",
+              "metrics": {
+                "baseScore": 5,
+                "exploitabilityScore": 10,
+                "impactScore": 2.9
+              },
+              "vendorMetadata": {}
+            }
+          ],
+          "epss": [
+            {
+              "cve": "CVE-2004-0230",
+              "epss": 0.8042,
+              "percentile": 0.99633,
+              "date": "2026-12-29"
+            }
+          ]
+        }
+      ],
+      "matchDetails": [
+        {
+          "type": "exact-indirect-match",
+          "matcher": "dpkg-matcher",
+          "searchedBy": {
+            "distro": {
+              "type": "debian",
+              "version": "12"
+            },
+            "package": {
+              "name": "linux",
+              "version": "6.1.1-1"
+            },
+            "namespace": "debian:distro:debian:12"
+          },
+          "found": {
+            "vulnerabilityID": "CVE-2004-0230",
+            "versionConstraint": "none (unknown)"
+          }
+        }
+      ],
+      "artifact": {
+        "id": "package",
+        "name": "linux-libc-dev",
+        "version": "6.1.1-1",
+        "type": "deb",
+        "locations": null,
+        "language": "",
+        "licenses": [],
+        "cpes": [],
+        "purl": "pkg:deb/debian/linux-libc-dev@6.1.1-1?arch=amd64&distro=debian-12&upstream=linux%406.1.1-1",
+        "upstreams": [
+          {
+            "name": "linux",
+            "version": "6.1.1-1"
+          }
+        ]
+      },
+      "appliedIgnoreRules": [
+        {
+          "namespace": "",
+          "package": {
+            "name": "linux-libc-dev",
+            "language": "",
+            "type": "deb",
+            "upstream-name": "linux"
+          },
+          "match-type": "exact-indirect-match"
+        }
+      ]
+    }
+  ],
+  "source": {
+    "type": "sbom-file",
+    "target": "/work/sbom.json"
+  },
+  "distro": {
+    "name": "debian",
+    "version": "12",
+    "idLike": ["debian"]
+  },
+  "descriptor": {
+    "name": "grype",
+    "version": "0.120.1",
+    "configuration": {},
+    "db": {
+      "status": {
+        "schemaVersion": "v6.1.11",
+        "from": "https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.11_2026-12-30T00:19:51Z_1798611626.tar.zst?checksum=sha256%3A6e65f39f5f7d065759e0740004276fe2db30208feae749baeb7a422c10e191df",
+        "built": "2026-12-30T06:20:26Z",
+        "path": "/db/6/vulnerability.db",
+        "valid": true
+      }
+    }
+  }
+}

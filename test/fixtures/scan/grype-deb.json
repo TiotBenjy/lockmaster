@@ -1,0 +1,288 @@
+{
+  "matches": [
+    {
+      "vulnerability": {
+        "id": "CVE-2023-3446",
+        "dataSource": "https://security-tracker.debian.org/tracker/CVE-2023-3446",
+        "namespace": "debian:distro:debian:12",
+        "severity": "Medium",
+        "urls": [],
+        "cvss": [
+          {
+            "source": "nvd@nist.gov",
+            "type": "Primary",
+            "version": "3.1",
+            "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+            "metrics": {
+              "baseScore": 5.3,
+              "exploitabilityScore": 3.9,
+              "impactScore": 1.5
+            },
+            "vendorMetadata": {}
+          }
+        ],
+        "epss": [
+          {
+            "cve": "CVE-2023-3446",
+            "epss": 0.06297,
+            "percentile": 0.93979,
+            "date": "2026-12-29"
+          }
+        ],
+        "fix": {
+          "versions": ["3.0.10-1~deb12u1"],
+          "state": "fixed",
+          "available": [
+            {
+              "version": "3.0.10-1~deb12u1",
+              "date": "2026-02-27",
+              "kind": "first-observed"
+            }
+          ]
+        },
+        "advisories": [],
+        "risk": 3.2429550000000003
+      },
+      "relatedVulnerabilities": [
+        {
+          "id": "CVE-2023-3446",
+          "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2023-3446",
+          "namespace": "nvd:cpe",
+          "severity": "Medium",
+          "urls": [],
+          "cvss": [
+            {
+              "source": "nvd@nist.gov",
+              "type": "Primary",
+              "version": "3.1",
+              "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+              "metrics": {
+                "baseScore": 5.3,
+                "exploitabilityScore": 3.9,
+                "impactScore": 1.5
+              },
+              "vendorMetadata": {}
+            },
+            {
+              "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+              "type": "Secondary",
+              "version": "3.1",
+              "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+              "metrics": {
+                "baseScore": 5.3,
+                "exploitabilityScore": 3.9,
+                "impactScore": 1.5
+              },
+              "vendorMetadata": {}
+            }
+          ],
+          "epss": [
+            {
+              "cve": "CVE-2023-3446",
+              "epss": 0.06297,
+              "percentile": 0.93979,
+              "date": "2026-12-29"
+            }
+          ]
+        }
+      ],
+      "matchDetails": [
+        {
+          "type": "exact-indirect-match",
+          "matcher": "dpkg-matcher",
+          "searchedBy": {
+            "distro": {
+              "type": "debian",
+              "version": "12"
+            },
+            "package": {
+              "name": "openssl",
+              "version": "3.0.9-1"
+            },
+            "namespace": "debian:distro:debian:12"
+          },
+          "found": {
+            "vulnerabilityID": "CVE-2023-3446",
+            "versionConstraint": "< 3.0.10-1~deb12u1 (deb)"
+          },
+          "fix": {
+            "suggestedVersion": "3.0.10-1~deb12u1"
+          }
+        }
+      ],
+      "artifact": {
+        "id": "p",
+        "name": "libssl3",
+        "version": "3.0.9-1",
+        "type": "deb",
+        "locations": null,
+        "language": "",
+        "licenses": [],
+        "cpes": [],
+        "purl": "pkg:deb/debian/libssl3@3.0.9-1?arch=amd64&distro=debian-12&upstream=openssl%403.0.9-1",
+        "upstreams": [
+          {
+            "name": "openssl",
+            "version": "3.0.9-1"
+          }
+        ]
+      }
+    },
+    {
+      "vulnerability": {
+        "id": "CVE-2023-5363",
+        "dataSource": "https://security-tracker.debian.org/tracker/CVE-2023-5363",
+        "namespace": "debian:distro:debian:12",
+        "severity": "High",
+        "urls": [],
+        "cvss": [
+          {
+            "source": "nvd@nist.gov",
+            "type": "Primary",
+            "version": "3.1",
+            "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "metrics": {
+              "baseScore": 7.5,
+              "exploitabilityScore": 3.9,
+              "impactScore": 3.6
+            },
+            "vendorMetadata": {}
+          }
+        ],
+        "epss": [
+          {
+            "cve": "CVE-2023-5363",
+            "epss": 0.03939,
+            "percentile": 0.90991,
+            "date": "2026-12-29"
+          }
+        ],
+        "fix": {
+          "versions": ["3.0.11-1~deb12u2"],
+          "state": "fixed",
+          "available": [
+            {
+              "version": "3.0.11-1~deb12u2",
+              "date": "2023-10-24",
+              "kind": "advisory"
+            }
+          ]
+        },
+        "advisories": [
+          {
+            "id": "DSA-5532-1",
+            "link": "https://security-tracker.debian.org/tracker/DSA-5532-1"
+          }
+        ],
+        "risk": 2.95425
+      },
+      "relatedVulnerabilities": [
+        {
+          "id": "CVE-2023-5363",
+          "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2023-5363",
+          "namespace": "nvd:cpe",
+          "severity": "High",
+          "urls": [],
+          "cvss": [
+            {
+              "source": "nvd@nist.gov",
+              "type": "Primary",
+              "version": "3.1",
+              "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+              "metrics": {
+                "baseScore": 7.5,
+                "exploitabilityScore": 3.9,
+                "impactScore": 3.6
+              },
+              "vendorMetadata": {}
+            },
+            {
+              "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+              "type": "Secondary",
+              "version": "3.1",
+              "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+              "metrics": {
+                "baseScore": 7.5,
+                "exploitabilityScore": 3.9,
+                "impactScore": 3.6
+              },
+              "vendorMetadata": {}
+            }
+          ],
+          "epss": [
+            {
+              "cve": "CVE-2023-5363",
+              "epss": 0.03939,
+              "percentile": 0.90991,
+              "date": "2026-12-29"
+            }
+          ]
+        }
+      ],
+      "matchDetails": [
+        {
+          "type": "exact-indirect-match",
+          "matcher": "dpkg-matcher",
+          "searchedBy": {
+            "distro": {
+              "type": "debian",
+              "version": "12"
+            },
+            "package": {
+              "name": "openssl",
+              "version": "3.0.9-1"
+            },
+            "namespace": "debian:distro:debian:12"
+          },
+          "found": {
+            "vulnerabilityID": "CVE-2023-5363",
+            "versionConstraint": "< 3.0.11-1~deb12u2 (deb)"
+          },
+          "fix": {
+            "suggestedVersion": "3.0.11-1~deb12u2"
+          }
+        }
+      ],
+      "artifact": {
+        "id": "p",
+        "name": "libssl3",
+        "version": "3.0.9-1",
+        "type": "deb",
+        "locations": null,
+        "language": "",
+        "licenses": [],
+        "cpes": [],
+        "purl": "pkg:deb/debian/libssl3@3.0.9-1?arch=amd64&distro=debian-12&upstream=openssl%403.0.9-1",
+        "upstreams": [
+          {
+            "name": "openssl",
+            "version": "3.0.9-1"
+          }
+        ]
+      }
+    }
+  ],
+  "source": {
+    "type": "sbom-file",
+    "target": "/work/sbom.json"
+  },
+  "distro": {
+    "name": "debian",
+    "version": "12",
+    "idLike": ["debian"]
+  },
+  "descriptor": {
+    "name": "grype",
+    "version": "0.120.1",
+    "configuration": {},
+    "db": {
+      "status": {
+        "schemaVersion": "v6.1.11",
+        "from": "https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.11_2026-12-30T00:19:51Z_1798611626.tar.zst?checksum=sha256%3A6e65f39f5f7d065759e0740004276fe2db30208feae749baeb7a422c10e191df",
+        "built": "2026-12-30T06:20:26Z",
+        "path": "/db/6/vulnerability.db",
+        "valid": true
+      }
+    }
+  }
+}

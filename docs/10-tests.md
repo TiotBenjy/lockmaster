@@ -41,6 +41,20 @@ comparateurs de versions à dpkg, rpm et apk (vecteurs amont, paires aléatoires
 `dpkg-deb` et `rpmbuild` avec chaque compression) et compare le résultat à `dpkg-deb`, `rpm`,
 `rpm2cpio`, `createrepo_c` et `apk index`.
 
+### Grype réel
+
+`test/e2e/scan/grype.test.ts` lance le binaire épinglé contre la base officielle. Les deux se préparent à la main,
+dans `out/grype/` (ignoré par git) :
+
+```bash
+sh packaging/grype-dev.sh        # binaire seul, SHA-256 vérifié
+sh packaging/grype-dev.sh --db   # et la base officielle : environ 4 Gio, plusieurs minutes
+```
+
+S'ils manquent, le test échoue en citant cette commande. Il ne cherche que des CVE anciennes et closes
+(`test/helpers/vuln-samples.ts`) et accepte une base de tout âge : inutile de la retélécharger. Les sorties réelles
+réduites utilisées par les tests unitaires sont décrites dans `test/fixtures/scan/README.md`.
+
 ## Fixtures
 
 - **Jamais de paquets binaires tiers commités.** Les paquets de test sont **générés** en mémoire par
