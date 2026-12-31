@@ -6,7 +6,13 @@ import type { OutboundHttp } from '#net/types.js';
 export type SiteHost = 'main' | 'other';
 
 export type SiteRoute =
-  | { readonly kind: 'body'; readonly body: Uint8Array | string; readonly status?: number }
+  | {
+      readonly kind: 'body';
+      readonly body: Uint8Array | string;
+      readonly status?: number;
+      /** Après `body`, des données sans fin (vrai serveur seulement). */
+      readonly endless?: true;
+    }
   | {
       readonly kind: 'redirect';
       readonly status?: 301 | 302 | 303 | 307 | 308;
@@ -14,7 +20,13 @@ export type SiteRoute =
       readonly path: string;
       /** `http` pour une redirection qui descend de https vers http. */
       readonly scheme?: 'http' | 'https';
+      /** Même hôte, autre port que celui du site. */
+      readonly otherPort?: true;
+      /** Corps sans fin derrière l'en-tête de redirection (vrai serveur seulement). */
+      readonly endlessBody?: true;
     }
+  /** Annonce `contentLength` octets puis n'envoie rien. */
+  | { readonly kind: 'declared'; readonly contentLength: number }
   /** Ne répond jamais. */
   | { readonly kind: 'hang' };
 

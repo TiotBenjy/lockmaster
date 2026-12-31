@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import type { ServerResponse } from 'node:http';
 import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -68,13 +69,30 @@ export interface HttpsSite {
   readonly port: number;
   /** Chemins demandés, dans l'ordre, sous la forme `hôte chemin`. */
   readonly requests: string[];
+  /** Réponses sans fin que le client a coupées. */
+  interrupted(): number;
   close(): Promise<void>;
+}
+
+const ENDLESS_CHUNK = Buffer.alloc(64 * 1024, 0x61);
+
+/** Écrit sans fin, au rythme du client, jusqu'à ce qu'il coupe la connexion ; `onCut` est alors appelé. */
+function writeForever(response: ServerResponse, onCut: () => void): void {
+  response.on('close', onCut);
+  const pump = () => {
+    while (!response.destroyed && response.write(ENDLESS_CHUNK)) {
+      // tampon disponible : on continue
+    }
+  };
+  response.on('drain', pump);
+  pump();
 }
 
 /** Démarre le serveur ; un chemin absent du script reçoit 404. */
 export async function startHttpsSite(script: SiteScript): Promise<HttpsSite> {
   const { cert, key } = testCertificate();
   const requests: string[] = [];
+  let interrupted = 0;
   let port = 0;
   const server: Server = createServer({ cert, key }, (request, response) => {
     const host = hostOf(request.headers.host);
@@ -86,19 +104,33 @@ export async function startHttpsSite(script: SiteScript): Promise<HttpsSite> {
       return;
     }
     if (route.kind === 'hang') return;
-    if (route.kind === 'redirect') {
-      const scheme = route.scheme ?? 'https';
-      const location = `${scheme}://${SITE_HOSTNAMES[route.host]}:${port}${route.path}`;
-      response.writeHead(route.status ?? 302, { location }).end();
+    if (route.kind === 'declared') {
+      response.writeHead(200, { 'content-length': String(route.contentLength) }).flushHeaders();
       return;
     }
-    response.writeHead(route.status ?? 200, { 'content-type': 'application/octet-stream' }).end(route.body);
+    if (route.kind === 'redirect') {
+      const scheme = route.scheme ?? 'https';
+      const targetPort = route.otherPort === true ? port + 1 : port;
+      const location = `${scheme}://${SITE_HOSTNAMES[route.host]}:${targetPort}${route.path}`;
+      response.writeHead(route.status ?? 302, { location });
+      if (route.endlessBody === true) writeForever(response, () => interrupted++);
+      else response.end();
+      return;
+    }
+    response.writeHead(route.status ?? 200, { 'content-type': 'application/octet-stream' });
+    if (route.endless === true) {
+      response.write(route.body);
+      writeForever(response, () => interrupted++);
+      return;
+    }
+    response.end(route.body);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = (server.address() as AddressInfo).port;
   return {
     port,
     requests,
+    interrupted: () => interrupted,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();

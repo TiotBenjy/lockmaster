@@ -32,6 +32,7 @@ export interface OutboundHttp {
 /** Adresses d'un nom d'hôte, IPv4 et IPv6. */
 export type AddressResolver = (hostname: string) => Promise<readonly string[]>;
 
+/** Options réservées aux tests : serveur local, résolveur scripté, certificat de test. */
 export interface OutboundHttpOptions {
   /** Résolution DNS ; par défaut celle du système (`dns.lookup`). */
   readonly resolve?: AddressResolver;
@@ -40,6 +41,10 @@ export interface OutboundHttpOptions {
    * seulement par les tests, pour joindre un serveur local.
    */
   readonly isAllowedAddress?: (address: string) => boolean;
-  /** Autorité de certification à ajouter au magasin de Node (tests). */
+  /**
+   * Autorités de certification qui REMPLACENT le magasin de Node (option `ca` de `node:https`). Réservé aux
+   * tests, comme `resolve` et `isAllowedAddress` : le code livré appelle `createOutboundHttp()` sans option
+   * (contrôlé par test/integration/net/test-only-options.test.ts).
+   */
   readonly ca?: string;
 }

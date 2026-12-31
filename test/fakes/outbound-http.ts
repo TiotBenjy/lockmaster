@@ -65,10 +65,15 @@ export class FakeOutboundHttp implements OutboundHttp {
       const route = this.#script[host][current.pathname];
       if (route === undefined) throw fail('NET_HTTP_STATUS');
       if (route.kind === 'hang') return hang(options.timeoutMs, options.signal);
+      if (route.kind === 'declared') {
+        if (route.contentLength > options.maxBytes) throw fail('NET_TOO_LARGE');
+        return hang(options.timeoutMs, options.signal);
+      }
       if (route.kind === 'redirect') {
         if (redirects >= MAX_REDIRECTS) throw fail('NET_TOO_MANY_REDIRECTS');
         const next = new URL(`${route.scheme ?? 'https'}://${FAKE_HOSTNAMES[route.host]}${route.path}`);
-        if (next.protocol !== 'https:' || !hosts.has(next.hostname)) throw fail('NET_REDIRECT_REFUSED');
+        const isRefused = next.protocol !== 'https:' || !hosts.has(next.hostname) || route.otherPort === true;
+        if (isRefused) throw fail('NET_REDIRECT_REFUSED');
         current = next;
         continue;
       }

@@ -31,6 +31,7 @@ const FORBIDDEN_IPV6: ReadonlyArray<readonly [string, number]> = [
   ['2001::', 23], // affectations de protocole, dont Teredo
   ['2001:db8::', 32], // documentation
   ['2002::', 16], // 6to4
+  ['3fff::', 20], // documentation (RFC 9637)
   ['fc00::', 7], // adresses locales uniques
   ['fe80::', 10], // lien local
   ['fec0::', 10], // site local (obsolète)
@@ -43,12 +44,16 @@ const forbiddenIpv4 = new BlockList();
 for (const [network, prefix] of FORBIDDEN_IPV4) forbiddenIpv4.addSubnet(network, prefix, 'ipv4');
 const forbiddenIpv6 = new BlockList();
 for (const [network, prefix] of FORBIDDEN_IPV6) forbiddenIpv6.addSubnet(network, prefix, 'ipv6');
+// En IPv6, seul l'espace unicast global 2000::/3 est attribué à Internet : tout le reste (SIIT
+// ::ffff:0:0:0/96, 5f00::/16 de SRv6, plages réservées par l'IANA) est refusé sans liste à tenir à jour.
+const globalUnicastIpv6 = new BlockList();
+globalUnicastIpv6.addSubnet('2000::', 3, 'ipv6');
 
 /** Vrai pour une adresse IP littérale publique ; faux pour tout le reste, nom d'hôte compris. */
 export function isPublicAddress(address: string): boolean {
   const version = isIP(address);
   if (version === 4) return !forbiddenIpv4.check(address, 'ipv4');
-  if (version === 6) return !forbiddenIpv6.check(address, 'ipv6');
+  if (version === 6) return globalUnicastIpv6.check(address, 'ipv6') && !forbiddenIpv6.check(address, 'ipv6');
   return false;
 }
 

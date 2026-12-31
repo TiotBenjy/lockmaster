@@ -19,6 +19,8 @@ const SCRIPT: SiteScript = {
     '/big': { kind: 'body', body: new Uint8Array(LIMITS.maxBytes + 1) },
     '/exact': { kind: 'body', body: new Uint8Array(LIMITS.maxBytes) },
     '/hang': { kind: 'hang' },
+    '/declared': { kind: 'declared', contentLength: LIMITS.maxBytes + 1 },
+    '/other-port': { kind: 'redirect', host: 'main', path: '/ok', otherPort: true },
   },
   other: { '/elsewhere': { kind: 'body', body: 'ailleurs' } },
 };
@@ -78,6 +80,18 @@ export function describeOutboundHttpContract(name: string, factory: SiteClientFa
     it('refuse une redirection de https vers http, même vers le même hôte', async () => {
       const { http, urlOf } = await open();
       expect(await codeOf(http.get(urlOf('main', '/down'), LIMITS))).toBe('NET_REDIRECT_REFUSED');
+    });
+
+    it('refuse une redirection vers le même hôte sur un autre port (NET_REDIRECT_REFUSED)', async () => {
+      const { http, urlOf } = await open();
+      expect(await codeOf(http.get(urlOf('main', '/other-port'), LIMITS))).toBe('NET_REDIRECT_REFUSED');
+    });
+
+    it('refuse dès l en-tête une taille annoncée plus grande que maxBytes, sans attendre le corps', async () => {
+      const { http, urlOf } = await open();
+      const started = Date.now();
+      expect(await codeOf(http.get(urlOf('main', '/declared'), LIMITS))).toBe('NET_TOO_LARGE');
+      expect(Date.now() - started).toBeLessThan(LIMITS.timeoutMs);
     });
 
     it('arrête une boucle de redirections (NET_TOO_MANY_REDIRECTS)', async () => {

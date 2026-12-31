@@ -45,6 +45,7 @@ export function createOutboundHttp(options: OutboundHttpOptions = {}): OutboundH
   const resolve: AddressResolver = options.resolve ?? systemResolve;
   const isAllowed = options.isAllowedAddress ?? isPublicAddress;
   const agentOptions: ConstructorParameters<typeof Agent>[0] = { keepAlive: false };
+  // Tests seulement : remplace le magasin de certificats de Node par l'autorité de test.
   if (options.ca !== undefined) agentOptions.ca = options.ca;
   const agent = new Agent(agentOptions);
 
@@ -122,7 +123,8 @@ export function createOutboundHttp(options: OutboundHttpOptions = {}): OutboundH
   /** Cible d'une redirection, revalidée ; sinon NET_REDIRECT_REFUSED. */
   function redirectTarget(response: IncomingMessage, from: URL, start: URL, hosts: ReadonlySet<string>): URL {
     const location = response.headers.location;
-    response.resume();
+    // Le corps d'une redirection n'est jamais lu : couper la connexion borne aussi un corps sans fin.
+    response.destroy();
     if (location === undefined) throw netError('NET_REDIRECT_REFUSED', 'redirection sans destination');
     let next: URL;
     try {
@@ -150,14 +152,14 @@ export function createOutboundHttp(options: OutboundHttpOptions = {}): OutboundH
         const status = response.statusCode ?? 0;
         if (REDIRECT_STATUSES.has(status)) {
           if (redirects >= MAX_REDIRECTS) {
-            response.resume();
+            response.destroy();
             throw netError('NET_TOO_MANY_REDIRECTS', 'trop de redirections');
           }
           current = redirectTarget(response, current, start, hosts);
           continue;
         }
         if (status !== 200) {
-          response.resume();
+          response.destroy();
           throw netError('NET_HTTP_STATUS', `réponse HTTP ${status}`);
         }
         return { url: current.href, body: await readBody(response, getOptions.maxBytes, hop) };

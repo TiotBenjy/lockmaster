@@ -47,6 +47,11 @@ describe('isPublicAddress', () => {
     'fe80::1',
     'fec0::1',
     'ff02::1',
+    '::ffff:0:7f00:1',
+    '5f00::1',
+    '3fff::1',
+    '4000::1',
+    'e000::1',
   ])('refuse IPv6 %s', (address) => {
     expect(isPublicAddress(address)).toBe(false);
   });
