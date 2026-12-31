@@ -4,10 +4,13 @@ ContainerName=clamav
 Image=docker.io/clamav/clamav@sha256:3bba6dd5ac6663d55b80f86a3126e146612d93b593cc2617188d13f637d91260
 Network=lockmaster.network
 Volume=clamav-db.volume:/var/lib/clamav
-Volume=clamav-sock.volume:/run/clamav
+Volume=clamav-sock.volume:/run/clamav:z
+# Socket Unix seul, limites et AlertExceedsMax (docs/08 §ClamAV) : vérifiés par la sonde de serve.
+# Copier deploy/clamav/clamd.conf dans le dossier des quadlets du compte lockmaster.
+Volume=%h/.config/containers/systemd/clamd.conf:/etc/clamav/clamd.conf:ro,z
 NoNewPrivileges=true
-# À valider en M0 : droits du socket clamd vus par l'application (UserNS=keep-id). Le volume
-# clamav-sock n'est monté que dans clamav et lockmaster ; LocalSocketMode 660/666 selon le mapping retenu.
+# Socket en mode 666 dans un dossier 0755 : le volume clamav-sock, monté dans clamav et lockmaster
+# seulement, en restreint l'accès quel que soit le compte de l'application (UserNS).
 
 [Service]
 Restart=on-failure

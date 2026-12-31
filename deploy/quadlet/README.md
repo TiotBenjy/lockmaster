@@ -41,6 +41,7 @@ sudo -u lockmaster-signer sh -c 'podman run --rm --network none ghcr.io/tiotbenj
 # Application
 sudo -u lockmaster mkdir -p ~lockmaster/.config/containers/systemd
 sudo install -o lockmaster -m 0644 lockmaster/* ~lockmaster/.config/containers/systemd/
+sudo install -o lockmaster -m 0644 ../clamav/clamd.conf ~lockmaster/.config/containers/systemd/clamd.conf
 sudo -u lockmaster sh -c 'podman run --rm --network none ghcr.io/tiotbenjy/lockmaster:1 keys gen-master | podman secret create lockmaster-master-key -'
 
 # Initialisation (signataire d'abord), puis démarrage

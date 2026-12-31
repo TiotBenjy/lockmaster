@@ -46,7 +46,7 @@ services:
     volumes:
       - lockmaster-data:/var/lib/lockmaster
       - repo-public:/srv/lockmaster-repo         # cible de publication « local »
-      - clamav-sock:/run/clamav
+      - clamav-sock:/run/clamav:z
       - sign-sock:/run/lockmaster-sign
       - ./lockmaster.toml:/etc/lockmaster/lockmaster.toml:ro,z
       - ./secrets/master.key:/run/secrets/master_key:ro,z          # clé maîtresse de l'application
@@ -66,7 +66,9 @@ services:
     networks: [scan]
     volumes:
       - clamav-db:/var/lib/clamav
-      - clamav-sock:/run/clamav
+      - clamav-sock:/run/clamav:z
+      # Socket Unix seul, limites et AlertExceedsMax (docs/08 §ClamAV) : vérifiés par la sonde de serve.
+      - ./clamav/clamd.conf:/etc/clamav/clamd.conf:ro,z
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
@@ -98,4 +100,5 @@ volumes:
   sign-sock: {}
   repo-public: {}
   clamav-db: {}
-  clamav-sock: {}
+  clamav-sock:                              # socket de clamd : tmpfs au compte clamav (uid 100) de l'image
+    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=100,gid=101,mode=0755" }
