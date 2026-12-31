@@ -171,6 +171,9 @@ const grype = z.strictObject({
   auto_update: z.boolean().default(true),
 });
 
+/** Nom d'hôte DNS en minuscules, sans port ni chemin. */
+const HOSTNAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
 const feeds = z.strictObject({
   offline: z.boolean().default(false),
   trusted_bundle_keys: z.array(fingerprint).default([]),
@@ -178,6 +181,14 @@ const feeds = z.strictObject({
     'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json',
   ),
   epss_url: httpUrl({ httpsOnly: true }).default('https://epss.empiricalsecurity.com/epss_scores-current.csv.gz'),
+  /** Heure locale du rafraîchissement quotidien (job feeds.refresh), HH:MM. */
+  refresh_at: z
+    .string()
+    .regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'heure HH:MM attendue')
+    .default('03:00'),
+  timeout: duration('120s').refine((ms) => ms >= 1000 && ms <= 3_600_000, 'délai des flux entre 1s et 1h'),
+  /** Hôtes vers lesquels une redirection d'un flux est suivie ; toute autre redirection est refusée. */
+  redirect_hosts: z.array(z.string().regex(HOSTNAME, 'nom d hôte attendu')).max(16).default([]),
 });
 
 const smtp = z

@@ -63,6 +63,10 @@ public_url = "http://127.0.0.1:1"
 
 [log]
 level = "warn"
+
+# Aucun téléchargement de flux depuis les tests (job feeds.refresh).
+[feeds]
+offline = true
 ${extra}`,
   );
   return {

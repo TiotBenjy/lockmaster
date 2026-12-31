@@ -112,7 +112,7 @@ les autres à la racine.
 | `stats/` | écoute syslog UDP (désactivée par défaut), parse les journaux JSON de nginx, agrège les téléchargements | `db` |
 | `upstream/` | sources, index signés, recherche, résolution de dépendances, import, miroir | `formats`, `crypto`, `net`, `pipeline` |
 | `jobs/` | file persistante (`job`), workers, planification croner, SSE | `db` |
-| `net/` | client HTTP sortant unique : `fetch` + garde SSRF (résolution DNS vérifiée, IP interdites), pas de redirection inter-hôtes, tailles et durées bornées | - |
+| `net/` | client HTTP sortant unique (`client.ts`, interface `OutboundHttp`) : https seulement, garde SSRF (`address-guard.ts` : adresse résolue validée puis utilisée telle quelle par la connexion, IP interdites), redirection vers un autre hôte refusée sauf hôte nommé par l'appelant, tailles et durées bornées | - |
 | `notify/` | e-mail SMTP (nodemailer), webhooks signés | `db`, `crypto`, `net` |
 | `http/` | Fastify, plugins sécurité, routes API et UI (aucun service de fichiers de dépôt) | services |
 | `web/` | pages et composants TSX | services (via `http`) |

@@ -7,7 +7,9 @@ import type { Db } from '#db/connection.js';
 import { tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
 import { DEFAULT_LIMITS, type FormatLimits } from '#formats/common/limits.js';
+import { parseDailyTime } from '#jobs/daily.js';
 import { JobRunner } from '#jobs/runner.js';
+import { createOutboundHttp } from '#net/client.js';
 import type { IngestDeps } from '#pipeline/ingest.types.js';
 import { BlobClaims, UploadQuota } from '#pipeline/limits.js';
 import { reportOverdueReviews } from '#pipeline/review.js';
@@ -25,6 +27,8 @@ import {
 import { KeyedLocks } from '#publish/locks.js';
 import type { PublishDeps } from '#publish/types.js';
 import type { VerifyDeps } from '#publish/verify.types.js';
+import { FEEDS_REFRESH_JOB_KIND } from '#scan/feeds/job.js';
+import { createFeedsRefresh } from '#scan/feeds/service.js';
 import type { SignerClient } from '#signer-client/client.js';
 import { createDiskSpace } from '#storage/disk-space.js';
 import { FsBlobs } from '#storage/fs-blobs.js';
@@ -33,7 +37,7 @@ import { publishTargets, targetEndpoints } from '../targets.js';
 import type { ServeServiceOptions, ServeServices } from './serve-services.types.js';
 
 // Assemblage des services de `serve` (docs/01 §6, D) : blobs, contrôle d'accès de l'API, réception des
-// paquets, publication, vérification des cibles et file de jobs. Un seul jeu de verrous de publication
+// paquets, publication, vérification des cibles, flux KEV et EPSS, et file de jobs. Un seul jeu de verrous de publication
 // pour tout le processus.
 
 const REVIEW_SLA_CHECK_INTERVAL_MS = 3600 * 1000;
@@ -96,7 +100,29 @@ export function createServeServices(
     probe: createHttpProbe(PROBE),
     actor: 'system',
   };
+  // Grype n'est pas encore branché : la mise à jour de sa base (scanners.grype.auto_update) viendra
+  // avec son client, par `vulnDatabase`.
+  const feeds = createFeedsRefresh({
+    jobDeps: {
+      db,
+      http: createOutboundHttp(),
+      recorder,
+      clock,
+      logger,
+      offline: config.feeds.offline,
+      sources: {
+        kevUrl: config.feeds.kev_url,
+        epssUrl: config.feeds.epss_url,
+        redirectHosts: config.feeds.redirect_hosts,
+        timeoutMs: config.feeds.timeout,
+      },
+    },
+    newId,
+    refreshAt: parseDailyTime(config.feeds.refresh_at),
+    notifyJobs: () => jobs.notify(),
+  });
   const handlers = {
+    [FEEDS_REFRESH_JOB_KIND]: feeds.handler,
     [PUBLISH_JOB_KIND]: publishJobHandler(publishDeps, newId),
     [RESYNC_JOB_KIND]: resyncJobHandler(publishDeps, newId),
     [VERIFY_JOB_KIND]: verifyJobHandler({ publish: publishDeps, verify: verifyDeps, endpoints, newId }),
@@ -167,6 +193,8 @@ export function createServeServices(
     stopTargetChecks() {
       clearInterval(checkTimer);
     },
+    startFeedsRefresh: () => feeds.start(),
+    stopFeedsRefresh: () => feeds.stop(),
     startReviewSlaChecks() {
       reviewSlaTimer = setInterval(checkReviewSla, REVIEW_SLA_CHECK_INTERVAL_MS);
       reviewSlaTimer.unref();
