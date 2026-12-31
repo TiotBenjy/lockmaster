@@ -55,3 +55,10 @@ export interface VulnScanner {
 - **Interface réelle** (`src/modules/scan/types.ts`) : `scan(sbom, signal?)` rend un `VulnReport` (constats, version de
   Grype, base utilisée, fin de vie de la distribution) et `dbStatus(signal?)` l'état de la base. `updateDb` n'existe pas
   encore : la mise à jour arrive avec le job `feeds.refresh`, seul autorisé à télécharger la base.
+- **Mise à jour de la base** (`src/modules/scan/grype-database.ts`, interface `VulnDatabaseUpdater` à part de
+  `VulnScanner`) : seul le job `feeds.refresh` lance `grype db update`, seule commande qui garde le réseau, vers
+  `scanners.grype.db_update_url` (https, par défaut l'adresse de Grype 0.120.1) et sans proxy hérité. Le
+  téléchargement va dans une génération neuve de `db_dir` (`gen-<aléa>`), vérifiée hors réseau par
+  `grype db status` (valide, assez récente, pas plus ancienne que la base en place), puis le lien `current` bascule
+  par `rename`. L'analyse lit `db_dir/current`. Grype vérifie lui-même la somme de l'archive annoncée par la liste
+  des bases ; ni la liste ni l'archive ne sont signées, seul TLS les protège.
