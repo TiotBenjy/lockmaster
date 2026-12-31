@@ -316,15 +316,26 @@ conteneur ou le paquet ClamAV, Lockmaster ne fait que vérifier l'âge.
 - Échec (réseau, format, flux qui perd plus de la moitié de ses entrées : `FEED_SHRUNK`) : anciennes
   données conservées, journal `feeds.failed`, et le job est rejoué par la file avec un délai croissant ;
   l'échec d'un flux n'empêche pas les autres. La notification viendra avec le re-matching (§5).
-- Base Grype (`src/modules/scan/grype-database.ts`) : `grype db update` est la seule commande Grype qui garde le
-  réseau (SEC-15), vers `scanners.grype.db_update_url` (https, adresse par défaut de Grype 0.120.1), sans proxy
-  hérité, dans le délai `scanners.grype.update_timeout` (30 min par défaut). Le téléchargement va dans une
-  génération neuve `db_dir/gen-<32 hex>` ; `grype db status` la vérifie hors réseau (base valide, plus jeune que
-  `max_db_age`, pas plus ancienne que celle en place : `GRYPE_DB_ROLLBACK`) ; le lien `db_dir/current` bascule
-  alors par un seul `rename`, et l'ancienne génération est supprimée. L'analyse lit `db_dir/current` : une analyse
-  en cours garde ses fichiers ouverts. Tout échec supprime la génération neuve et garde la base en place ; un
-  `current` qui n'est pas un lien vers une génération (`GRYPE_DB_LAYOUT_INVALID`) arrête la mise à jour sans
-  rien supprimer. Avant la première mise à jour réussie, l'analyse échoue (`GRYPE_DB_MISSING`) : fail closed.
+- Base Grype (`src/modules/scan/grype-database.ts`, job `grype.db_update` de `feeds/grype-job.ts`) : feeds.refresh
+  ne fait que mettre ce job en file, et `serve` le confie à un exécuteur de jobs qui ne traite que lui, pour qu'un
+  long téléchargement ne retarde ni publication ni retrait. Il est aussi mis en file au démarrage tant qu'aucune base
+  n'est installée.
+  - `grype db update` est la seule commande Grype qui garde le réseau (SEC-15), vers `scanners.grype.db_update_url`
+    (https, adresse par défaut de Grype 0.120.1), sans proxy hérité, avec le certificat d'autorité
+    `scanners.grype.db_ca_cert` s'il est donné (proxy TLS d'entreprise), dans le délai
+    `scanners.grype.update_timeout` (30 min par défaut, 2 h au plus).
+  - Le téléchargement va dans une génération neuve `db_dir/gen-<32 hex>`, fichiers temporaires de Grype compris
+    (`TMPDIR` dans la génération) : après un arrêt brutal, ils partent avec elle au nettoyage suivant.
+  - `grype db status` la vérifie hors réseau : base valide, plus jeune que `max_db_age`, pas plus ancienne que la
+    base en place ni que la date enregistrée à la dernière bascule (`GRYPE_DB_ROLLBACK` ; ce plancher vaut même si
+    la base en place est illisible).
+  - Le lien `db_dir/current` bascule alors par un seul `rename`, puis une transaction enregistre `feed_state`
+    `grype` (version `<schéma> <date de construction>`) et l'audit `feeds.refresh` de cible `grype` ; si elle
+    échoue, le job échoue et sera rejoué. L'ancienne génération est enfin supprimée. L'analyse lit `db_dir/current`
+    : une analyse en cours garde ses fichiers ouverts.
+  - Tout échec avant la bascule supprime la génération neuve et garde la base en place ; un `current` qui n'est
+    pas un lien vers une génération (`GRYPE_DB_LAYOUT_INVALID`) arrête la mise à jour sans rien supprimer. Avant
+    la première mise à jour réussie, l'analyse échoue (`GRYPE_DB_MISSING`) : fail closed.
 - Tant que le catalogue KEV n'a jamais été chargé, ou qu'il n'a pas été relu avec succès depuis
   `FEED_MAX_AGE_MS` (7 jours, `src/modules/scan/feeds/enrichment.ts`), l'appartenance d'une
   vulnérabilité à KEV est inconnue (`inKev: null`) : une règle `in_kev` mène alors en revue, jamais à

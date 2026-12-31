@@ -295,7 +295,11 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
 - **Exigence** (intégrée dans ADR-0005) : exécution avec répertoire courant, `HOME`, `XDG_CONFIG_HOME` et
   `XDG_CONFIG_DIRS` pointant vers un répertoire vide appartenant à Lockmaster ; `GRYPE_DB_AUTO_UPDATE=false`,
   `GRYPE_CHECK_FOR_APP_UPDATE=false`, `GRYPE_DB_VALIDATE_AGE=true`, `GRYPE_DB_UPDATE_URL` épinglé ;
-  mises à jour uniquement dans le job `feeds.refresh`.
+  mises à jour uniquement dans le job `grype.db_update`, mis en file par `feeds.refresh`.
+- **Menace associée** : une base falsifiée (proxy TLS, miroir compromis) est un vecteur de publication : un
+  paquet dont la CVE a disparu de la base passe la politique. Réponse : fraîcheur (`max_db_age`), anti-retour
+  (base plus ancienne que la précédente refusée, plancher gardé dans `feed_state`), bascule auditée ; liste et
+  archive non signées par l'éditeur, protégées par TLS seulement (`docs/02` A19, `docs/04` §6).
 
 ### SEC-16 (H) : Sauvegardes
 - **Exigence** (M9) : archive chiffrée et authentifiée (AES-256-GCM par blocs ou age/X25519) avec une
