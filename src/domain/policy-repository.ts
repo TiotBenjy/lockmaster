@@ -18,11 +18,16 @@ export function policyForRepository(policy: PolicyDocument, repoName: string): R
   const { repos } = policy.overrides;
   // `constructor` est un nom de dépôt valide : ne pas lire une propriété héritée.
   const override = Object.hasOwn(repos, repoName) ? repos[repoName] : undefined;
-  if (override === undefined) return policy;
+  if (override === undefined) {
+    const { defaults, rules, waivers_apply_to, sla } = policy;
+    return { defaults, rules, waivers_apply_to, sla, integrityExceptions: { allowMaintainerScripts: false } };
+  }
   return {
     defaults: override.defaults ?? policy.defaults,
     rules: mergeRules(policy.rules, override.rules ?? [], override.disabled_rules ?? []),
     waivers_apply_to: override.waivers_apply_to ?? policy.waivers_apply_to,
     sla: override.sla ?? policy.sla,
+    // Seule la valeur `true` écrite pour ce dépôt accorde l'exception.
+    integrityExceptions: { allowMaintainerScripts: override.allow_maintainer_scripts === true },
   };
 }

@@ -40,7 +40,6 @@ describe('document par défaut', () => {
         { id: 'critical', when: { severity: ['critical'] }, verdict: 'review' },
         { id: 'high-exploitable', when: { severity: ['high'], epss_percentile_gte: 0.9 }, verdict: 'review' },
         { id: 'high', when: { severity: ['high'] }, verdict: 'warn' },
-        { id: 'maintainer-scripts', when: { has_maintainer_scripts: true, origin: ['upload'] }, verdict: 'review' },
       ],
       waivers_apply_to: ['warn', 'review', 'block'],
       sla: { review_hours: 72 },
@@ -125,7 +124,8 @@ describe('parsePolicy : politique par dépôt', () => {
   it('accepte une règle désactivée, redéfinie ou ajoutée', () => {
     const override = {
       defaults: { verdict: 'warn' },
-      disabled_rules: ['maintainer-scripts'],
+      disabled_rules: ['critical'],
+      allow_maintainer_scripts: true,
       rules: [rule({ severity: ['high'] }, 'high', 'block'), rule({ in_kev: true }, 'ajout')],
       waivers_apply_to: ['warn'],
       sla: { review_hours: 24 },
@@ -139,12 +139,25 @@ describe('parsePolicy : politique par dépôt', () => {
     ['désactivation d une règle absente', { disabled_rules: ['hihg'] }],
     ['règle en double', { rules: [rule({ in_kev: true }), rule({ in_kev: true })] }],
     ['règle désactivée et redéfinie', { disabled_rules: ['high'], rules: [rule({ in_kev: true }, 'high')] }],
+    ['exception de scripts non booléenne', { allow_maintainer_scripts: 'true' }],
   ])('refuse : %s', (_case, override) => {
     expect(refusal(withOverride(override)).code).toBe('POLICY_INVALID');
   });
 
   it.each(['../autre', 'Debian', '', 'a..b'])('refuse le nom de dépôt « %s »', (repo) => {
     expect(refusal(withOverride({}, repo)).code).toBe('POLICY_INVALID');
+  });
+});
+
+describe('parsePolicy : maintainer-scripts (SEC-02)', () => {
+  it('refuse l exception de scripts au niveau global : elle se donne dépôt par dépôt', () => {
+    expect(refusal({ ...DEFAULT_POLICY, allow_maintainer_scripts: true }).code).toBe('POLICY_INVALID');
+  });
+
+  it('refuse une redéfinition de maintainer-scripts, même plus sévère', () => {
+    const stricter = rule({ has_maintainer_scripts: true }, 'maintainer-scripts', 'block');
+    expect(refusal(withRules(stricter)).code).toBe('POLICY_INVALID');
+    expect(refusal(withOverride({ rules: [stricter] })).code).toBe('POLICY_INVALID');
   });
 });
 

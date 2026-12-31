@@ -165,6 +165,23 @@ describe('politique par défaut', () => {
   });
 });
 
+describe('faits hors type (fail closed)', () => {
+  it.each<[string, PolicyConditions, PolicyFinding[], Partial<PackageFacts>]>([
+    ['sévérité hors énumération', { severity: ['critical'] }, [finding({ severity: 'Critical' as 'critical' })], {}],
+    ['KEV non booléen', { in_kev: true }, [finding({ inKev: undefined as unknown as boolean })], {}],
+    ['correctif non booléen', { fix_available: true }, [finding({ fixAvailable: 'yes' as unknown as boolean })], {}],
+    [
+      'scripts non booléen',
+      { has_maintainer_scripts: true },
+      [],
+      { hasMaintainerScripts: undefined as unknown as boolean },
+    ],
+    ['origine hors énumération', { origin: ['upload'] }, [], { origin: 'amont' as 'upload' }],
+  ])('%s : review au lieu de allow', (_case, when, found, patch) => {
+    expect(verdictOf(when, found, facts(patch))).toBe('review');
+  });
+});
+
 describe('verdict et règles déclenchées', () => {
   it('la plus sévère l emporte, quel que soit l ordre du document', () => {
     const rules: PolicyDocument['rules'] = [
@@ -187,8 +204,8 @@ describe('verdict et règles déclenchées', () => {
     expect(evaluate(DEFAULT_POLICY, found, pkg, [], NOW).triggered.map(({ ruleId }) => ruleId)).toEqual([
       'new-name',
       'essential',
-      'critical',
       'maintainer-scripts',
+      'critical',
     ]);
   });
 
@@ -280,9 +297,22 @@ describe('politique par dépôt', () => {
   const high = finding({ severity: 'high' });
 
   it('désactive une règle dans ce dépôt seulement', () => {
-    const policy = withOverrides({ 'debian-bookworm': { disabled_rules: ['maintainer-scripts'] } });
+    const policy = withOverrides({ 'debian-bookworm': { disabled_rules: ['high'] } });
+    expect(evaluate(policy, [high], facts(), [], NOW).verdict).toBe('allow');
+    expect(evaluate(policy, [high], facts({ repoName: 'rocky-9' }), [], NOW).verdict).toBe('warn');
+  });
+
+  it('écarte maintainer-scripts dans le seul dépôt qui l accorde explicitement (SEC-18)', () => {
+    const policy = withOverrides({ 'debian-bookworm': { allow_maintainer_scripts: true } });
     expect(evaluate(policy, [], scripted, [], NOW).verdict).toBe('allow');
     expect(evaluate(policy, [], { ...scripted, repoName: 'rocky-9' }, [], NOW).verdict).toBe('review');
+  });
+
+  it('maintainer-scripts s applique même à un document qui ne la cite pas (SEC-02)', () => {
+    expect(evaluate(policyWith([]), [], scripted, [], NOW)).toEqual({
+      verdict: 'review',
+      triggered: [{ ruleId: 'maintainer-scripts', vulnIds: [] }],
+    });
   });
 
   it('redéfinit une règle à sa place et ajoute les nouvelles à la fin', () => {

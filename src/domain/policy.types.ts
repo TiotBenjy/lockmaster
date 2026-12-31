@@ -15,7 +15,15 @@ export type PolicyDocument = z.infer<typeof policyDocumentSchema>;
 export type PolicyRule = PolicyDocument['rules'][number];
 export type PolicyConditions = PolicyRule['when'];
 /** Politique d'un dépôt donné, une fois ses particularités fusionnées sur la politique globale. */
-export type RepositoryPolicy = Pick<PolicyDocument, 'defaults' | 'rules' | 'waivers_apply_to' | 'sla'>;
+export interface RepositoryPolicy extends Pick<PolicyDocument, 'defaults' | 'rules' | 'waivers_apply_to' | 'sla'> {
+  readonly integrityExceptions: IntegrityExceptions;
+}
+
+/** Exceptions aux règles intégrées qu'un dépôt peut recevoir explicitement (SEC-18) ; aucune par défaut. */
+export interface IntegrityExceptions {
+  /** `overrides.repos.<dépôt>.allow_maintainer_scripts` : écarte `maintainer-scripts` pour ce dépôt. */
+  readonly allowMaintainerScripts: boolean;
+}
 
 /** Vulnérabilité relevée par l'analyse CVE : le minimum dont le moteur a besoin. */
 export interface PolicyFinding {

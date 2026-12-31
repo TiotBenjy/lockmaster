@@ -58,6 +58,9 @@ const waiversApplyToSchema = z.array(z.enum(['warn', 'review', 'block'])).max(3)
 const slaSchema = z.strictObject({ review_hours: z.number().int().min(1).max(MAX_REVIEW_HOURS) });
 
 const overrideSchema = z.strictObject({
+  // Seule façon d'écarter la règle intégrée `maintainer-scripts`, et dépôt par dépôt seulement : la
+  // modification de la politique qui l'accorde passe par les 4 yeux (SEC-18, couche service).
+  allow_maintainer_scripts: z.boolean().optional(),
   defaults: defaultsSchema.optional(),
   disabled_rules: z.array(ruleId).max(MAX_RULES).optional(),
   rules: rulesSchema.optional(),

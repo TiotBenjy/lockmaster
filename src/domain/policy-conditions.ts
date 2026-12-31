@@ -1,4 +1,5 @@
 import type { ConditionAnswer, PackageFacts, PolicyConditions, PolicyFinding } from './policy.types.js';
+import { PACKAGE_ORIGINS, SEVERITIES } from './policy-values.js';
 import { nameAllowed } from './signing-key.js';
 import { sameVulnerability } from './vulnerability-id.js';
 
@@ -25,9 +26,16 @@ function answer(isSatisfied: boolean): ConditionAnswer {
   return isSatisfied ? 'yes' : 'no';
 }
 
+/** Tout ce qui n'est pas un booléen (null, mais aussi une valeur mal convertie) est un fait manquant. */
 function isExpectedFlag(expected: boolean, actual: boolean | null): ConditionAnswer {
-  if (actual === null) return 'unknown';
+  if (typeof actual !== 'boolean') return 'unknown';
   return answer(actual === expected);
+}
+
+/** Une valeur hors de son énumération (casse native d'un outil, faute de conversion) est un fait manquant. */
+function isListedValue<T extends string>(known: readonly T[], expected: readonly T[], actual: T): ConditionAnswer {
+  if (!known.includes(actual)) return 'unknown';
+  return answer(expected.includes(actual));
 }
 
 function reachesThreshold(threshold: number, actual: number | null): ConditionAnswer {
@@ -36,7 +44,8 @@ function reachesThreshold(threshold: number, actual: number | null): ConditionAn
 }
 
 function isListedSeverity(expected: Expected<'severity'>, severity: PolicyFinding['severity']): ConditionAnswer {
-  if (expected.includes(severity)) return 'yes';
+  const listed = isListedValue(SEVERITIES, expected, severity);
+  if (listed !== 'no') return listed;
   return severity === 'unknown' ? 'unknown' : 'no';
 }
 
@@ -59,7 +68,7 @@ const FINDING_CHECKS: FindingChecks = {
 
 const PACKAGE_CHECKS: PackageChecks = {
   package_name: (patterns, facts) => answer(nameAllowed(facts.name, patterns)),
-  origin: (expected, facts) => answer(expected.includes(facts.origin)),
+  origin: (expected, facts) => isListedValue(PACKAGE_ORIGINS, expected, facts.origin),
   has_maintainer_scripts: (expected, facts) => isExpectedFlag(expected, facts.hasMaintainerScripts),
 };
 

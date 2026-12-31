@@ -18,6 +18,7 @@ const TRIGGERS: Case[] = [
   ['essential', { essential: true }, 'review'],
   ['sensitive-content', { content: { ...PLAIN_CONTENT, setuid: ['/usr/bin/x'] } }, 'review'],
   ['version-jump', { exceedsUpstreamVersion: true }, 'review'],
+  ['maintainer-scripts', { hasMaintainerScripts: true }, 'review'],
 ];
 
 const MISSING_FACTS: Case[] = [
@@ -29,37 +30,65 @@ const MISSING_FACTS: Case[] = [
   ['essential', { essential: null }, 'review'],
   ['sensitive-content', { content: null }, 'review'],
   ['version-jump', { exceedsUpstreamVersion: null }, 'review'],
+  ['maintainer-scripts', { hasMaintainerScripts: null }, 'review'],
 ];
 
-const EXEMPT_RULES: IntegrityRuleId[] = ['protected-name', 'version-jump'];
+const EXEMPT_RULES: IntegrityRuleId[] = ['protected-name', 'version-jump', 'maintainer-scripts'];
+/** Aucune exception de dépôt : le cas de toute politique qui ne l'accorde pas explicitement. */
+const NONE = { allowMaintainerScripts: false };
 const isExempt = ([rule]: Case) => EXEMPT_RULES.includes(rule);
 
 describe('integrityMatches', () => {
   it('ne déclenche rien sur un paquet ordinaire', () => {
-    expect(integrityMatches(facts())).toEqual([]);
+    expect(integrityMatches(facts(), NONE)).toEqual([]);
   });
 
   it.each(TRIGGERS)('%s se déclenche seule sur son fait', (ruleId, patch, verdict) => {
-    expect(integrityMatches(facts(patch))).toEqual([{ ruleId, verdict, vulnIds: [] }]);
+    expect(integrityMatches(facts(patch), NONE)).toEqual([{ ruleId, verdict, vulnIds: [] }]);
   });
 
   it.each(MISSING_FACTS)('%s se déclenche quand son fait manque', (ruleId, patch, verdict) => {
-    expect(integrityMatches(facts(patch))).toEqual([{ ruleId, verdict, vulnIds: [] }]);
+    expect(integrityMatches(facts(patch), NONE)).toEqual([{ ruleId, verdict, vulnIds: [] }]);
   });
 
   describe.each(['import', 'mirror'] as const)('origine %s', (origin) => {
     it.each([...TRIGGERS, ...MISSING_FACTS].filter(isExempt))('%s ne s applique pas (%j)', (_rule, patch) => {
-      expect(integrityMatches(facts({ ...patch, origin }))).toEqual([]);
+      expect(integrityMatches(facts({ ...patch, origin }), NONE)).toEqual([]);
     });
 
     it.each([...TRIGGERS, ...MISSING_FACTS].filter((c) => !isExempt(c)))('%s s applique (%j)', (ruleId, patch) => {
-      expect(integrityMatches(facts({ ...patch, origin })).map((match) => match.ruleId)).toEqual([ruleId]);
+      expect(integrityMatches(facts({ ...patch, origin }), NONE).map((match) => match.ruleId)).toEqual([ruleId]);
     });
   });
 
   it('cumule toutes les règles déclenchées', () => {
     const everything = Object.assign({}, ...TRIGGERS.map(([, patch]) => patch)) as Partial<PackageFacts>;
-    expect(integrityMatches(facts(everything)).map((match) => match.ruleId)).toEqual(TRIGGERS.map(([rule]) => rule));
+    expect(integrityMatches(facts(everything), NONE).map((match) => match.ruleId)).toEqual(
+      TRIGGERS.map(([rule]) => rule),
+    );
+  });
+});
+
+describe('maintainer-scripts : exception de dépôt', () => {
+  it('seule l exception explicite du dépôt l écarte, et seulement elle', () => {
+    const scripted = facts({ hasMaintainerScripts: true, isNewName: true });
+    const allowed = { allowMaintainerScripts: true };
+    expect(integrityMatches(scripted, allowed).map((match) => match.ruleId)).toEqual(['new-name']);
+    expect(integrityMatches(facts({ hasMaintainerScripts: null }), allowed)).toEqual([]);
+  });
+
+  it.each<[string, unknown]>([
+    ['undefined', undefined],
+    ['chaîne', 'false'],
+    ['nombre', 0],
+  ])('un fait hors type (%s) la déclenche', (_case, value) => {
+    const odd = facts({ hasMaintainerScripts: value as boolean });
+    expect(integrityMatches(odd, NONE).map((match) => match.ruleId)).toEqual(['maintainer-scripts']);
+  });
+
+  it('une origine hors type n est pas exemptée', () => {
+    const odd = facts({ hasMaintainerScripts: true, origin: 'amont' as 'import' });
+    expect(integrityMatches(odd, NONE).map((match) => match.ruleId)).toEqual(['maintainer-scripts']);
   });
 });
 
@@ -76,7 +105,7 @@ describe('sensitive-content : chaque relevé de l inventaire', () => {
     ['propriétaire autre que root', { nonRootOwned: ['/usr/bin/x'] }],
     ['relevé tronqué', { truncated: true }],
   ])('%s', (_case, patch) => {
-    const matches = integrityMatches(facts({ content: { ...PLAIN_CONTENT, ...patch } }));
+    const matches = integrityMatches(facts({ content: { ...PLAIN_CONTENT, ...patch } }), NONE);
     expect(matches.map((match) => match.ruleId)).toEqual(['sensitive-content']);
   });
 });

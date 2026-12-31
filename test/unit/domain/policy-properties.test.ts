@@ -152,7 +152,7 @@ describe('evaluate (propriétés)', () => {
         (policy, found, pkg, waivers) => {
           const result = evaluate(policy, found, pkg, waivers, NOW);
           const triggeredIds = result.triggered.map(({ ruleId }) => ruleId);
-          for (const match of integrityMatches(pkg)) {
+          for (const match of integrityMatches(pkg, { allowMaintainerScripts: false })) {
             expect(triggeredIds).toContain(match.ruleId);
             expect(rank(result.verdict)).toBeGreaterThanOrEqual(rank(match.verdict));
           }

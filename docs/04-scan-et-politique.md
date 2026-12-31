@@ -129,11 +129,9 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   - id: high
     when: { severity: [high] }
     verdict: warn
-  - id: maintainer-scripts
-    when: { has_maintainer_scripts: true, origin: [upload] }
-    verdict: review           # activée par défaut ; désactivable par dépôt (4 yeux admin, SEC-18)
   # Règles « intégrité de la flotte » (SEC-02) : INTÉGRÉES au moteur, toujours évaluées,
-  # non désactivables par le document de politique. Listées ici pour mémoire :
+  # non désactivables par le document de politique ; leurs identifiants sont réservés (refusés
+  # dans `rules`, dans les `rules` et les `disabled_rules` d'un dépôt). Listées ici pour mémoire :
   #   new-name         premier upload d'un nom inconnu du dépôt                -> review
   #   protected-name   nom présent dans un index de distribution indexé       -> review (4 yeux)
   #   name-not-owned   nom hors repository.allowed_names                       -> block
@@ -144,11 +142,17 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #   sensitive-content setuid/setgid, périphérique, cron, apt.conf.d, sudoers.d,
   #                    ld.so.preload, règles udev, unités systemd, profile.d   -> review
   #   version-jump     version > dernière version amont connue du même nom     -> review
+  #   maintainer-scripts upload avec scripts mainteneur (ou non inventoriés)   -> review
+  #                    seule exception : allow_maintainer_scripts du dépôt (ci-dessous)
 waivers_apply_to: [warn, review, block]   # un waiver actif neutralise la règle pour ce CVE
 sla:                          # délais de traitement de la file de revue
   review_hours: 72
 overrides:                    # politiques par dépôt (fusionnées sur la globale)
   repos: {}
+  # repos:
+  #   interne:
+  #     allow_maintainer_scripts: true   # écarte maintainer-scripts pour ce seul dépôt (4 yeux, SEC-18)
+  #     disabled_rules: [high]           # règles du document global seulement
 ```
 
 Opérateurs `when` (ET logique entre clés, OU dans une liste) : `severity`, `cvss_gte`,
@@ -161,7 +165,17 @@ Faits supplémentaires calculés pour les règles intégrées (SEC-02) : `is_new
 par `Obsoletes`/`Replaces`/`Provides`/`Conflicts`/`Breaks`/`install_if`), `essential`, `has_setuid`,
 `sensitive_paths` (entrées du contenu sous les chemins listés pour `sensitive-content`),
 `exceeds_upstream_version`. Les paquets importés depuis un amont signé (`origin: import|mirror`)
-sont exemptés de `protected-name` et `version-jump` (c'est leur nature).
+sont exemptés de `protected-name`, `version-jump` et `maintainer-scripts` (c'est leur nature) ; une
+origine inconnue n'est jamais exemptée. Les règles intégrées ne lisent ni le document ni les waivers :
+ni une politique de dépôt, ni un document propre rattaché par `repository.policy_id` ne peuvent donc les
+écarter. La seule exception est `overrides.repos.<dépôt>.allow_maintainer_scripts: true`, accordée
+explicitement à un dépôt (la modification de politique qui la pose passe par les 4 yeux, SEC-18) ; elle
+n'existe pas au niveau global.
+
+`vuln_id` et les waivers portent l'identifiant tel que Grype le rend avec `--by-cve` (le CVE quand il
+existe, sinon l'identifiant de l'avis) ; la comparaison ignore la casse mais ne connaît pas les alias
+(une règle sur `GHSA-...` ne vise pas le CVE correspondant). Une valeur hors de son énumération
+(sévérité, origine) ou un fait non booléen compte comme fait manquant.
 
 Moteur : `src/domain/policy.ts`, **fonction pure** `evaluate(policy, findings, pkgFacts, waivers, now)`
 -> `{ verdict, triggered: [{ruleId, vulnIds}] }`. Le verdict et la règle déclenchante sont

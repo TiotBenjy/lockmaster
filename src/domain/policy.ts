@@ -102,7 +102,7 @@ export function evaluate(
     activeWaivers: waivers.filter((waiver) => isWaiverActive(waiver, pkgFacts, now)),
     now,
   };
-  const matches = [...integrityMatches(pkgFacts), ...documentMatches(context)];
+  const matches = [...integrityMatches(pkgFacts, context.policy.integrityExceptions), ...documentMatches(context)];
   // Tri stable, du plus sévère au moins sévère : à égalité, règles intégrées puis ordre du document.
   matches.sort((left, right) => severityRank(right.verdict) - severityRank(left.verdict));
   return {
