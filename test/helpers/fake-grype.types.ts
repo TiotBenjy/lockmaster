@@ -13,6 +13,8 @@ export interface FakeGrypeReply {
   readonly hang?: true;
   /** Écrit ce nombre d'octets sur la sortie standard. */
   readonly floodBytes?: number;
+  /** Complète `stdout` par des espaces (JSON toujours valide) jusqu'à ce nombre d'octets. */
+  readonly padToBytes?: number;
 }
 
 export interface FakeGrypeScenario {

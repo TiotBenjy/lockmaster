@@ -137,7 +137,7 @@ Comportements relevés sur Grype 0.120.1 et la base du 2026-12-30, rejoués par 
   (elle connaît ses correctifs rétroportés), score CVSS le plus haut entre distribution et NVD (CVSS 2 seulement
   en l'absence de score plus récent), état et versions du correctif.
 - Fail closed, toujours une erreur typée : `GRYPE_UNAVAILABLE`, `GRYPE_TIMEOUT` (échéance commune à toute
-  l'analyse, SIGKILL), `GRYPE_ABORTED`, `GRYPE_OUTPUT_TOO_LARGE` (64 Mio), `GRYPE_FAILED`, `GRYPE_DB_MISSING`,
+  l'analyse, SIGKILL), `GRYPE_ABORTED`, `GRYPE_OUTPUT_TOO_LARGE` (128 Mio), `GRYPE_FAILED`, `GRYPE_DB_MISSING`,
   `GRYPE_DB_STALE` (plus vieille que `max_db_age`, 5 j par défaut, contrôlé par Grype puis par le client),
   `GRYPE_DB_INVALID` (altérée ou datée du futur). Il n'y a pas d'analyse en mode dégradé sur une base trop
   vieille.

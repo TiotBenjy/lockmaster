@@ -29,5 +29,7 @@ if (reply.hang) {
 } else {
   process.exitCode = reply.exitCode ?? 0;
   process.stderr.write(reply.stderr ?? '');
-  process.stdout.write(reply.floodBytes ? 'x'.repeat(reply.floodBytes) : (reply.stdout ?? ''));
+  const stdout = reply.stdout ?? '';
+  const padding = reply.padToBytes ? ' '.repeat(reply.padToBytes - Buffer.byteLength(stdout)) : '';
+  process.stdout.write(reply.floodBytes ? 'x'.repeat(reply.floodBytes) : stdout + padding);
 }

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGrypeScanner } from '#scan/grype.js';
+import { DEFAULT_MAX_OUTPUT_BYTES } from '#scan/grype-process.js';
 import { buildSbom, sbomDistro } from '#scan/sbom.js';
 import type { CycloneDxBom } from '#scan/sbom.types.js';
 import type { GrypeOptions } from '#scan/types.js';
@@ -102,6 +103,10 @@ describe('client Grype : isolement (SEC-15)', () => {
       GRYPE_DB_VALIDATE_AGE: 'true',
       GRYPE_DB_VALIDATE_BY_HASH_ON_START: 'true',
       GRYPE_DB_MAX_ALLOWED_BUILT_AGE: '432000s',
+      HTTP_PROXY: 'http://127.0.0.1:9',
+      HTTPS_PROXY: 'http://127.0.0.1:9',
+      ALL_PROXY: 'http://127.0.0.1:9',
+      NO_PROXY: '',
     });
   });
 
@@ -226,6 +231,15 @@ describe('client Grype : fail closed', () => {
     const noisy = setup({ scan: { stderr: 'e'.repeat(200_000) } }, { maxOutputBytes: 100_000 }).scanner;
     expect(await codeOf(() => noisy.scan(vulnerableSbom('deb')))).toBe('GRYPE_OUTPUT_TOO_LARGE');
   });
+
+  it('accepte par défaut une sortie juste sous 128 Mio et refuse celle juste au-dessus', async () => {
+    expect(DEFAULT_MAX_OUTPUT_BYTES).toBe(128 * 1024 * 1024);
+    const padToBytes = DEFAULT_MAX_OUTPUT_BYTES - 1024;
+    const large = setup({ scan: { stdout: grypeOutput('deb'), padToBytes } }).scanner;
+    expect((await large.scan(vulnerableSbom('deb'))).findings.length).toBeGreaterThan(0);
+    const over = setup({ scan: { floodBytes: DEFAULT_MAX_OUTPUT_BYTES + 1 } }).scanner;
+    expect(await codeOf(() => over.scan(vulnerableSbom('deb')))).toBe('GRYPE_OUTPUT_TOO_LARGE');
+  }, 60_000);
 
   it('ne met jamais la sortie d erreur dans le message, seulement un extrait borné et nettoyé en cause', async () => {
     const stderr = `libssl3\u001b[31m\n${'e'.repeat(10_000)}`;

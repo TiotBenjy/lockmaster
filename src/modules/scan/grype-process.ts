@@ -10,7 +10,13 @@ import type { GrypeCommand, GrypeOptions, GrypeRunner } from './types.js';
 // temporaire ; le répertoire courant, HOME et les dossiers XDG désignent un sous-dossier vide, car un
 // `.grype.yaml` trouvé là pourrait masquer des vulnérabilités (règle `ignore:`).
 
-const DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+/**
+ * Sortie la plus grosse relevée : environ 63 Mo (linux-libc-dev, docs/04 §2.4) ; le double laisse de la
+ * marge. Mémoire : stdout et stderr en tampon puis l'arbre de JSON.parse, une analyse Grype à la fois.
+ */
+export const DEFAULT_MAX_OUTPUT_BYTES = 128 * 1024 * 1024;
+/** Proxy sans écoute (port discard, boucle locale) : tout appel réseau de Grype échoue (SEC-15). */
+const DEAD_PROXY = 'http://127.0.0.1:9';
 const MAX_CAUSE_LENGTH = 2048;
 /** Adresse par défaut de Grype 0.120.1 ; jamais contactée ici, la mise à jour automatique étant coupée. */
 const DB_UPDATE_URL = 'https://grype.anchore.io/databases';
@@ -82,6 +88,11 @@ function isolatedEnvironment(options: GrypeOptions, isolatedDir: string, tempDir
     GRYPE_DB_VALIDATE_AGE: 'true',
     GRYPE_DB_VALIDATE_BY_HASH_ON_START: 'true',
     GRYPE_DB_MAX_ALLOWED_BUILT_AGE: `${Math.floor(options.maxDbAgeMs / 1000)}s`,
+    // Défense en profondeur : une version future qui ajouterait un appel réseau échouerait au lieu de sortir.
+    HTTP_PROXY: DEAD_PROXY,
+    HTTPS_PROXY: DEAD_PROXY,
+    ALL_PROXY: DEAD_PROXY,
+    NO_PROXY: '',
   };
 }
 
