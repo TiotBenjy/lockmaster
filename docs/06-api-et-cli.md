@@ -27,7 +27,9 @@ Règles transverses (détail : `docs/02` §3.5) :
 - Portée déclarée par la route et vérifiée par le crochet d'autorisation avant le gestionnaire :
   `repoParam` (paramètre de l'URL), `repoOf` (dépôt de la ressource, par exemple celui du paquet de
   `/packages/:id/decisions` ; null = global, ressource inconnue = 403 comme un dépôt interdit) ou
-  `anyRepo` (liste : la permission sur un dépôt au moins suffit, le service filtre ensuite par dépôt).
+  `anyRepo` (liste, GET seulement : la permission sur un dépôt au moins suffit, le service filtre ensuite par
+  dépôt) ou `scopeFromBody` (écriture dont le dépôt est dans le corps, illisible au contrôle d'accès : la
+  permission sur un dépôt au moins, puis revérification obligatoire par le service, ainsi `POST /waivers`).
   `readAlternative` (GET seulement) accepte `system:read` global à la place de la permission.
 
 ### Paquets
@@ -57,9 +59,10 @@ Revue et waivers (M4) :
 - `GET /review?repo=&sort=age|severity` -> `{items}` : paquets en revue des dépôts visibles, avec
   constats (CVSS, EPSS, KEV), règles déclenchées, scripts mainteneur, échéance `slaDueAt` et `overdue`.
 - `POST /packages/:id/decisions` `{verdict: allow|block, reason, waiver?: {vulnId, expiresAt,
-  allPackages?}}` -> 200 `{state, channel, waiverId}`. Erreurs : 403 `REVIEW_FOUR_EYES` ou
-  `ACCESS_DENIED` (waiver joint sans `waiver:manage`), 409 `REVIEW_NOT_DECIDABLE`, 422
-  `REVIEW_REASON_REQUIRED` ou `WAIVER_INVALID`. Un paquet inconnu donne 403, comme un dépôt hors portée.
+  allPackages?}}` -> 200 `{state, channel, waiverId}`. Erreurs : 403 `REVIEW_FOUR_EYES`
+  (déposant qui approuve ou joint un waiver) ou `ACCESS_DENIED` (waiver joint sans `waiver:manage`), 409
+  `REVIEW_NOT_DECIDABLE`, 422 `REVIEW_REASON_REQUIRED` ou `WAIVER_INVALID` (waiver invalide ou joint à un
+  verdict autre que `allow`). Un paquet inconnu donne 403, comme un dépôt hors portée.
 - `POST /waivers` `{vulnId, packageName?, repo?, reason, expiresAt}` -> 201 ; portée lue dans le corps
   (`repo` absent : waiver global, rôle global). `GET /waivers` rend aussi les waivers expirés ou
   révoqués (`active`). `DELETE /waivers/:id` -> 204, 409 `WAIVER_ALREADY_REVOKED`.

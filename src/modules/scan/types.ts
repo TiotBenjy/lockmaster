@@ -85,7 +85,7 @@ export interface GrypeOptions {
   readonly timeoutMs: number;
   /** Au-delà, la base est refusée (scanners.grype.max_db_age). */
   readonly maxDbAgeMs: number;
-  /** Taille maximale de chaque sortie de Grype (64 Mio par défaut, docs/02 §3.7). */
+  /** Taille maximale de chaque sortie de Grype (128 Mio par défaut, docs/02 §3.7). */
   readonly maxOutputBytes?: number;
   readonly clock: Clock;
   readonly random: RandomSource;
