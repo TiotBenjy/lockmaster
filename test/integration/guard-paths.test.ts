@@ -13,6 +13,7 @@ const PLANNED = [
   'src/modules/stats/',
   'src/modules/upstream/',
   'src/web/client/',
+  'src/web/contracts/',
   'src/web/static/vendor',
 ];
 

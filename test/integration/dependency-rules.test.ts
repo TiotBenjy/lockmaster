@@ -109,6 +109,31 @@ describe('règles de couches (dependency-cruiser)', () => {
         'src/config/b.ts': exporting,
       },
     ],
+    [
+      'web-client-isolated',
+      {
+        'src/web/client/a.ts': "import type { T } from '../../config/b.js';\nexport const a: T = 1;\n",
+        'src/config/b.ts': 'export type T = number;\n',
+      },
+    ],
+    [
+      'web-client-contracts-type-only',
+      {
+        'src/web/client/a.ts': "import { x } from '../contracts/b.types.js';\nexport const a = x;\n",
+        'src/web/contracts/b.types.ts': exporting,
+      },
+    ],
+    [
+      'web-contracts-isolated',
+      {
+        'src/web/contracts/a.types.ts': "import type { T } from '../../config/b.js';\nexport type A = T;\n",
+        'src/config/b.ts': 'export type T = number;\n',
+      },
+    ],
+    [
+      'web-contracts-isolated',
+      { 'src/web/contracts/a.types.ts': "import type { Stats } from 'node:fs';\nexport type A = Stats;\n" },
+    ],
     ['web-client-no-node', { 'src/web/client/a.ts': "import { join } from 'node:path';\nexport const a = join;\n" }],
     [
       'sandbox-no-secrets',
@@ -169,6 +194,20 @@ describe('règles de couches (dependency-cruiser)', () => {
       'package.json': ALIASES,
       'src/http/a.ts': "import { x } from '#log';\nexport const a = x;\n",
       'src/infra/log.ts': exporting,
+    });
+    expect(result.output).not.toContain('error');
+    expect(result.status).toBe(0);
+  });
+
+  it('accepte un contrat web importé comme type par le serveur et par le navigateur', () => {
+    const result = cruise({
+      'src/web/contracts/progress.types.ts':
+        "import type { Step } from './step.types.js';\nexport interface Progress { step: Step }\n",
+      'src/web/contracts/step.types.ts': "export type Step = 'cve' | 'policy';\n",
+      'src/web/client/a.ts':
+        "import type { Progress } from '../contracts/progress.types.js';\nexport const a: Progress = { step: 'cve' };\n",
+      'src/http/b.ts':
+        "import type { Progress } from '../web/contracts/progress.types.js';\nexport const b: Progress = { step: 'cve' };\n",
     });
     expect(result.output).not.toContain('error');
     expect(result.status).toBe(0);

@@ -116,7 +116,8 @@ src/
   cli/           commandes `lockmaster ...` (liste complète : docs/06-api-et-cli.md §4)
   http/          serveur Fastify, plugins sécurité, routes API (/api/v1) et UI : aucun service de fichiers de dépôt
   web/           pages/<module>/ (TSX), components/, client/ (composants Alpine.data en TS, compilés en
-                 static/app.js), i18n/, icons/ (icônes Phosphor générées), static/ (htmx vendorisé, app.js
+                 static/app.js), contracts/ (types partagés entre serveur et navigateur, sans code),
+                 i18n/, icons/ (icônes Phosphor générées), static/ (htmx vendorisé, app.js
                  généré, app.css, fonts/ : Inter et JetBrains Mono, ne pas modifier)
   signer/        service de signature (ADR-0009) : serveur du socket, contrôles par type de demande,
                  base propre (clés chiffrées, journal de signatures), CLI `lockmaster signer ...`
