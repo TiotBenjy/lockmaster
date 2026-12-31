@@ -98,6 +98,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
     checkpoints.start();
     services.jobs.start();
     services.startTargetChecks();
+    services.startReviewSlaChecks();
     // Premier passage tout de suite : il signe le premier point (après init) ou un point dû.
     void checkpoints.tick();
     return {
@@ -109,6 +110,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
         await closing;
         stopping.abort();
         services.stopTargetChecks();
+        services.stopReviewSlaChecks();
         await services.jobs.stop();
         await services.closeAnalyzer();
         await checkpoints.stop();
