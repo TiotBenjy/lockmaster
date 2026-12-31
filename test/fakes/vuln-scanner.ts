@@ -9,6 +9,9 @@ import { UNCOVERED_DISTRO, VULN_SAMPLES } from '#test/helpers/vuln-samples.js';
 
 const DATABASE: VulnDatabase = { schemaVersion: 'v6.0.0', builtAt: new Date('2026-12-30T00:00:00Z') };
 
+/** Signalée en fin de vie, comme par le vrai Grype. */
+const END_OF_LIFE_DISTRO: string = VULN_SAMPLES.apk.distro;
+
 export class FakeVulnScanner implements VulnScanner {
   /** SBOM analysés, pour les tests du pipeline. */
   readonly scanned: CycloneDxBom[] = [];
@@ -30,13 +33,14 @@ export class FakeVulnScanner implements VulnScanner {
 
   async scan(sbom: CycloneDxBom, signal?: AbortSignal): Promise<VulnReport> {
     this.#throwIfUnavailable(signal);
-    if (sbomDistro(sbom).id === UNCOVERED_DISTRO) {
+    const distro = sbomDistro(sbom).id;
+    if (distro === UNCOVERED_DISTRO) {
       throw new LockmasterError('GRYPE_DISTRO_UNKNOWN', 'distribution absente de la base');
     }
     this.scanned.push(sbom);
     const [component] = sbom.components;
     const findings = this.#findings.get(`${component.name}@${component.version}`) ?? [];
-    return { scannerVersion: 'fake', database: DATABASE, findings };
+    return { scannerVersion: 'fake', database: DATABASE, distroEndOfLife: distro === END_OF_LIFE_DISTRO, findings };
   }
 
   async dbStatus(signal?: AbortSignal): Promise<VulnDatabase> {

@@ -6,6 +6,8 @@ import { grypeOutput } from '#test/helpers/fake-grype.js';
 
 const DEBIAN = { id: 'debian-12', grypeName: 'debian', version: '12' };
 const ROCKY = { id: 'rocky-9', grypeName: 'rockylinux', version: '9' };
+const DEBIAN_9 = { id: 'debian-9', grypeName: 'debian', version: '9' };
+const AMAZON_2 = { id: 'amzn-2', grypeName: 'amazonlinux', version: '2' };
 const ALPINE = { id: 'alpine-3.20', grypeName: 'alpine', version: '3.20' };
 
 interface Vulnerability {
@@ -19,6 +21,8 @@ interface Match {
   relatedVulnerabilities: unknown[];
 }
 interface Output {
+  alertsByPackage?: unknown;
+  ignoredMatches?: unknown;
   matches?: Match[] | null;
   descriptor: { name: string; db: { status: { built?: string; valid: boolean } } };
 }
@@ -49,6 +53,7 @@ describe('sortie d analyse réelle', () => {
     expect(parseScanOutput(grypeOutput('deb'), DEBIAN)).toEqual({
       scannerVersion: '0.120.1',
       database: { schemaVersion: 'v6.1.11', builtAt: new Date('2026-12-30T06:20:26Z') },
+      distroEndOfLife: false,
       findings: [
         { vulnId: 'CVE-2023-3446', severity: 'medium', cvss: 5.3, ...fixed, fixVersions: ['3.0.10-1~deb12u1'] },
         { vulnId: 'CVE-2023-5363', severity: 'high', cvss: 7.5, ...fixed, fixVersions: ['3.0.11-1~deb12u2'] },
@@ -68,7 +73,27 @@ describe('sortie d analyse réelle', () => {
   });
 });
 
+describe('distribution en fin de vie', () => {
+  it.each([
+    ['alpine-3.20', 'apk', ALPINE, 1],
+    ['amzn-2', 'eol-rpm', AMAZON_2, 1],
+    ['debian-9, sans correspondance', 'eol-empty', DEBIAN_9, 0],
+  ] as const)('est signalée (%s)', (_label, name, distro, count) => {
+    const report = parseScanOutput(grypeOutput(name), distro);
+    expect(report.distroEndOfLife).toBe(true);
+    expect(report.findings).toHaveLength(count);
+  });
+
+  it('n est pas signalée sans alerte', () => {
+    expect(parseScanOutput(grypeOutput('empty'), DEBIAN).distroEndOfLife).toBe(false);
+  });
+});
+
 describe('sortie d analyse refusée (fail closed)', () => {
+  it('refuse des correspondances écartées par Grype : jamais une liste vide (GRYPE_MATCHES_IGNORED)', () => {
+    expect(scanCode(grypeOutput('ignored'))).toBe('GRYPE_MATCHES_IGNORED');
+  });
+
   it('refuse une analyse sans distribution : Grype n a rien pu chercher (GRYPE_DISTRO_MISMATCH)', () => {
     expect(scanCode(grypeOutput('no-distro'))).toBe('GRYPE_DISTRO_MISMATCH');
   });
@@ -91,6 +116,12 @@ describe('sortie d analyse refusée (fail closed)', () => {
     ['à correctif inconnu', altered((_output, vulnerability) => Object.assign(vulnerability, { fix: { state: 'x' } }))],
     ['à CVSS hors échelle', altered((_output, vulnerability) => Object.assign(vulnerability, { cvss }))],
     ['d un autre outil', altered((output) => Object.assign(output.descriptor, { name: 'autre' }))],
+    [
+      'à alerte inconnue',
+      altered((output) => Object.assign(output, { alertsByPackage: [{ alerts: [{ type: 'x' }] }] })),
+    ],
+    ['à alertes illisibles', altered((output) => Object.assign(output, { alertsByPackage: [{}] }))],
+    ['à exclusions illisibles', altered((output) => Object.assign(output, { ignoredMatches: 'x' }))],
     ['à base non valide', altered((output) => Object.assign(output.descriptor.db.status, { valid: false }))],
     ['à base sans date', altered((output) => delete output.descriptor.db.status.built)],
   ])('refuse une sortie %s (GRYPE_BAD_OUTPUT)', (_label, output) => {

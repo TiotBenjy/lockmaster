@@ -11,7 +11,7 @@ import { describeVulnScannerContract } from '#test/contracts/vuln-scanner.contra
 import { FakeClock } from '#test/fakes/clock.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { REPO_ROOT } from '#test/helpers/run-script.js';
-import { fixedSbom, VULN_SAMPLES, vulnerableSbom } from '#test/helpers/vuln-samples.js';
+import { fixedSbom, UNKNOWN_PACKAGE, VULN_SAMPLES, vulnerableSbom } from '#test/helpers/vuln-samples.js';
 
 // Client Grype face au vrai binaire épinglé et à la vraie base (ADR-0005), préparés à la main par
 // `sh packaging/grype-dev.sh --db` (docs/10). Les CVE cherchées sont anciennes et closes : le résultat ne
@@ -87,6 +87,26 @@ describe('Grype réel : résultats', () => {
       return findings.find((finding) => finding.vulnId === vulnId)?.fixVersions;
     };
     expect(await fixVersions('debian-12')).not.toEqual(await fixVersions('debian-13'));
+  });
+});
+
+describe('Grype réel : fin de vie', () => {
+  it.each(['debian-9', 'alpine-3.20', 'amzn-2'])('signale %s, même sans correspondance', async (distro) => {
+    const format = ({ 'debian-9': 'deb', 'alpine-3.20': 'apk', 'amzn-2': 'rpm' } as const)[distro] ?? 'deb';
+    const report = await scanner().scan(buildSbom({ ...UNKNOWN_PACKAGE, format }, distro));
+    expect(report).toMatchObject({ distroEndOfLife: true, findings: [] });
+  });
+});
+
+describe('Grype réel : paquet noyau', () => {
+  // Sans GRYPE_MATCH_UPSTREAM_KERNEL_HEADERS, Grype écarte toutes les CVE de ce paquet et rend une liste vide.
+  // Sa sortie est parmi les plus grosses relevées : environ 63 Mo.
+  it('rend les CVE du noyau pour un paquet d en-têtes, sans dépasser la limite de sortie', async () => {
+    const version = '6.1.1-1';
+    const headers = { name: 'linux-libc-dev', arch: 'amd64', sourceName: 'linux', sourceVersion: version };
+    const { findings } = await scanner().scan(buildSbom({ format: 'deb', version, ...headers }, 'debian-12'));
+    expect(findings.length).toBeGreaterThan(1000);
+    expect(findings.find(({ vulnId }) => vulnId === 'CVE-2023-0179')).toMatchObject({ fixState: 'fixed' });
   });
 });
 

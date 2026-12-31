@@ -37,6 +37,11 @@ export function describeVulnScannerContract(name: string, scannerFor: VulnScanne
       expect(report.database.builtAt.getTime()).toBeGreaterThan(0);
     });
 
+    it('signale une distribution en fin de vie', async () => {
+      const sbom = vulnerableSbom('apk');
+      expect((await scannerFor(sbom).scan(sbom)).distroEndOfLife).toBe(true);
+    });
+
     it('échoue si la base ne couvre pas la distribution (GRYPE_DISTRO_UNKNOWN)', async () => {
       const sbom = buildSbom(UNKNOWN_PACKAGE, UNCOVERED_DISTRO);
       expect(await codeOf(() => scannerFor(sbom).scan(sbom))).toBe('GRYPE_DISTRO_UNKNOWN');

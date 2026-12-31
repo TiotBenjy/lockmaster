@@ -1,12 +1,12 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FakeGrype, FakeGrypeCall, FakeGrypeScenario } from './fake-grype.types.js';
+import type { FakeGrype, FakeGrypeCall, FakeGrypeScenario, GrypeOutputName } from './fake-grype.types.js';
 import { REPO_ROOT } from './run-script.js';
 
 const FIXTURES = join(REPO_ROOT, 'test/fixtures/scan');
 
 /** Sortie réelle réduite de Grype (origine : test/fixtures/scan/README.md). */
-export function grypeOutput(name: 'deb' | 'rpm' | 'apk' | 'empty' | 'no-distro' | 'db-status'): string {
+export function grypeOutput(name: GrypeOutputName): string {
   return readFileSync(join(FIXTURES, `grype-${name}.json`), 'utf8');
 }
 
