@@ -266,6 +266,14 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   `64:ff9b::/96`, `fc00::/7`, `fe80::/10`, `0.0.0.0/8`, `100.64.0.0/10`, notations décimales/octales) ;
   `redirect: 'manual'` avec revalidation de chaque saut (schéma, hôte, port, pas de https->http) ;
   variables de proxy d'environnement ignorées sauf configuration explicite.
+- **État** (2026-12-31, M4, pour les flux KEV et EPSS) : `src/infra/net/client.ts` passe par `node:https`,
+  dont l'option `lookup` valide l'adresse résolue et la donne à la connexion (aucune seconde résolution,
+  sans dépendance undici) ; liste de `address-guard.ts` (dont les plages ci-dessus, 6to4 et Teredo) ;
+  notations décimales et octales ramenées à la forme pointée par l'analyseur d'URL puis refusées ;
+  redirections à la main, chaque saut revalidé (https, même port, hôte de départ ou hôte nommé par
+  l'appelant) ; agent propre au client, donc sans proxy d'environnement. Reste à M7 : passage du
+  client de vérification de publication (`publish/http-probe.ts`) et des sources amont par `net/`, et
+  test `test/security/SEC-13*`.
 
 ### SEC-14 (H) : Réseau conteneurs et clamd
 - **Scénario** : le compose d'exemple n'avait pas de réseaux séparés : nginx (exposé à la flotte) pouvait

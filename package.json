@@ -21,6 +21,7 @@
     "#formats/*": "./src/formats/*",
     "#http/*": "./src/http/*",
     "#jobs/*": "./src/infra/jobs/*",
+    "#net/*": "./src/infra/net/*",
     "#process/*": "./src/infra/process/*",
     "#pipeline/*": "./src/modules/pipeline/*",
     "#publish/*": "./src/modules/publish/*",

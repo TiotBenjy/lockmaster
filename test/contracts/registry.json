@@ -11,6 +11,7 @@
   "CheckpointWriter": "describeAuditRecorderContract",
   "KeyStore": "describeKeyStoreContract",
   "MalwareScanner": "describeMalwareScannerContract",
+  "OutboundHttp": "describeOutboundHttpContract",
   "PackageAnalyzer": "describePackageAnalyzerContract",
   "PackageFormat": "describePackageFormatContract",
   "PublishTarget": "describePublishTargetContract"
