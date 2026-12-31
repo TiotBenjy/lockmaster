@@ -163,7 +163,8 @@ Permissions atomiques (`src/modules/auth/permissions.ts`) :
 - Utilisateur dédié non-root, `umask 027`, fichiers de données 0640/0750.
 - systemd durci et conteneur `read_only`, `cap_drop: ALL` (ADR-0007).
 - Sous-processus autorisés : `grype`, `rsync` et `ssh` (lancé par rsync), tous par chemin absolu
-  configuré, environnement reconstruit, `stdout` limité à 64 MiB, `stderr` limité et journalisé tronqué.
+  configuré, environnement reconstruit, `stdout` limité à 64 MiB (128 MiB pour
+  `grype`, `docs/04` §2.4), `stderr` limité et journalisé tronqué.
 - Aucune fonctionnalité ne requiert le socket Docker, sudo, ou un accès à la flotte. Le seul usage
   de SSH est la publication sortante vers une cible `rsync` (deuxième sous-processus autorisé :
   `rsync`, chemin absolu, arguments fixes, `-e "/usr/bin/ssh -F /dev/null -i <clé> -o IdentitiesOnly=yes

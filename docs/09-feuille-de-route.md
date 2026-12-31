@@ -344,7 +344,11 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
       de clamd >= `max_stream_bytes` dans compose et les quadlets, sonde de dépassement dans `/readyz`
       et `doctor` avant toute publication, test `test/security/SEC-01*` ; puis canari périodique et
       durcissement du service clamav, dernière tâche de M4.)
-- [ ] SBOM CycloneDX + client grype (`execFile`, timeout, zod sur la sortie) ; base locale
+- [x] SBOM CycloneDX + client grype (`execFile`, timeout, zod sur la sortie) ; base locale
+      (2026-12-31 : SBOM deb/rpm/apk, client isolé et fail closed éprouvé contre Grype 0.120.1 et sa base
+      officielle, SEC-15 en `test/security/`, revue de sécurité au verdict OK. Restent au branchement dans
+      le pipeline : toute erreur de `scan()` mène à `error`, une seule analyse Grype à la fois, SBOM
+      régénéré depuis le paquet pour le re-matching ; mise à jour de la base par `feeds.refresh`.)
 - [ ] Flux KEV et EPSS (téléchargement, validation, swap atomique) ; job `feeds.refresh`
 - [ ] Moteur de politique pur + document par défaut + tables de cas ; décisions enregistrées
       (2026-12-31 : moteur pur, règles intégrées SEC-02 dont `maintainer-scripts`, document par défaut,

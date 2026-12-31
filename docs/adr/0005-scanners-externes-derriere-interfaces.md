@@ -47,3 +47,11 @@ export interface VulnScanner {
 - Les deux interfaces ont des implémentations factices (`test/fakes/`) pour les tests unitaires.
 - Un scanner OSV natif (bases OSV hors-ligne par écosystème) pourra être ajouté plus tard
   sans toucher au pipeline.
+
+## Amendement du 2026-12-31 (client Grype, M4)
+
+- **Isolement** : Grype lit aussi `$XDG_CONFIG_DIRS/grype/config.yaml` (par défaut sous `/etc/xdg`), constaté avec la
+  version 0.120.1. Cette variable désigne donc le même répertoire vide que `HOME` et `XDG_CONFIG_HOME`.
+- **Interface réelle** (`src/modules/scan/types.ts`) : `scan(sbom, signal?)` rend un `VulnReport` (constats, version de
+  Grype, base utilisée, fin de vie de la distribution) et `dbStatus(signal?)` l'état de la base. `updateDb` n'existe pas
+  encore : la mise à jour arrive avec le job `feeds.refresh`, seul autorisé à télécharger la base.
