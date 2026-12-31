@@ -163,9 +163,14 @@ offline  = false
 # Empreintes OpenPGP des clés autorisées à signer les bundles air-gap (SEC-23). Vide = import refusé.
 trusted_bundle_keys = []
 kev_url  = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
-# URL du fichier EPSS complet (CSV gzip) : vérifier l'URL officielle actuelle sur first.org/epss
-# avant M4 ; l'API paginée api.first.org n'est utilisée qu'en repli.
+# URL du fichier EPSS complet (CSV gzip), celle que donne first.org/epss/data.
 epss_url = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
+refresh_at = "03:00"              # heure locale du job feeds.refresh (KEV, EPSS, base Grype si auto_update)
+timeout    = "120s"               # échéance d'un téléchargement
+# Une redirection d'un flux vers un autre hôte est refusée, sauf vers un hôte listé ici (nom DNS seul).
+# Si `lockmaster` journalise `feeds.failed` avec NET_REDIRECT_REFUSED, vérifier l'hôte de destination
+# auprès de l'éditeur du flux avant de l'ajouter.
+redirect_hosts = []
 
 [smtp]
 enabled       = false

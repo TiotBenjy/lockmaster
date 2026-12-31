@@ -9,7 +9,6 @@ import vitestConfig from '../../vitest.config.js';
 // motifs interdits, seuils de couverture, relecture obligatoire. Chaque chemin de src/ cité par un contrôle
 // désigne donc un fichier existant, ou un emplacement prévu et pas encore créé, listé ici.
 const PLANNED = [
-  'src/infra/net/',
   'src/modules/notify/',
   'src/modules/stats/',
   'src/modules/upstream/',

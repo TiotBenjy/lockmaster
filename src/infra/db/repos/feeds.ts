@@ -1,0 +1,99 @@
+import type { Db } from '../connection.js';
+import { all, first, qb, run } from '../query.js';
+import type { Tx } from '../tx.js';
+import type { EpssRow, FeedStateRecord, KevRow, VulnEnrichment } from './feeds.types.js';
+
+// Tables des flux KEV et EPSS (docs/04 §6, docs/05). Le remplacement se fait dans la transaction de
+// l'appelant : vider puis réinsérer, par lots. En WAL, les lecteurs voient l'ancienne table jusqu'au
+// commit, ce qui vaut l'échange avec une table temporaire, sans DDL.
+
+/** Lignes par instruction INSERT : 500 x 4 paramètres, loin de la limite de SQLite. */
+const BATCH_ROWS = 500;
+/** Identifiants par requête IN. */
+const LOOKUP_BATCH = 500;
+
+function* batches<T>(rows: readonly T[], size: number): Generator<T[]> {
+  for (let start = 0; start < rows.length; start += size) yield rows.slice(start, start + size);
+}
+
+export function feedState(db: Db, name: string): FeedStateRecord | undefined {
+  const row = first(db, qb.selectFrom('feed_state').selectAll().where('name', '=', name));
+  if (row === undefined) return undefined;
+  return { name: row.name, version: row.version, fetchedAt: row.fetched_at, sha256: row.sha256 };
+}
+
+export function putFeedState(t: Tx, state: FeedStateRecord): void {
+  const values = { version: state.version, fetched_at: state.fetchedAt, sha256: state.sha256 };
+  run(
+    t,
+    qb
+      .insertInto('feed_state')
+      .values({ name: state.name, ...values })
+      .onConflict((conflict) => conflict.column('name').doUpdateSet(values)),
+  );
+}
+
+export function countKev(db: Db): number {
+  return (
+    first(
+      db,
+      qb.selectFrom('kev').select((eb) => eb.fn.countAll<number>().as('count')),
+    )?.count ?? 0
+  );
+}
+
+export function countEpss(db: Db): number {
+  return (
+    first(
+      db,
+      qb.selectFrom('epss').select((eb) => eb.fn.countAll<number>().as('count')),
+    )?.count ?? 0
+  );
+}
+
+export function replaceKev(t: Tx, rows: readonly KevRow[]): void {
+  run(t, qb.deleteFrom('kev'));
+  for (const batch of batches(rows, BATCH_ROWS)) {
+    const values = batch.map((row) => ({
+      cve_id: row.cveId,
+      date_added: row.dateAdded,
+      due_date: row.dueDate,
+      ransomware: row.ransomware ? 1 : 0,
+    }));
+    run(t, qb.insertInto('kev').values(values));
+  }
+}
+
+export function replaceEpss(t: Tx, rows: readonly EpssRow[]): void {
+  run(t, qb.deleteFrom('epss'));
+  for (const batch of batches(rows, BATCH_ROWS)) {
+    const values = batch.map((row) => ({ cve_id: row.cveId, score: row.score, percentile: row.percentile }));
+    run(t, qb.insertInto('epss').values(values));
+  }
+}
+
+/** KEV et EPSS des vulnérabilités demandées (les identifiants absents des flux restent sans score). */
+export function vulnEnrichment(db: Db, cveIds: readonly string[]): Map<string, VulnEnrichment> {
+  const kevState = feedState(db, 'kev');
+  const kevLoaded = kevState !== undefined && kevState.fetchedAt !== null;
+  const inKev = new Set<string>();
+  const scores = new Map<string, { score: number; percentile: number }>();
+  const unique = [...new Set(cveIds)];
+  for (const batch of batches(unique, LOOKUP_BATCH)) {
+    for (const row of all(db, qb.selectFrom('kev').select('cve_id').where('cve_id', 'in', batch))) {
+      inKev.add(row.cve_id);
+    }
+    const epssRows = all(db, qb.selectFrom('epss').selectAll().where('cve_id', 'in', batch));
+    for (const row of epssRows) scores.set(row.cve_id, { score: row.score, percentile: row.percentile });
+  }
+  const enrichment = new Map<string, VulnEnrichment>();
+  for (const cveId of unique) {
+    const score = scores.get(cveId);
+    enrichment.set(cveId, {
+      inKev: kevLoaded ? inKev.has(cveId) : null,
+      epss: score?.score ?? null,
+      epssPercentile: score?.percentile ?? null,
+    });
+  }
+  return enrichment;
+}

@@ -197,8 +197,25 @@ Un rapport « nouveaux CVE dans le catalogue publié » est disponible dans l'UI
 
 ## 6. Mises à jour des bases
 
-Job `feeds.refresh` planifié (défaut 03:00, configurable) : `grype db update` (ou import
-hors-ligne), KEV (JSON CISA, validé par zod, remplacement atomique de la table), EPSS (CSV gzip,
-~300 000 lignes, insertion par lots dans une table temporaire puis swap), état ClamAV (freshclam est
-géré par le conteneur/paquet ClamAV, Lockmaster ne fait que vérifier l'âge). Échec -> notification,
-anciennes données conservées.
+Job `feeds.refresh` planifié chaque jour à `[feeds] refresh_at` (défaut 03:00, heure locale), et mis en
+file dès le démarrage tant qu'un flux n'a jamais été lu : KEV, puis EPSS, puis `grype db update` si
+`scanners.grype.auto_update` est vrai (ou import hors ligne). État ClamAV : freshclam est géré par le
+conteneur ou le paquet ClamAV, Lockmaster ne fait que vérifier l'âge.
+
+- Téléchargement par le client sortant (`src/infra/net/`, SEC-13) : https, échéance `[feeds] timeout`,
+  taille bornée (32 Mio pour KEV, 64 Mio pour EPSS compressé), redirection vers un autre hôte refusée
+  sauf hôte listé dans `[feeds] redirect_hosts`.
+- KEV (`src/modules/scan/feeds/kev.ts`) : JSON validé par zod au schéma publié par la CISA (champs
+  inconnus tolérés), `count` égal au nombre d'entrées, `knownRansomwareCampaignUse: Known` -> rançongiciel.
+- EPSS (`epss.ts`) : CSV gzip d'environ 440 000 lignes, décompression bornée (256 Mio, ratio 100), ligne
+  `#model_version:...,score_date:...` gardée comme version sans être interprétée, en-tête
+  `cve,epss,percentile`, valeurs entre 0 et 1.
+- Remplacement (`refresh.ts`) : vider puis réinsérer par lots, avec `feed_state` (version, date de
+  lecture, sha256) et l'audit `feeds.refresh`, dans une seule transaction. En WAL, les lecteurs voient
+  l'ancienne table jusqu'au commit : même effet qu'un échange de tables, sans DDL. Un contenu de même
+  sha256 n'est pas réécrit (seule la date de lecture avance).
+- Échec (réseau, format, flux qui perd plus de la moitié de ses entrées : `FEED_SHRUNK`) : anciennes
+  données conservées, journal `feeds.failed`, et le job est rejoué par la file avec un délai croissant ;
+  l'échec d'un flux n'empêche pas les autres. La notification viendra avec le re-matching (§5).
+- Tant que le catalogue KEV n'a jamais été chargé, l'appartenance d'une vulnérabilité à KEV est inconnue
+  (`inKev: null`) : une règle `in_kev` mène alors en revue, jamais à `allow` (§3).
