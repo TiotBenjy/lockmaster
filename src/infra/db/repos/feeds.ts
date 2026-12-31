@@ -72,10 +72,19 @@ export function replaceEpss(t: Tx, rows: readonly EpssRow[]): void {
   }
 }
 
-/** KEV et EPSS des vulnérabilités demandées (les identifiants absents des flux restent sans score). */
-export function vulnEnrichment(db: Db, cveIds: readonly string[]): Map<string, VulnEnrichment> {
-  const kevState = feedState(db, 'kev');
-  const kevLoaded = kevState !== undefined && kevState.fetchedAt !== null;
+/** Vrai si le flux a été lu avec succès (contenu nouveau ou inchangé) à `freshSince` ou après. */
+function isFresh(db: Db, name: string, freshSince: number): boolean {
+  const fetchedAt = feedState(db, name)?.fetchedAt ?? null;
+  return fetchedAt !== null && fetchedAt >= freshSince;
+}
+
+/**
+ * KEV et EPSS des vulnérabilités demandées. Un flux jamais lu, ou pas relu depuis `freshSince`, ne vaut
+ * rien : appartenance à KEV et scores EPSS sont alors inconnus (`null`), jamais « absent ».
+ */
+export function vulnEnrichment(db: Db, cveIds: readonly string[], freshSince: number): Map<string, VulnEnrichment> {
+  const kevFresh = isFresh(db, 'kev', freshSince);
+  const epssFresh = isFresh(db, 'epss', freshSince);
   const inKev = new Set<string>();
   const scores = new Map<string, { score: number; percentile: number }>();
   const unique = [...new Set(cveIds)];
@@ -88,9 +97,9 @@ export function vulnEnrichment(db: Db, cveIds: readonly string[]): Map<string, V
   }
   const enrichment = new Map<string, VulnEnrichment>();
   for (const cveId of unique) {
-    const score = scores.get(cveId);
+    const score = epssFresh ? scores.get(cveId) : undefined;
     enrichment.set(cveId, {
-      inKev: kevLoaded ? inKev.has(cveId) : null,
+      inKev: kevFresh ? inKev.has(cveId) : null,
       epss: score?.score ?? null,
       epssPercentile: score?.percentile ?? null,
     });

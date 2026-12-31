@@ -3,9 +3,10 @@ import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
 import { all, qb } from '#db/query.js';
-import { countEpss, countKev, feedState, vulnEnrichment } from '#db/repos/feeds.js';
+import { countEpss, countKev, feedState } from '#db/repos/feeds.js';
 import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
+import { enrichVulnerabilities, FEED_MAX_AGE_MS } from '#scan/feeds/enrichment.js';
 import { enqueueFeedsRefresh, feedsRefreshJobHandler } from '#scan/feeds/job.js';
 import { refreshEpss, refreshKev } from '#scan/feeds/refresh.js';
 import { createFeedsRefresh } from '#scan/feeds/service.js';
@@ -86,7 +87,7 @@ describe('rafraîchissement du catalogue KEV', () => {
       site({ [KEV_PATH]: body(kevJson(Array.from({ length: 8 }, (_, i) => ({ cveID: `CVE-2027-${5000 + i}` })))) }),
     );
     await refreshKev(deps);
-    expect(vulnEnrichment(db, ['CVE-2026-1000', 'CVE-2027-5000'])).toEqual(
+    expect(enrichVulnerabilities(db, ['CVE-2026-1000', 'CVE-2027-5000'], clock.now().getTime())).toEqual(
       new Map([
         ['CVE-2026-1000', { inKev: false, epss: null, epssPercentile: null }],
         ['CVE-2027-5000', { inKev: true, epss: null, epssPercentile: null }],
@@ -127,9 +128,34 @@ describe('rafraîchissement du catalogue KEV', () => {
   });
 
   it('enrichissement : KEV inconnu (null) tant que le catalogue n a jamais été chargé', async () => {
-    expect(vulnEnrichment(db, ['CVE-2026-1000']).get('CVE-2026-1000')?.inKev).toBeNull();
+    expect(enrichVulnerabilities(db, ['CVE-2026-1000'], clock.now().getTime()).get('CVE-2026-1000')?.inKev).toBeNull();
     await refreshKev(deps);
-    expect(vulnEnrichment(db, ['CVE-2026-1000']).get('CVE-2026-1000')?.inKev).toBe(true);
+    expect(enrichVulnerabilities(db, ['CVE-2026-1000'], clock.now().getTime()).get('CVE-2026-1000')?.inKev).toBe(true);
+  });
+});
+
+describe('âge des flux', () => {
+  it('un flux non relu depuis plus de FEED_MAX_AGE_MS redevient inconnu (null), KEV comme EPSS', async () => {
+    expect(FEED_MAX_AGE_MS).toBe(7 * 86_400_000);
+    await refreshKev(deps);
+    await refreshEpss(deps);
+    const known = { inKev: true, epss: 0.00043, epssPercentile: 0.12 };
+    clock.advance(FEED_MAX_AGE_MS);
+    expect(enrichVulnerabilities(db, ['CVE-2026-1000'], clock.now().getTime()).get('CVE-2026-1000')).toEqual(known);
+    clock.advance(1);
+    expect(enrichVulnerabilities(db, ['CVE-2026-1000'], clock.now().getTime()).get('CVE-2026-1000')).toEqual({
+      inKev: null,
+      epss: null,
+      epssPercentile: null,
+    });
+  });
+
+  it('une relecture au contenu inchangé compte comme un chargement réussi', async () => {
+    await refreshKev(deps);
+    clock.advance(FEED_MAX_AGE_MS);
+    await refreshKev(deps);
+    clock.advance(1);
+    expect(enrichVulnerabilities(db, ['CVE-2026-1000'], clock.now().getTime()).get('CVE-2026-1000')?.inKev).toBe(true);
   });
 });
 
@@ -140,7 +166,7 @@ describe('rafraîchissement des scores EPSS', () => {
     expect(result).toMatchObject({ status: 'updated', count: 1_234 });
     expect(result.version).toBe('v2025.03.14 2026-12-31T12:55:00Z');
     expect(countEpss(db)).toBe(1_234);
-    expect(vulnEnrichment(db, ['CVE-2026-2233']).get('CVE-2026-2233')).toEqual({
+    expect(enrichVulnerabilities(db, ['CVE-2026-2233'], clock.now().getTime()).get('CVE-2026-2233')).toEqual({
       inKev: null,
       epss: 0.00043,
       epssPercentile: 0.12,

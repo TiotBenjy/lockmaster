@@ -1,8 +1,8 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { LockmasterError } from '#domain/errors.js';
-import { parseEpss } from '#scan/feeds/epss.js';
-import { epssCsv, epssGzip } from '#test/helpers/feeds.js';
+import { EPSS_MAX_ENTRIES, parseEpss } from '#scan/feeds/epss.js';
+import { EPSS_COMMENT, epssCsv, epssGzip } from '#test/helpers/feeds.js';
 
 function codeOf(fn: () => unknown): string {
   try {
@@ -79,5 +79,35 @@ describe('parseEpss', () => {
     expect(() => parseEpss(bomb)).toThrow(
       expect.objectContaining({ code: 'FEED_INVALID', message: expect.stringMatching(/décompression/) }),
     );
+  });
+
+  describe('nombre de lignes borné avant tout découpage', () => {
+    /** gzip sans compression : le ratio de décompression ne protège de rien. */
+    const stored = (text: string) => new Uint8Array(gzipSync(text, { level: 0 }));
+    const header = `${EPSS_COMMENT}\ncve,epss,percentile\n`;
+
+    it('admet au plus deux millions de scores', () => {
+      expect(EPSS_MAX_ENTRIES).toBe(2_000_000);
+    });
+
+    it('refuse un CSV de lignes valides au-delà du maximum (FEED_INVALID)', () => {
+      const rows = 'CVE-2026-1000,0.1,0.2\n'.repeat(EPSS_MAX_ENTRIES + 1);
+      expect(() => parseEpss(stored(header + rows))).toThrow(
+        expect.objectContaining({ code: 'FEED_INVALID', message: expect.stringMatching(/trop de lignes/) }),
+      );
+    });
+
+    it('refuse un fichier de lignes vides sans les découper (FEED_INVALID)', () => {
+      expect(() => parseEpss(stored('\n'.repeat(EPSS_MAX_ENTRIES + 10)))).toThrow(
+        expect.objectContaining({ code: 'FEED_INVALID', message: expect.stringMatching(/trop de lignes/) }),
+      );
+    });
+
+    it('reste sous un budget mémoire : aucun tableau de lignes n est construit', () => {
+      const bytes = stored(header + 'ab\n'.repeat(EPSS_MAX_ENTRIES + 100));
+      const before = process.memoryUsage().heapUsed;
+      expect(() => parseEpss(bytes)).toThrow(expect.objectContaining({ code: 'FEED_INVALID' }));
+      expect(process.memoryUsage().heapUsed - before).toBeLessThan(32 * 1024 * 1024);
+    });
   });
 });

@@ -316,5 +316,14 @@ conteneur ou le paquet ClamAV, Lockmaster ne fait que vérifier l'âge.
 - Échec (réseau, format, flux qui perd plus de la moitié de ses entrées : `FEED_SHRUNK`) : anciennes
   données conservées, journal `feeds.failed`, et le job est rejoué par la file avec un délai croissant ;
   l'échec d'un flux n'empêche pas les autres. La notification viendra avec le re-matching (§5).
-- Tant que le catalogue KEV n'a jamais été chargé, l'appartenance d'une vulnérabilité à KEV est inconnue
-  (`inKev: null`) : une règle `in_kev` mène alors en revue, jamais à `allow` (§3).
+- Tant que le catalogue KEV n'a jamais été chargé, ou qu'il n'a pas été relu avec succès depuis
+  `FEED_MAX_AGE_MS` (7 jours, `src/modules/scan/feeds/enrichment.ts`), l'appartenance d'une
+  vulnérabilité à KEV est inconnue (`inKev: null`) : une règle `in_kev` mène alors en revue, jamais à
+  `allow` (§3). Même règle pour EPSS (score et centile `null`). Une relecture au contenu inchangé compte
+  comme un chargement réussi.
+- Ni la CISA ni FIRST ne signent leurs flux : seul TLS protège le téléchargement. Un hôte de flux
+  compromis (ou un intermédiaire qui détiendrait un certificat valide) peut retirer une CVE de KEV ou
+  baisser un score EPSS sans déclencher `FEED_SHRUNK`, qui n'arrête que les pertes massives. KEV et EPSS
+  ne servent qu'à durcir le verdict : leur altération peut faire passer en `warn` ou `allow` un paquet
+  que la règle `kev` ou `high-exploitable` aurait retenu, jamais contourner l'analyse ClamAV ni les
+  règles intégrées.

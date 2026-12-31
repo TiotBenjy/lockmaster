@@ -2,15 +2,19 @@ import { gunzipSync } from 'node:zlib';
 import { CVE_ID, decodeUtf8, feedInvalid } from './feed-format.js';
 import type { EpssEntry, EpssScores } from './types.js';
 
-// Scores EPSS de FIRST (docs/04 §6) : CSV gzip d'environ 440 000 lignes, précédé d'une ligne de
+// Scores EPSS de FIRST (docs/04 §6) : CSV gzip d'environ 440 000 lignes (20 Mo décompressés), précédé d'une ligne de
 // commentaire `#model_version:...,score_date:...` puis de l'en-tête `cve,epss,percentile`. La version du
 // modèle change (v2025.03.14 pour EPSS v4) : elle n'est gardée que comme métadonnée, jamais comparée.
 
 /** Taille maximale du CSV décompressé : environ 20 Mo aujourd'hui. */
-const MAX_CSV_BYTES = 256 * 1024 * 1024;
+const MAX_CSV_BYTES = 64 * 1024 * 1024;
 /** Ratio de décompression maximal (docs/02 §3.2) : un CSV se compresse autour de 5. */
 const MAX_RATIO = 100;
-const MAX_ENTRIES = 5_000_000;
+/** Scores admis : environ 440 000 aujourd'hui. */
+export const EPSS_MAX_ENTRIES = 2_000_000;
+/** Lignes admises : commentaire, en-tête, scores, et la ligne vide après le dernier saut de ligne. */
+const MAX_LINES = EPSS_MAX_ENTRIES + 3;
+const NEWLINE = 0x0a;
 const HEADER = 'cve,epss,percentile';
 /** Valeur de métadonnée : ASCII imprimable court, sans virgule ni deux-points. */
 const META_VALUE = /^[\x21-\x2b\x2d-\x39\x3b-\x7e]{1,64}$/;
@@ -26,6 +30,18 @@ function gunzipBounded(bytes: Uint8Array): Uint8Array {
     const isTooLarge = (error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE';
     if (isTooLarge) throw feedInvalid('EPSS : décompression au-delà de la taille permise', error);
     throw feedInvalid('EPSS : gzip illisible', error);
+  }
+}
+
+/**
+ * Refuse un fichier de trop de lignes avant de le décoder et de le découper : un CSV de 64 Mio de sauts
+ * de ligne donnerait 64 millions de chaînes et épuiserait la mémoire du processus.
+ */
+function assertLineCount(csv: Uint8Array): void {
+  let lines = 1;
+  for (let offset = csv.indexOf(NEWLINE); offset !== -1; offset = csv.indexOf(NEWLINE, offset + 1)) {
+    lines++;
+    if (lines > MAX_LINES) throw feedInvalid('EPSS : trop de lignes');
   }
 }
 
@@ -63,14 +79,15 @@ function parseRow(line: string, lineNumber: number): EpssEntry {
 
 /** Valide le fichier gzip ; une entrée par CVE (la dernière l'emporte). */
 export function parseEpss(bytes: Uint8Array): EpssScores {
-  const lines = decodeUtf8(gunzipBounded(bytes)).split('\n');
+  const csv = gunzipBounded(bytes);
+  assertLineCount(csv);
+  const lines = decodeUtf8(csv).split('\n');
   // Une seule fin de fichier tolérée : la ligne vide après le dernier saut de ligne.
   if (lines.at(-1) === '') lines.pop();
   const [comment = '', header = '', ...rows] = lines.map((line) => line.replace(/\r$/, ''));
   const { modelVersion, scoreDate } = parseComment(comment);
   if (header !== HEADER) throw feedInvalid('EPSS : en-tête inattendu');
   if (rows.length === 0) throw feedInvalid('EPSS : aucun score');
-  if (rows.length > MAX_ENTRIES) throw feedInvalid('EPSS : trop de lignes');
   const entries = new Map<string, EpssEntry>();
   rows.forEach((row, index) => {
     const entry = parseRow(row, index + 3);
