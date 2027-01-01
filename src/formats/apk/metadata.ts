@@ -80,6 +80,10 @@ function required(info: PkgInfo, key: string, pattern?: RegExp): string {
 /** Champs bruts, une valeur par clé ; les clés répétables sont jointes par une espace (format APKINDEX). */
 function control(info: PkgInfo): Record<string, string> {
   const fields = new Map<string, string[]>();
-  for (const [key, value] of info.entries) fields.set(key, [...(fields.get(key) ?? []), value]);
+  for (const [key, value] of info.entries) {
+    const values = fields.get(key);
+    if (values === undefined) fields.set(key, [value]);
+    else values.push(value);
+  }
   return Object.fromEntries([...fields].map(([key, values]) => [key, values.join(' ')]));
 }
