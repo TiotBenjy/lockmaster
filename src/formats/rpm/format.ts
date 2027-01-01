@@ -12,11 +12,8 @@ import type { InnerStream, PackageFormat, ParseOptions } from '../package-format
 import { rpmInventory } from './inventory.js';
 import { readRpmLayout } from './layout.js';
 import { readRpmMetadata } from './metadata.js';
-import { TAG } from './tags.js';
+import { PGP_HASH_SHA256, TAG } from './tags.js';
 import { compareRpmEvr } from './version.js';
-
-/** PGPHASHALGO_SHA256 (RFC 4880 §9.4), seul algorithme écrit par rpmbuild dans PAYLOADDIGESTALGO. */
-const SHA256_ALGORITHM = 8;
 
 export async function parseRpm(source: ByteSource, options: ParseOptions): Promise<ParsedPackage> {
   const layout = await readRpmLayout(source, options);
@@ -34,7 +31,7 @@ export async function parseRpm(source: ByteSource, options: ParseOptions): Promi
 
 function checkPayloadDigest(expected: readonly string[], algorithms: readonly number[], actual: string): void {
   if (expected.length === 0 && algorithms.length === 0) return;
-  if (algorithms.length !== 1 || algorithms[0] !== SHA256_ALGORITHM) {
+  if (algorithms.length !== 1 || algorithms[0] !== PGP_HASH_SHA256) {
     throw new FormatError('FORMAT_INVALID', 'paquet RPM : algorithme de PAYLOADDIGEST non pris en charge');
   }
   if (expected.length !== 1 || expected[0] !== actual) {

@@ -76,6 +76,8 @@ export const TAG = {
   PROVIDEVERSION: 1113,
   OBSOLETEFLAGS: 1114,
   OBSOLETEVERSION: 1115,
+  /** Présent dans les seuls paquets sources (tags.md de la documentation de rpm, vérifié avec rpmbuild -bs). */
+  SOURCEPACKAGE: 1106,
   DIRINDEXES: 1116,
   BASENAMES: 1117,
   DIRNAMES: 1118,
@@ -102,6 +104,9 @@ export const TAG = {
   PREUNTRANSPROG: 5105,
   POSTUNTRANSPROG: 5106,
 } as const;
+
+/** PGPHASHALGO_SHA256 (RFC 4880 §9.4), seul algorithme écrit par rpmbuild dans PAYLOADDIGESTALGO. */
+export const PGP_HASH_SHA256 = 8;
 
 const { INT16, INT32, INT64, STRING, STRING_ARRAY, I18NSTRING } = RPM_TYPE;
 
@@ -151,6 +156,7 @@ export const MAIN_TYPES: ReadonlyMap<number, number> = new Map([
   [TAG.PROVIDEVERSION, STRING_ARRAY],
   [TAG.OBSOLETEFLAGS, INT32],
   [TAG.OBSOLETEVERSION, STRING_ARRAY],
+  [TAG.SOURCEPACKAGE, INT32],
   [TAG.DIRINDEXES, INT32],
   [TAG.BASENAMES, STRING_ARRAY],
   [TAG.DIRNAMES, STRING_ARRAY],

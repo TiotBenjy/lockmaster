@@ -196,7 +196,7 @@ export function defaultTags(spec: RpmSpec, files: readonly CpioFile[]): RpmTag[]
   return tags;
 }
 
-export function buildRpm(spec: RpmSpec = {}): Uint8Array {
+function mainHeaderAndPayload(spec: RpmSpec): { header: Uint8Array; payload: Uint8Array } {
   const files = spec.files ?? [{ name: './usr/bin/hello', data: '#!/bin/sh\necho bonjour\n', mode: 0o100755 }];
   const payload = compress(buildCpio(files), spec.compression ?? 'gzip');
   const payloadDigest = createHash('sha256').update(payload).digest('hex');
@@ -209,7 +209,16 @@ export function buildRpm(spec: RpmSpec = {}): Uint8Array {
     spec.tags ?? [],
     spec.omit ?? [],
   );
-  const header = buildHeader(mainTags, 63, spec.headerOptions);
+  return { header: buildHeader(mainTags, 63, spec.headerOptions), payload };
+}
+
+/** En-tête principal seul, magie comprise : ce qui est présenté au signataire (`rpm-header`). */
+export function buildMainHeader(spec: RpmSpec = {}): Uint8Array {
+  return mainHeaderAndPayload(spec).header;
+}
+
+export function buildRpm(spec: RpmSpec = {}): Uint8Array {
+  const { header, payload } = mainHeaderAndPayload(spec);
   const signature = buildHeader(
     merge(
       [
