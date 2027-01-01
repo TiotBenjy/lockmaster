@@ -77,10 +77,12 @@ sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --use
 | Évasion de son conteneur | donne le compte hôte `lockmaster` (application seulement : clamd, freshclam et nginx tournent sous des subuid), qui ne peut pas lire les fichiers ni le stockage Podman de `lockmaster-signer` | - |
 
 Certificat du serveur de dépôt : `%h/nginx/tls/repo.key` est lu par nginx, qui n'est pas le compte hôte (subuid).
-Le mettre en **0640 au groupe `lockmaster`** (nginx le lit par le groupe projeté) :
-`chgrp lockmaster ~lockmaster/nginx/tls/repo.key && chmod 0640 ~lockmaster/nginx/tls/repo.key`, ou
-`sudo -u lockmaster podman unshare chown 102 ~lockmaster/nginx/tls/repo.key` (UID 101 du conteneur). Jamais `chmod 0644` :
-la clé serait lisible par tous les comptes de l'hôte.
+De préférence, la donner au seul UID de nginx, en **0400** :
+`sudo -u lockmaster podman unshare chown 102 ~lockmaster/nginx/tls/repo.key && sudo -u lockmaster chmod 0400 ~lockmaster/nginx/tls/repo.key`
+(UID 101 du conteneur). À défaut, 0640 au groupe `lockmaster` (nginx la lit par le groupe projeté) :
+`chgrp lockmaster ~lockmaster/nginx/tls/repo.key && chmod 0640 ~lockmaster/nginx/tls/repo.key` ; ce groupe est aussi
+projeté à clamd, qui pourrait donc la lire après une évasion. Jamais `chmod 0644` : la clé serait lisible par tous les
+comptes de l'hôte.
 
 Le port 443 n'est pas accessible à un compte non privilégié : `repo.container` publie 8443/8081
 (8080 est pris par l'application sur 127.0.0.1) ;
