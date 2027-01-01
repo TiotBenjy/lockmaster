@@ -194,7 +194,8 @@ Promotion par lot (toutes les versions d'un snapshot de `testing`) possible.
     `/readyz` en échec au-delà d'un seuil ; aucune opération synchrone longue sur le fil principal
     (transactions SQLite courtes, travaux lourds dans le pool de workers).
   - Limites HTTP explicites : taille de corps, `requestTimeout`, `headersTimeout`, `keepAliveTimeout`,
-    nombre de connexions ; upload reçu en flux vers `tmp/` avec hachage à la volée.
+    nombre de connexions (total et par client), délai court de réception du corps hors uploads
+    (`docs/02` §3.6) ; upload reçu en flux vers `tmp/` avec hachage à la volée.
   - Mémoire bornée (`--max-old-space-size` dans l'unité et l'image) et file d'attente bornée.
 - Au démarrage : jobs `running` -> `queued` (reprise), `tmp/` et `staging/` purgés, comparaison de
   l'état de chaque cible (`.lockmaster-target.json`) avec `target_generation` (sinon republication).

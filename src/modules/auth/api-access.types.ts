@@ -12,15 +12,19 @@ export interface ApiAccessOptions {
   maxDirectoryStalenessMs: number;
 }
 
-/** Ce dont la couche HTTP a besoin pour autoriser une requête, sans jamais toucher la base. */
-export interface ApiAccess {
-  /** Appelant authentifié par l'en-tête Authorization (Bearer seulement), ou null. */
-  authenticate(authorization: string | undefined): ApiPrincipal | null;
+/** Droits d'un appelant authentifié, par l'API (jeton) comme par l'interface web (session). */
+export interface PermissionCheck<Principal> {
   /**
    * Vrai si l'appelant a la permission, globalement (`repoName` null) ou sur ce dépôt. Un dépôt inconnu
    * donne faux, comme un dépôt interdit : la réponse ne révèle pas son existence.
    */
-  allows(principal: ApiPrincipal, permission: Permission, repoName: string | null): boolean;
+  allows(principal: Principal, permission: Permission, repoName: string | null): boolean;
   /** Vrai si l'appelant a la permission globalement ou sur un dépôt au moins (listes filtrées par dépôt). */
-  allowsSomewhere(principal: ApiPrincipal, permission: Permission): boolean;
+  allowsSomewhere(principal: Principal, permission: Permission): boolean;
+}
+
+/** Ce dont la couche HTTP a besoin pour autoriser une requête, sans jamais toucher la base. */
+export interface ApiAccess extends PermissionCheck<ApiPrincipal> {
+  /** Appelant authentifié par l'en-tête Authorization (Bearer seulement), ou null. */
+  authenticate(authorization: string | undefined): ApiPrincipal | null;
 }
