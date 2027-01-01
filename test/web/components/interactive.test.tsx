@@ -1,0 +1,192 @@
+// @vitest-environment happy-dom
+import type { ComponentProps } from 'preact';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { click, find, settle, type } from '#test/helpers/alpine.js';
+import { show } from '#test/helpers/web.js';
+import { Button } from '#web/components/Button.js';
+import { CodeBlock } from '#web/components/CodeBlock.js';
+import { ConfirmDialog } from '#web/components/ConfirmDialog.js';
+import { Field } from '#web/components/Field.js';
+import type { FieldError } from '#web/components/Field.types.js';
+import { Flash } from '#web/components/Flash.js';
+import { Form } from '#web/components/Form.js';
+import { SecretOnce } from '#web/components/SecretOnce.js';
+import { ThemeToggle } from '#web/components/ThemeToggle.js';
+import { renderFragment } from '#web/render.js';
+
+// Câblage réel : le HTML des composants TSX, piloté par les vrais composants Alpine.
+
+describe('Flash', () => {
+  it("succès en statut qui s'efface, erreur en alerte persistante avec sa reprise", async () => {
+    await show(
+      <Flash
+        messages={[
+          { kind: 'success', text: 'Paquet approuvé.' },
+          { kind: 'error', text: 'Cible injoignable.', action: { href: '/jobs/1', label: 'Voir le job' } },
+        ]}
+      />,
+    );
+    const [success, error] = document.querySelectorAll<HTMLElement>('[data-flash]');
+    expect(success?.getAttribute('role')).toBe('status');
+    expect(success?.hasAttribute('data-autodismiss')).toBe(true);
+    expect(error?.getAttribute('role')).toBe('alert');
+    expect(error?.hasAttribute('data-autodismiss')).toBe(false);
+    expect(error?.querySelector('a')?.textContent).toBe('Voir le job');
+    await click('[role="alert"] button');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.querySelectorAll('[data-flash]')).toHaveLength(1);
+  });
+
+  it('garde une région annoncée même vide, pour les messages ajoutés par htmx', async () => {
+    await show(<Flash messages={[]} />);
+    expect(find('#flash').getAttribute('aria-live')).toBe('polite');
+    expect(find('#flash').childNodes).toHaveLength(0);
+  });
+});
+
+describe('CodeBlock et SecretOnce', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("copie exactement le code affiché et l'annonce", async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await show(<CodeBlock label="Configuration apt" code={'deb <url>\n  main\n'} />);
+    expect(find('.code-block-body').getAttribute('aria-label')).toBe('Configuration apt');
+    await click('button');
+    await settle();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('deb <url>\n  main\n');
+    expect(find('[role="status"]').textContent).toBe('Copié');
+  });
+
+  it("secret : lecture seule, avertissement, case exigée avant de quitter, secret jamais dans l'URL", async () => {
+    await show(<SecretOnce label="Jeton d'API" value="lkm_exemple" doneHref="/me" />);
+    const secret = find<HTMLInputElement>('input[readonly]');
+    expect(secret.value).toBe('lkm_exemple');
+    expect(secret.getAttribute('autocomplete')).toBe('off');
+    expect(secret.hasAttribute('name')).toBe(false);
+    expect(find(`label[for="${secret.id}"]`).textContent).toBe("Jeton d'API");
+    expect(document.body.textContent).toContain('ne sera plus affiché');
+    const form = find<HTMLFormElement>('form');
+    expect(form.getAttribute('action')).toBe('/me');
+    expect(form.contains(secret)).toBe(false);
+    expect(form.checkValidity()).toBe(false);
+    find<HTMLInputElement>('input[type="checkbox"]').checked = true;
+    expect(form.checkValidity()).toBe(true);
+  });
+});
+
+describe('Field et Form', () => {
+  const form = (errors: readonly FieldError[] = []) => (
+    <Form action="/comptes" csrfToken="jeton" errors={errors}>
+      <Field
+        name="login"
+        label="Identifiant"
+        help="Lettres minuscules."
+        required
+        autocomplete="username"
+        errors={errors}
+      />
+      <Field name="note" label="Note" errors={errors} />
+      <Button type="submit" variant="primary">
+        Créer le compte
+      </Button>
+    </Form>
+  );
+
+  it('libellé visible, aide reliée, champ obligatoire écrit, jeton CSRF', async () => {
+    await show(form());
+    const input = find<HTMLInputElement>('#login');
+    expect(find('label[for="login"]').textContent).toBe('Identifiant (obligatoire)');
+    expect(find('label[for="note"]').textContent).toBe('Note');
+    expect(input.getAttribute('aria-describedby')).toBe('login-help');
+    expect(input.getAttribute('autocomplete')).toBe('username');
+    expect(input.required).toBe(true);
+    expect(find('#login-error').hidden).toBe(true);
+    expect(find('form').getAttribute('method')).toBe('post');
+    expect(find<HTMLInputElement>('input[name="_csrf"]').value).toBe('jeton');
+  });
+
+  it('refus du serveur : erreur sous le champ, récapitulatif relié et focalisé', async () => {
+    await show(form([{ field: 'login', message: 'Identifiant déjà pris.' }]));
+    const input = find('#login');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toBe('login-help login-error');
+    expect(find('#login-error').textContent).toBe('Identifiant déjà pris.');
+    expect(find('#note').hasAttribute('aria-invalid')).toBe(false);
+    const link = find('[data-error-summary] a');
+    expect([link.getAttribute('href'), link.textContent]).toEqual(['#login', 'Identifiant déjà pris.']);
+    expect(document.activeElement).toBe(find('[data-error-summary]'));
+  });
+
+  it('envoi incomplet retenu dans le navigateur, avec le message du serveur', async () => {
+    await show(form());
+    const sent = vi.fn((event: Event) => event.preventDefault());
+    find('form').addEventListener('submit', sent);
+    find('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(sent).not.toHaveBeenCalled();
+    expect(find('#login-error').textContent).toBe('Renseignez ce champ.');
+    expect(document.activeElement).toBe(find('[data-error-summary]'));
+  });
+
+  it("un mot de passe n'est jamais renvoyé dans la page", async () => {
+    await show(<Field name="password" label="Mot de passe" type="password" value="secret" />);
+    expect(find('#password').hasAttribute('value')).toBe(false);
+  });
+});
+
+describe('ConfirmDialog', () => {
+  const simple: ComponentProps<typeof ConfirmDialog> = {
+    title: 'Supprimer le dépôt',
+    message: 'Les paquets publiés ne seront plus servis.',
+    target: [{ label: 'Dépôt', value: 'debian-interne' }],
+    action: '/admin/repos/debian-interne/delete',
+    csrfToken: 'jeton',
+    confirmLabel: 'Supprimer debian-interne',
+    cancelHref: '/admin/repos',
+    presentation: 'dialog',
+  };
+  const named = { ...simple, expectedName: 'debian-interne' };
+
+  it('dialogue : nommé, rappelle la cible, exige le nom', async () => {
+    await show(<ConfirmDialog {...named} />);
+    const dialog = find<HTMLDialogElement>('dialog');
+    expect(dialog.open).toBe(true);
+    expect(find(`#${dialog.getAttribute('aria-labelledby')}`).textContent).toBe('Supprimer le dépôt');
+    expect(find('dd').textContent).toBe('debian-interne');
+    const submit = find<HTMLButtonElement>('button[type="submit"]');
+    expect(submit.textContent).toBe('Supprimer debian-interne');
+    expect(submit.disabled).toBe(true);
+    await type('input[data-confirm-name]', 'debian-interne');
+    expect(submit.disabled).toBe(false);
+    expect(find<HTMLInputElement>('input[name="_csrf"]').value).toBe('jeton');
+  });
+
+  it('page sans JavaScript : même contenu, aucun dialogue, bouton utilisable', async () => {
+    const page = <ConfirmDialog {...named} presentation="page" />;
+    expect(renderFragment(page)).not.toMatch(/\sdisabled/);
+    await show(page);
+    expect(document.querySelector('dialog')).toBeNull();
+    expect(find('section a').getAttribute('href')).toBe('/admin/repos');
+  });
+
+  it('sans nom exigé : aucun champ de saisie', async () => {
+    await show(<ConfirmDialog {...simple} />);
+    expect(document.querySelectorAll('input:not([type="hidden"])')).toHaveLength(0);
+    expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
+  });
+});
+
+describe('ThemeToggle', () => {
+  it('coche le thème en cours et applique un nouveau choix', async () => {
+    await show(<ThemeToggle theme="dark" />);
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('input')];
+    expect(inputs.filter((input) => input.checked).map((input) => input.value)).toEqual(['dark']);
+    expect(find('legend').textContent).toBe('Thème');
+    expect(inputs.map((input) => input.getAttribute('aria-label'))).toEqual(['Clair', 'Sombre', 'Système']);
+    const light = find<HTMLInputElement>('input[value="light"]');
+    light.checked = true;
+    light.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(document.documentElement.dataset['theme']).toBe('light');
+  });
+});
