@@ -152,10 +152,13 @@ architectures, key, files, commands, warnings}`.
 
 `POST /login` répond 303 vers `next`, ou vers `/login/mfa?next=...` si le second facteur est attendu. `next` doit
 être un chemin interne (`src/domain/internal-path.ts`) hors `/login` et `/logout` ; sinon, il est remplacé par `/`
-sans erreur. Autres réponses : 401 `LOGIN_FAILED`
-pour tout refus, sans motif ; 503 avec `Retry-After` si trop de vérifications sont en cours. `POST /logout`
-répond 303 vers `/login`. Une écriture sans jeton CSRF valide donne 403 `CSRF_INVALID`, une requête d'un autre
-site 403 `CROSS_SITE`, une session qui attend son second facteur 403 `MFA_REQUIRED` (`docs/02` §3.4 et §3.6).
+sans erreur. Autres réponses : 401 `LOGIN_FAILED` pour tout refus, sans motif ; 413 au-delà de 8 Kio ; 429 au-delà
+du quota par minute ou de 3 essais simultanés du même client ; 503 si la file de vérification est pleine (`docs/02`
+§3.4). Les 429 et 503 portent `Retry-After`.
+
+`POST /logout` répond 303 vers `/login`. Une écriture sans jeton CSRF valide donne 403 `CSRF_INVALID`, une requête
+d'un autre site 403 `CROSS_SITE`, une session qui attend son second facteur 403 `MFA_REQUIRED` (`docs/02` §3.4 et
+§3.6).
 
 ## 3. Ce que l'application publie pour le serveur de dépôt
 

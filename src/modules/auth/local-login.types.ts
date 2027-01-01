@@ -20,6 +20,8 @@ export interface LoginAttempt extends Pick<NewSessionInput, 'ip' | 'userAgent'> 
   password: string;
   /** En-tête Cookie reçu : la session qu'il porte est remplacée. */
   cookieHeader: string | undefined;
+  /** Client parti : l'essai quitte la file d'attente. Une fois commencé, son calcul va à son terme. */
+  signal?: AbortSignal;
 }
 
 /** Un refus ne dit jamais pourquoi : le motif n'est que dans l'audit. */
@@ -34,6 +36,9 @@ export type LoginOutcome =
 
 /** Ce dont la route de connexion a besoin. */
 export interface LoginService {
-  /** Lève PASSWORD_HASHER_BUSY si trop de vérifications sont en cours (SEC-22). */
+  /**
+   * Lève PASSWORD_HASHER_BUSY si trop de vérifications sont en cours (SEC-22), PASSWORD_ABORTED si le client est
+   * parti avant que la sienne commence. Dans les deux cas, rien n'a été vérifié ni compté.
+   */
   login(attempt: LoginAttempt): Promise<LoginOutcome>;
 }

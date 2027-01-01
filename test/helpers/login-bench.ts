@@ -22,13 +22,13 @@ export class LoginBench extends AuthBench {
       logger: createLogger(testConfig().log, this.logs),
       passwords: {
         hash: (password) => passwords.hash(password),
-        verify: (password, stored) => {
+        verify: (password, stored, signal) => {
           this.derivations += 1;
-          return passwords.verify(password, stored);
+          return passwords.verify(password, stored, signal);
         },
-        verifyDummy: (password) => {
+        verifyDummy: (password, signal) => {
           this.derivations += 1;
-          return passwords.verifyDummy(password);
+          return passwords.verifyDummy(password, signal);
         },
       },
       identifierKey: 'clé de test',

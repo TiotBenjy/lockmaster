@@ -7,8 +7,10 @@ import { generateSecretToken } from '#crypto/tokens.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { InternalPath } from '#domain/internal-path.types.js';
 import { clientOf, recordedAddress } from '#net/client-address.js';
+import { abortOnDisconnect } from '../disconnect.js';
 import { sendError } from '../errors.js';
 import { registerFormParser } from '../form-parser.js';
+import { KeyedSlots } from '../keyed-slots.js';
 import { nextPath, secondFactorPath } from './next-path.js';
 import type { AuthRouteServices, LoginView } from './types.js';
 
@@ -19,6 +21,12 @@ const LOGIN = '/login';
 const RATE_WINDOW_MS = 60_000;
 /** Une vérification scrypt dure moins d'une seconde : la file se vide en quelques secondes. */
 const BUSY_RETRY_SECONDS = 5;
+/** Largement de quoi porter les champs ci-dessous. */
+const MAX_BODY_BYTES = 8 * 1024;
+/** Part d'un client dans la file scrypt, commune à tous (SEC-22) : sans elle, quatre clients la remplissent. */
+const MAX_PENDING_LOGINS_PER_CLIENT = 3;
+/** File pleine, ou client parti avant son tour (personne ne lit alors la réponse). */
+const UNVERIFIED_CODES: ReadonlySet<string> = new Set(['PASSWORD_HASHER_BUSY', 'PASSWORD_ABORTED']);
 
 const loginForm = z.object({
   username: z.string().min(1).max(256),
@@ -32,10 +40,11 @@ function requestedPage(source: unknown): InternalPath {
 }
 
 /**
- * Client compté par la limite de débit. Derrière un proxy absent de `http.trusted_proxies`, tous partagent
- * l'adresse du proxy, donc un seul compteur : la limite gêne alors tout le monde, mais ne se relâche jamais.
+ * Client compté par la limite de débit et la part de file. Derrière un proxy absent de `http.trusted_proxies`,
+ * tous partagent l'adresse du proxy, donc un seul compteur : ces limites gênent alors tout le monde, mais ne se
+ * relâchent jamais.
  */
-function rateLimitKey(request: FastifyRequest): string {
+function clientKey(request: FastifyRequest): string {
   const address = recordedAddress(request.ip);
   return address === null ? 'unknown' : clientOf(address);
 }
@@ -53,13 +62,22 @@ function loginCsrfToken(request: FastifyRequest, reply: FastifyReply): string {
   return token;
 }
 
+/** Refus sans vérification : trop d'essais en cours (429 pour ce client, 503 pour tous). */
+function sendTooBusy(request: FastifyRequest, reply: FastifyReply, status: 429 | 503) {
+  reply.header('retry-after', BUSY_RETRY_SECONDS);
+  return sendError(reply, request, status);
+}
+
 function registerLogin(scope: FastifyInstance, services: AuthRouteServices): void {
   const { login, renderLogin, loginRatePerMinute } = services;
   const config = { public: true, rateLimit: { max: loginRatePerMinute, timeWindow: RATE_WINDOW_MS } } as const;
+  const slots = new KeyedSlots(MAX_PENDING_LOGINS_PER_CLIENT);
 
-  scope.post(LOGIN, { config }, async (request, reply) => {
+  scope.post(LOGIN, { config, bodyLimit: MAX_BODY_BYTES }, async (request, reply) => {
     const form = loginForm.safeParse(request.body);
     if (!form.success) return sendError(reply, request, 400);
+    const client = clientKey(request);
+    if (!slots.acquire(client)) return sendTooBusy(request, reply, 429);
     let outcome: LoginOutcome;
     try {
       outcome = await login.login({
@@ -67,12 +85,14 @@ function registerLogin(scope: FastifyInstance, services: AuthRouteServices): voi
         ip: request.ip,
         userAgent: request.headers['user-agent'] ?? null,
         cookieHeader: request.headers.cookie,
+        signal: abortOnDisconnect(reply),
       });
     } catch (error) {
-      const isBusy = error instanceof LockmasterError && error.code === 'PASSWORD_HASHER_BUSY';
-      if (!isBusy) throw error;
-      reply.header('retry-after', BUSY_RETRY_SECONDS);
-      return sendError(reply, request, 503);
+      const isUnverified = error instanceof LockmasterError && UNVERIFIED_CODES.has(error.code);
+      if (!isUnverified) throw error;
+      return sendTooBusy(request, reply, 503);
+    } finally {
+      slots.release(client);
     }
     if (!outcome.accepted) return sendRefusal(request, reply, renderLogin);
     reply.header('set-cookie', [tokenCookie(SESSION_COOKIE, outcome.sessionToken), expiredCookie(LOGIN_CSRF_COOKIE)]);
@@ -95,7 +115,7 @@ function sendRefusal(request: FastifyRequest, reply: FastifyReply, renderLogin: 
 }
 
 function registerLogout(scope: FastifyInstance, services: AuthRouteServices): void {
-  scope.post('/logout', { config: { mfaPending: true } }, async (request, reply) => {
+  scope.post('/logout', { config: { mfaPending: true }, bodyLimit: MAX_BODY_BYTES }, async (request, reply) => {
     const { webPrincipal } = request;
     if (webPrincipal === null) return sendError(reply, request, 401);
     services.sessions.logout({ id: webPrincipal.sessionId, userId: webPrincipal.userId }, request.ip);
@@ -108,7 +128,7 @@ function registerLogout(scope: FastifyInstance, services: AuthRouteServices): vo
 export async function registerAuthRoutes(app: FastifyInstance, services: AuthRouteServices): Promise<void> {
   await app.register(async (scope) => {
     registerFormParser(scope);
-    await scope.register(rateLimit, { global: false, keyGenerator: rateLimitKey });
+    await scope.register(rateLimit, { global: false, keyGenerator: clientKey });
     registerLogin(scope, services);
     registerLogout(scope, services);
   });

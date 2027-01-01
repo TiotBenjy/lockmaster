@@ -61,27 +61,28 @@ export class LocalLogin implements LoginService {
     return isLocked ? 'account_locked' : undefined;
   }
 
-  async #verify({ username, password }: LoginAttempt): Promise<Verification> {
+  async #verify({ username, password, signal }: LoginAttempt): Promise<Verification> {
     const account = findLoginAccount(this.#deps.db, username);
     const refusal = this.#refusalOf(account);
     const verifiedHash = account?.passwordHash ?? null;
     if (refusal !== undefined || verifiedHash === null) {
-      await this.#deps.passwords.verifyDummy(password);
+      await this.#deps.passwords.verifyDummy(password, signal);
       return { refusal, valid: false, verifiedHash, newHash: undefined };
     }
-    const { valid, needsRehash } = await this.#compare(password, verifiedHash);
+    const { valid, needsRehash } = await this.#compare(password, verifiedHash, signal);
+    // Sans `signal` : le mot de passe est vérifié, son résultat doit être enregistré même si le client est parti.
     const newHash = valid && needsRehash ? await this.#rehash(password) : undefined;
     return { refusal, valid, verifiedHash, newHash };
   }
 
-  async #compare(password: string, storedHash: string): Promise<PasswordCheck> {
+  async #compare(password: string, storedHash: string, signal: AbortSignal | undefined): Promise<PasswordCheck> {
     try {
-      return await this.#deps.passwords.verify(password, storedHash);
+      return await this.#deps.passwords.verify(password, storedHash, signal);
     } catch (error) {
       if (!hasCode(error, 'PASSWORD_HASH_INVALID')) throw error;
       // Base altérée ou paramètres trop anciens : refus au même coût, signalé à l'exploitant.
       this.#deps.logger.error({ event: 'auth.password_hash_invalid' }, 'stored password hash is unreadable');
-      return this.#deps.passwords.verifyDummy(password);
+      return this.#deps.passwords.verifyDummy(password, signal);
     }
   }
 

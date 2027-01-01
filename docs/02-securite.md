@@ -122,6 +122,22 @@ Rotation : `lockmaster keys rotate-master --new <fichier>` rechiffre tout en une
 - Limite de débit de `POST /login` : `login_rate_per_minute` par client (IPv4 ou /64 IPv6). Si l'application ne
   voit qu'une adresse pour tous (proxy absent de `http.trusted_proxies`, réseau de conteneurs), ce quota est
   commun : un seul client peut l'épuiser et empêcher les autres de se connecter.
+- File scrypt (SEC-22) : 3 essais en cours ou en attente par client, avec le même regroupement d'adresses ;
+  au-delà, 429 aussitôt. Un essai dont le client est parti quitte la file ; une fois commencé, son calcul va à son
+  terme et son échec est compté. Risque résiduel : une douzaine de clients (IPv4 ou /64 IPv6) remplissent encore les
+  36 places par défaut et font répondre 503 aux autres, le temps que la file se vide (quelques secondes) ;
+  la limite par minute borne ce que chacun peut renouveler. Si tous partagent une adresse, les 3 places sont
+  communes : un quatrième essai simultané est refusé, et un seul client peut les occuper. La file ne peut
+  alors plus être remplie, mais la connexion reste facile à gêner tant que l'adresse réelle n'est pas transmise.
+- Corps de `/login` et `/logout` : 8 Kio et 100 champs au plus, vérifiés avant tout découpage, car l'analyse
+  précède le contrôle du jeton CSRF.
+- Reste à faire avec le second facteur (`/login/mfa`, M6) :
+  - à sa validation, ouvrir une session neuve et supprimer la session en attente dans la même transaction ;
+  - appeler alors `completeLogin`, seul à remettre le compteur d'échecs à zéro pour ces comptes ;
+  - compter chaque code TOTP ou de récupération refusé dans le verrouillage du compte (`recordLoginFailure`) ;
+  - limiter le débit de `/login/mfa`, par client et par session ;
+  - donner à une session en attente une durée de vie bien plus courte que `session_max_lifetime` (quelques
+    minutes) : aujourd'hui, elle a celle d'une session complète.
 - Connexion d'un compte local admin ou maintainer : entrée d'audit `login.emergency` et journal
   `auth.emergency_login` distincts à chaque fois (ADR-0010 §4).
 - Réinitialisation de mot de passe : jeton 1 h, usage unique, stocké haché, toutes sessions révoquées.

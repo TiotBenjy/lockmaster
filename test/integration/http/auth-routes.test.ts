@@ -124,6 +124,13 @@ describe('POST /login', () => {
     expect(bench.derivations).toBe(0);
   });
 
+  it.each(['/login', '/logout'])('%s refuse un corps de plus de 8 Kio (413)', async (url) => {
+    const { cookie } = bench.openSession(alice.id);
+    const reply = (length: number) => post(url, { cookie, fields: { x: 'a'.repeat(length) } });
+    expect((await reply(8 * 1024)).statusCode).toBe(413);
+    expect((await reply(7 * 1024)).statusCode).toBe(403);
+  });
+
   it('sans jeton CSRF : 403, aucune vérification (CSRF de connexion)', async () => {
     expect((await post('/login', { fields: credentials(alice), cookie: '' })).statusCode).toBe(403);
     expect(bench.derivations).toBe(0);
