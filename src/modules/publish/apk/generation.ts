@@ -56,8 +56,10 @@ function readControl(pkg: PublishablePackage): Record<string, string> {
  * lequel : le contrôle est fait ici pour nommer le paquet. Le signataire reste seul juge.
  */
 function assertNamesAllowed(repo: PublishedRepository, pkg: PublishablePackage, provides: string | undefined): void {
+  // Sans motifs, tout est refusé.
+  const allowedNames = repo.allowedNames ?? [];
   for (const name of [pkg.name, ...claimedNames(provides ?? '', '')]) {
-    if (nameAllowed(name, repo.allowedNames)) continue;
+    if (nameAllowed(name, allowedNames)) continue;
     const claimed = JSON.stringify(name.slice(0, 128));
     throw new LockmasterError(
       'PUBLISH_NAME_NOT_ALLOWED',

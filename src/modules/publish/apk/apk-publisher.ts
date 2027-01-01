@@ -1,5 +1,6 @@
 import { verifyApk } from '#crypto/apk-rsa.js';
 import { LockmasterError } from '#domain/errors.js';
+import { apkKeyFile } from '#domain/repository-keys.js';
 import { readSignedApkIndex, signedApkIndex } from '#formats/apk/index-signature.js';
 import { readApkIndexFiles } from '#formats/apk/signing-input.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
@@ -12,6 +13,7 @@ import type {
   GenerationLink,
   GenerationRef,
   PublishedKey,
+  PublishedRepository,
   ServedFile,
   SignatureRequest,
 } from '../publisher.types.js';
@@ -26,6 +28,14 @@ const options = { limits: DEFAULT_LIMITS };
 const ARCH_LINE = /^A:(.*)$/gm;
 
 const stagingInvalid = (reason: string) => new LockmasterError('PUBLISH_STAGING_INVALID', reason);
+
+const keyUnavailable = (reason: string) => new LockmasterError('PUBLISH_KEY_UNAVAILABLE', reason);
+
+/** apk cherche la clé sous le nom inscrit dans l'index : c'est celui que donnent les instructions client. */
+function signingKeyFile({ name, signingKey }: PublishedRepository, keyId: string): string {
+  if (signingKey?.id !== keyId) throw keyUnavailable(`clé ${keyId} absente du dépôt ${name}`);
+  return apkKeyFile({ ...signingKey, repoName: name });
+}
 
 export class ApkPublisher implements ChannelPublisher {
   readonly format = 'apk';
@@ -56,15 +66,16 @@ export class ApkPublisher implements ChannelPublisher {
   }
 
   /** Remplace chaque index par le fichier complet : flux de signature, puis l'index lui-même. */
-  async sign({ generation, key, files, signer }: SignatureRequest): Promise<Map<string, Uint8Array>> {
+  async sign({ generation, keyId, files, signer }: SignatureRequest): Promise<Map<string, Uint8Array>> {
     const { repo, channel, number } = generation;
-    const keyFile = this.#options.keyFileName(repo.name, key);
+    const keyFile = signingKeyFile(repo, keyId);
+    if (signer.signApkIndex === undefined) throw keyUnavailable('signataire sans signature APKINDEX');
     const signed = new Map<string, Uint8Array>();
     for (const arch of repo.archs) {
       const index = files.get(indexFile(arch));
       if (index === undefined) throw stagingInvalid(`index ${arch} absent`);
       const context = { repo: repo.name, channel, generation: number, arch };
-      const signature = await signer.signApkIndex(key.id, index, context);
+      const signature = await signer.signApkIndex(keyId, index, context);
       signed.set(indexFile(arch), signedApkIndex({ keyFile, signature, index }));
     }
     return signed;
@@ -101,7 +112,7 @@ export class ApkPublisher implements ChannelPublisher {
   }
 
   async keyFiles(repoName: string, key: PublishedKey): Promise<Map<string, Uint8Array>> {
-    return new Map([[`keys/${this.#options.keyFileName(repoName, key)}`, encoder.encode(key.publicKey)]]);
+    return new Map([[`keys/${apkKeyFile({ ...key, repoName })}`, encoder.encode(key.publicKey)]]);
   }
 
   servedFiles({ repo, channel }: GenerationRef): ServedFile[] {

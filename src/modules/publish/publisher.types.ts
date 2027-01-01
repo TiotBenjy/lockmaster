@@ -8,17 +8,21 @@ import type { SignerClient } from '#signer-client/client.js';
 // et verify.ts ; tout ce qui dépend du format passe par `ChannelPublisher`. Un format s'ajoute par une
 // implémentation inscrite dans publishers.ts, qui passe test/contracts/channel-publisher.contract.ts.
 
-/** Signatures que les publieurs demandent au signataire. */
-export type PublishSigner = Pick<SignerClient, 'signAptRelease' | 'signApkIndex'>;
+/**
+ * Signatures que les publieurs demandent au signataire. Celle d'un APKINDEX ne sert qu'au publieur APK, qui
+ * refuse de publier si elle manque.
+ */
+export type PublishSigner = Pick<SignerClient, 'signAptRelease'> & Partial<Pick<SignerClient, 'signApkIndex'>>;
 
-/** Ce qu'un publieur a besoin de savoir du dépôt. */
-export type PublishedRepository = Pick<
-  RepositoryRecord,
-  'name' | 'codename' | 'components' | 'archs' | 'originLabel' | 'allowedNames'
->;
+/**
+ * Ce qu'un publieur a besoin de savoir du dépôt. Les motifs de noms et la clé ne servent qu'au publieur APK,
+ * qui refuse de publier s'ils manquent ; `buildGeneration` transmet toujours le dépôt entier.
+ */
+export type PublishedRepository = Pick<RepositoryRecord, 'name' | 'codename' | 'components' | 'archs' | 'originLabel'> &
+  Partial<Pick<RepositoryRecord, 'allowedNames' | 'signingKey'>>;
 
 /** Clé de signature du dépôt, partie publique. */
-export type PublishedKey = Pick<NonNullable<RepositoryRecord['signingKey']>, 'id' | 'fingerprint' | 'publicKey'>;
+export type PublishedKey = Omit<NonNullable<RepositoryRecord['signingKey']>, 'state'>;
 
 /** Génération `number` d'un canal. */
 export interface GenerationRef {
@@ -70,7 +74,7 @@ export interface GenerationContent {
 
 export interface SignatureRequest {
   generation: GenerationRef;
-  key: PublishedKey;
+  keyId: string;
   files: ReadonlyMap<string, Uint8Array>;
   signer: PublishSigner;
 }

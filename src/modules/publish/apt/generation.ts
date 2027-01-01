@@ -12,6 +12,8 @@ import { manifestOf } from '../manifest.js';
 import type { GenerationPackageEntry, PublishedRepository } from '../publisher.types.js';
 import type { AptGenerationContent, AptGenerationInput } from '../types.js';
 
+export { manifestOf };
+
 // Contenu d'une génération APT d'un canal (docs/03 §2.2 à §2.4, ADR-0003), sans I/O.
 // Pour chaque composant et architecture : Packages et Packages.gz, tous deux listés dans Release
 // (apt ignore sans message un index dont le Packages non compressé n'est pas listé). Les paquets

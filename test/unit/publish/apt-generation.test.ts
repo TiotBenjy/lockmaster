@@ -3,8 +3,7 @@ import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import type { PublishablePackage } from '#db/repos/publication.types.js';
 import { parseRelease } from '#formats/deb/release.js';
-import { aptPackagePath, buildAptGeneration } from '#publish/apt/generation.js';
-import { manifestOf } from '#publish/manifest.js';
+import { aptPackagePath, buildAptGeneration, manifestOf } from '#publish/apt/generation.js';
 import type { AptGenerationInput } from '#publish/types.js';
 
 // Contenu d'une génération APT (docs/03 §2.2 à §2.4) : index par composant et architecture, paquets
@@ -47,7 +46,6 @@ function input(patch: Partial<AptGenerationInput> = {}): AptGenerationInput {
       components: ['main'],
       archs: ['amd64', 'arm64'],
       originLabel: 'lockmaster-interne',
-      allowedNames: ['*'],
     },
     suite: 'stable',
     packages: [pkg('outil', 'amd64'), pkg('doc', 'all')],

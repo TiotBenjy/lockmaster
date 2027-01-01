@@ -2,6 +2,7 @@ import { gunzipSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { publishablePackages } from '#db/repos/publication.js';
 import type { PublishablePackage } from '#db/repos/publication.types.js';
+import { buildClientSetup } from '#domain/client-setup.js';
 import { readSignedApkIndex, signedApkIndex } from '#formats/apk/index-signature.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { ApkPublisher } from '#publish/apk/apk-publisher.js';
@@ -55,7 +56,7 @@ async function signedFiles(fx: ApkPublishFixture): Promise<Map<string, Uint8Arra
   const { files } = await build(fx);
   return new Map([
     ...files,
-    ...(await fx.publisher.sign({ generation, key: activeKey(fx), files, signer: signer.client })),
+    ...(await fx.publisher.sign({ generation, keyId: activeKey(fx).id, files, signer: signer.client })),
   ]);
 }
 
@@ -87,6 +88,54 @@ describe('publieur APK', () => {
         target: `../../_gen/stable/000043/${arch}/APKINDEX.tar.gz`,
       })),
     );
+  });
+
+  it('signe chaque index sous le nom du fichier de clé que donne la configuration client', async () => {
+    const fx = await apkFixture();
+    const createdAt = Date.UTC(2027, 0, 1, 23, 59);
+    const key = { ...activeKey(fx), createdAt, fingerprint: 'ab'.repeat(32) };
+    const repo = { ...fx.repo(), signingKey: key };
+    const generation = { repo, channel: 'stable', number: 1 };
+    const { files } = await build(fx);
+    const signed = await fx.publisher.sign({ generation, keyId: key.id, files, signer: signer.client });
+    const keyFile = `lockmaster-${fx.repoName}-20270101-abababab.rsa.pub`;
+    expect(signed.size).toBe(2);
+    for (const index of signed.values()) {
+      expect((await readSignedApkIndex(index, { limits: DEFAULT_LIMITS })).keyFile).toBe(keyFile);
+    }
+    expect([...(await fx.publisher.keyFiles(fx.repoName, key)).keys()]).toEqual([`keys/${keyFile}`]);
+    const setup = buildClientSetup({
+      repository: { ...repo, channels: ['stable'] },
+      channel: 'stable',
+      key,
+      publicUrl: 'https://repo.example.test',
+    });
+    expect(setup.key.path).toBe(`/etc/apk/keys/${keyFile}`);
+  });
+
+  it('refuse de signer avec une autre clé que celle du dépôt, ou sans signataire capable', async () => {
+    const fx = await apkFixture();
+    const { files } = await build(fx);
+    const keyId = activeKey(fx).id;
+    const generation = { repo: fx.repo(), channel: 'stable', number: 1 };
+    const unavailable = { code: 'PUBLISH_KEY_UNAVAILABLE' };
+    const other = { generation, keyId: 'autre', files, signer: signer.client };
+    await expect(fx.publisher.sign(other)).rejects.toMatchObject(unavailable);
+    const { signingKey: _key, ...withoutKey } = fx.repo();
+    const keyless = { generation: { ...generation, repo: withoutKey }, keyId, files, signer: signer.client };
+    await expect(fx.publisher.sign(keyless)).rejects.toMatchObject(unavailable);
+    const aptOnly = { signAptRelease: signer.client.signAptRelease };
+    await expect(fx.publisher.sign({ generation, keyId, files, signer: aptOnly })).rejects.toMatchObject(unavailable);
+  });
+
+  it('refuse tout paquet si les motifs de noms du dépôt manquent', async () => {
+    const fx = await apkFixture();
+    await fx.addPackage('acme-outil', '1.0-r0');
+    const { allowedNames: _names, ...repo } = fx.repo();
+    const date = new Date();
+    const generation = { repo, channel: 'stable', number: 1 };
+    const request = { generation, packages: packagesOf(fx), previousPackages: () => [], date, validUntil: date };
+    await expect(fx.publisher.buildContent(request)).rejects.toMatchObject({ code: 'PUBLISH_NAME_NOT_ALLOWED' });
   });
 
   it('range un paquet noarch une seule fois, dans noarch/, et le liste dans chaque architecture', async () => {

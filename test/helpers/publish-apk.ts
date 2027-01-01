@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { signApk } from '#crypto/apk-rsa.js';
+import type { Db } from '#db/connection.js';
 import { addChannelEntry, insertPackage } from '#db/repos/packages.js';
 import { type ChannelRecord, findRepository, listChannels, type RepositoryRecord } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
+import type { ParsedPackage } from '#domain/package.js';
 import { parseApk } from '#formats/apk/format.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
@@ -86,6 +88,21 @@ export function testApk(name: string, version: string, options: ApkPackageOption
   });
 }
 
+/**
+ * Seul endroit où les tests APK créent un paquet approuvé : `addPackage` de publish.ts ne construit que des
+ * .deb, dans son propre dépôt.
+ */
+function insertApprovedPackage(
+  db: Db,
+  { id, repoId, channelId, parsed }: { id: string; repoId: string; channelId: string; parsed: ParsedPackage },
+): void {
+  const now = Date.now();
+  tx(db, (t) => {
+    insertPackage(t, { id, repoId, parsed, state: 'approved', uploadedBy: null, now });
+    addChannelEntry(t, channelId, id, null, now);
+  });
+}
+
 export async function createApkPublishFixture(
   signer: TestSigner,
   archs: readonly string[] = ['x86_64', 'aarch64'],
@@ -121,7 +138,6 @@ export async function createApkPublishFixture(
   const checksums = new Map<string, string>();
   const publisherOptions: ApkPublisherOptions = {
     indexChecksum: (pkg) => checksums.get(pkg.sha256),
-    keyFileName: (name, key) => `lockmaster-${name}-${key.fingerprint.slice(0, 8)}.rsa.pub`,
   };
 
   function repo(): RepositoryRecord {
@@ -149,10 +165,7 @@ export async function createApkPublishFixture(
     );
     counter++;
     const id = `apk-${counter}`;
-    tx(db, (t) => {
-      insertPackage(t, { id, repoId: repo().id, parsed, state: 'approved', uploadedBy: null, now: Date.now() });
-      addChannelEntry(t, channel(packageOptions.channel).id, id, null, Date.now());
-    });
+    insertApprovedPackage(db, { id, repoId: repo().id, channelId: channel(packageOptions.channel).id, parsed });
     return bytes;
   }
 
