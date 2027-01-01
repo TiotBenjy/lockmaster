@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
+import { internalPath } from '#domain/internal-path.js';
 import { find } from '#test/helpers/alpine.js';
 import { show } from '#test/helpers/web.js';
 import { Badge } from '#web/components/Badge.js';
@@ -103,7 +104,7 @@ describe('Table', () => {
     {
       key: 'name',
       header: 'Nom',
-      sort: { href: '?sort=-name', direction: 'ascending' },
+      sort: { href: internalPath('/packages?sort=-name'), direction: 'ascending' },
       cell: (row) => <a href={`/p/${row.name}`}>{row.name}</a>,
     },
     { key: 'size', header: 'Taille', isNumeric: true, cell: (row) => row.size },
@@ -114,7 +115,9 @@ describe('Table', () => {
       columns={columns}
       rows={rows}
       rowKey={(row) => row.name}
-      empty={<EmptyState message="Aucun paquet." action={{ href: '/setup', label: 'Configurer la CI' }} />}
+      empty={
+        <EmptyState message="Aucun paquet." action={{ href: internalPath('/setup'), label: 'Configurer la CI' }} />
+      }
     />
   );
 
@@ -130,7 +133,7 @@ describe('Table', () => {
     const [name, size] = document.querySelectorAll('th');
     expect(name?.getAttribute('scope')).toBe('col');
     expect(name?.getAttribute('aria-sort')).toBe('ascending');
-    expect(name?.querySelector('a')?.getAttribute('href')).toBe('?sort=-name');
+    expect(name?.querySelector('a')?.getAttribute('href')).toBe('/packages?sort=-name');
     expect(size?.hasAttribute('aria-sort')).toBe(false);
     expect(size?.className).toBe('numeric');
     expect(document.querySelectorAll('td')[1]?.className).toBe('numeric');
@@ -146,11 +149,13 @@ describe('Table', () => {
 
 describe('Pager', () => {
   it('ne propose que les pages qui existent', async () => {
-    await show(<Pager label="Pages des paquets" summary="50 paquets" nextHref="?cursor=abc" />);
+    await show(
+      <Pager label="Pages des paquets" summary="50 paquets" nextHref={internalPath('/packages?cursor=abc')} />,
+    );
     expect(find('nav').getAttribute('aria-label')).toBe('Pages des paquets');
     const links = [...document.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('rel')]);
     expect(links).toEqual([['Suivant', 'next']]);
-    await show(<Pager label="Pages" summary="50 paquets" previousHref="?before=abc" />);
+    await show(<Pager label="Pages" summary="50 paquets" previousHref={internalPath('/packages?before=abc')} />);
     expect(text('a')).toBe('Précédent');
   });
 });

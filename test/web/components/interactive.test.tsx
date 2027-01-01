@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import type { ComponentProps } from 'preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { internalPath } from '#domain/internal-path.js';
 import { click, find, settle, type } from '#test/helpers/alpine.js';
 import { show } from '#test/helpers/web.js';
 import { Button } from '#web/components/Button.js';
@@ -22,7 +23,11 @@ describe('Flash', () => {
       <Flash
         messages={[
           { kind: 'success', text: 'Paquet approuvé.' },
-          { kind: 'error', text: 'Cible injoignable.', action: { href: '/jobs/1', label: 'Voir le job' } },
+          {
+            kind: 'error',
+            text: 'Cible injoignable.',
+            action: { href: internalPath('/jobs/1'), label: 'Voir le job' },
+          },
         ]}
       />,
     );
@@ -59,7 +64,7 @@ describe('CodeBlock et SecretOnce', () => {
   });
 
   it("secret : lecture seule, avertissement, case exigée avant de quitter, secret jamais dans l'URL", async () => {
-    await show(<SecretOnce label="Jeton d'API" value="lkm_exemple" doneHref="/me" />);
+    await show(<SecretOnce label="Jeton d'API" value="lkm_exemple" doneHref={internalPath('/me')} />);
     const secret = find<HTMLInputElement>('input[readonly]');
     expect(secret.value).toBe('lkm_exemple');
     expect(secret.getAttribute('autocomplete')).toBe('off');
@@ -75,9 +80,18 @@ describe('CodeBlock et SecretOnce', () => {
   });
 });
 
+describe('liens reçus par les composants', () => {
+  it('le type refuse une chaîne non validée', () => {
+    // @ts-expect-error une URL passe par internalPath ou parseInternalPath.
+    renderFragment(<SecretOnce label="Jeton" value="a" doneHref="javascript:alert(1)" />);
+    // @ts-expect-error même règle pour une action de formulaire.
+    renderFragment(<Form action="//autre.exemple" csrfToken="a" children="" />);
+  });
+});
+
 describe('Field et Form', () => {
   const form = (errors: readonly FieldError[] = []) => (
-    <Form action="/comptes" csrfToken="jeton" errors={errors}>
+    <Form action={internalPath('/comptes')} csrfToken="jeton" errors={errors}>
       <Field
         name="login"
         label="Identifiant"
@@ -140,10 +154,10 @@ describe('ConfirmDialog', () => {
     title: 'Supprimer le dépôt',
     message: 'Les paquets publiés ne seront plus servis.',
     target: [{ label: 'Dépôt', value: 'debian-interne' }],
-    action: '/admin/repos/debian-interne/delete',
+    action: internalPath('/admin/repos/debian-interne/delete'),
     csrfToken: 'jeton',
     confirmLabel: 'Supprimer debian-interne',
-    cancelHref: '/admin/repos',
+    cancelHref: internalPath('/admin/repos'),
     presentation: 'dialog',
   };
   const named = { ...simple, expectedName: 'debian-interne' };

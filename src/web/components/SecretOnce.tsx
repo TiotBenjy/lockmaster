@@ -1,3 +1,4 @@
+import type { InternalPath } from '#domain/internal-path.types.js';
 import { fr } from '../i18n/fr.js';
 import { Button } from './Button.js';
 import { COPY_SCOPE, CopyAction } from './CopyAction.js';
@@ -7,7 +8,7 @@ interface SecretOnceProps {
   readonly label: string;
   readonly value: string;
   /** Page suivante, une fois le secret enregistré. */
-  readonly doneHref: string;
+  readonly doneHref: InternalPath;
 }
 
 /**

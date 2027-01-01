@@ -1,9 +1,10 @@
 import type { ComponentChildren } from 'preact';
+import type { InternalPath } from '#domain/internal-path.types.js';
 import { ErrorSummary } from './ErrorSummary.js';
 import type { FieldError } from './Field.types.js';
 
 interface FormProps {
-  readonly action: string;
+  readonly action: InternalPath;
   readonly csrfToken: string;
   readonly errors?: readonly FieldError[];
   readonly children: ComponentChildren;

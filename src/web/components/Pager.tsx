@@ -1,3 +1,4 @@
+import type { InternalPath } from '#domain/internal-path.types.js';
 import { fr } from '../i18n/fr.js';
 import { Icon } from './Icon.js';
 
@@ -5,8 +6,8 @@ interface PagerProps {
   readonly label: string;
   /** Ce qui est affiché (« 50 paquets »). La pagination par curseur ne connaît pas le numéro de page. */
   readonly summary: string;
-  readonly previousHref?: string;
-  readonly nextHref?: string;
+  readonly previousHref?: InternalPath;
+  readonly nextHref?: InternalPath;
 }
 
 export function Pager({ label, summary, previousHref, nextHref }: PagerProps) {

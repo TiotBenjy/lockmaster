@@ -1,3 +1,4 @@
+import type { InternalPath } from '#domain/internal-path.types.js';
 import { fr } from '../i18n/fr.js';
 import { Button } from './Button.js';
 
@@ -7,11 +8,11 @@ interface ConfirmDialogProps {
   readonly message: string;
   /** Cible exacte : dépôt, paquet, version, empreinte de clé. */
   readonly target: ReadonlyArray<{ readonly label: string; readonly value: string }>;
-  readonly action: string;
+  readonly action: InternalPath;
   readonly csrfToken: string;
   /** Verbe et cible (« Supprimer debian-interne »), jamais « OK ». */
   readonly confirmLabel: string;
-  readonly cancelHref: string;
+  readonly cancelHref: InternalPath;
   /** Nom à saisir pour une action irréversible ; le serveur le vérifie aussi (champ `confirm`). */
   readonly expectedName?: string;
   /** `dialog` : fragment chargé par htmx ; `page` : page de confirmation, sans JavaScript. */
