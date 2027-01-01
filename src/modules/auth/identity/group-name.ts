@@ -2,6 +2,8 @@
 // compte n'en ont pas besoin : ils n'admettent que l'ASCII (username.ts).
 
 const GROUP_NAME = /^[\p{L}0-9][\p{L}0-9 ._-]{0,63}$/u;
+/** Certaines lettres ne s'affichent pas, comme le remplissage hangul U+3164 : deux noms paraîtraient identiques. */
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
 
 /** Un nom tient dans une seule de ces écritures : « admins » avec un a cyrillique en mêle deux. */
 const WRITING_SYSTEMS: readonly RegExp[] = [
@@ -18,7 +20,7 @@ const WRITING_SYSTEMS: readonly RegExp[] = [
 /** Nom à enregistrer (NFKC, espaces rognés et réduits) ; null s'il n'est pas conforme. */
 export function normalizeGroupName(text: string): string | null {
   const name = text.normalize('NFKC').replace(/ +/g, ' ').trim();
-  if (!GROUP_NAME.test(name)) return null;
+  if (INVISIBLE.test(name) || !GROUP_NAME.test(name)) return null;
   const letters = name.replace(/[^\p{L}]/gu, '');
   return WRITING_SYSTEMS.some((system) => system.test(letters)) ? name : null;
 }
