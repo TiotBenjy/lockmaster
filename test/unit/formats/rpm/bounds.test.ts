@@ -126,3 +126,29 @@ describe('textes et nombre de relations', () => {
     expect(await codeOf({ tags }, { ...DEFAULT_LIMITS, rpmMaxRelations: 8 })).toBe(LIMIT);
   });
 });
+
+// Un décodeur UTF-8 retire par défaut la marque U+FEFF en tête : le client, lui, la garde. Un nom qui
+// diffère de ce que lit rpm contournerait les règles sur les noms (SEC-02).
+describe('marque U+FEFF en tête de valeur', () => {
+  it.each<[string, RpmSpec]>([
+    ['NAME', { name: '\ufeffopenssl' }],
+    ['VERSION', { version: '\ufeff1' }],
+    ['RELEASE', { release: '\ufeff1' }],
+    ['ARCH', { arch: '\ufeffnoarch' }],
+    ['dossier', { tags: [{ tag: 1118, type: TYPE.STRING_ARRAY, value: ['\ufeff/usr/bin/'] }] }],
+    ['première locale', { tags: [{ tag: 100, type: TYPE.STRING_ARRAY, value: ['\ufeffC', 'fr'] }] }],
+  ])('est refusée dans : %s', async (_label, spec) => {
+    expect(await codeOf(spec)).toBe('FORMAT_INVALID');
+  });
+
+  it('est gardée telle quelle dans un nom de relation et un texte', async () => {
+    const parsed = await parse({
+      tags: [
+        { tag: 1054, type: TYPE.STRING_ARRAY, value: ['\ufeffopenssl'] },
+        { tag: 1004, type: TYPE.I18N, value: ['\ufeffrésumé'] },
+      ],
+    });
+    expect(parsed.conflicts?.[0]?.name).toBe('\ufeffopenssl');
+    expect(parsed.control['Summary']).toBe('\ufeffrésumé');
+  });
+});

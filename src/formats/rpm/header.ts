@@ -42,7 +42,8 @@ const STRING_CLASS = new Set<number>([RPM_TYPE.STRING, RPM_TYPE.STRING_ARRAY, RP
 const TRANSLATED_TEXTS = new Set<number>([TAG.SUMMARY, TAG.DESCRIPTION, TAG.GROUP]);
 /** HEADER_ARRAY_MAX de lib/header.c. */
 const ARRAY_MAX = 0xfffff;
-const utf8 = new TextDecoder('utf-8', { fatal: true });
+/** U+FEFF en tête gardé : rpm le lit, le retirer montrerait un autre nom que celui du client. */
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM : ${reason}`);
 
