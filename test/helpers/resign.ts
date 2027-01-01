@@ -33,6 +33,8 @@ import { advancePackage } from '#test/helpers/publish.js';
 // couverts par test/e2e/publish/resign-rpm.test.ts.
 
 const MIB = 1024 * 1024;
+/** OBSOLETENAME, OBSOLETEFLAGS, OBSOLETEVERSION : le RPM de test remplace par défaut un nom hors des motifs. */
+export const OBSOLETES_TAGS = [1090, 1114, 1115] as const;
 
 export const generateRpmKey = (): Promise<GeneratedOpenPgpKey> =>
   generateOpenPgpKey({
@@ -124,7 +126,7 @@ export class ResignFixture {
 
   /** Paquet reçu puis approuvé par la politique, admis comme le fait le pipeline. */
   async approve(spec: RpmSpec = {}, repo = this.repo): Promise<{ id: string; original: string }> {
-    return this.approveBytes(buildRpm({ name: 'acme-app', ...spec }), repo);
+    return this.approveBytes(buildRpm({ name: 'acme-app', omit: OBSOLETES_TAGS, ...spec }), repo);
   }
 
   async approveBytes(bytes: Uint8Array, repo = this.repo): Promise<{ id: string; original: string }> {

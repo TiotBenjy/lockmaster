@@ -343,6 +343,15 @@ describe('échecs et reprises (fail closed)', () => {
     expect(state(id)).toBe('error');
   });
 
+  it('met en error, sans rejouer le job, un paquet qui vise trop de noms', async () => {
+    const provides = Array.from({ length: 10_001 }, (_, index) => `n${index}`).join(',');
+    const id = await receiveKnown({ Provides: provides });
+    const handler = pipelineJobHandler(pipelineDeps(fx));
+    await handler(pipelineJob('job-3', id), new AbortController().signal);
+    expect(state(id)).toBe('error');
+    expect(scanRuns(id).at(-1)).toEqual({ scanner: 'policy', status: 'error' });
+  });
+
   it('reprend un passage interrompu par un redémarrage (état scanning) depuis la validation', async () => {
     const id = await receiveKnown();
     fx.db.prepare("UPDATE package_version SET state = 'validating', validation_started_at = 1 WHERE id = ?").run(id);

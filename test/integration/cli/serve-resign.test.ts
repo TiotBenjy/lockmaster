@@ -13,7 +13,7 @@ import { createIdGenerator } from '#domain/id.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { parseRpm } from '#formats/rpm/format.js';
-import { admitToEntryChannel } from '#pipeline/admission.js';
+import { enqueueResignature } from '#pipeline/resign-request.js';
 import { productionGenerators } from '#signer/operations.js';
 import { FsBlobs } from '#storage/fs-blobs.js';
 import { FakeMalwareScanner } from '#test/fakes/malware-scanner.js';
@@ -23,6 +23,7 @@ import { buildRpm, type RpmSpec } from '#test/fixtures/builders/rpm.js';
 import { cli, freePort, installation } from '#test/helpers/cli.js';
 import { type InitReady, readyForInit } from '#test/helpers/init.js';
 import { advancePackage } from '#test/helpers/publish.js';
+import { OBSOLETES_TAGS } from '#test/helpers/resign.js';
 import { waitFor } from '#test/helpers/upload-install.js';
 
 // `serve` traite les re-signatures en attente (docs/04 §2.5) : vrais workers d'analyse, vrai signataire par son
@@ -81,19 +82,16 @@ async function approvedRpm(spec: RpmSpec): Promise<{ id: string; original: strin
     tx(db, (t) => {
       insertPackage(t, { id, repoId: repo.id, parsed, state: 'received', uploadedBy: null, now });
       advancePackage(t, id, 'approved', now);
-      admitToEntryChannel(t, newId, { packageId: id, repoId: repo.id, repoName: REPO, by: null, now });
+      enqueueResignature(t, newId, { packageId: id, repoId: repo.id, repoName: REPO, by: null, now });
     });
   });
   return { id, original: parsed.digests.sha256 };
 }
 
-/** OBSOLETENAME, OBSOLETEFLAGS, OBSOLETEVERSION : le RPM de test remplace par défaut un paquet d'un autre nom. */
-const WITHOUT_OBSOLETES = { omit: [1090, 1114, 1115] };
-
 describe('serve : re-signature des RPM approuvés', () => {
   it('re-signe par le signataire et fait entrer l artefact dans le canal, sauf sur son refus', async () => {
-    const { id, original } = await approvedRpm({ name: 'acme-app', ...WITHOUT_OBSOLETES });
-    // Obsoletes hors des motifs de la clé : le signataire le refuse même approuvé (ADR-0009).
+    const { id, original } = await approvedRpm({ name: 'acme-app', omit: OBSOLETES_TAGS });
+    // Obsoletes hors des motifs de la clé : l'admission le refuse déjà, le signataire aussi (ADR-0009).
     const replacing = await approvedRpm({ name: 'acme-remplacant' });
     const scanners = { malware: new FakeMalwareScanner(2 * MIB), vulns: new FakeVulnScanner() };
     running = await startServer(loadConfig({ path: install.config, env: {} }), { scanners });

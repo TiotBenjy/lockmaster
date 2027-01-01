@@ -1,6 +1,7 @@
 import type { Selectable } from 'kysely';
 import type { ParsedPackage } from '#domain/package.js';
 import type { PackageVersionTable } from '../schema.js';
+import type { PackageMetadata } from './package-metadata.types.js';
 
 // Types de l'accès aux paquets reçus (docs/05 artifact, package_version, channel_entry). Le code est dans
 // packages.ts.
@@ -34,6 +35,9 @@ export interface NewPackage {
   uploadedBy: string | null;
   now: number;
 }
+
+/** Ce qu'un paquet déclare de lui-même, relu en base sans rouvrir son contenu. */
+export type PackageDescription = Pick<ParsedPackage, 'name' | 'version' | 'arch'> & PackageMetadata;
 
 /** Version d'un même nom et d'une même architecture : sert à détecter deux chemins `pool/` identiques. */
 export interface PackageVariant {

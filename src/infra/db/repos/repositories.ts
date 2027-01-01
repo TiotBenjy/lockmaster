@@ -1,10 +1,11 @@
-import type { InferResult } from 'kysely';
+import type { InferResult, Selectable } from 'kysely';
 import { z } from 'zod';
 import { LockmasterError } from '#domain/errors.js';
 import { type RepositoryDefinition, validateRepositoryDefinition } from '#domain/repository.js';
 import type { KeyKind } from '#domain/signing-key.js';
 import type { Db } from '../connection.js';
 import { all, first, qb, run } from '../query.js';
+import type { RepositoryTable } from '../schema.js';
 import type { Tx } from '../tx.js';
 import { insertSigningKey, type SigningKeyRecord } from './signing-keys.js';
 
@@ -30,6 +31,8 @@ export interface NewRepository extends Omit<RepositoryDefinition, 'channels'> {
 export interface RepositoryRecord extends Omit<RepositoryDefinition, 'channels'> {
   id: string;
   createdAt: number;
+  /** RPM : `resign`, signature des paquets remplacée par celle du dépôt ; `preserve`, paquets publiés tels quels. */
+  signMode: Selectable<RepositoryTable>['sign_mode'];
   /** Clé de signature du dépôt (partie publique) ; null seulement si la ligne a été altérée. */
   signingKey: Pick<SigningKeyRecord, 'id' | 'fingerprint' | 'publicKey' | 'state' | 'createdAt'> | null;
 }
@@ -108,6 +111,7 @@ const repositoryQuery = qb
     'repository.distro',
     'repository.codename',
     'repository.components',
+    'repository.sign_mode',
     'repository.require_auth',
     'repository.allowed_names',
     'repository.origin_label',
@@ -144,6 +148,7 @@ function toRecord(db: Db, row: RepositoryRow): RepositoryRecord {
     codename: row.codename,
     components: parseList(row.components),
     archs: archsOf(db, row.id),
+    signMode: row.sign_mode,
     originLabel: row.origin_label,
     allowedNames: parseList(row.allowed_names),
     public: row.require_auth === 0,

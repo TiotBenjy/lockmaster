@@ -1,10 +1,11 @@
-import { addChannelEntry } from '#db/repos/packages.js';
-import { listChannels } from '#db/repos/repositories.js';
+import { addChannelEntry, findPackageDescription } from '#db/repos/packages.js';
+import { findRepository, listChannels } from '#db/repos/repositories.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { IdGenerator } from '#domain/id.js';
 import { enqueuePublish } from '#publish/job.js';
 import type { AdmissionInput } from './admission.types.js';
+import { FORMAT_RULES } from './format-rules/registry.js';
 import { enqueueResignature, needsResignature } from './resign-request.js';
 
 // Entrée d'un paquet approuvé dans son canal d'entrée (docs/04 §1) : le premier canal du dépôt (celui
@@ -17,6 +18,20 @@ export function entryChannel(t: Tx, repoId: string): { id: string; name: string 
   const channel = listChannels(t, repoId).find((candidate) => candidate.promoteFrom === null);
   if (channel === undefined) throw new LockmasterError('REPO_INVALID', 'dépôt sans premier canal');
   return channel;
+}
+
+/**
+ * La réception a déjà refusé ce que le signataire refuserait ; revérifié ici, dernier passage commun à toutes les
+ * voies (pipeline, approbation humaine, import), car un seul de ces paquets bloquerait tout le canal.
+ */
+function assertSignable(t: Tx, input: AdmissionInput): void {
+  const repo = findRepository(t, input.repoName);
+  if (repo === undefined) throw new LockmasterError('REPO_NOT_FOUND', 'dépôt inconnu');
+  const check = FORMAT_RULES[repo.format].assertSignable;
+  if (check === null) return;
+  const pkg = findPackageDescription(t, input.packageId);
+  if (pkg === undefined) throw new LockmasterError('PKG_NOT_FOUND', 'paquet inconnu');
+  check(repo, pkg);
 }
 
 /** Ajoute le paquet à son canal d'entrée et met en file sa publication ; rend le nom du canal. */
@@ -35,6 +50,7 @@ export function enterEntryChannel(t: Tx, newId: IdGenerator, input: AdmissionInp
 
 /** Admet un paquet approuvé : entrée dans le canal, ou demande de re-signature qui l'y mènera. Rend ce canal. */
 export function admitToEntryChannel(t: Tx, newId: IdGenerator, input: AdmissionInput): string {
+  assertSignable(t, input);
   if (!needsResignature(t, input)) return enterEntryChannel(t, newId, input);
   enqueueResignature(t, newId, input);
   return entryChannel(t, input.repoId).name;

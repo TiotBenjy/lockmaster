@@ -19,6 +19,7 @@ import { FormatError } from '#formats/common/errors.js';
 import type { JobHandler } from '#jobs/types.js';
 import { admitToEntryChannel } from './admission.js';
 import { packageFacts } from './facts.js';
+import { FORMAT_RULES } from './format-rules/registry.js';
 import { decisionOf, findingRows } from './policy-decision.js';
 import { currentPolicy } from './policy-store.js';
 import { policySummary } from './policy-summary.js';
@@ -85,8 +86,9 @@ export function pipelineJobHandler(deps: PipelineDeps): JobHandler {
 
 /**
  * Échecs qui se reproduiraient à l'identique : analyse hostile (bombe, boucle, mémoire), limite de
- * décompression ou de clamd, distribution inconnue. Les autres (scanner indisponible, délai, base absente ou
- * trop vieille) sont rejoués par la file avec un délai croissant.
+ * décompression ou de clamd, distribution inconnue, paquet que le signataire refuserait ou qui vise trop de noms.
+ * Les autres (scanner indisponible, délai, base absente ou trop vieille) sont rejoués par la file avec un délai
+ * croissant.
  */
 const PERMANENT_CODES = new Set([
   'ANALYSIS_TIMEOUT',
@@ -98,6 +100,9 @@ const PERMANENT_CODES = new Set([
   'GRYPE_DISTRO_UNKNOWN',
   'GRYPE_DISTRO_MISMATCH',
   'GRYPE_OUTPUT_TOO_LARGE',
+  'PKG_CLAIM_NOT_ALLOWED',
+  'PKG_NOT_SIGNABLE',
+  'PKG_TOO_MANY_RELATIONS',
 ]);
 
 export function isPermanentFailure(error: unknown): boolean {
@@ -296,6 +301,8 @@ export async function runPipeline(
   let evaluation: PolicyEvaluation;
   let couples: PolicyCouple[];
   try {
+    // L'admission le revérifie, mais trop tard pour conclure : le paquet resterait en `scanning`.
+    FORMAT_RULES[repo.format].assertSignable?.(repo, parsed);
     const distroEndOfLife = grype.report.distroEndOfLife;
     const facts = packageFacts(deps.db, { id: packageId, repo, parsed, inventory: clamav.inventory, distroEndOfLife });
     const findings = grype.findings.map((finding) => finding.policy);
