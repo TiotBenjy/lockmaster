@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { rpmFormat } from '#formats/rpm/format.js';
-import { checkedPayload } from '#formats/rpm/payload-digests.js';
+import { checkedPayload, PayloadDigestCheck } from '#formats/rpm/payload-digests.js';
 import { compress } from '#test/fixtures/builders/compress.js';
 import { buildCpio, buildRpm, type RpmSpec, type RpmTag, rpmPayload, TYPE } from '#test/fixtures/builders/rpm.js';
 
@@ -118,7 +118,8 @@ describe('payload RPM décompressé : une archive cpio', () => {
     const read = async (data: Uint8Array): Promise<Buffer[]> => {
       const chunks: Buffer[] = [];
       try {
-        for await (const chunk of checkedPayload(pieces(data), {})) chunks.push(Buffer.from(chunk));
+        for await (const chunk of checkedPayload(pieces(data), {}, new PayloadDigestCheck({}, 'stored')))
+          chunks.push(Buffer.from(chunk));
       } catch (error) {
         expect(error).toMatchObject({ code: 'FORMAT_INVALID' });
         expect(chunks).toEqual([]);

@@ -3,13 +3,13 @@ import * as openpgp from 'openpgp';
 import { describe, expect, it } from 'vitest';
 import { detachSignBinary, verifyDetached } from '#crypto/openpgp.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
-import { BufferSource } from '#formats/common/source.js';
+import { BufferSource, type ByteSource } from '#formats/common/source.js';
 import { rpmFormat } from '#formats/rpm/format.js';
 import { readRpmLayout } from '#formats/rpm/layout.js';
 import { inspectRpm, replaceRpmSignature, verifyResignedRpm } from '#formats/rpm/resign.js';
 import type { InspectedRpm, RpmSignatureVerifier } from '#formats/rpm/resign.types.js';
 import { writeSignatureHeader } from '#formats/rpm/signature-header.js';
-import { buildRpm, type RpmSpec, rpmPayload, TYPE } from '#test/fixtures/builders/rpm.js';
+import { buildCpio, buildRpm, type RpmSpec, rpmPayload, TYPE } from '#test/fixtures/builders/rpm.js';
 
 // Re-signature d'un RPM (docs/03 §3.4, SEC-25). La signature est ici un paquet OpenPGP de forme valide, sans
 // valeur : rpm et le vrai signataire sont couverts par test/e2e/publish/resign-rpm.test.ts.
@@ -173,6 +173,100 @@ describe('inspection exigée avant la signature', () => {
   ])('refuse une signature %s', async (_label, signature) => {
     const inspected = await inspectRpm(new BufferSource(buildRpm()), options);
     expect(await codeOf(() => replaceRpmSignature(inspected, signature))).toBe('FORMAT_INVALID');
+  });
+});
+
+/** Source dont le contenu passe de `before` à `after` à partir de la lecture numéro `switchAt`. */
+function changingSource(before: Uint8Array, after: Uint8Array, switchAt: number) {
+  const sources = [new BufferSource(before), new BufferSource(after)] as const;
+  let reads = 0;
+  const current = () => (reads++ < switchAt ? sources[0] : sources[1]);
+  const source: ByteSource = {
+    size: before.length,
+    read: (offset, length, signal) => current().read(offset, length, signal),
+    stream: (offset, length, signal) => current().stream(offset, length, signal),
+  };
+  return { source, reads: () => reads };
+}
+
+describe('source qui change entre deux lectures', () => {
+  it('l en-tête rendu est toujours celui du fichier dont les empreintes sont rendues', async () => {
+    const first = buildRpm({ compression: 'none', tags: [{ tag: 1004, type: TYPE.I18N, value: ['resume un'] }] });
+    const second = buildRpm({
+      compression: 'none',
+      tags: [{ tag: 1004, type: TYPE.I18N, value: ['resume bis'.slice(1)] }],
+    });
+    expect(second.length).toBe(first.length);
+    const steady = changingSource(first, second, Number.POSITIVE_INFINITY);
+    await inspectRpm(steady.source, options);
+    for (let switchAt = 0; switchAt <= steady.reads(); switchAt += 1) {
+      const { source } = changingSource(first, second, switchAt);
+      let inspected: InspectedRpm;
+      try {
+        inspected = await inspectRpm(source, options);
+      } catch (error) {
+        expect(error).toMatchObject({ code: 'FORMAT_INVALID' });
+        continue;
+      }
+      const file = [first, second].find(
+        (bytes) => createHash('sha256').update(bytes).digest('hex') === inspected.parsed.digests.sha256,
+      );
+      const header = await readRpmLayout(new BufferSource(file ?? new Uint8Array(0)), options);
+      expect([switchAt, Buffer.from(header.header.bytes).equals(inspected.header)]).toEqual([switchAt, true]);
+    }
+  });
+
+  it('refuse un payload stocké vérifié dans une lecture et un payload décompressé vérifié dans une autre', async () => {
+    const pair = ['a', 'b'].map((data) => buildCpio([{ name: './usr/bin/hello', data }]));
+    const [stored = new Uint8Array(0), other = new Uint8Array(0)] = pair;
+    const tags = [{ tag: 5097, type: TYPE.STRING_ARRAY, value: [createHash('sha256').update(other).digest('hex')] }];
+    const before = buildRpm({ compression: 'none', payload: stored, tags });
+    const after = Buffer.concat([before.subarray(0, before.length - other.length), other]);
+    for (let switchAt = 0; switchAt < 20; switchAt += 1) {
+      const { source } = changingSource(before, after, switchAt);
+      expect([switchAt, await codeOf(() => inspectRpm(source, options))]).toEqual([switchAt, 'FORMAT_INVALID']);
+    }
+  });
+
+  it('modifier l en-tête rendu ne change pas le paquet re-signé attendu', async () => {
+    const original = buildRpm();
+    const inspected = await inspectRpm(new BufferSource(original), options);
+    const expected = Buffer.from(replaceRpmSignature(inspected, signaturePacket()).head);
+    inspected.header.fill(0);
+    expect(Buffer.from(replaceRpmSignature(inspected, signaturePacket()).head).equals(expected)).toBe(true);
+    const resigned = Buffer.concat([expected, original.subarray(inspected.parsed.headerRange?.start)]);
+    const seen: boolean[] = [];
+    await verify(
+      { original, resigned, inspected, signature: signaturePacket(), size: resigned.length },
+      async (header) => {
+        seen.push(header.some((byte) => byte !== 0));
+        return true;
+      },
+    );
+    expect(seen).toEqual([true]);
+  });
+
+  it('refuse un en-tête d artefact qui change pour la lecture présentée au vérificateur', async () => {
+    const { original, resigned, inspected, signature } = await resign();
+    const { headerStart } = await readRpmLayout(new BufferSource(resigned), options);
+    const changed = Buffer.from(resigned);
+    changed[headerStart + 200] = (changed[headerStart + 200] ?? 0) ^ 1;
+    for (let switchAt = 0; switchAt < 3; switchAt += 1) {
+      const files = {
+        original: new BufferSource(original),
+        resigned: changingSource(resigned, changed, switchAt).source,
+      };
+      const proof = { inspected, signature, verifySignature: acceptAll };
+      expect([switchAt, await codeOf(() => verifyResignedRpm(files, proof, options))]).toEqual([
+        switchAt,
+        'FORMAT_INVALID',
+      ]);
+    }
+  });
+
+  it('refuse un paquet sans PAYLOADDIGEST, dont la signature ne couvrirait pas le payload', async () => {
+    const source = new BufferSource(buildRpm({ omit: [5092, 5093] }));
+    expect(await codeOf(() => inspectRpm(source, options))).toBe('FORMAT_INVALID');
   });
 });
 
