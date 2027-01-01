@@ -11,7 +11,7 @@ import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js'
 import { LockmasterError } from '#domain/errors.js';
 import type { ChannelPublisher, GenerationRef, PublishedKey } from './publisher.types.js';
 import { publisherFor } from './publishers.js';
-import { removeStaged, stagedDirectory, writeStaged } from './staging.js';
+import { removeStaged, stagedDirectory, stagedFilesDigest, writeStaged } from './staging.js';
 import type { BuiltGeneration, PublishDeps } from './types.js';
 
 // Étape 1 du protocole d'ADR-0003 : construire la génération N+1 d'un canal depuis la base, la faire
@@ -120,7 +120,7 @@ export async function buildGeneration(
   await writeStaged(staged, files);
 
   try {
-    recordBuild(deps, { repo, channel, number, now, keyFingerprint: key.fingerprint, content });
+    recordBuild(deps, { repo, channel, number, now, keyFingerprint: key.fingerprint, content, files });
   } catch (error) {
     await removeStaged(staged);
     throw error;
@@ -147,13 +147,16 @@ interface BuildRecord {
   now: Date;
   keyFingerprint: string;
   content: { manifestSha256: string; entries: readonly { path: string; artifact: string }[] };
+  /** Fichiers de la génération, signatures comprises, tels qu'écrits en staging. */
+  files: ReadonlyMap<string, Uint8Array>;
 }
 
 /** Génération et entrée d'audit dans la même transaction (invariant 9). */
 function recordBuild(deps: PublishDeps, build: BuildRecord): void {
-  const { repo, channel, number, now, keyFingerprint, content } = build;
+  const { repo, channel, number, now, keyFingerprint, content, files } = build;
   // Paquets réellement publiés (après le filtre d'architecture de la génération).
   const packageCount = content.entries.length;
+  const filesSha256 = stagedFilesDigest(files);
   deps.transaction((t) => {
     insertGeneration(t, {
       channelId: channel.id,
@@ -162,6 +165,7 @@ function recordBuild(deps: PublishDeps, build: BuildRecord): void {
       keyFingerprint,
       packageCount,
       manifestSha256: content.manifestSha256,
+      filesSha256,
       entries: content.entries,
     });
     deps.recorder.record(t, {

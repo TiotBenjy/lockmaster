@@ -86,6 +86,7 @@ function toGeneration(row: Selectable<GenerationTable>): GenerationRecord {
     packageCount: row.package_count,
     manifestSha256: row.manifest_sha256,
     state: row.state,
+    filesSha256: row.files_sha256,
   };
 }
 
@@ -121,6 +122,7 @@ export function insertGeneration(t: Tx, generation: NewGeneration): void {
     package_count: generation.packageCount,
     manifest_sha256: generation.manifestSha256,
     state: 'built' as const,
+    files_sha256: generation.filesSha256,
   };
   run(t, qb.insertInto('generation').values(row));
   for (const entry of generation.entries) {

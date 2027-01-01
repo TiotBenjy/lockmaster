@@ -44,6 +44,15 @@ export function supportedDistro(format: PackageFormatName, id: string): Supporte
   return { id, grypeName, version };
 }
 
+/**
+ * Vrai si `value` est le nom d'une distribution connue, tous formats confondus et sans tenir compte de la casse :
+ * son identifiant ou le nom que lui donne Grype (`Debian`, `Ubuntu` et `Rocky` sont aussi leurs Origin).
+ */
+export function isDistributionName(value: string): boolean {
+  const name = value.toLowerCase();
+  return Object.values(DISTROS).some((known) => known.has(name) || [...known.values()].includes(name));
+}
+
 /** Noms de distribution acceptés pour un format, dans l'ordre de la liste (messages d'erreur). */
 export function supportedDistroNames(format: PackageFormatName): readonly string[] {
   return [...DISTROS[format].keys()];
