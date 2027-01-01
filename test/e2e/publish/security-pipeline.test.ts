@@ -177,6 +177,9 @@ describe('paquet vulnérable : revue, 4 yeux, publication', () => {
       expect(await response.json()).toMatchObject({ state: 'approved', channel: 'stable' });
       await waitFor(() => servedPackagesIndexes().includes(`Package: ${VULNERABLE_NAME}\n`), 60_000);
       expect(servedPackagesIndexes()).toContain(`Version: ${VULNERABLE_VERSION}\n`);
+      // La génération qui publie le paquet approuvé n'entraîne pas le paquet rejeté pour malware.
+      expect(targetFiles().filter((path) => path.includes('acme-eicar'))).toEqual([]);
+      expect(servedPackagesIndexes()).not.toContain('acme-eicar');
 
       const keyring = (await readKey({ armoredKey: lockmaster.publicKey })).write();
       client = await startAptClient({
