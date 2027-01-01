@@ -6,7 +6,7 @@ import { compareApkVersion } from '#formats/apk/version.js';
 import { assertPublishedPath } from '#storage/paths.js';
 import { isTooLongForPackage } from './cited-name.js';
 import { assertSignedNames } from './signed-names.js';
-import type { FormatRules, RelationTargets } from './types.js';
+import type { FormatRules, JointConditions, RelationTargets } from './types.js';
 
 // Règles APK (docs/03 §4).
 
@@ -15,12 +15,21 @@ function isPackageName(name: string): boolean {
   return !isTooLongForPackage(name) && !name.includes(':') && !name.startsWith('/');
 }
 
-/** Conditions d'install_if, négations comprises : réunies, elles font installer le paquet sans qu'on le demande. */
-function installConditions(parsed: ParsedPackage): string[] {
+/**
+ * apk installe le paquet sans qu'on le demande quand toutes les conditions d'install_if sont remplies (solver.c ;
+ * constaté sur 2.14.4 et 2.14.12, test/e2e/publish/apk-install-if.test.ts). Une condition niée n'est jamais une
+ * preuve : `!busybox=999` est remplie partout où busybox est installé. Le nom du paquet, ou un nom qu'il fournit, ne
+ * dit rien des autres paquets installés.
+ */
+function installConditions(parsed: ParsedPackage, provided: readonly string[]): JointConditions {
   const installIf = parsed.control['install_if'] ?? '';
-  if (installIf === '') return [];
-  const { depends, conflicts } = parseApkDependencies([installIf]);
-  return [...depends, ...conflicts].map((relation) => relation.name);
+  const { depends, conflicts } = parseApkDependencies(installIf === '' ? [] : [installIf]);
+  const required = depends.map((relation) => relation.name);
+  const own = new Set([parsed.name, ...provided]);
+  return {
+    cited: [...required, ...conflicts.map((relation) => relation.name)],
+    anchors: required.filter((name) => isPackageName(name) && !own.has(name)),
+  };
 }
 
 /** Une étiquette ou un chemin en conflit évince le paquet qui le fournit ; dans provides, abuild en écrit partout. */
@@ -28,11 +37,11 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
   const provided = parsed.provides.map((relation) => relation.name);
   const evicted = parsed.conflicts.map((relation) => relation.name);
   const replaced = parsed.replaces.map((relation) => relation.name);
-  const mustBeOwned = [...replaced, ...installConditions(parsed)];
   return {
-    packages: [...provided, ...evicted, ...mustBeOwned].filter(isPackageName),
-    mustBeOwned: mustBeOwned.filter(isPackageName),
-    unattributed: [...evicted, ...mustBeOwned].filter((name) => !isPackageName(name)),
+    packages: [...provided, ...evicted, ...replaced].filter(isPackageName),
+    mustBeOwned: replaced.filter(isPackageName),
+    unattributed: [...evicted, ...replaced].filter((name) => !isPackageName(name)),
+    jointConditions: installConditions(parsed, provided),
   };
 }
 

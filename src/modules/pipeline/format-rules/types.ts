@@ -16,8 +16,8 @@ export interface RelationTargets {
   /** Noms de paquets, à comparer aux noms protégés ou possédés par un autre dépôt. */
   readonly packages: readonly string[];
   /**
-   * Ceux de `packages` qui conditionnent une installation automatique, ou dont apk laisse écraser les fichiers
-   * (`replaces`) : signalés dès que le dépôt ne les possède pas, même si aucun index amont ne les connaît.
+   * Ceux de `packages` dont chacun suffit à installer le paquet (`Supplements`), ou dont apk laisse écraser les
+   * fichiers (`replaces`) : signalés dès que le dépôt ne les possède pas, même si aucun index amont ne les connaît.
    * `glibc` ou `busybox` désigne toute la flotte.
    */
   readonly mustBeOwned: readonly string[];
@@ -27,6 +27,19 @@ export interface RelationTargets {
    * sur toute la flotte.
    */
   readonly unattributed: readonly string[];
+  readonly jointConditions: JointConditions;
+}
+
+/**
+ * Conditions d'installation automatique qui doivent être remplies toutes ensemble (`install_if` d'apk). Si l'une
+ * d'elles ne peut l'être que par un paquet du dépôt, le paquet ne s'installe seul que là où le dépôt est déjà
+ * utilisé ; sinon toutes sont signalées.
+ */
+export interface JointConditions {
+  /** Toutes les conditions, capacités et négations comprises. */
+  readonly cited: readonly string[];
+  /** Celles qui exigent la présence d'un paquet nommé, autre que le paquet lui-même et que ce qu'il fournit. */
+  readonly anchors: readonly string[];
 }
 
 /**

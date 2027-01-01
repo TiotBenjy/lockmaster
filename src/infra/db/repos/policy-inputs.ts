@@ -42,6 +42,22 @@ export function nameKnownInRepository(db: Db, pkg: PolicyInputPackage): boolean 
   return first(db, query) !== undefined;
 }
 
+/** Noms dont le dépôt a déjà approuvé une version, parmi ceux donnés. */
+export function approvedNamesAmong(db: Db, repoId: string, names: readonly string[]): Set<string> {
+  const approved = new Set<string>();
+  for (const batch of batches(names, LOOKUP_BATCH)) {
+    const query = qb
+      .selectFrom('package_version')
+      .select('name')
+      .distinct()
+      .where('repo_id', '=', repoId)
+      .where('name', 'in', batch)
+      .where('state', '=', 'approved');
+    for (const row of all(db, query)) approved.add(row.name);
+  }
+  return approved;
+}
+
 /** Motifs de noms et noms de paquets des autres dépôts (ce qu'ils possèdent, SEC-02). */
 export function otherRepositoriesOwnership(db: Db, repoId: string): NameOwnership {
   const repos = all(db, qb.selectFrom('repository').select('allowed_names').where('id', '!=', repoId));

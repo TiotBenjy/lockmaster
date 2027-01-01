@@ -20,7 +20,7 @@ function relationNames(field: string | undefined): string[] {
 function relationTargets(parsed: ParsedPackage): RelationTargets {
   const names = [...parsed.provides, ...parsed.conflicts, ...parsed.replaces].map((relation) => relation.name);
   names.push(...relationNames(controlValue(parsed.control, 'Breaks')));
-  return { packages: names, mustBeOwned: [], unattributed: [] };
+  return { packages: names, mustBeOwned: [], unattributed: [], jointConditions: { cited: [], anchors: [] } };
 }
 
 export const debRules: FormatRules = {

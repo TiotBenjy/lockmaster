@@ -202,10 +202,10 @@ describe('faits d un paquet apk', () => {
     expect(await shadows(['install_if', 'acme-app=2.10-r3 openssl !bash'])).toEqual(['openssl', 'bash']);
   });
 
-  it('ne signale ni une dépendance, ni les étiquettes so:, cmd:, pc: et les chemins de provides', async () => {
+  it('ne signale ni une dépendance, ni les étiquettes so:, cmd: et pc: de provides', async () => {
     const lines = [
       ['depend', 'openssl>=3'],
-      ['provides', 'so:libacme.so.1=1.0 cmd:acme=1.0 pc:acme=1.0 /bin/sh'],
+      ['provides', 'so:libacme.so.1=1.0 cmd:acme=1.0 pc:acme=1.0'],
     ] as const;
     insertFormatRepository(db, 'deb', ['*']);
     expect(await shadows(...lines)).toEqual([]);
@@ -223,9 +223,45 @@ describe('faits d un paquet apk', () => {
     ]);
   });
 
-  it('signale un install_if sur un nom que le dépôt ne possède pas, sans index amont', async () => {
-    expect(await shadows(['install_if', 'acme-app=2.10-r3 acme-tools'])).toEqual([]);
-    expect(await shadows(['install_if', 'busybox acme-tools !glibc'])).toEqual(['busybox', 'glibc']);
+  it('signale toutes les conditions d install_if quand aucune ne nomme un paquet approuvé du dépôt', async () => {
+    expect(await shadows(['install_if', 'busybox'])).toEqual(['busybox']);
+    // Remplie partout où busybox est installé, donc partout.
+    expect(await shadows(['install_if', '!busybox=999'])).toEqual(['busybox']);
+    // Un motif large (`lib*`) couvrirait un paquet de la distribution : être dans les motifs ne suffit pas.
+    expect(await shadows(['install_if', 'busybox acme-tools !glibc'])).toEqual(['busybox', 'acme-tools', 'glibc']);
+  });
+
+  it('admet install_if quand une de ses conditions, toutes requises, nomme un paquet approuvé du dépôt', async () => {
+    addParsedPackage(db, repo, await apkPackage([], { pkgname: 'acme-tools' }), 'approved');
+    expect(await shadows(['install_if', 'docs acme-tools=3.0-r1 so:libc.musl-x86_64.so.1 !busybox'])).toEqual([]);
+    expect(await shadows(['install_if', 'docs'], ['install_if', 'acme-tools'])).toEqual([]);
+  });
+
+  it('ne tient pas pour preuve une condition niée, ni un nom que le paquet porte ou fournit', async () => {
+    for (const pkgname of ['acme-app', 'acme-tools']) {
+      addParsedPackage(db, repo, await apkPackage([], { pkgname }), 'approved');
+    }
+    expect(await shadows(['install_if', 'docs !acme-tools'])).toEqual(['docs', 'acme-tools']);
+    expect(await shadows(['install_if', 'docs acme-app'])).toEqual(['docs']);
+    const providesCondition = [
+      ['install_if', 'docs acme-tools'],
+      ['provides', 'acme-tools=1'],
+    ] as const;
+    expect(await shadows(...providesCondition)).toEqual(['docs', 'acme-tools']);
+  });
+
+  it('ne tient pas pour preuve un nom protégé, possédé ailleurs ou seulement en revue', async () => {
+    const wide = insertFormatRepository(db, 'apk', ['*']);
+    for (const pkgname of ['openssl', 'musl']) {
+      addParsedPackage(db, wide, await apkPackage([], { pkgname }), 'approved');
+    }
+    indexUpstream(db, wide, 'musl', '1.2-r0');
+    addParsedPackage(db, wide, await apkPackage([], { pkgname: 'zlib' }), 'pending_review');
+    for (const name of ['openssl', 'musl', 'zlib']) {
+      release++;
+      const parsed = await apkPackage([['install_if', `docs ${name}`]], { pkgver: `3.0-r${release}` });
+      expect(factsOf(wide, parsed).shadows).toEqual(['docs', name]);
+    }
   });
 
   it('signale un replaces sur un nom que le dépôt ne possède pas, sans index amont', async () => {
@@ -240,6 +276,7 @@ describe('faits d un paquet apk', () => {
     const conditions = { ...parsed.control, install_if: `${longest} ${longest}b` };
     expect(factsOf(repo, { ...parsed, conflicts, control: conditions }).shadows).toEqual([
       `${longest}a`,
+      longest,
       `${longest}b`,
     ]);
   });

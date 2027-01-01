@@ -75,6 +75,8 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
       ...provided.filter((name) => name.startsWith('/')),
       ...[...supplemented, ...evicted].filter((name) => packageNameOf(name) === undefined),
     ],
+    // Plusieurs Supplements s'additionnent en OU. Une dépendance riche `(a and b)` garde la revue de chaque nom.
+    jointConditions: { cited: [], anchors: [] },
   };
 }
 
