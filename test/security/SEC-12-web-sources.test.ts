@@ -47,16 +47,23 @@ const NETWORK = /\bfetch\b|\bXMLHttpRequest\b|\bsendBeacon\b|\bWebSocket\b|\bEve
 
 // Nom, puis valeur, en attribut (`x-on:click="toggle"`, `x-data={expression}`) ou en clé d'un objet étalé
 // (`'x-on:submit.capture': 'validateForm'`), dont la valeur est alors prise quelle que soit sa forme.
-const ALPINE_ATTRIBUTE = /(?<![\w-])(x-[a-z]+(?:[:.][\w.:-]+)?)["']?\]?(?:=|:\s+)(["'][^"']*["']|[^\s,}]+)/g;
+const ALPINE_ATTRIBUTE = /(?<![\w-])(x-[a-z]+(?:[:.][\w.:-]+)?)["']?\]?(=|:\s+)(["'][^"']*["']|[^\s,}]+)/g;
+/** Une valeur d'objet s'arrête après la chaîne : `'a' + b` commence aussi par une chaîne simple. */
+const END_OF_PROPERTY = /^\s*[,}]/;
 /** Noms d'icônes (`x-circle`), extraits du paquet Phosphor : ce ne sont pas des attributs. */
 const markup = sources.filter(({ path }) => path !== 'src/web/icons/generated.ts');
 const SIMPLE_NAME = /^["'](?:[A-Za-z]\w*)?["']$/;
 const SHORTHAND = /\s(?:@[a-z]+[\w.-]*|:[a-z][\w-]*)=["'{]/;
 
 function complexAlpineValues(code: string): string[] {
-  return [...code.matchAll(ALPINE_ATTRIBUTE)]
-    .filter(([, , value]) => value === undefined || !SIMPLE_NAME.test(value))
-    .map(([whole]) => whole);
+  const found: string[] = [];
+  for (const match of code.matchAll(ALPINE_ATTRIBUTE)) {
+    const [whole, , separator, value = ''] = match;
+    const isProperty = separator !== '=';
+    const isWholeValue = !isProperty || END_OF_PROPERTY.test(code.slice(match.index + whole.length));
+    if (!SIMPLE_NAME.test(value) || !isWholeValue) found.push(whole);
+  }
+  return found;
 }
 
 describe('SEC-12 : sources de src/web', () => {
@@ -94,6 +101,10 @@ describe('SEC-12 : sources de src/web', () => {
     for (const value of ['handler', '`a`', "isOpen ? 'a' : 'b'", "'open = !open'", '{ open: false }']) {
       expect(complexAlpineValues(`const SCOPE = { 'x-on:click': ${value} };`), value).toHaveLength(1);
     }
+    for (const value of ["'a' + b", "'a'.concat(b)", "'a' as string", "'a'\n + b"]) {
+      expect(complexAlpineValues(`const SCOPE = { 'x-text': ${value} };`), value).toHaveLength(1);
+    }
+    expect(complexAlpineValues("const SCOPE = {\n  'x-text': 'a',\n  'x-ref': 'b'\n};")).toEqual([]);
     expect(complexAlpineValues("const SCOPE = { 'x-on:click': 'toggle', 'x-cloak': '' };")).toEqual([]);
     expect(SHORTHAND.test('<p @click="toggle" />')).toBe(true);
   });
