@@ -221,6 +221,7 @@ const DECLARED = {
   policy_match: ['scan_run_id', 'rule_id', 'vuln_id', 'verdict', 'certain'],
   rematch_escalation: ['package_id', 'verdict', 'unaccepted', 'escalated_at'],
   rematch_failure: ['package_id', 'code', 'failed_at'],
+  rematch_retirement: ['package_id', 'retired_at'],
 } as const satisfies DeclaredColumns;
 
 /** Colonnes des types absentes de la liste : doit rester vide (vérifié par `pnpm check`). */

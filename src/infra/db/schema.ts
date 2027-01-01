@@ -126,6 +126,12 @@ export interface RematchFailureTable {
   failed_at: number;
 }
 
+/** Retrait automatique du re-matching, compté par le plafond sur 24 heures (0008_rematch). */
+export interface RematchRetirementTable {
+  package_id: string;
+  retired_at: number;
+}
+
 export interface FindingTable {
   id: Generated<number>;
   scan_run_id: string;
@@ -519,4 +525,5 @@ export interface Database {
   policy_match: PolicyMatchTable;
   rematch_escalation: RematchEscalationTable;
   rematch_failure: RematchFailureTable;
+  rematch_retirement: RematchRetirementTable;
 }

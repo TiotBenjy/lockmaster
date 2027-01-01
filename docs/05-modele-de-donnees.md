@@ -644,7 +644,8 @@ CREATE TRIGGER package_insert_state BEFORE INSERT ON package_version
 
 Re-matching quotidien (docs/04 §5) : index des lectures par paquet (dernière analyse d'un type, constats d'une
 analyse), couples règle-vulnérabilité de chaque évaluation au complet avec verdict et certitude, aggravation en
-cours et série d'échecs ouverte de chaque paquet publié. L'audit (`pkg.rematch_escalated`,
+cours et série d'échecs ouverte de chaque paquet publié, retraits automatiques comptés par le plafond de
+24 heures. L'audit (`pkg.rematch_escalated`,
 `pkg.rematch_failed`, `pkg.rematch_recovered`) reste écrit ; ces tables en gardent l'état courant pour les
 rapports, sans relire le journal.
 
@@ -684,6 +685,15 @@ CREATE TABLE rematch_failure (
   code       TEXT NOT NULL CHECK (length(code) BETWEEN 1 AND 64),
   failed_at  INTEGER NOT NULL
 );
+
+-- Retraits automatiques du re-matching, comptés sur 24 heures glissantes par le plafond (docs/04 §5) : le
+-- compte tient malgré les passages répétés, les rejeux et les redémarrages. Sans clé étrangère, pour qu'un
+-- paquet supprimé depuis compte encore ; les lignes sorties de la fenêtre sont effacées à chaque passage.
+CREATE TABLE rematch_retirement (
+  package_id TEXT NOT NULL CHECK (length(package_id) BETWEEN 1 AND 64),
+  retired_at INTEGER NOT NULL
+);
+CREATE INDEX rematch_retirement_at ON rematch_retirement(retired_at);
 ```
 
 ## Export et vérification de l'audit

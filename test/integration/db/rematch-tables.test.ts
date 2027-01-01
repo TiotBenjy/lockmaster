@@ -4,7 +4,7 @@ import { APP_MIGRATIONS, migrateDatabase } from '#db/migrations.js';
 import { applyMigrations } from '#system/sqlite-migrations.js';
 
 // 0008_rematch : index des lectures par paquet, couples règle-vulnérabilité de chaque évaluation, état des
-// aggravations et des séries d'échecs du re-matching (docs/04 §5).
+// aggravations, des séries d'échecs et des retraits automatiques du re-matching (docs/04 §5).
 
 const BEFORE = 7;
 const SHA = 'f'.repeat(64);
@@ -113,5 +113,24 @@ describe('état du re-matching', () => {
     expect(() => run("INSERT INTO rematch_failure (package_id, code, failed_at) VALUES ('inconnu', 'X', 1)")).toThrow(
       /FOREIGN KEY/,
     );
+  });
+});
+
+describe('rematch_retirement', () => {
+  beforeEach(() => migrateDatabase(db, 0));
+
+  it('compte les retraits de la fenêtre par l index de la date, sans parcours complet', () => {
+    const sql = 'SELECT count(*) FROM rematch_retirement WHERE retired_at > 0';
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((row) => row.detail);
+    expect(plan.join('\n')).toContain('rematch_retirement_at');
+  });
+
+  it('survit à la suppression du paquet (aucune clé étrangère), identifiant borné', () => {
+    const insert = (packageId: string) =>
+      run('INSERT INTO rematch_retirement (package_id, retired_at) VALUES (?, 1)', packageId);
+    insert('paquet-supprime-depuis');
+    expect(() => insert('')).toThrow(/CHECK/);
+    expect(() => insert('X'.repeat(65))).toThrow(/CHECK/);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
   });
 });

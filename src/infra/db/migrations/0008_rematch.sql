@@ -33,3 +33,12 @@ CREATE TABLE rematch_failure (
   code       TEXT NOT NULL CHECK (length(code) BETWEEN 1 AND 64),
   failed_at  INTEGER NOT NULL
 );
+
+-- Retraits automatiques du re-matching, comptés sur 24 heures glissantes par le plafond (docs/04 §5) : le
+-- compte tient malgré les passages répétés, les rejeux et les redémarrages. Sans clé étrangère, pour qu'un
+-- paquet supprimé depuis compte encore ; les lignes sorties de la fenêtre sont effacées à chaque passage.
+CREATE TABLE rematch_retirement (
+  package_id TEXT NOT NULL CHECK (length(package_id) BETWEEN 1 AND 64),
+  retired_at INTEGER NOT NULL
+);
+CREATE INDEX rematch_retirement_at ON rematch_retirement(retired_at);
