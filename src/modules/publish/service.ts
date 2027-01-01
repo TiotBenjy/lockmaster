@@ -6,11 +6,13 @@ import {
   setGenerationState,
   targetGenerations,
 } from '#db/repos/publication.js';
+import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js';
 import { findRepository, listChannels } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
-import { parseRelease } from '#formats/deb/release.js';
-import { buildGeneration, generationPaths, verifySignatures } from './build.js';
+import { buildGeneration, generationPaths } from './build.js';
 import { channelLockKey, targetLockKey } from './locks.js';
+import type { PublishedKey } from './publisher.types.js';
+import { publisherFor } from './publishers.js';
 import { errorCode, errorKind, finishOnTarget, pushUntilSwitch } from './push.js';
 import { readStaged, removeStaged, stagedDirectory } from './staging.js';
 import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from './types.js';
@@ -22,7 +24,7 @@ import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from 
 // canal dès qu'une cible a basculé. Un seul écrivain par canal, une seule publication à la fois par
 // cible : voir locks.ts.
 
-/** Une génération à moins d'un jour de son `Valid-Until` n'est plus renvoyée : elle est reconstruite. */
+/** Une génération à moins d'un jour de sa péremption n'est plus renvoyée : elle est reconstruite. */
 const STALE_MARGIN_MS = 86_400_000;
 
 /** États d'une génération sur une cible qui la laissent sur disque. */
@@ -62,11 +64,10 @@ async function pushToTarget(
   deps: PublishDeps,
   target: PublishDeps['targets'][number],
   built: BuiltGeneration,
-  publicKey: string,
 ): Promise<TargetOutcome> {
   return deps.locks.run(targetLockKey(target.name), async () => {
     try {
-      await pushUntilSwitch(deps, target, built, { repoName: built.repoName, publicKey });
+      await pushUntilSwitch(deps, target, built);
     } catch (error) {
       return recordFailure(deps, target, built, error);
     }
@@ -88,7 +89,7 @@ async function purgeOldGenerations(deps: PublishDeps, built: BuiltGeneration): P
   const beyondKept = keptGenerations(deps.db, built.channelId).slice(deps.generationsKept);
   for (const generation of beyondKept) {
     if (isStillOnSomeTarget(deps, built.channelId, generation.number)) continue;
-    const directory = generationPaths(built.repoName, built.suite, generation.number).directory;
+    const directory = built.publisher.generationDirectory(built.repoName, built.suite, generation.number);
     await removeStaged(stagedDirectory(deps.stagingDir, directory));
     const at = deps.clock.now().getTime();
     deps.transaction((t) => {
@@ -120,40 +121,98 @@ function recordActivation(deps: PublishDeps, built: BuiltGeneration): void {
   });
 }
 
+/**
+ * Staging falsifié ou corrompu : audité, car le job de resynchronisation finit en succès (il demande une
+ * nouvelle publication) et un journal seul passerait inaperçu.
+ */
+function recordInvalidStaging(
+  deps: PublishDeps,
+  generation: { repo: string; channel: string; number: number },
+  error: unknown,
+): void {
+  const { repo, channel, number } = generation;
+  const code = errorCode(error, 'PUBLISH_STAGING_INVALID');
+  const at = deps.clock.now().getTime();
+  deps.transaction((t) =>
+    deps.recorder.record(t, {
+      at,
+      actor: deps.actor,
+      ip: null,
+      action: 'publish.staging.invalid',
+      target: `${repo}/${channel}`,
+      details: { number, code },
+    }),
+  );
+  deps.logger.warn({ event: 'publish.staging.invalid', repo, channel, number, code, ...errorKind(error) });
+}
+
+/** Fichiers en staging, ou null s'ils n'y sont pas ; une entrée inattendue (un lien) est auditée. */
+async function readStagedGeneration(
+  deps: PublishDeps,
+  repo: string,
+  channel: string,
+  number: number,
+  directory: string,
+): Promise<Map<string, Uint8Array> | null> {
+  try {
+    return await readStaged(stagedDirectory(deps.stagingDir, directory));
+  } catch (error) {
+    const isInvalid = error instanceof LockmasterError && error.code === 'PUBLISH_STAGING_INVALID';
+    if (isInvalid) recordInvalidStaging(deps, { repo, channel, number }, error);
+    throw error;
+  }
+}
+
 /** Génération déjà construite, relue en staging : jamais reconstruite pour une resynchronisation. */
 async function stagedGeneration(
   deps: PublishDeps,
-  repoName: string,
-  channel: { id: string; name: string },
+  repo: RepositoryRecord,
+  channel: ChannelRecord,
   number: number,
+  key: PublishedKey,
 ): Promise<BuiltGeneration> {
-  const paths = generationPaths(repoName, channel.name, number);
-  const files = await readStaged(stagedDirectory(deps.stagingDir, paths.directory));
+  const publisher = publisherFor(deps.publishers, repo.format);
+  const paths = generationPaths(publisher, { repo, channel: channel.name, number });
+  const files = await readStagedGeneration(deps, repo.name, channel.name, number, paths.directory);
   if (files === null) {
     throw new LockmasterError('PUBLISH_STAGING_MISSING', `génération ${number} absente du staging : republier`);
   }
   const entries = generationEntries(deps.db, channel.id, number);
-  return { repoName, channelId: channel.id, suite: channel.name, number, ...paths, files, entries };
-}
-
-function stagedText(built: BuiltGeneration, name: string): string {
-  const data = built.files.get(name);
-  if (data === undefined) throw new LockmasterError('PUBLISH_STAGING_INVALID', `${name} absent du staging`);
-  return new TextDecoder().decode(data);
+  return {
+    repoName: repo.name,
+    channelId: channel.id,
+    suite: channel.name,
+    number,
+    publisher,
+    key,
+    ...paths,
+    files,
+    entries,
+  };
 }
 
 /**
- * Une génération relue en staging est revérifiée avant d'être basculée (G3) : signatures valides avec la
- * clé du dépôt, et `Valid-Until` assez loin pour que les clients ne la refusent pas aussitôt. Sinon
- * PUBLISH_GENERATION_STALE : l'appelant demande une nouvelle publication au lieu de pousser.
+ * Une génération relue en staging est revérifiée avant d'être basculée (G3) : signatures valides avec la clé
+ * du dépôt, index intacts et du bon canal (sinon PUBLISH_STAGING_INVALID), péremption éventuelle (`Valid-Until`) assez loin
+ * pour que les clients ne la refusent pas aussitôt (sinon PUBLISH_GENERATION_STALE). Dans les deux cas,
+ * l'appelant demande une nouvelle publication au lieu de pousser.
  */
-async function assertStillPublishable(deps: PublishDeps, built: BuiltGeneration, publicKey: string): Promise<void> {
-  const release = stagedText(built, 'Release');
-  const signature = { inRelease: stagedText(built, 'InRelease'), releaseGpg: stagedText(built, 'Release.gpg') };
+async function assertStillPublishable(
+  deps: PublishDeps,
+  repo: RepositoryRecord,
+  built: BuiltGeneration,
+): Promise<void> {
   const now = deps.clock.now();
-  await verifySignatures(publicKey, release, signature, now);
-  const validUntil = parseRelease(release).validUntil.getTime();
-  if (validUntil - now.getTime() < STALE_MARGIN_MS) {
+  const generation = { repo, channel: built.suite, number: built.number };
+  try {
+    await built.publisher.verifySignatures(built.files, built.key.publicKey, now, generation);
+  } catch (error) {
+    recordInvalidStaging(deps, { repo: built.repoName, channel: built.suite, number: built.number }, error);
+    throw new LockmasterError('PUBLISH_STAGING_INVALID', `génération ${built.number} invalide en staging : republier`);
+  }
+  const expiresAt = built.publisher.expiresAt(built.files);
+  if (expiresAt === null) return;
+  if (expiresAt.getTime() - now.getTime() < STALE_MARGIN_MS) {
     throw new LockmasterError(
       'PUBLISH_GENERATION_STALE',
       `génération ${built.number} expirée ou sur le point de l'être`,
@@ -187,10 +246,9 @@ export async function resyncTarget(
     if (!signedByActiveKey) {
       throw new LockmasterError('PUBLISH_GENERATION_STALE', `génération ${latest.number} signée par une clé inactive`);
     }
-    const publicKey = key.publicKey;
-    const built = await stagedGeneration(deps, repo.name, channel, latest.number);
-    await assertStillPublishable(deps, built, publicKey);
-    const outcome = await pushToTarget(deps, target, built, publicKey);
+    const built = await stagedGeneration(deps, repo, channel, latest.number, key);
+    await assertStillPublishable(deps, repo, built);
+    const outcome = await pushToTarget(deps, target, built);
     const isNewlyCurrent = outcome.status === 'active' && channel.currentGeneration !== latest.number;
     if (isNewlyCurrent) recordActivation(deps, built);
     return outcome;
@@ -214,11 +272,10 @@ export async function publishChannel(deps: PublishDeps, repoName: string, channe
   const { repo, channel } = findChannel(deps, repoName, channelName);
   return deps.locks.run(channelLockKey(channel.id), async () => {
     const built = await buildGeneration(deps, repo, channel);
-    const publicKey = repo.signingKey?.publicKey ?? '';
 
     const outcomes: TargetOutcome[] = [];
     for (const target of deps.targets) {
-      outcomes.push(await pushToTarget(deps, target, built, publicKey));
+      outcomes.push(await pushToTarget(deps, target, built));
     }
 
     const switchedSomewhere = outcomes.some((outcome) => outcome.status === 'active');

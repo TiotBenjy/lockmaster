@@ -1,0 +1,59 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createJobLanes } from '#cli/commands/serve-lanes.js';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import { enqueueJob, listJobs } from '#db/repos/jobs.js';
+import { tx } from '#db/tx.js';
+import { PIPELINE_JOB_KIND } from '#pipeline/run.js';
+import { PUBLISH_JOB_KIND } from '#publish/job.js';
+import { testDeps } from '#test/helpers/deps.js';
+
+// Files de jobs de serve : l'analyse d'un paquet (pipeline.run, Grype jusqu'à son délai) a son propre
+// exécuteur ; une publication, une vérification de cible ou un rafraîchissement de flux n'attend pas derrière.
+
+let db: Db;
+const clock = { now: () => new Date() };
+const logger = testDeps().logger;
+
+beforeEach(() => {
+  db = openDatabase(':memory:', { create: true });
+  migrateDatabase(db, Date.now());
+});
+afterEach(() => db.close());
+
+function enqueue(id: string, kind: string): void {
+  tx(db, (t) => enqueueJob(t, { id, kind, payload: {}, dedupeKey: null, runAfter: 0, createdBy: null }));
+}
+
+describe('exécuteurs de serve', () => {
+  it('prend une publication pendant qu une analyse de paquet est bloquée', async () => {
+    let release: () => void = () => {};
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const published: string[] = [];
+    const lanes = createJobLanes({
+      db,
+      clock,
+      logger,
+      main: { [PUBLISH_JOB_KIND]: async (job) => void published.push(job.id) },
+      pipeline: () => blocked,
+    });
+    enqueue('analyse', PIPELINE_JOB_KIND);
+    lanes.pipelineJobs.start();
+    await vi.waitFor(() => expect(listJobs(db, PIPELINE_JOB_KIND)[0]?.state).toBe('running'));
+    enqueue('publication', PUBLISH_JOB_KIND);
+    lanes.jobs.start();
+    await vi.waitFor(() => expect(published).toEqual(['publication']), { timeout: 5000 });
+    expect(listJobs(db, PIPELINE_JOB_KIND)[0]?.state).toBe('running');
+    release();
+    await vi.waitFor(() => expect(listJobs(db, PIPELINE_JOB_KIND)[0]?.state).toBe('succeeded'));
+    await Promise.all([lanes.jobs.stop(), lanes.pipelineJobs.stop()]);
+  });
+
+  it('l exécuteur principal ne prend jamais pipeline.run', () => {
+    expect(() =>
+      createJobLanes({ db, clock, logger, main: { [PIPELINE_JOB_KIND]: async () => {} }, pipeline: async () => {} }),
+    ).toThrow(/pipeline\.run/);
+  });
+});

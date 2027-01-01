@@ -19,7 +19,7 @@ import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 // Réception d'un paquet (docs/04 §2.1, §2.2) : blob écrit en flux, format validé, identité lue dans le
 // contenu (S10), nom possédé par le dépôt (SEC-02), architecture acceptée, doublon idempotent ou 409,
 // entrée d'audit dans la même transaction. Le drapeau de test de M3 approuve sans scan et met en file
-// la publication du premier canal ; sans lui, le paquet reste `received`.
+// la publication du premier canal ; sans lui, le paquet reste `received` et son pipeline est mis en file.
 
 const NOW = new Date('2026-12-27T10:00:00Z');
 let signer: TestSigner;
@@ -83,6 +83,15 @@ describe('réception sans le drapeau de test', () => {
     expect(auditActions()).toEqual(['pkg.upload']);
     expect(listJobs(fx.db, 'publish')).toEqual([]);
     expect(publishablePackages(fx.db, fx.channel('stable').id)).toEqual([]);
+  });
+
+  it('met en file un seul job pipeline.run pour le paquet reçu', async () => {
+    const bytes = deb();
+    const result = await ingestPackage(deps(), input(bytes));
+    await ingestPackage(deps(), input(bytes));
+    const jobs = listJobs(fx.db, 'pipeline.run');
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ payload: { packageId: result.packageId }, state: 'queued' });
   });
 
   it('rend le paquet existant pour un même contenu, sans nouvelle entrée ni nouvel audit', async () => {

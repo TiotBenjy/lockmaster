@@ -1,22 +1,17 @@
-import {
-  addChannelEntry,
-  artifactExists,
-  findPackageByIdentity,
-  insertPackage,
-  listPackageVariants,
-} from '#db/repos/packages.js';
+import { artifactExists, findPackageByIdentity, insertPackage, listPackageVariants } from '#db/repos/packages.js';
 import type { PackageState } from '#db/repos/packages.types.js';
-import { findRepository, listChannels, type RepositoryRecord } from '#db/repos/repositories.js';
+import { findRepository, type RepositoryRecord } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
 import { nameAllowed } from '#domain/signing-key.js';
 import { FormatError } from '#formats/common/errors.js';
 import { PARSE_TIMEOUT_MS } from '#formats/common/limits.js';
-import { enqueuePublish } from '#publish/job.js';
 import { debPoolPath } from '#storage/paths.js';
 import type { BlobWriteOptions, StoredBlob } from '#storage/types.js';
+import { admitToEntryChannel } from './admission.js';
 import type { IngestDeps, IngestInput, IngestResult } from './ingest.types.js';
+import { enqueuePipeline } from './run.js';
 
 /** L'espace libre est revérifié pendant la réception à chaque fois que ce volume a été reçu. */
 const DISK_CHECK_BYTES = 64 * 1024 * 1024;
@@ -124,12 +119,6 @@ function assertNoPathCollision(deps: IngestDeps, repo: RepositoryRecord, parsed:
   }
 }
 
-function firstChannel(deps: IngestDeps, repo: RepositoryRecord): { id: string; name: string } {
-  const channel = listChannels(deps.db, repo.id).find((candidate) => candidate.promoteFrom === null);
-  if (channel === undefined) throw new LockmasterError('REPO_INVALID', 'dépôt sans premier canal');
-  return channel;
-}
-
 function record(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage, input: IngestInput): IngestResult {
   const now = deps.clock.now().getTime();
   const identity = { repoId: repo.id, name: parsed.name, version: parsed.version, arch: parsed.arch };
@@ -151,16 +140,11 @@ function record(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage,
     insertPackage(t, { id: packageId, repoId: repo.id, parsed, state, uploadedBy: input.uploader.userId, now });
     let channel: string | null = null;
     if (deps.approveWithoutScanForTests) {
-      const first = firstChannel(deps, repo);
-      addChannelEntry(t, first.id, packageId, input.uploader.userId, now);
-      enqueuePublish(t, {
-        id: deps.newId(),
-        repo: repo.name,
-        channel: first.name,
-        now,
-        createdBy: input.uploader.userId,
-      });
-      channel = first.name;
+      const admission = { packageId, repoId: repo.id, repoName: repo.name, by: input.uploader.userId, now };
+      channel = admitToEntryChannel(t, deps.newId, admission);
+    } else {
+      // Le pipeline de sécurité prend le paquet dans la même transaction : un paquet reçu n'est jamais oublié.
+      enqueuePipeline(t, { id: deps.newId(), packageId, now, createdBy: input.uploader.userId });
     }
     deps.recorder.record(t, {
       at: now,
