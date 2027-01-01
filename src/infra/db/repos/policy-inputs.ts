@@ -17,14 +17,13 @@ export function packageProvenance(db: Db, packageId: string): PackageProvenance 
   return { origin: row.origin, uploadedBy: row.uploaded_by };
 }
 
-/** Versions approuvées d'un nom et d'une architecture dans le dépôt, hors du paquet évalué. */
+/** Versions approuvées d'un nom dans le dépôt, toute architecture confondue, hors du paquet évalué. */
 export function approvedVersions(db: Db, pkg: PolicyInputPackage): string[] {
   const query = qb
     .selectFrom('package_version')
     .select('version')
     .where('repo_id', '=', pkg.repoId)
     .where('name', '=', pkg.name)
-    .where('arch', '=', pkg.arch)
     .where('state', '=', 'approved')
     .where('id', '!=', pkg.id);
   return all(db, query).map((row) => row.version);

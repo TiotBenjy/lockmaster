@@ -254,7 +254,8 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #   new-name         premier upload d'un nom inconnu du dépôt                -> review
   #   protected-name   nom présent dans un index de distribution indexé       -> review (4 yeux)
   #   name-not-owned   nom hors repository.allowed_names                       -> block
-  #   epoch-change     changement d'epoch par rapport à la version précédente  -> review
+  #   epoch-change     epoch autre que celui de la plus haute version approuvée
+  #                    du même nom, toutes architectures confondues            -> review
   #   shadowing        Obsoletes/Replaces/Provides/Conflicts/Breaks/Supplements/Enhances/
   #                    install_if visant un nom protégé ou appartenant à un autre dépôt,
   #                    installation automatique liée à un nom étranger au dépôt,

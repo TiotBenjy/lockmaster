@@ -7,7 +7,6 @@ export interface PolicyInputPackage {
   id: string;
   repoId: string;
   name: string;
-  arch: string;
 }
 
 /** `uploadedBy` null seulement pour un miroir planifié (sinon déposant inconnu pour la politique). */

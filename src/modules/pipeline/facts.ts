@@ -35,7 +35,7 @@ function highestVersion(rules: FormatRules, versions: readonly string[]): string
 
 function epochChanged(db: Db, subject: FactsSubject): boolean {
   const rules = rulesOf(subject);
-  const pkg = { id: subject.id, repoId: subject.repo.id, name: subject.parsed.name, arch: subject.parsed.arch };
+  const pkg = { id: subject.id, repoId: subject.repo.id, name: subject.parsed.name };
   const previous = highestVersion(rules, approvedVersions(db, pkg));
   if (previous === undefined) return false;
   return rules.epochOf(previous) !== rules.epochOf(subject.parsed.version);
@@ -74,7 +74,7 @@ export function packageFacts(db: Db, subject: FactsSubject): PackageFacts {
   const { repo, parsed } = subject;
   const provenance = packageProvenance(db, subject.id);
   if (provenance === undefined) throw new LockmasterError('PKG_NOT_FOUND', 'paquet inconnu');
-  const pkg = { id: subject.id, repoId: repo.id, name: parsed.name, arch: parsed.arch };
+  const pkg = { id: subject.id, repoId: repo.id, name: parsed.name };
   return {
     repoId: repo.id,
     repoName: repo.name,

@@ -3,7 +3,11 @@ import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
 import type { RepositoryRecord } from '#db/repos/repositories.js';
 import type { ParsedPackage } from '#domain/package.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { parseDeb } from '#formats/deb/format.js';
 import { packageFacts } from '#pipeline/facts.js';
+import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { PLAIN_CONTENT } from '#test/fixtures/policy.js';
 import {
   addParsedPackage,
@@ -46,6 +50,12 @@ describe('faits d un paquet rpm', () => {
     expect(factsOf(repo, await rpmPackage({ version: '1.1' })).epochChanged).toBe(false);
     expect(factsOf(repo, await rpmPackage({ version: '1.2', epoch: 0 })).epochChanged).toBe(false);
     expect(factsOf(repo, await rpmPackage({ version: '1.3', epoch: 1 })).epochChanged).toBe(true);
+  });
+
+  it('compare l epoch aux versions approuvées de toutes les architectures', async () => {
+    addParsedPackage(db, repo, await rpmPackage({ version: '1.0' }), 'approved');
+    expect(factsOf(repo, await rpmPackage({ version: '1.1', arch: 'noarch' })).epochChanged).toBe(false);
+    expect(factsOf(repo, await rpmPackage({ version: '1.2', arch: 'noarch', epoch: 1 })).epochChanged).toBe(true);
   });
 
   it('compare à la version approuvée la plus haute selon rpmvercmp', async () => {
@@ -144,6 +154,19 @@ describe('faits d un paquet rpm', () => {
 
   it('ne déclare jamais un paquet essentiel', async () => {
     expect(factsOf(repo, await rpmPackage()).essential).toBe(false);
+  });
+});
+
+describe('faits d un paquet deb', () => {
+  it('compare l epoch aux versions approuvées de toutes les architectures', async () => {
+    const repo = insertFormatRepository(db, 'deb');
+    const debPackage = (Version: string, Architecture: string) => {
+      const control = { ...DEFAULT_CONTROL, Package: 'acme-app', Version, Architecture };
+      return parseDeb(new BufferSource(buildDeb({ control })), { limits: DEFAULT_LIMITS });
+    };
+    addParsedPackage(db, repo, await debPackage('1.0', 'amd64'), 'approved');
+    expect(factsOf(repo, await debPackage('1.1', 'all')).epochChanged).toBe(false);
+    expect(factsOf(repo, await debPackage('1:1.0', 'all')).epochChanged).toBe(true);
   });
 });
 
