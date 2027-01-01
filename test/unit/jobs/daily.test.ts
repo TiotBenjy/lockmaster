@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DailySchedule, msUntilDaily, parseDailyTime } from '#jobs/daily.js';
+import { DailySchedule, lastDailyOccurrence, msUntilDaily, parseDailyTime } from '#jobs/daily.js';
 import { FakeClock } from '#test/fakes/clock.js';
 
 // Planification quotidienne à heure locale fixe (job feeds.refresh, docs/04 §6). Les dates sont construites
@@ -30,6 +30,18 @@ describe('msUntilDaily', () => {
 
   it('compte les secondes entamées', () => {
     expect(msUntilDaily(local(2, 59, 30), { hour: 3, minute: 0 })).toBe(30_000);
+  });
+});
+
+describe('lastDailyOccurrence', () => {
+  it('rend l heure du jour même si elle est passée ou atteinte', () => {
+    expect(lastDailyOccurrence(local(14, 0), { hour: 3, minute: 0 })).toBe(local(3, 0).getTime());
+    expect(lastDailyOccurrence(local(3, 0), { hour: 3, minute: 0 })).toBe(local(3, 0).getTime());
+  });
+
+  it('rend celle de la veille si l heure n est pas encore atteinte', () => {
+    const yesterday = new Date(2026, 11, 29, 3, 0).getTime();
+    expect(lastDailyOccurrence(local(2, 59, 59), { hour: 3, minute: 0 })).toBe(yesterday);
   });
 });
 
