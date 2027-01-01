@@ -32,12 +32,17 @@ export function escapeXmlAttribute(value: string): string {
 
 /**
  * Octets d'une valeur une fois échappée, calculés sans construire le texte : une limite sur la taille de
- * l'index se vérifie avant de dépenser la mémoire.
+ * l'index se vérifie avant de dépenser la mémoire. Au-delà de `maxBytes`, le compte s'arrête : il rend alors
+ * un nombre supérieur à la borne, pas la taille exacte, pour que refuser un gros paquet coûte peu.
  */
-export function escapedXmlBytes(value: string, context: 'text' | 'attribute'): number {
+export function escapedXmlBytes(value: string, context: 'text' | 'attribute', maxBytes = Infinity): number {
   const escaped = context === 'text' ? /[&<>\r]/g : /[&<>"'\t\n\r]/g;
   let bytes = Buffer.byteLength(value);
-  for (const [character] of value.matchAll(escaped)) bytes += (ENTITIES[character] ?? character).length - 1;
+  if (bytes > maxBytes) return bytes;
+  for (const [character] of value.matchAll(escaped)) {
+    bytes += (ENTITIES[character] ?? character).length - 1;
+    if (bytes > maxBytes) return bytes;
+  }
   return bytes;
 }
 

@@ -115,25 +115,31 @@ function files(header: RpmHeader, limits: FormatLimits): string[] {
   return paths;
 }
 
-/** Tailles calculées avant de construire les chemins : un long dossier partagé se multiplie. */
+/**
+ * Tailles calculées avant de construire les chemins : un long dossier partagé se multiplie. La taille brute
+ * d'un chemin passe avant son échappement, et un dossier n'est mesuré qu'à son premier fichier : refuser
+ * un paquet ne coûte jamais plus que de mesurer les octets qu'il aurait eu le droit d'écrire.
+ */
 function checkPathSizes(
   dirnames: readonly string[],
   basenames: readonly string[],
   indexes: readonly number[],
   limits: FormatLimits,
 ): void {
+  const tooLong = (): FormatError =>
+    new FormatError('FORMAT_LIMIT_EXCEEDED', 'en-tête RPM : chemins installés trop longs');
   const directoryBytes = dirnames.map((directory) => Buffer.byteLength(directory));
-  const directoryXmlBytes = dirnames.map((directory) => escapedXmlBytes(directory, 'text'));
+  const directoryXmlBytes = new Map<number, number>();
   let xmlBytes = 0;
   basenames.forEach((basename, position) => {
     const index = atNumber(indexes, position);
-    const directory = directoryBytes[index];
+    const directory = dirnames[index];
     if (directory === undefined) throw invalid('indice de dossier hors limites');
-    const bytes = directory + Buffer.byteLength(basename);
-    xmlBytes += atNumber(directoryXmlBytes, index) + escapedXmlBytes(basename, 'text');
-    if (bytes > limits.rpmMaxPathBytes || xmlBytes > limits.rpmMaxPathsXmlBytes) {
-      throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'en-tête RPM : chemins installés trop longs');
-    }
+    if (atNumber(directoryBytes, index) + Buffer.byteLength(basename) > limits.rpmMaxPathBytes) throw tooLong();
+    const measured = directoryXmlBytes.get(index) ?? escapedXmlBytes(directory, 'text');
+    directoryXmlBytes.set(index, measured);
+    xmlBytes += measured + escapedXmlBytes(basename, 'text');
+    if (xmlBytes > limits.rpmMaxPathsXmlBytes) throw tooLong();
   });
 }
 

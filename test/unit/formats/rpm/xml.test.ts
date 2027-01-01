@@ -53,6 +53,15 @@ describe('échappement XML', () => {
     );
   });
 
+  it('arrête le compte dès que la borne est dépassée', () => {
+    const value = '&'.repeat(100);
+    expect(escapedXmlBytes(value, 'text', 500)).toBe(500);
+    // Taille brute au-delà de la borne : rendue telle quelle, sans chercher ce qui s'échappe.
+    expect(escapedXmlBytes(value, 'text', 99)).toBe(100);
+    // 100 octets bruts, puis quatre de plus par `&` compté : arrêt au premier total supérieur à 121.
+    expect(escapedXmlBytes(value, 'text', 121)).toBe(124);
+  });
+
   it('écrit attributs et contenu, sans attribut absent', () => {
     expect(textElement('file', '/etc/a&b', { type: undefined })).toBe('<file>/etc/a&amp;b</file>');
     expect(textElement('url', '')).toBe('<url/>');

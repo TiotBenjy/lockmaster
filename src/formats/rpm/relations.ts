@@ -41,18 +41,29 @@ const SENSE_MASK = 15;
 
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM : ${reason}`);
 
-/** Totaux des huit listes, nombre et octets : bornée seule, chaque liste laisserait un paquet en porter huit fois plus. */
+/**
+ * Totaux des huit listes, nombre et octets : bornée seule, chaque liste laisserait un paquet en porter huit
+ * fois plus. Refus au premier dépassement, sans parcourir le reste.
+ */
 export function checkRelationTotals(header: RpmHeader, limits: FormatLimits): void {
+  const maxXmlBytes = limits.rpmMaxRelationsXmlBytes;
   let count = 0;
   let xmlBytes = 0;
   for (const tags of Object.values(RELATION_TAGS)) {
     const names = header.strings(tags.name);
     count += names.length;
-    for (const text of [...names, ...header.strings(tags.version)]) xmlBytes += escapedXmlBytes(text, 'attribute');
+    if (count > limits.rpmMaxRelations) throw tooManyRelations();
+    for (const texts of [names, header.strings(tags.version)]) {
+      for (const text of texts) {
+        xmlBytes += escapedXmlBytes(text, 'attribute', maxXmlBytes - xmlBytes);
+        if (xmlBytes > maxXmlBytes) throw tooManyRelations();
+      }
+    }
   }
-  if (count > limits.rpmMaxRelations || xmlBytes > limits.rpmMaxRelationsXmlBytes) {
-    throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'paquet RPM : trop de relations, ou noms trop longs au total');
-  }
+}
+
+function tooManyRelations(): FormatError {
+  return new FormatError('FORMAT_LIMIT_EXCEEDED', 'paquet RPM : trop de relations, ou noms trop longs au total');
 }
 
 /** Noms, drapeaux et versions de même longueur ; opérateur et version présents ensemble. */
