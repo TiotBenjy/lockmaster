@@ -421,6 +421,22 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
   Le client paie ce temps à chaque index nouveau, pas à chaque commande. Au-delà de 256 Mio pour une
   architecture, la publication journalise `publish.index.slow_for_clients` et publie quand même : refuser
   bloquerait tout le canal, correctifs compris. Une limite relève de l'admission.
+- La génération ne garde en mémoire que l'identité des paquets : chacun est relu en base au moment de l'écrire, une
+  seule fois, dans tous les index qui le listent (architectures et générations conservées). Le fil principal est
+  rendu dès qu'il est tenu plus de 10 ms, sauf pendant la relecture d'un paquet, d'un bloc. Mesuré le 2027-01-01 avec
+  `--max-old-space-size=1536` et une architecture :
+
+  | Canal | Générations | Durée | Blocage le plus long | Tas au plus | Mémoire du processus au plus |
+  |---|---|---|---|---|---|
+  | 10 000 paquets de 200 fichiers | 1 | 3,8 s | 6 ms | 49 Mo | 188 Mo |
+  | 40 000 paquets de 200 fichiers | 1 | 13,9 s | 6 ms | 93 Mo | 286 Mo |
+  | 40 000 paquets de 200 fichiers | 5 | 18,3 s | 7 ms | 107 Mo | 374 Mo |
+  | 5 paquets à toutes les limites | 2 | 10,8 s | 189 ms | 282 Mo | 554 Mo |
+  | 90 paquets de 470 000 fichiers (2 Go de XML) | 1 | 76 s | 160 ms | 221 Mo | 966 Mo |
+  | 90 paquets de 470 000 fichiers | 5 | 156 s | 137 ms | 218 Mo | 3,2 Go |
+
+  Hors du tas, chaque index compressé reste en mémoire jusqu'à l'écriture en staging (1,4 Go pour les cinq de la
+  dernière ligne) : seule une limite de taille à l'admission le borne.
 - Filtres de `requires` repris de createrepo_c (`src/parsehdr.c`) : `rpmlib(...)`, fichier primaire
   du paquet lui-même, dépendance que le paquet fournit à l'identique, répétition.
 - Écarts voulus avec createrepo_c :

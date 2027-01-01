@@ -1,15 +1,23 @@
 import {
+  generationIdentities,
   generationPackages,
   insertGeneration,
   keptGenerations,
   lastGenerationNumber,
   poolPathConflicts,
+  publishableIdentities,
   publishablePackages,
 } from '#db/repos/publication.js';
-import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { GenerationContent, GenerationRef, PublishedFormat, PublishedKey } from './publisher.types.js';
+import type {
+  ChannelPublisher,
+  ContentRequest,
+  GenerationContent,
+  GenerationRef,
+  PublishedFormat,
+  PublishedKey,
+} from './publisher.types.js';
 import { builderFor } from './publishers.js';
 import { assertEntriesStillPublishable } from './retire-guards.js';
 import { removeStaged, stagedDirectory, stagedFilesDigest, writeStaged } from './staging.js';
@@ -38,10 +46,29 @@ function activeKey(repo: RepositoryRecord) {
   return key;
 }
 
-/** Paquets des K-1 générations précédentes conservées, dont les index restent en by-hash. */
-function previousPackages(deps: PublishDeps, channelId: string): PublishablePackage[][] {
-  const previous = keptGenerations(deps.db, channelId).slice(0, deps.generationsKept - 1);
-  return previous.map((generation) => generationPackages(deps.db, channelId, generation.number));
+/** Index de la génération, et ceux des K-1 précédentes conservées, que des clients lisent peut-être encore. */
+function buildContent(
+  { db, generationsKept }: PublishDeps,
+  publisher: ChannelPublisher,
+  channelId: string,
+  common: Pick<ContentRequest, 'generation' | 'date' | 'validUntil'>,
+): Promise<GenerationContent> {
+  const previousNumbers = () =>
+    keptGenerations(db, channelId)
+      .slice(0, generationsKept - 1)
+      .map(({ number }) => number);
+  if (publisher.buildFromIdentities !== undefined) {
+    return publisher.buildFromIdentities({
+      ...common,
+      packages: publishableIdentities(db, channelId),
+      previousPackages: () => previousNumbers().map((number) => generationIdentities(db, channelId, number)),
+    });
+  }
+  return publisher.buildContent({
+    ...common,
+    packages: publishablePackages(db, channelId),
+    previousPackages: () => previousNumbers().map((number) => generationPackages(db, channelId, number)),
+  });
 }
 
 /**
@@ -104,13 +131,8 @@ export async function buildGeneration(
   const number = lastGenerationNumber(deps.db, channel.id) + 1;
   const generation = { repo, channel: channel.name, number };
 
-  const content = await publisher.buildContent({
-    generation,
-    packages: publishablePackages(deps.db, channel.id),
-    previousPackages: () => previousPackages(deps, channel.id),
-    date: now,
-    validUntil: new Date(now.getTime() + deps.validUntilDays * DAY_MS),
-  });
+  const validUntil = new Date(now.getTime() + deps.validUntilDays * DAY_MS);
+  const content = await buildContent(deps, publisher, channel.id, { generation, date: now, validUntil });
 
   assertNoPathCollision(deps, repo.id, content.entries);
   logIndexWarnings(deps, repo.name, channel.name, content);

@@ -2,8 +2,11 @@ import type { Selectable } from 'kysely';
 import type { ArtifactTable, PackageVersionTable, RepositoryTable } from '../schema.js';
 import type { SigningKeyRecord } from './signing-keys.js';
 
-/** Ce que la publication RPM lit en plus de `PublishablePackage` (implémentation : rpm-publication.ts). */
+/** Ce que la publication RPM relit d'un paquet au moment de l'écrire (implémentation : rpm-publication.ts). */
 export interface RpmPublicationSource {
+  /** Fichier que ces colonnes décrivent : il a pu être remplacé depuis la lecture de la liste des paquets. */
+  readonly artifact: Selectable<PackageVersionTable>['artifact'];
+  readonly metadata: Selectable<PackageVersionTable>['metadata'];
   /** Chemins installés, en JSON : les positions des données d'index y renvoient. */
   readonly files: Selectable<PackageVersionTable>['files'];
   /** Mode de signature du dépôt du paquet (docs/03 §3.4). */

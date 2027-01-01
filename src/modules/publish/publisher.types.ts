@@ -1,4 +1,4 @@
-import type { PublishablePackage } from '#db/repos/publication.types.js';
+import type { PublishableIdentity, PublishablePackage } from '#db/repos/publication.types.js';
 import type { RepositoryRecord } from '#db/repos/repositories.js';
 import type { RepoFormat } from '#domain/signing-key.js';
 import type { SignerClient } from '#signer-client/client.js';
@@ -49,6 +49,12 @@ export interface ContentRequest {
   previousPackages: () => readonly (readonly PublishablePackage[])[];
   date: Date;
   validUntil: Date;
+}
+
+/** Même demande sans les métadonnées des paquets, pour un publieur qui les relit un par un. */
+export interface IdentityContentRequest extends Omit<ContentRequest, 'packages' | 'previousPackages'> {
+  packages: readonly PublishableIdentity[];
+  previousPackages: () => readonly (readonly PublishableIdentity[])[];
 }
 
 /** Champs informatifs d'un paquet que son index ne peut pas contenir ; le paquet reste publié. */
@@ -161,6 +167,12 @@ export interface PublishedFormat {
 export interface ChannelPublisher extends PublishedFormat {
   /** Index et liste des fichiers de paquets, sans signature ni écriture. */
   buildContent(request: ContentRequest): Promise<GenerationContent>;
+
+  /**
+   * Même résultat, pour un format dont les métadonnées de tout un canal ne tiendraient pas en mémoire. Présente,
+   * elle est préférée à `buildContent` et les métadonnées ne sont pas chargées.
+   */
+  buildFromIdentities?(request: IdentityContentRequest): Promise<GenerationContent>;
 }
 
 /** Formats publiables ; un format absent ne l'est pas (PUBLISH_FORMAT_UNSUPPORTED). */

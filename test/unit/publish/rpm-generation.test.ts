@@ -200,9 +200,13 @@ describe('paquets refusés, toujours nommés', () => {
   });
 
   it.each<[string, () => PublishableRpm]>([
-    ['métadonnées illisibles', () => ({ ...outil, pkg: { ...outil.pkg, metadata: '{' } })],
+    ['métadonnées illisibles', () => ({ ...outil, source: { ...outil.source, metadata: '{' } })],
     ['liste de fichiers absente', () => ({ ...outil, source: { ...outil.source, files: null } })],
-    ["données d'index absentes", () => ({ ...outil, pkg: { ...outil.pkg, metadata: '{"Name":"acme-outil"}' } })],
+    ["données d'index absentes", () => ({ ...outil, source: { ...outil.source, metadata: '{"Name":"acme-outil"}' } })],
+    [
+      'fichier remplacé pendant la construction',
+      () => ({ ...outil, source: { ...outil.source, artifact: 'f'.repeat(64) } }),
+    ],
     ["version d'une autre ligne", () => ({ ...outil, pkg: { ...outil.pkg, version: '2:2.11-3.el9' } })],
     ["nom d'une autre ligne", () => ({ ...outil, pkg: { ...outil.pkg, name: 'acme-autre' } })],
   ])('refuse un paquet à réanalyser : %s', async (_label, make) => {
@@ -224,27 +228,60 @@ describe('grands canaux', () => {
     expect(slowIndexes?.[0]?.resolutionCost).toBe(primary.openSize + filelists.openSize);
   });
 
-  it("rend la main à la boucle d'événements", async () => {
-    const files = Array.from({ length: 2000 }, (_, index) => ({ name: `./usr/share/acme/${index}` }));
+  it('relit chaque paquet une seule fois, et un seul à la fois, générations précédentes comprises', async () => {
+    const reads: string[] = [];
+    const identities = (list: readonly PublishableRpm[]) => list.map(({ pkg }) => pkg);
+    const known = new Map([outil, doc].map((entry) => [entry.pkg.id, entry]));
+    await buildRpmGeneration(
+      {
+        generation: { repo, channel: 'stable', number: 3 },
+        packages: identities([outil, doc]),
+        previousPackages: () => [identities([doc]), identities([outil, doc]), identities([outil])],
+        date: DATE,
+      },
+      {
+        packageSource: (id) => {
+          reads.push(id);
+          return known.get(id)?.source;
+        },
+        resignedHeader: async (id) => {
+          // Paquet en cours : aucun autre n'a été lu depuis.
+          expect(reads.at(-1)).toBe(id);
+          return known.get(id)?.resignedHeader;
+        },
+      },
+    );
+    expect(reads).toEqual(['p2', 'p1']);
+  });
+
+  it("ne tient jamais longtemps la boucle d'événements, même sans rien écrire dans primary.xml", async () => {
+    // Aucun fichier primaire : primary.xml ne reçoit presque rien pendant que tous les chemins sont parcourus.
+    const files = Array.from({ length: 100_000 }, (_, index) => ({ name: `./usr/share/acme/${index}` }));
     const parsed = await parseTestRpm({ name: 'acme-gros', arch: 'noarch', files });
-    const packages = Array.from({ length: 50 }, (_, index) => {
+    const packages = Array.from({ length: 8 }, (_, index) => {
       const version = `1.${index}-1`;
       const control = { ...parsed.control, Version: `1.${index}`, Release: '1' };
       return publishableRpm(`g${index}`, { ...parsed, version, control });
     });
-    let turns = 0;
     let isRunning = true;
-    const count = async () => {
+    let longest = 0;
+    const watch = async () => {
+      let last = performance.now();
       while (isRunning) {
         await nextTurn();
-        turns++;
+        const now = performance.now();
+        longest = Math.max(longest, now - last);
+        last = now;
       }
     };
-    const counting = count();
+    const watching = watch();
+    const start = performance.now();
     await build(packages);
+    const total = performance.now() - start;
     isRunning = false;
-    await counting;
-    // Au moins un tour par paquet lu ; sans cela, tout le canal serait écrit d'un seul bloc.
-    expect(turns).toBeGreaterThan(packages.length);
+    await watching;
+    // Rapporté à la durée totale, pour ne pas dépendre de la machine. Écrit d'un bloc, le primary.xml de ces huit
+    // paquets en prend le dixième.
+    expect(longest).toBeLessThan(total / 25);
   });
 });

@@ -3,14 +3,19 @@ import { all, first, qb } from '../query.js';
 import type { RpmPublicationSource, RpmResignature } from './rpm-publication.types.js';
 
 /**
- * Colonnes d'un paquet que seule la publication RPM lit. Une lecture par paquet : chargées avec
- * `publishablePackages`, les listes de fichiers pèseraient aussi sur chaque publication APT et APK.
+ * Colonnes d'un paquet qu'il faut pour le décrire. Une lecture par paquet : métadonnées et liste de fichiers pèsent
+ * jusqu'à des dizaines de Mo, et tout un canal ne tiendrait pas en mémoire.
  */
 export function rpmPublicationSource(db: Db, packageId: string): RpmPublicationSource | undefined {
   const query = qb
     .selectFrom('package_version')
     .innerJoin('repository', 'repository.id', 'package_version.repo_id')
-    .select(['package_version.files as files', 'repository.sign_mode as signMode'])
+    .select([
+      'package_version.artifact as artifact',
+      'package_version.metadata as metadata',
+      'package_version.files as files',
+      'repository.sign_mode as signMode',
+    ])
     .where('package_version.id', '=', packageId);
   return first(db, query);
 }

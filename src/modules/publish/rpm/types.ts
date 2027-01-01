@@ -1,4 +1,4 @@
-import type { PublishablePackage } from '#db/repos/publication.types.js';
+import type { PublishableIdentity } from '#db/repos/publication.types.js';
 import type { RpmPublicationSource } from '#db/repos/rpm-publication.types.js';
 import type { RpmIndex } from '#domain/package-index.types.js';
 import type { RpmRepodataEntry } from '#formats/rpm/repodata.types.js';
@@ -21,15 +21,15 @@ export interface RpmPublisherOptions {
   readonly slowIndexBytes?: number;
 }
 
-/** Paquet relu et vérifié, prêt à être décrit dans n'importe quelle architecture du dépôt. */
+/** Paquet relu et vérifié, prêt à être écrit. */
 export interface DescribedRpm {
-  readonly pkg: PublishablePackage;
-  /** Sans `href` : il dépend de l'architecture du dépôt où le paquet est listé. */
+  readonly pkg: PublishableIdentity;
+  /** Sans `href`, que seule la génération connaît. */
   readonly entry: Omit<RpmRepodataEntry, 'href'>;
-  readonly source: RpmPublicationSource;
+  readonly signMode: RpmPublicationSource['signMode'];
 }
 
-/** Fichiers de repodata/ d'une architecture, sans repomd.xml. */
+/** Fichiers de repodata/ d'un ensemble de paquets, sans repomd.xml. */
 export interface RepodataFiles {
   /** Nom de fichier -> contenu compressé. */
   readonly files: ReadonlyMap<string, Uint8Array>;

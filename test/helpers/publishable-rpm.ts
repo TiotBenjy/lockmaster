@@ -25,9 +25,10 @@ export async function parseTestRpm(spec: RpmSpec): Promise<ParsedPackage> {
 /** Par défaut, paquet re-signé d'un dépôt en mode `resign`. */
 export function publishableRpm(id: string, parsed: ParsedPackage): PublishableRpm {
   const { name, version, arch, size, digests, sourceName = null, headerRange } = parsed;
+  const metadata = serializePackageMetadata(parsed);
   return {
-    pkg: { id, name, version, arch, sourceName, size, ...digests, metadata: serializePackageMetadata(parsed) },
-    source: { files: JSON.stringify(parsed.files), signMode: 'resign' },
+    pkg: { id, name, version, arch, sourceName, size, ...digests, metadata },
+    source: { artifact: digests.sha256, metadata, files: JSON.stringify(parsed.files), signMode: 'resign' },
     resignedHeader: headerRange,
   };
 }

@@ -8,6 +8,7 @@ import type {
   GenerationContent,
   GenerationLink,
   GenerationRef,
+  IdentityContentRequest,
   PublishedFormat,
   PublishedKey,
   ServedFile,
@@ -120,7 +121,11 @@ export class RpmPublisher extends RpmFormat implements ChannelPublisher {
     this.#options = options;
   }
 
-  async buildContent(request: ContentRequest): Promise<GenerationContent> {
+  buildContent(request: ContentRequest): Promise<GenerationContent> {
+    return this.buildFromIdentities(request);
+  }
+
+  buildFromIdentities(request: IdentityContentRequest): Promise<GenerationContent> {
     return buildRpmGeneration(request, this.#options);
   }
 }
