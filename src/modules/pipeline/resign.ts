@@ -19,7 +19,7 @@ import type { JobHandler } from '#jobs/types.js';
 import { enterEntryChannel } from './admission.js';
 import type { RepositoryKey, ResignDeps, ResignedArtifact, ResignTask } from './resign.types.js';
 import { buildResignedArtifact, requireUnexpiredKey } from './resign-artifact.js';
-import { isPermanentFailure } from './run.js';
+import { isFinalResignFailure, resignErrorCode } from './resign-failures.js';
 import { transitionPackage } from './transition.js';
 
 // Job `package.resign` (docs/04 §2.5, SEC-25) : re-signe un RPM approuvé, puis le fait entrer dans son canal. Jusqu'à
@@ -31,31 +31,7 @@ import { transitionPackage } from './transition.js';
 // conduite `notify` se contente de prévenir, mais celui-ci n'a encore jamais été servi.
 
 const ACTOR = 'system';
-const MAX_CODE_LENGTH = 64;
 const payloadSchema = z.strictObject({ packageId: z.string().min(1).max(64) });
-
-/** Échecs propres à la re-signature qui se reproduiraient à l'identique ; les refus du signataire en sont. */
-const PERMANENT_CODES = new Set([
-  'RESIGN_PACKAGE_MISMATCH',
-  'RESIGN_METADATA_CHANGED',
-  'OPENPGP_SIGNATURE_INVALID',
-  'BLOB_TOO_LARGE',
-  'SIGNER_CONTENT_TOO_LARGE',
-  'SIGNER_REQUEST_INVALID',
-  'SIGNER_KEY_PURPOSE',
-]);
-const SIGNER_REFUSAL_PREFIX = 'SIGNER_CHECK_';
-
-function isPermanentResignFailure(error: unknown): boolean {
-  if (isPermanentFailure(error)) return true;
-  if (!(error instanceof LockmasterError)) return false;
-  return PERMANENT_CODES.has(error.code) || error.code.startsWith(SIGNER_REFUSAL_PREFIX);
-}
-
-function errorCodeOf(error: unknown): string {
-  if (error instanceof LockmasterError) return error.code.slice(0, MAX_CODE_LENGTH);
-  return 'RESIGN_FAILED';
-}
 
 /** Explication d'un échec : seulement celles écrites par ce job, qui ne citent rien du paquet. */
 function reasonOf(error: unknown): { reason?: string } {
@@ -207,7 +183,7 @@ class PackageResign {
   /** Échec définitif : état `error`. Panne : le code est noté et l'erreur remonte, pour que la file rejoue. */
   #fail(error: unknown): void {
     const packageId = this.#packageId;
-    const cause = { code: errorCodeOf(error), ...reasonOf(error) };
+    const cause = { code: resignErrorCode(error), ...reasonOf(error) };
     const isFinal = tx(this.#deps.db, (t) => this.#recordFailure(t, error, cause));
     if (isFinal) {
       this.#deps.logger.error({ event: 'resign.failed', packageId, ...cause });
@@ -223,7 +199,7 @@ class PackageResign {
     if (pendingResignature(t, packageId) === undefined) return false;
     const now = this.#now();
     const failures = setResignatureError(t, packageId, cause.code);
-    const isFinal = isPermanentResignFailure(error);
+    const isFinal = isFinalResignFailure(error, failures);
     // Sans plafond d'essais, une panne n'est auditée qu'à son début ; le journal, lui, a chaque essai.
     if (failures === 1 || isFinal) this.#audit(t, 'pkg.resign.failed', { ...cause, final: isFinal }, now);
     if (!isFinal) return false;

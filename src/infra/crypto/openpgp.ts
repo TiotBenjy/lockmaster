@@ -293,6 +293,22 @@ export async function verifyDetached(
   await checkDetached(verificationKeys, data, await readDetached(signature), now);
 }
 
+async function readDetachedBinary(signature: Uint8Array): Promise<openpgp.Signature> {
+  try {
+    return await openpgp.readSignature({ binarySignature: signature });
+  } catch {
+    throw signatureInvalid();
+  }
+}
+
+/** Date de création, choisie par l'émetteur, d'une signature détachée binaire unique. */
+export async function binarySignatureDate(signature: Uint8Array): Promise<Date> {
+  const { packets } = await readDetachedBinary(signature);
+  const created = packets.length === 1 ? packets[0]?.created : null;
+  if (!(created instanceof Date)) throw signatureInvalid();
+  return created;
+}
+
 /**
  * Vérifie une signature détachée binaire (RSAHEADER d'un RPM, docs/03 §3.4) contre la clé publique d'un dépôt ;
  * lève OPENPGP_SIGNATURE_INVALID sinon.
@@ -304,13 +320,7 @@ export async function verifyDetachedBinary(
   now: Date,
 ): Promise<void> {
   const verificationKeys = await readVerificationKeys(publicKey);
-  let parsed: openpgp.Signature;
-  try {
-    parsed = await openpgp.readSignature({ binarySignature: signature });
-  } catch {
-    throw signatureInvalid();
-  }
-  await checkDetached(verificationKeys, data, parsed, now);
+  await checkDetached(verificationKeys, data, await readDetachedBinary(signature), now);
 }
 
 /**

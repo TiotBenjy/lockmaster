@@ -47,8 +47,13 @@ export const generateRpmKey = (): Promise<GeneratedOpenPgpKey> =>
 /** Signataire d'une seule clé, qui compte ses signatures ; `before` s'exécute avant chacune (panne, course). */
 export class LocalRpmSigner {
   signatures = 0;
+  isReachable = true;
   before: () => void | Promise<void> = () => {};
   constructor(public key: GeneratedOpenPgpKey) {}
+
+  async ping(): Promise<boolean> {
+    return this.isReachable;
+  }
 
   async signRpmHeader(_keyId: string, header: Uint8Array): Promise<Buffer> {
     await this.before();

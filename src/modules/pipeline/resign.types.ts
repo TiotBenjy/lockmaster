@@ -24,7 +24,7 @@ export interface ResignArtifactDeps extends ClamavStepDeps {
   /** Lecture complète de l'original dans un worker d'analyse, préalable à toute signature. */
   readonly inspector: RpmInspector;
   readonly formatLimits: FormatLimits;
-  readonly signer: Pick<SignerClient, 'signRpmHeader'>;
+  readonly signer: Pick<SignerClient, 'signRpmHeader' | 'ping'>;
   readonly disk: DiskSpace;
   /** limits.min_free_disk_bytes : espace qui doit rester libre une fois l'artefact écrit. */
   readonly minFreeDiskBytes: number;

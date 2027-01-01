@@ -6,11 +6,15 @@ import { saveEscalation } from '#db/repos/rematch.js';
 import { requestResignature } from '#db/repos/resignature.js';
 import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
+import { FormatError } from '#formats/common/errors.js';
+import type { ResignDeps } from '#pipeline/resign.types.js';
+import { MAX_ANALYSIS_FAILURES } from '#pipeline/resign-failures.js';
 import { RESIGN_JOB_KIND } from '#pipeline/resign-request.js';
 import { decidePackage } from '#pipeline/review.js';
 import { transitionPackage } from '#pipeline/transition.js';
 import { PUBLISH_JOB_KIND } from '#publish/job.js';
 import { retirePackage } from '#publish/retire.js';
+import { InProcessAnalyzer } from '#test/fakes/package-analyzer.js';
 import { generateRpmKey, ResignFixture } from '#test/helpers/resign.js';
 
 // Job package.resign (docs/03 §3.4, docs/04 §2.5) : un RPM approuvé d'un dépôt en mode `resign` n'entre dans son canal
@@ -176,6 +180,78 @@ describe('panne passagère', () => {
     expect(fx.blobs.count()).toBe(1);
   });
 
+  it('disque plein ou signataire absent : ni inspection, ni signature, à chaque essai', async () => {
+    const { id } = await fx.approve();
+    let inspections = 0;
+    const honest = new InProcessAnalyzer();
+    const inspector: ResignDeps['inspector'] = {
+      inspectRpm: (target) => {
+        inspections++;
+        return honest.inspectRpm(target);
+      },
+    };
+    const disk = { freeBytes: async () => 0 };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(await fx.runJob(id, { inspector, disk })).toBe('STORAGE_FULL');
+    }
+    fx.signer.isReachable = false;
+    expect(await fx.runJob(id, { inspector })).toBe('SIGNER_UNAVAILABLE');
+    expect({ inspections, signatures: fx.signer.signatures }).toEqual({ inspections: 0, signatures: 0 });
+  });
+
+  it('disque rempli pendant l inspection : rien n est signé', async () => {
+    const { id } = await fx.approve();
+    const honest = new InProcessAnalyzer();
+    let free = Number.MAX_SAFE_INTEGER;
+    const inspector: ResignDeps['inspector'] = {
+      inspectRpm: (target) => {
+        free = 0;
+        return honest.inspectRpm(target);
+      },
+    };
+    expect(await fx.runJob(id, { inspector, disk: { freeBytes: async () => free } })).toBe('STORAGE_FULL');
+    expect(fx.signer.signatures).toBe(0);
+  });
+
+  it.each([
+    'SIGNER_KEY_PURPOSE',
+    'SIGNER_CHECK_IDENTITY',
+    'SIGNER_CHECK_DATE',
+    'SIGNER_CHECK_INCONNU',
+    'SIGNER_REQUEST_INVALID',
+    'BLOB_TOO_LARGE',
+    'FORMAT_ABORTED',
+    'CODE_INCONNU',
+  ])('%s n est pas dû au paquet : rejoué, puis publié', async (code) => {
+    const { id } = await fx.approve();
+    fx.signer.before = () => {
+      if (code === 'FORMAT_ABORTED') throw new FormatError(code, 'interrompu');
+      throw new LockmasterError(code, 'refus');
+    };
+    for (let attempt = 0; attempt < MAX_ANALYSIS_FAILURES + 1; attempt++) expect(await fx.runJob(id)).toBe(code);
+    expect(fx.package(id).state).toBe('approved');
+    fx.signer.before = () => {};
+    expect(await fx.runJob(id)).toBeNull();
+    expect(fx.published()).toHaveLength(1);
+  });
+
+  it('réponse du signataire qui n est pas une signature : rejouée', async () => {
+    const { id } = await fx.approve();
+    const signer = { ping: async () => true, signRpmHeader: async () => Buffer.alloc(0) };
+    expect(await fx.runJob(id, { signer })).toBe('RESIGN_SIGNATURE_UNUSABLE');
+    expect(fx.package(id).state).toBe('approved');
+  });
+
+  it('horloge reculée depuis la signature : rejouée, avec un code propre', async () => {
+    const { id } = await fx.approve();
+    const late = { now: () => new Date(Date.now() - 3_600_000) };
+    expect(await fx.runJob(id, { clock: late })).toBe('RESIGN_CLOCK_SKEW');
+    expect(fx.package(id).state).toBe('approved');
+    expect(fx.blobs.count()).toBe(1);
+    expect(await fx.runJob(id)).toBeNull();
+    expect(fx.published()).toHaveLength(1);
+  });
+
   it('une clé remplacée pendant le job ne publie pas l ancienne signature', async () => {
     const { id } = await fx.approve();
     const replacement = await generateRpmKey();
@@ -189,6 +265,42 @@ describe('panne passagère', () => {
     fx.signer.key = replacement;
     expect(await fx.runJob(id)).toBeNull();
     expect(fx.resignature(id)?.keyFingerprint).toBe(replacement.fingerprint);
+  });
+});
+
+describe('analyse qui n aboutit pas', () => {
+  const failing = (code: string): Pick<ResignDeps, 'inspector'> => ({
+    inspector: {
+      inspectRpm: async () => {
+        throw new LockmasterError(code, 'analyse');
+      },
+    },
+  });
+
+  it.each(['ANALYSIS_TIMEOUT', 'ANALYSIS_CRASHED', 'ANALYSIS_FAILED', 'ANALYSIS_PROTOCOL'])(
+    '%s : rejouée, puis définitive si elle se répète à l identique',
+    async (code) => {
+      const { id } = await fx.approve();
+      for (let attempt = 1; attempt < MAX_ANALYSIS_FAILURES; attempt++) {
+        expect(await fx.runJob(id, failing(code))).toBe(code);
+      }
+      expect(fx.package(id).state).toBe('approved');
+      expect(await fx.runJob(id, failing(code))).toBeNull();
+      expect(fx.package(id).state).toBe('error');
+      expect(fx.audits('pkg.resign.failed')).toEqual([
+        { code, final: false },
+        { code, final: true },
+      ]);
+    },
+  );
+
+  it('une autre panne entre-temps remet le compte à zéro', async () => {
+    const { id } = await fx.approve();
+    const timeout = failing('ANALYSIS_TIMEOUT');
+    for (let attempt = 1; attempt < MAX_ANALYSIS_FAILURES; attempt++) await fx.runJob(id, timeout);
+    await fx.runJob(id, { disk: { freeBytes: async () => 0 } });
+    expect(await fx.runJob(id, timeout)).toBe('ANALYSIS_TIMEOUT');
+    expect(fx.package(id).state).toBe('approved');
   });
 });
 
@@ -348,7 +460,7 @@ describe('paquet qui change d état pendant l attente', () => {
 });
 
 describe('échec définitif', () => {
-  it.each(['SIGNER_CHECK_NAME', 'SIGNER_CONTENT_TOO_LARGE'])(
+  it.each(['SIGNER_CHECK_NAME', 'SIGNER_CHECK_FORMAT', 'SIGNER_CONTENT_TOO_LARGE'])(
     'refus du signataire (%s) : état error, jamais rejoué, rien dans le canal',
     async (code) => {
       const { id } = await fx.approve();
