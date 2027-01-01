@@ -224,15 +224,39 @@ async function alterationCause(verifySignatures: () => Promise<void>): Promise<u
   return new LockmasterError('PUBLISH_STAGING_INVALID', 'empreinte du staging différente de celle enregistrée');
 }
 
+/** Signature fausse pour le publieur (dont la signature RSA d'un index APK), ou clé publique APK illisible. */
+const SIGNATURE_REFUSALS = new Set(['PUBLISH_SIGNATURE_INVALID', 'APK_KEY_INVALID']);
+
+function isSignatureRefusal(error: unknown): boolean {
+  if (!(error instanceof LockmasterError)) return false;
+  return error.code.startsWith('OPENPGP_') || SIGNATURE_REFUSALS.has(error.code);
+}
+
+/**
+ * Refus d'un staging intact. Signature non vérifiable : horloge reculée ou certificat expiré, pas une
+ * falsification. Rien n'est basculé, et le job échoue au lieu de demander une publication : signée à une date
+ * fausse, elle irait aussi sur les cibles saines. Le rejeu aboutit une fois la cause corrigée. Tout autre
+ * refus vient d'une règle durcie depuis la construction : aucun rejeu n'y changerait rien, il faut reconstruire.
+ */
+function intactStagingError(deps: PublishDeps, refused: RefusedStaging, error: unknown): LockmasterError {
+  const { number } = refused;
+  if (isSignatureRefusal(error)) {
+    recordRefusedStaging(deps, 'publish.staging.unverifiable', refused, error);
+    return new LockmasterError(
+      'PUBLISH_SIGNATURE_UNVERIFIABLE',
+      `génération ${number} intacte mais signature non vérifiable : contrôler l'horloge et la clé du dépôt`,
+    );
+  }
+  const code = errorCode(error, 'PUBLISH_VERIFICATION_FAILED');
+  deps.logger.warn({ event: 'publish.staging.outdated', ...refused, code, ...errorKind(error) });
+  return new LockmasterError('PUBLISH_GENERATION_STALE', `génération ${number} refusée par les règles actuelles`);
+}
+
 /**
  * Une génération relue en staging est revérifiée avant d'être basculée (G3) : fichiers identiques à ceux
- * construits (empreinte enregistrée, sinon PUBLISH_STAGING_INVALID), signatures valides avec la clé du dépôt,
- * index intacts et du bon canal (sinon PUBLISH_SIGNATURE_UNVERIFIABLE), péremption éventuelle (`Valid-Until`)
- * assez loin pour que les clients ne la refusent pas aussitôt (sinon PUBLISH_GENERATION_STALE).
- *
- * Un staging intact dont la signature ne se vérifie pas n'est pas falsifié : horloge reculée ou certificat
- * expiré. Rien n'est basculé, et le job échoue au lieu de demander une publication : signée à une date
- * fausse, elle irait aussi sur les cibles saines. Le rejeu aboutit une fois la cause corrigée.
+ * construits (empreinte enregistrée, sinon PUBLISH_STAGING_INVALID), signatures valides avec la clé du dépôt
+ * (sinon PUBLISH_SIGNATURE_UNVERIFIABLE), index conformes aux règles actuelles et péremption éventuelle
+ * (`Valid-Until`) assez loin pour que les clients ne la refusent pas aussitôt (sinon PUBLISH_GENERATION_STALE).
  */
 async function assertStillPublishable(
   deps: PublishDeps,
@@ -252,11 +276,7 @@ async function assertStillPublishable(
   try {
     await verifySignatures();
   } catch (error) {
-    recordRefusedStaging(deps, 'publish.staging.unverifiable', refused, error);
-    throw new LockmasterError(
-      'PUBLISH_SIGNATURE_UNVERIFIABLE',
-      `génération ${built.number} intacte mais signature non vérifiable : contrôler l'horloge et la clé du dépôt`,
-    );
+    throw intactStagingError(deps, refused, error);
   }
   const expiresAt = built.publisher.expiresAt(built.files);
   if (expiresAt === null) return;

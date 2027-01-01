@@ -13,6 +13,8 @@ export class MemoryTarget implements PublishTarget {
   readonly public = new Map<string, Node>();
   readonly private = new Map<string, Uint8Array>();
   state: Uint8Array | null = null;
+  /** Dérive simulée : un lien a pris la place du fichier d'état, ou a été posé dans private/. */
+  readonly linked = new Set<'state' | 'private'>();
   /** Nom de l'opération qui échouera à son prochain appel (TARGET_UNAVAILABLE). */
   failNext: keyof PublishTarget | null = null;
   /** Lien dont la bascule échoue tant qu'il est posé ici : bascule partielle d'une génération. */
@@ -38,6 +40,10 @@ export class MemoryTarget implements PublishTarget {
       this.failNext = null;
       throw new LockmasterError('TARGET_UNAVAILABLE', `cible ${this.name} : panne simulée (${operation})`);
     }
+  }
+
+  #refuseLinked(zone: 'state' | 'private'): void {
+    if (this.linked.has(zone)) throw new LockmasterError('TARGET_DRIFT', `lien inattendu : ${zone}`);
   }
 
   #mkdirs(path: string): void {
@@ -159,20 +165,24 @@ export class MemoryTarget implements PublishTarget {
     this.#enter('writePrivate');
     if (this.beforeWritePrivate !== null) await this.beforeWritePrivate();
     this.private.clear();
+    this.linked.delete('private');
     for (const [path, data] of files) this.private.set(path, new Uint8Array(data));
   }
 
   async readPrivate(): Promise<Map<string, Uint8Array>> {
+    this.#refuseLinked('private');
     return new Map(this.private);
   }
 
   async writeState(state: Uint8Array): Promise<void> {
     this.#enter('writeState');
+    this.linked.delete('state');
     this.state = new Uint8Array(state);
   }
 
   async readState(): Promise<Uint8Array | null> {
     this.#failIfRequested('readState');
+    this.#refuseLinked('state');
     return this.state;
   }
 

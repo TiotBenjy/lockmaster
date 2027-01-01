@@ -161,12 +161,14 @@ celle attendue, et `InRelease` servi par nginx (`public_url`, si `verify = true`
 signé. Un écart de ce type fait mettre en file une resynchronisation. Un lien ou un fichier spécial que
 l'application n'a pas créé est signalé (journal, audit `publish.target.drift`) mais jamais supprimé, de même
 qu'une racine servie (`apt/`, `rpm/`...) remplacée par un lien ou un fichier ; les autres contrôles continuent.
+Une cible sans `public/` ou `private/` (volume non monté) est déclarée indisponible et n'est pas resynchronisée :
+l'arborescence serait recréée sous le point de montage.
 Une cible en échec est reprise par un job rejoué (30 s, doublé à chaque essai, au plus 15 min) sans
 bloquer les autres cibles. Une génération relue en staging n'est renvoyée que si ses fichiers ont
 l'empreinte enregistrée à sa construction, si ses signatures se vérifient et si son `Valid-Until` est à
-plus d'un jour. Si elle est altérée, absente ou périmée, le canal est republié ; un staging altéré est en
-plus audité (`publish.staging.invalid`). Un staging intact dont la signature ne se vérifie pas (horloge reculée, certificat
-expiré) n'est pas une falsification : rien n'est renvoyé ni republié, l'audit est
+plus d'un jour. Si elle est altérée, absente, périmée ou refusée par une règle plus récente qu'elle, le
+canal est republié ; un staging altéré est en plus audité (`publish.staging.invalid`). Un staging intact
+dont la signature ne se vérifie pas (horloge reculée, certificat expiré) n'est pas une falsification : rien n'est renvoyé ni republié, l'audit est
 `publish.staging.unverifiable` et le job échoue (`PUBLISH_SIGNATURE_UNVERIFIABLE`) ; il est rejoué et
 aboutit une fois la cause corrigée.
 

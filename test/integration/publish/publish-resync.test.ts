@@ -2,11 +2,13 @@ import { chmodSync, cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } f
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { listJobs } from '#db/repos/jobs.js';
+import { LockmasterError } from '#domain/errors.js';
 import { createIdGenerator } from '#domain/id.js';
 import { publishJobHandler, RESYNC_JOB_KIND, resyncJobHandler } from '#publish/job.js';
 import { publishChannel, resyncTarget } from '#publish/service.js';
 import { MemoryTarget } from '#test/fakes/memory-target.js';
 import { FakeRandom } from '#test/fakes/random.js';
+import { TwoLinkPublisher } from '#test/fakes/two-link-publisher.js';
 import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
@@ -292,6 +294,61 @@ describe('staging intact dont la signature ne se vérifie pas', () => {
     await resyncJobHandler(fx.deps([broken]), ids)(resync, new AbortController().signal);
     expect(broken.public.has(inRelease(1))).toBe(true);
   });
+});
+
+describe('staging intact refusé par son publieur', () => {
+  /** Publieur d'une version ultérieure : il refuse, avec `code`, ce que la version précédente a construit. */
+  class StricterPublisher extends TwoLinkPublisher {
+    readonly #code: string;
+
+    constructor(code: string) {
+      super();
+      this.#code = code;
+    }
+
+    override async verifySignatures(): Promise<void> {
+      throw new LockmasterError(this.#code, 'règle ajoutée depuis la construction');
+    }
+  }
+
+  async function resyncRefusedWith(code: string): Promise<{ target: MemoryTarget; resync: Promise<void> }> {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const target = new MemoryTarget('panne');
+    target.failNext = 'prepare';
+    await publishChannel(
+      fx.deps([target], { publishers: new Map([['deb', new TwoLinkPublisher()]]) }),
+      fx.repoName,
+      'stable',
+    );
+    const upgraded = fx.deps([target], { publishers: new Map([['deb', new StricterPublisher(code)]]) });
+    const payload = { target: 'panne', repo: fx.repoName, channel: 'stable' };
+    const resync = resyncJobHandler(upgraded, ids)(job(RESYNC_JOB_KIND, payload), new AbortController().signal);
+    return { target, resync: Promise.resolve(resync) };
+  }
+  const stagingAudits = () =>
+    fx.db.prepare("SELECT action FROM audit_event WHERE action LIKE 'publish.staging.%'").all();
+
+  it('est reconstruit, sans audit de falsification, si une règle a été durcie', async () => {
+    const { target, resync } = await resyncRefusedWith('PUBLISH_STAGING_INVALID');
+    await resync;
+    expect(target.public.size).toBe(0);
+    expect(stagingAudits()).toEqual([]);
+    expect(listJobs(fx.db, 'publish').map((queued) => queued.payload)).toEqual([
+      { repo: fx.repoName, channel: 'stable' },
+    ]);
+  });
+
+  // Codes d'un index APK dont la signature RSA est fausse, ou dont la clé publique est illisible.
+  it.each(['PUBLISH_SIGNATURE_INVALID', 'APK_KEY_INVALID'])(
+    "n'est ni renvoyé ni reconstruit si sa signature est refusée (%s)",
+    async (code) => {
+      const { target, resync } = await resyncRefusedWith(code);
+      await expect(resync).rejects.toMatchObject({ code: 'PUBLISH_SIGNATURE_UNVERIFIABLE' });
+      expect(target.public.size).toBe(0);
+      expect(stagingAudits()).toEqual([{ action: 'publish.staging.unverifiable' }]);
+      expect(listJobs(fx.db, 'publish')).toEqual([]);
+    },
+  );
 });
 
 describe('clé du dépôt à la resynchronisation', () => {
