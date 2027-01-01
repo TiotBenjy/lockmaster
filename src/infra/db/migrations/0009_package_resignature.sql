@@ -48,6 +48,10 @@ CREATE TRIGGER package_artifact_resigned BEFORE UPDATE OF artifact ON package_ve
    AND NOT EXISTS (SELECT 1 FROM package_resignature r JOIN artifact a ON a.sha256 = r.resigned
                    WHERE r.package_id = NEW.id AND r.resigned = NEW.artifact AND a.derived_from = r.original)
   BEGIN SELECT RAISE(ABORT, 'package artifact can only become its re-signed artifact'); END;
+-- Le dépôt d'un paquet fixe ses motifs de noms, sa clé et son mode de signature : en changer contournerait les trois.
+CREATE TRIGGER package_repository_immutable BEFORE UPDATE OF repo_id ON package_version
+  WHEN NEW.repo_id <> OLD.repo_id
+  BEGIN SELECT RAISE(ABORT, 'package repository is immutable'); END;
 -- L'entrée dans un canal est la seule porte vers une génération : un RPM à re-signer ne la passe qu'avec l'artefact
 -- que la clé du dépôt a signé, et sans demande en attente.
 CREATE TRIGGER channel_entry_resigned BEFORE INSERT ON channel_entry

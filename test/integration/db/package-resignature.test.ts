@@ -215,6 +215,15 @@ describe('clé qui a signé', () => {
   });
 });
 
+describe('dépôt d un paquet', () => {
+  it('ne change jamais : ses motifs, sa clé et son mode de signature en dépendent', () => {
+    insertRepository('deb', 'deb', 'resign');
+    const move = "UPDATE package_version SET repo_id = ? WHERE id = 'p'";
+    expect(() => run(move, 'deb')).toThrow(/repository is immutable/);
+    expect(() => run(move, 'rpm')).not.toThrow();
+  });
+});
+
 describe('mode de signature d un dépôt rpm', () => {
   const setMode = (id: string, mode: string) => run('UPDATE repository SET sign_mode = ? WHERE id = ?', mode, id);
 
