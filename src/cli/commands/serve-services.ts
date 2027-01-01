@@ -222,7 +222,6 @@ export function createServeServices(
     disk: createDiskSpace(dataDir),
     minFreeDiskBytes: config.limits.min_free_disk_bytes,
     claims: new BlobClaims(),
-    approveWithoutScanForTests: options.approveWithoutScanForTests === true,
   };
   const access = createApiAccess({ db, clock, maxDirectoryStalenessMs: config.auth.directory.max_staleness });
   const api = createApiServices({

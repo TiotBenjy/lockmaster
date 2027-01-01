@@ -6,12 +6,6 @@ import type { MalwareScanner, VulnScanner } from '#scan/types.js';
 // Types de l'assemblage des services de `serve`. Le code est dans serve-services.ts.
 
 export interface ServeServiceOptions {
-  /**
-   * Drapeau de test de M3 (supprimé en M4) : approuve un paquet reçu sans scan. Passé seulement par les
-   * tests qui démarrent le serveur dans leur processus ; aucune option de la CLI, de la configuration ni
-   * de l'environnement ne le pose (A9, garde dans scripts/check-forbidden.mjs).
-   */
-  approveWithoutScanForTests?: boolean;
   /** Analyseurs à la place de clamd et de Grype, pour les tests qui démarrent le serveur dans leur processus. */
   scanners?: Pick<ServeScanners, 'malware' | 'vulns'>;
 }

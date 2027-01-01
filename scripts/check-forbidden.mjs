@@ -150,10 +150,18 @@ for (const rel of walk(root)) {
   if (rel !== 'src/infra/storage/fs-blobs.ts' && /\bsyncDirectory\b/.test(text)) {
     findings.push(`${rel} : syncDirectory réservé à src/infra/storage/fs-blobs.ts et aux tests (piège A9)`);
   }
-  // Drapeau de test de M3 (approbation sans scan, supprimé en M4) : seuls les tests le posent, en appelant
-  // startServer. Aucun code de src/ ne peut l'activer ni le relier à la CLI, la configuration ou l'environnement.
-  const flagFindings = approvalFlagFindings(rel, code);
-  for (const finding of flagFindings) findings.push(`${rel} : ${finding}`);
+  // Drapeau de test de M3 (approbation sans scan), supprimé en M4 : son nom ne revient nulle part dans src/,
+  // pas même en commentaire (piège A9).
+  if (/\bapproveWithoutScanForTests\b/.test(text)) {
+    findings.push(`${rel} : approveWithoutScanForTests, drapeau de test de M3 supprimé en M4 (piège A9)`);
+  }
+  // Les options de startServer remplacent clamd et Grype par des faux : seuls les tests les passent. Dans src/,
+  // l'appel ne donne que la configuration (un objet construit ou lu ailleurs y glisserait des faux sans bruit).
+  if (startServerCallsWithOptions(code) > 0) {
+    findings.push(
+      `${rel} : startServer appelé avec des options dans src/ : analyseurs de test réservés aux tests (piège A9)`,
+    );
+  }
   for (const [pattern, message] of rules) {
     if (pattern.test(text)) findings.push(`${rel} : ${message}`);
   }
@@ -175,34 +183,6 @@ function startServerCallsWithOptions(code) {
     }
   }
   return count;
-}
-
-function approvalFlagFindings(rel, code) {
-  // Les options de startServer portent le drapeau : dans src/, l'appel ne passe que la configuration
-  // (sans quoi un objet construit ou lu ailleurs l'activerait sans que son nom apparaisse).
-  if (startServerCallsWithOptions(code) > 0) {
-    return [
-      'startServer appelé avec des options dans src/ : approveWithoutScanForTests ne se pose que dans les tests (piège A9)',
-    ];
-  }
-  const FLAG_FILES = new Set([
-    'src/modules/pipeline/ingest.ts',
-    'src/modules/pipeline/ingest.types.ts',
-    'src/cli/commands/serve-services.ts',
-    'src/cli/commands/serve-services.types.ts',
-  ]);
-  if (!/\bapproveWithoutScanForTests\b/.test(code)) return [];
-  if (!FLAG_FILES.has(rel)) return ['approveWithoutScanForTests réservé à la réception et à serve (piège A9)'];
-  const uses = code.match(/\bapproveWithoutScanForTests\b[^;\n]*/g) ?? [];
-  const isAllowedUse = (use) =>
-    /^approveWithoutScanForTests\??\s*:\s*boolean;?$/.test(use.trim()) ||
-    use === "approveWithoutScanForTests) state = 'approved'" ||
-    use === 'approveWithoutScanForTests) {' ||
-    use === 'approveWithoutScanForTests: options.approveWithoutScanForTests === true,';
-  const forbidden = uses.filter((use) => !isAllowedUse(use));
-  return forbidden.map(
-    (use) => `usage non autorisé de approveWithoutScanForTests : « ${use.slice(0, 80)} » (piège A9)`,
-  );
 }
 
 if (findings.length > 0) {

@@ -9,7 +9,6 @@ import { FormatError } from '#formats/common/errors.js';
 import { PARSE_TIMEOUT_MS } from '#formats/common/limits.js';
 import { debPoolPath } from '#storage/paths.js';
 import type { BlobWriteOptions, StoredBlob } from '#storage/types.js';
-import { admitToEntryChannel } from './admission.js';
 import type { IngestDeps, IngestInput, IngestResult } from './ingest.types.js';
 import { enqueuePipeline } from './run.js';
 
@@ -22,9 +21,9 @@ const DISK_CHECK_BYTES = 64 * 1024 * 1024;
 // envoyé (S10). Un même contenu est idempotent ; un autre contenu sous la même identité est refusé.
 //
 // L'analyse se fait dans le pool de workers (docs/01 §4), qui borne aussi le nombre d'analyses
-// simultanées. Un paquet reçu reste `received` tant que le pipeline de scan n'existe pas, sauf sous le
-// drapeau de test. Limites (SEC-22, R4) : espace disque minimal, quota journalier d'octets par compte,
-// et le blob d'un upload refusé est supprimé.
+// simultanées. Un paquet reçu reste `received` et son pipeline de sécurité est mis en file (docs/04 §1).
+// Limites (SEC-22, R4) : espace disque minimal, quota journalier d'octets par compte, et le blob d'un
+// upload refusé est supprimé.
 
 function packageInvalid(error: FormatError): LockmasterError {
   return new LockmasterError('PKG_INVALID', `paquet invalide (${error.code})`, { cause: error });
@@ -134,18 +133,11 @@ function record(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage,
       return { packageId: existing.id, state: existing.state, created: false };
     }
     assertNoPathCollision(deps, repo, parsed);
-    let state: PackageState = 'received';
-    if (deps.approveWithoutScanForTests) state = 'approved';
+    const state: PackageState = 'received';
     const packageId = deps.newId();
     insertPackage(t, { id: packageId, repoId: repo.id, parsed, state, uploadedBy: input.uploader.userId, now });
-    let channel: string | null = null;
-    if (deps.approveWithoutScanForTests) {
-      const admission = { packageId, repoId: repo.id, repoName: repo.name, by: input.uploader.userId, now };
-      channel = admitToEntryChannel(t, deps.newId, admission);
-    } else {
-      // Le pipeline de sécurité prend le paquet dans la même transaction : un paquet reçu n'est jamais oublié.
-      enqueuePipeline(t, { id: deps.newId(), packageId, now, createdBy: input.uploader.userId });
-    }
+    // Le pipeline de sécurité prend le paquet dans la même transaction : un paquet reçu n'est jamais oublié.
+    enqueuePipeline(t, { id: deps.newId(), packageId, now, createdBy: input.uploader.userId });
     deps.recorder.record(t, {
       at: now,
       actor: input.uploader.actor,
@@ -159,7 +151,6 @@ function record(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage,
         arch: parsed.arch,
         sha256: parsed.digests.sha256,
         state,
-        channel,
       },
     });
     return { packageId, state, created: true };

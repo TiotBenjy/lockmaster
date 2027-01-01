@@ -27,7 +27,6 @@ export function ingestDeps(fx: PublishFixture, patch: Partial<IngestDeps> = {}):
     disk: { freeBytes: async () => 1024 * MIB },
     minFreeDiskBytes: MIB,
     claims: new BlobClaims(),
-    approveWithoutScanForTests: false,
     ...patch,
   };
 }

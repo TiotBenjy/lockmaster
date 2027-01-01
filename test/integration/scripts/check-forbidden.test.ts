@@ -42,11 +42,7 @@ describe('scripts/check-forbidden.mjs', () => {
     ['src/web/client/a.ts', "import Alpine from 'alpinejs';\n", 'alpinejs'],
     ['src/http/routes/x.ts', 'app.setNotFoundHandler(() => {});\n', 'setNotFoundHandler'],
     ['src/app.ts', 'new FsBlobs({ blobsDir, tmpDir, random, syncDirectory: async () => {} });\n', 'syncDirectory'],
-    [
-      'src/cli/commands/serve.ts',
-      'await startServer(config, { approveWithoutScanForTests: true });\n',
-      'approveWithoutScanForTests',
-    ],
+    ['src/cli/commands/serve.ts', 'await startServer(config, { scanners: fakes });\n', 'startServer'],
     ['src/cli/commands/serve-services.ts', 'approveWithoutScanForTests: true,\n', 'approveWithoutScanForTests'],
     [
       'src/cli/commands/serve-services.ts',
@@ -202,16 +198,29 @@ describe('scripts/check-forbidden.mjs', () => {
     expect(result.status).toBe(0);
   });
 
-  it('accepte les seuls usages prévus du drapeau de test de M3, et les tests qui le posent', () => {
+  // Drapeau de test de M3 (approbation sans scan), supprimé en M4 : son nom ne revient nulle part dans src/,
+  // même dans les fichiers qui le portaient et sous les formes qu'ils acceptaient.
+  it.each([
+    ['src/modules/pipeline/ingest.types.ts', 'interface D {\n  approveWithoutScanForTests: boolean;\n}\n'],
+    ['src/modules/pipeline/ingest.ts', "if (deps.approveWithoutScanForTests) state = 'approved';\n"],
+    ['src/modules/pipeline/run.ts', '// approveWithoutScanForTests\nexport const x = 1;\n'],
+    ['src/cli/commands/serve-services.types.ts', 'interface O {\n  approveWithoutScanForTests?: boolean;\n}\n'],
+    [
+      'src/cli/commands/serve-services.ts',
+      'const d = {\n  approveWithoutScanForTests: options.approveWithoutScanForTests === true,\n};\n',
+    ],
+  ])('refuse le drapeau de test de M3, supprimé : %s (%#)', (path, content) => {
+    const root = tree({ [path]: content });
+    const result = runScript(SCRIPT, [root]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(path);
+    expect(result.stderr).toContain('approveWithoutScanForTests');
+  });
+
+  it('accepte startServer avec sa seule configuration dans src/, et ses options dans les tests', () => {
     const root = tree({
-      'src/modules/pipeline/ingest.types.ts': 'interface D {\n  approveWithoutScanForTests: boolean;\n}\n',
-      'src/modules/pipeline/ingest.ts':
-        "if (deps.approveWithoutScanForTests) state = 'approved';\nif (deps.approveWithoutScanForTests) {\n}\n",
-      'src/cli/commands/serve-services.types.ts': 'interface O {\n  approveWithoutScanForTests?: boolean;\n}\n',
-      'src/cli/commands/serve-services.ts':
-        'const d = {\n  approveWithoutScanForTests: options.approveWithoutScanForTests === true,\n};\n',
-      'test/integration/cli/serve-upload.test.ts': 'await startServer(config, { approveWithoutScanForTests: true });\n',
       'src/cli/commands/serve.ts': 'const running = await startServer(loadContextConfig(ctx));\n',
+      'test/integration/cli/serve-upload.test.ts': 'await startServer(config, { scanners: fakes });\n',
     });
     const result = runScript(SCRIPT, [root]);
     expect(result.stderr).toBe('');
