@@ -851,6 +851,12 @@ time {
   line-height: 1.6;
 }
 
+/* Ordre logique imposé : sans cela, des lettres hébraïques ou arabes déplacent les arguments voisins. */
+.visible-text {
+  direction: ltr;
+  unicode-bidi: bidi-override;
+}
+
 /* Code d'un caractère invisible ou bidirectionnel : une anomalie, signalée comme une alerte. */
 .hidden-character {
   border-radius: var(--radius-1);

@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ComponentProps } from 'preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { internalPath } from '#domain/internal-path.js';
 import { click, find, settle, type } from '#test/helpers/alpine.js';
+import { REPO_ROOT } from '#test/helpers/run-script.js';
 import { show } from '#test/helpers/web.js';
 import { Button } from '#web/components/Button.js';
 import { CodeBlock } from '#web/components/CodeBlock.js';
@@ -68,6 +71,7 @@ describe('CodeBlock et SecretOnce', () => {
     ['2066', '2067', '2068', '2069', '200e', '200f', '061c'],
     ['200b', '200c', '200d', '2060', 'feff', '00ad', '3164', 'e0041'],
     ['00a0', '2028', '2029', '0000', '001b', '000d', '009b'],
+    ['1d159', '16fe4', '0334', '0335', '0336', '0337', '0338', '20d2', '20e0', '20e5'],
   ])('rend visibles les caractères qui trompent le relecteur (%s...)', async (...codes) => {
     for (const code of codes) {
       const hidden = String.fromCodePoint(Number.parseInt(code, 16));
@@ -75,6 +79,21 @@ describe('CodeBlock et SecretOnce', () => {
       const marker = `[U+${code.toUpperCase().padStart(4, '0')}]`;
       expect(find('pre').textContent).toBe(`rm${marker} -rf`);
       expect(find('pre .hidden-character').textContent).toBe(marker);
+    }
+  });
+
+  it("impose l'ordre logique : des lettres hébraïques ou arabes ne déplacent pas les arguments", async () => {
+    await show(<CodeBlock label="postinst" code={'ln \u05d0 755 644 \u05d1\u202e'} />);
+    const sheet = document.createElement('style');
+    sheet.textContent = readFileSync(join(REPO_ROOT, 'src/web/static/app.css'), 'utf8').replace(/^@import.*$/m, '');
+    document.head.append(sheet);
+    try {
+      const style = getComputedStyle(find('pre .visible-text'));
+      expect([style.direction, style.unicodeBidi]).toEqual(['ltr', 'bidi-override']);
+      expect(find('.visible-text').textContent).toBe('ln \u05d0 755 644 \u05d1[U+202E]');
+      expect(find('pre').textContent).toBe(find('.visible-text').textContent);
+    } finally {
+      sheet.remove();
     }
   });
 

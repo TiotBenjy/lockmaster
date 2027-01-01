@@ -183,7 +183,7 @@ Tous dans `src/web/components/`, un fichier par composant, propriétés typées 
 | `Flash`, notifications | `aria-live="polite"`, ne volent pas le focus ; succès effacé après 5 s (pause au survol/focus) ; **erreurs persistantes** jusqu'à fermeture, `role="alert"`, avec cause + action de reprise |
 | `Tabs` | motif ARIA « tabs » (flèches, `Home`/`End`), onglet actif dans l'URL (`tabs`) |
 | `Menu`, divulgation | bouton avec `aria-expanded` / `aria-controls`, fermeture par `Échap` et clic extérieur |
-| `CodeBlock` | snippets client (apt/dnf/apk) en `<pre><code>`, bouton « Copier » (`copyButton`) avec retour « Copié » annoncé ; un caractère invisible ou bidirectionnel est remplacé par son code (`[U+202E]`, `VisibleText`), y compris dans la copie |
+| `CodeBlock` | snippets client (apt/dnf/apk) en `<pre><code>`, bouton « Copier » (`copyButton`) avec retour « Copié » annoncé ; un caractère invisible ou bidirectionnel est remplacé par son code (`[U+202E]`, `VisibleText`), y compris dans la copie ; ordre logique imposé, même avec des lettres hébraïques ou arabes |
 | `SecretOnce` | secret affiché une seule fois (jeton d'API, identifiant client) : champ en lecture seule, « Copier », case « J'ai enregistré ce secret » requise pour quitter la page (`required` natif), avertissement explicite |
 | `JobProgress` | SSE ; `role="progressbar"` avec `aria-valuenow` et texte (« 42 / 120 paquets analysés ») ; erreur avec bouton « Réessayer » |
 | `Time` | `<time datetime>` ; date absolue (« 25 oct. 2026, 14:03 ») avec relatif en infobulle, `Intl` `fr-FR` ; sur une seule ligne ; « Date inconnue » si la valeur est illisible |
