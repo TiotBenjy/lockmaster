@@ -55,12 +55,26 @@ export function describeChannelIndexUsageContract(create: () => ChannelIndexUsag
       expect(usage.usage({ ...query, budget: NAMES })).toBe(0);
     });
 
+    it('dit si le nom du candidat est déjà compté, par une autre version dans ces architectures', () => {
+      const { usage, list } = create();
+      const costs = { 'apk-directoryless': 1 };
+      const counts = () => usage.countsName({ ...query, budget: NAMES });
+      list('canal-a', { ...pkg(CANDIDATE.name, costs), packageId: CANDIDATE.packageId });
+      list('canal-a', pkg(CANDIDATE.name, {}));
+      list('canal-a', pkg(CANDIDATE.name, costs, 'aarch64'));
+      list('canal-b', pkg(CANDIDATE.name, costs));
+      expect(counts()).toBe(false);
+      list('canal-a', pkg(CANDIDATE.name, costs));
+      expect(counts()).toBe(true);
+    });
+
     it('refuse de compter un paquet listé dont le coût n est pas enregistré', () => {
       const { usage, list } = create();
       list('canal-a', { packageId: 'sans-cout', name: 'acme-a', arch: 'x86_64', costs: {} });
       const unknown = expect.objectContaining({ code: 'INDEX_COST_UNKNOWN' });
       expect(() => usage.usage({ ...query, budget: SUM })).toThrow(unknown);
       expect(() => usage.usage({ ...query, budget: NAMES })).toThrow(unknown);
+      expect(() => usage.countsName({ ...query, budget: NAMES })).toThrow(unknown);
     });
   });
 }

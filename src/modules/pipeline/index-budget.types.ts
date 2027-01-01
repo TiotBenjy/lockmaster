@@ -31,7 +31,15 @@ export interface IndexUsageQuery {
 export interface ChannelIndexUsage {
   /** Lève INDEX_COST_UNKNOWN si un paquet listé n'a pas ce coût enregistré : un total faux laisserait passer. */
   usage(query: IndexUsageQuery): number;
+  /** Vrai si une autre version du candidat fait déjà compter son nom. Mêmes erreurs que `usage`. */
+  countsName(query: IndexUsageQuery): boolean;
 }
+
+/**
+ * Paquets comptés dans un total : ceux du canal, ou aussi ceux approuvés qui y entreront une fois re-signés. Sans ces
+ * derniers, plusieurs approbations tiendraient chacune dans le budget et le dépasseraient ensemble.
+ */
+export type CountedPackages = 'listed' | 'listed-and-awaiting';
 
 /** Premier budget que le candidat ferait dépasser. */
 export interface IndexBudgetOverrun {

@@ -9,16 +9,28 @@ export class FakeChannelIndexUsage implements ChannelIndexUsage {
     this.#listed.push({ channelId, pkg });
   }
 
-  usage({ channelId, packageArchs, budget, candidate }: IndexUsageQuery): number {
-    const names = new Set<string>();
-    let sum = 0;
-    for (const { channelId: listedIn, pkg } of this.#listed) {
-      if (listedIn !== channelId || !packageArchs.includes(pkg.arch) || pkg.packageId === candidate.packageId) continue;
+  usage(query: IndexUsageQuery): number {
+    const neighbours = this.#neighbours(query);
+    if (query.budget.counting === 'sum') return neighbours.reduce((sum, { cost }) => sum + cost, 0);
+    const counted = neighbours.filter(({ name, cost }) => cost > 0 && name !== query.candidate.name);
+    return new Set(counted.map(({ name }) => name)).size;
+  }
+
+  countsName(query: IndexUsageQuery): boolean {
+    return this.#neighbours(query).some(({ name, cost }) => cost > 0 && name === query.candidate.name);
+  }
+
+  #neighbours({ channelId, packageArchs, budget, candidate }: IndexUsageQuery): { name: string; cost: number }[] {
+    const inIndex = this.#listed.filter(
+      (entry) =>
+        entry.channelId === channelId &&
+        packageArchs.includes(entry.pkg.arch) &&
+        entry.pkg.packageId !== candidate.packageId,
+    );
+    return inIndex.map(({ pkg }) => {
       const cost = pkg.costs[budget.kind];
       if (cost === undefined) throw new LockmasterError('INDEX_COST_UNKNOWN', 'coût absent');
-      sum += cost;
-      if (cost > 0 && pkg.name !== candidate.name) names.add(pkg.name);
-    }
-    return budget.counting === 'sum' ? sum : names.size;
+      return { name: pkg.name, cost };
+    });
   }
 }

@@ -53,6 +53,16 @@ describe('budget de paquets apk sans dossier', () => {
     expect(findBudgetOverrun(usage, APK, apk('acme-x', {}))).toBeNull();
   });
 
+  it('admet une nouvelle version d un nom déjà compté, même dans un canal au-dessus de la limite', () => {
+    const overfull = usageOf(APK, names(20));
+    expect(findBudgetOverrun(overfull, APK, directoryless('acme-3'))).toBeNull();
+    expect(findBudgetOverrun(overfull, APK, directoryless('acme-x'))).toMatchObject({ used: 20 });
+    // Dans l'index aarch64, le nom n'est pas encore compté.
+    expect(findBudgetOverrun(usageOf(APK, names(20, 'aarch64')), APK, directoryless('acme-3', 'noarch'))).toBeNull();
+    const both = usageOf(APK, [...names(20, 'aarch64'), directoryless('acme-x')]);
+    expect(findBudgetOverrun(both, APK, directoryless('acme-x', 'noarch'))?.arch).toBe('aarch64');
+  });
+
   it('compte un paquet noarch dans l index de chaque architecture', () => {
     const noarch = usageOf(APK, names(16, 'noarch'));
     expect(findBudgetOverrun(noarch, APK, directoryless('acme-x', 'aarch64'))?.arch).toBe('aarch64');
@@ -115,7 +125,7 @@ describe('refus', () => {
 
   // Comparé à une limite, NaN rend toujours faux : tout passerait.
   it.each([Number.NaN, -1, 0.5, 2 ** 53])('refuse un total de %d pour le canal', (total) => {
-    const usage: ChannelIndexUsage = { usage: () => total };
+    const usage: ChannelIndexUsage = { usage: () => total, countsName: () => false };
     expect(() => findBudgetOverrun(usage, APK, directoryless('acme-x'))).toThrow(
       expect.objectContaining({ code: 'INDEX_COST_UNKNOWN' }),
     );

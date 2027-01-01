@@ -9,6 +9,7 @@ import generationFilesSha256 from './migrations/0006_generation_files_sha256.sql
 import packageInsertReceived from './migrations/0007_package_insert_received.sql';
 import rematch from './migrations/0008_rematch.sql';
 import packageResignature from './migrations/0009_package_resignature.sql';
+import packageIndexCost from './migrations/0010_package_index_cost.sql';
 
 // Migrations de la base de l'application, embarquées dans le bundle (ADR-0002). Une migration
 // fusionnée n'est jamais modifiée : son empreinte est vérifiée à chaque ouverture.
@@ -23,6 +24,7 @@ export const APP_MIGRATIONS: readonly Migration[] = [
   { version: 7, name: 'package_insert_received', sql: packageInsertReceived },
   { version: 8, name: 'rematch', sql: rematch },
   { version: 9, name: 'package_resignature', sql: packageResignature },
+  { version: 10, name: 'package_index_cost', sql: packageIndexCost },
 ];
 
 /** Applique les migrations en attente ; rend leurs noms. */

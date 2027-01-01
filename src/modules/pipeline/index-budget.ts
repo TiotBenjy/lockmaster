@@ -39,10 +39,12 @@ export function findBudgetOverrun(
     const cost = costOf(candidate, budget);
     if (cost === 0) continue;
     for (const arch of indexesListing(candidate, channel)) {
-      const packageArchs = [arch, anyArch];
-      const total = usage.usage({ channelId: channel.id, packageArchs, budget, candidate });
-      const used = assertCount(total, `total ${budget.kind} du canal ${channel.name} pour ${arch}`);
-      if (used + cost > budget.limit) return { budget, channel: channel.name, arch, used, cost };
+      const query = { channelId: channel.id, packageArchs: [arch, anyArch], budget, candidate };
+      const used = assertCount(usage.usage(query), `total ${budget.kind} du canal ${channel.name} pour ${arch}`);
+      if (used + cost <= budget.limit) continue;
+      // Une version de plus n'ajoute pas de nom : elle passe même au-dessus de la limite, car ce peut être un correctif.
+      const addsNothing = budget.counting === 'distinct-names' && usage.countsName(query);
+      if (!addsNothing) return { budget, channel: channel.name, arch, used, cost };
     }
   }
   return null;
