@@ -101,9 +101,11 @@ architectures, key, files, commands, warnings}`.
 - Dépôt privé : marqueurs `REMPLACER_IDENTIFIANT` et `REMPLACER_SECRET`, jamais un secret.
 - Erreurs : 400 requête mal formée ; 404 `CHANNEL_NOT_FOUND` ou `TARGET_NOT_FOUND` ; 409
   `CLIENT_SETUP_KEY_UNAVAILABLE` (clé absente ou non active), `CLIENT_SETUP_NOT_PINNED` (motifs de noms
-  absents ou qui couvrent tout, apt et dnf), `CLIENT_SETUP_URL_INVALID` (`public_url` inutilisable),
+  absents ou qui couvrent tout, pour apt et dnf ; motifs que dnf lirait autrement, `docs/03` §3.5), `CLIENT_SETUP_URL_INVALID` (`public_url` inutilisable),
   `CLIENT_SETUP_NO_TARGET`, `REPO_ORIGIN_RESERVED` ou `REPO_DISTRO_UNSUPPORTED` ; 422 `CLIENT_SETUP_CLIENT_MISMATCH` (client
   d'un autre format). Un dépôt inconnu donne 403, comme un dépôt hors portée.
+- `REPO_ORIGIN_RESERVED` ne touche qu'un dépôt créé avant ce contrôle avec l'Origin d'une distribution. L'Origin
+  fait partie de l'identité de la clé et ne se modifie pas : le dépôt doit être recréé avec une autre Origin.
 - La variante `dockerfile` de `docs/07` arrive avec l'interface (M6).
 
 ### Identités, accès, audit, système

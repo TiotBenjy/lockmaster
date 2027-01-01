@@ -40,6 +40,36 @@ describe('dnfPinning', () => {
     expect(() => dnfPinning(['acme-*', pattern])).toThrow(notPinned);
   });
 
+  it.each([
+    [['acme', 'acme-17-*'], 'acme-17'],
+    [['acme', 'acme-17.1*'], 'acme-17'],
+    [['acme', 'acme-web-*'], 'acme-web'],
+    [['acme-web', 'acme-web-1.0-beta'], 'acme-web-1'],
+  ])(
+    "refuse %j : l'exclusion cacherait une version d'un paquet admis, et nomme le motif à ajouter",
+    (names, missing) => {
+      expect(() => dnfPinning(names)).toThrow(notPinned);
+      expect(() => dnfPinning(names)).toThrow(missing);
+    },
+  );
+
+  it("accepte ces motifs une fois admis le nom qu'il aurait fallu exclure", () => {
+    expect(dnfPinning(['acme', 'acme-web', 'acme-web-*']).exclude).toEqual([]);
+  });
+
+  // dnf essaie `nom.arch` avant le nom et s'arrête à la première forme trouvée : avec un paquet acme en noarch,
+  // `acme.n*` le désigne lui, et acme.net reste caché.
+  it.each(['acme.n*', 'acme.*', 'openssl.x*', 'acme.x86_*', 'acme-1-1.n*'])(
+    "refuse %s, dont la fin peut être le début d'une architecture",
+    (pattern) => {
+      expect(() => dnfPinning([pattern])).toThrow(notPinned);
+    },
+  );
+
+  it.each(['acme.net*', 'acme.net', 'acme.n-*'])('accepte %s, qui ne désigne aucune architecture', (pattern) => {
+    expect(dnfPinning([pattern]).include).toEqual([pattern]);
+  });
+
   it('refuse une liste vide', () => {
     expect(() => dnfPinning([])).toThrow(notPinned);
   });
@@ -54,7 +84,18 @@ describe('dnfPinning', () => {
     return [name, `${name}.${arch}`, versioned, full, `${full}.${arch}`, `${name}-0:${version}-${release}.${arch}`];
   }
 
-  it('aucun nom hors motifs ne reste visible', () => {
+  /** Filtres rendus, ou null si les motifs sont refusés. */
+  function pinningOrRefusal(allowedNames: readonly string[]) {
+    try {
+      return dnfPinning(allowedNames);
+    } catch (error) {
+      expect(error).toEqual(notPinned);
+      return null;
+    }
+  }
+
+  it("aucun nom hors motifs ne reste visible, aucune version d'un nom admis n'est exclue", () => {
+    let accepted = 0;
     // Alphabet réduit : les noms, versions et motifs tirés se recouvrent souvent.
     const text = fc.string({ unit: fc.constantFrom('a', 'b', '1', '-', '.'), minLength: 1, maxLength: 6 });
     const version = fc.string({ unit: fc.constantFrom('a', 'b', '1', '.'), minLength: 1, maxLength: 3 });
@@ -63,15 +104,22 @@ describe('dnfPinning', () => {
       { minLength: 1, maxLength: 3 },
     );
     fc.assert(
-      fc.property(patterns, text, version, version, (allowedNames, name, ver, rel) => {
-        const { include, exclude } = dnfPinning(allowedNames);
-        const included = dnfForms(name, ver, rel, 'x86_64').some((form) => nameAllowed(form, include));
-        const visible = included && !exclude.includes(name);
+      fc.property(patterns, text, version, version, fc.boolean(), (others, name, ver, rel, versionedPattern) => {
+        // Une fois sur deux, le nom est admis et un motif le reprend suivi de sa version.
+        const allowedNames = versionedPattern ? [...others, name, `${name}-${ver}-*`] : others;
+        const pinning = pinningOrRefusal(allowedNames);
+        if (pinning === null) return;
+        accepted++;
+        const { include, exclude } = pinning;
+        const forms = dnfForms(name, ver, rel, 'x86_64');
+        const visible = forms.some((form) => nameAllowed(form, include)) && !exclude.includes(name);
         if (visible) expect(nameAllowed(name, allowedNames)).toBe(true);
-        if (nameAllowed(name, allowedNames)) expect(exclude).not.toContain(name);
+        if (nameAllowed(name, allowedNames)) expect(forms.filter((form) => exclude.includes(form))).toEqual([]);
       }),
       { numRuns: 20_000 },
     );
+    // Les refus ne doivent pas vider la propriété de son sens.
+    expect(accepted).toBeGreaterThan(5_000);
   });
 });
 

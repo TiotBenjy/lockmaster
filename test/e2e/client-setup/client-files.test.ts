@@ -263,7 +263,7 @@ print(json.dumps([{"id": r.id, "baseurl": list(r.baseurl), "gpgcheck": r.gpgchec
     ['acme-*', ['acme-outil']],
     ['openssl-3*', ['openssl-3x']],
     ['acme-3.99-99', []],
-    ['openssl.x*', []],
+    ['acme-3.9*', []],
   ])('ne montre aucun paquet hors du motif %s', async (pattern, insiders) => {
     const pinned = { ...repository, allowedNames: [pattern] };
     const directory = `${LOCAL_ROOT}/rpm/${repository.name}/stable/x86_64`;

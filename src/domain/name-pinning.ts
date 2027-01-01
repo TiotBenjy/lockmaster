@@ -10,9 +10,12 @@ import { nameAllowed } from './signing-key.js';
 const MATCH_ALL = /^\*+$/;
 /** Forme acceptée pour dnf : un nom exact, ou un début de nom suivi d'une seule étoile finale. */
 const LITERAL_THEN_STAR = /^([^*]+)\*?$/;
-/** Architecture rpm à la fin d'un nom ou avant un tiret : dnf lit `openssl.x86_64` comme le paquet openssl. */
-const RPM_ARCH_SUFFIX =
-  /\.(noarch|src|nosrc|x86_64(_v[234])?|i[3-6]86|aarch64|armv[5-8]h?n?l|ppc64(le)?|s390x?|riscv64|loongarch64)(-|$)/;
+/** Architectures rpm : dnf lit `openssl.x86_64` comme le paquet openssl. */
+const RPM_ARCHES = [
+  ...['noarch', 'src', 'nosrc', 'x86_64', 'x86_64_v2', 'x86_64_v3', 'x86_64_v4', 'i386', 'i486', 'i586', 'i686'],
+  ...['aarch64', 'armv5tel', 'armv6l', 'armv6hl', 'armv7l', 'armv7hl', 'armv7hnl', 'armv8l', 'armv8hl'],
+  ...['ppc64', 'ppc64le', 's390', 's390x', 'riscv64', 'loongarch64'],
+];
 
 /** Débuts de noms partagés par de nombreux paquets de toute distribution. */
 const GENERIC_PREFIXES: ReadonlySet<string> = new Set([
@@ -44,6 +47,30 @@ function shortenedNames(literal: string): string[] {
 }
 
 /**
+ * Vrai si dnf peut lire la fin du motif comme une architecture, entière (`openssl.x86_64`, `acme.src-*`) ou
+ * commencée (`acme.n*`). Il essaie cette lecture avant le nom et s'arrête à la première qui trouve un paquet :
+ * avec un paquet acme en noarch, `acme.n*` montrerait acme et cacherait acme.net.
+ */
+function endsLikeArch(literal: string, hasStar: boolean): boolean {
+  const namesArch = RPM_ARCHES.some((arch) => literal.endsWith(`.${arch}`) || literal.includes(`.${arch}-`));
+  if (namesArch || !hasStar) return namesArch;
+  const lastDot = literal.lastIndexOf('.');
+  if (lastDot === -1) return false;
+  const tail = literal.slice(lastDot + 1);
+  return RPM_ARCHES.some((arch) => arch.startsWith(tail));
+}
+
+/**
+ * Exclure `acme-17` cacherait la version 17 du paquet acme. Si acme est admis, ses mises à jour disparaîtraient
+ * sans message : un refus visible vaut mieux.
+ */
+function assertHidesNoAllowedName(excluded: string, allowedNames: readonly string[]): void {
+  const hidden = shortenedNames(excluded).find((name) => nameAllowed(name, allowedNames));
+  if (hidden === undefined) return;
+  throw notPinned(`exclure ${excluded} cacherait des versions de ${hidden} dans dnf ; ajouter ${excluded} aux motifs`);
+}
+
+/**
  * Filtres d'un dépôt dnf. dnf 4 compare `includepkgs` au nom, mais aussi à `nom.arch`, `nom-version` et
  * `nom-version-release.arch` (dnf/base.py `_setup_excludes_includes`, Subject.get_best_query avec with_nevra ;
  * constaté sur dnf 4.14 et 4.20) : `acme-*` montre aussi le paquet `acme`, `*.*` montre tout.
@@ -51,7 +78,7 @@ function shortenedNames(literal: string): string[] {
  * Avec un motif de la forme `début` ou `début*`, un nom visible sans être admis est forcément plus court que
  * `début`, et la suite de `début` commence par le tiret de la version ou le point de l'architecture. Ces noms
  * sont donc en nombre fini : `excludepkgs`, qui l'emporte sur `includepkgs` et ne vaut que pour ce dépôt, les
- * retire. Les motifs d'une autre forme sont refusés, et un `includepkgs` vide aussi : il ne filtre rien.
+ * retire, sauf si l'un d'eux cachait un paquet admis (refus). Les motifs d'une autre forme sont refusés, et un `includepkgs` vide aussi : il ne filtre rien.
  */
 export function dnfPinning(allowedNames: readonly string[]): DnfPinning {
   if (allowedNames.length === 0) throw notPinned('aucun motif de nom');
@@ -59,11 +86,12 @@ export function dnfPinning(allowedNames: readonly string[]): DnfPinning {
   for (const pattern of allowedNames) {
     const literal = LITERAL_THEN_STAR.exec(pattern)?.[1];
     if (literal === undefined) throw notPinned(`dnf exige un nom ou un début de nom suivi de * (${pattern})`);
-    if (RPM_ARCH_SUFFIX.test(literal)) throw notPinned(`dnf lirait une architecture dans ${pattern}`);
+    if (endsLikeArch(literal, literal !== pattern)) throw notPinned(`dnf lirait une architecture dans ${pattern}`);
     for (const name of shortenedNames(literal)) {
       if (!nameAllowed(name, allowedNames)) exclude.add(name);
     }
   }
+  for (const name of exclude) assertHidesNoAllowedName(name, allowedNames);
   return { include: allowedNames, exclude: [...exclude].sort() };
 }
 

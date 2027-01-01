@@ -335,14 +335,27 @@ excludepkgs=<noms raccourcis, voir ci-dessous>
 nom, mais aussi à `nom.arch` et `nom-version-release.arch`. `*.*` ou `*.x86_64` montrent donc tous les
 paquets, `openssl.x86_64` montre openssl, et `acme-*` montre le paquet `acme` si le dépôt n'a aucun
 `acme-...`. Deux règles ferment ces lectures :
-- un motif est un nom exact ou un début de nom suivi d'une seule étoile finale, sans `.<arch>`. `acme-*-dev`
-  est refusé (`CLIENT_SETUP_NOT_PINNED`) ;
+- un motif est un nom exact ou un début de nom suivi d'une seule étoile finale, sans `.<arch>` ni début
+  d'architecture avant l'étoile. `acme-*-dev` est refusé (`CLIENT_SETUP_NOT_PINNED`), `acme.n*` aussi : dnf
+  essaie l'architecture avant le nom, et un paquet `acme` en `noarch` lui ferait cacher `acme.net` ;
 - `excludepkgs` retire du dépôt les noms plus courts que dnf accepterait : `acme` pour `acme-*`, `openssl`
   pour `openssl-3*`, sauf s'ils sont eux-mêmes admis. Il l'emporte sur `includepkgs` et ne vaut que pour ce
-  dépôt. Une exclusion peut, à tort, cacher une version d'un paquet admis si un motif reprend son nom suivi
-  d'une version (`acme` et `acme-1-*`) : l'écart est du côté sûr.
+  dépôt.
 
-L'e2e vérifie qu'aucun nom hors motifs n'est visible. dnf 5 n'est pas vérifié.
+Une exclusion porte elle aussi sur `nom-version` : avec les motifs `acme` et `acme-17-*`, exclure `acme-17`
+cacherait acme en version 17, donc peut-être un correctif. La configuration est alors refusée
+(`CLIENT_SETUP_NOT_PINNED`), et le message nomme le motif à ajouter (`acme-17`) pour lever le refus.
+
+L'e2e vérifie sur dnf 4 qu'aucun nom hors motifs n'est visible. dnf5 (5.2.18) n'est vérifié que
+partiellement, hors e2e.
+
+**Limites qu'aucun filtre du client ne ferme** :
+- `includepkgs` ne regarde que l'identité du paquet. Un paquet au nom admis peut déclarer `Obsoletes` ou
+  `Provides` sur un nom de la distribution, et donc remplacer ce paquet ou satisfaire une dépendance à sa
+  place. Le contrôle est côté serveur : règles d'intégrité de la flotte (SEC-02) ;
+- un `modules.yaml` référencé par `repomd.xml` peut masquer des paquets de la distribution par filtrage
+  modulaire. Le signataire devra refuser un `repomd.xml` qui liste autre chose que `primary`, `filelists` et
+  `other`.
 
 Un motif au début court ou générique (`lib*`, `python3-*`) est rendu avec l'avertissement
 `BROAD_NAME_PATTERN` : le dépôt peut alors remplacer les paquets de la distribution qui y correspondent.
