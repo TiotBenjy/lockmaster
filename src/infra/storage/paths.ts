@@ -44,7 +44,8 @@ export function assertPublishedPath(path: string): string {
 /**
  * Valide le chemin d'un fichier de paquet du pool APT du dépôt `repoName` : `apt/<dépôt>/pool/.../*.deb`,
  * jamais un dossier ni un fichier d'un autre dépôt (une suppression sur une cible est récursive). RPM et
- * APK n'ont pas de dossier pool/ : leurs formes seront ajoutées avec leur publication (M5).
+ * APK n'ont pas de dossier pool/ : APK a sa propre validation (assertApkPackagePath), celle de RPM viendra avec
+ * sa publication (M5).
  */
 export function assertPoolPackagePath(repoName: string, path: string): string {
   assertPublishedPath(path);
@@ -111,4 +112,56 @@ export function debPoolPath(entry: DebPoolEntry): string {
   }
   const file = `${entry.name}_${version}_${entry.arch}.deb`;
   return assertPublishedPath(`pool/${entry.component}/${poolPrefix(entry.source)}/${entry.source}/${file}`);
+}
+
+export interface ApkArchDirectory {
+  repo: string;
+  channel: string;
+  arch: string;
+}
+
+export interface ApkPackageEntry extends ApkArchDirectory {
+  name: string;
+  version: string;
+}
+
+// Même forme que src/domain/repository.ts ; le premier caractère exclut `_gen`, le dossier des
+// générations.
+const APK_CHANNEL = /^[a-z0-9][a-z0-9-]*$/;
+const APK_ARCH = /^[a-z0-9_]+$/;
+// `<nom>-<version>` ne se découpe que d'une façon : une version apk commence par un chiffre et n'a pas de
+// tiret, sauf celui de sa révision finale `-r<n>`. Sinon deux paquets distincts auraient le même chemin.
+const APK_VERSION = /^[0-9][A-Za-z0-9._~]*(?:-r[0-9]+)?$/;
+const APK_FILE = /^[A-Za-z0-9][A-Za-z0-9._+-]*-[0-9][A-Za-z0-9._~]*(?:-r[0-9]+)?\.apk$/;
+
+function apkArchDirectory({ repo, channel, arch }: ApkArchDirectory): string {
+  if (!APK_CHANNEL.test(channel)) throw invalidPath('canal non conforme');
+  return `apk/${repo}/${channel}/${arch}`;
+}
+
+/** `apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz` : chemin lu par apk (docs/03 §4.2). */
+export function apkIndexPath(directory: ApkArchDirectory): string {
+  return assertPublishedPath(`${apkArchDirectory(directory)}/APKINDEX.tar.gz`);
+}
+
+/**
+ * Valide le chemin d'un fichier de paquet du dépôt `repoName`, `apk/<repo>/<canal>/<arch>/<nom>-<version>.apk` :
+ * jamais un dossier (une suppression sur une cible est récursive), un index, une génération ni un fichier
+ * d'un autre dépôt. Le rend inchangé.
+ */
+export function assertApkPackagePath(repoName: string, path: string): string {
+  const [format, repo, channel = '', arch = '', file = '', ...rest] = assertPublishedPath(path).split('/');
+  if (format !== 'apk' || repo !== repoName) throw invalidPath('hors des paquets du dépôt apk');
+  if (!APK_CHANNEL.test(channel) || !APK_ARCH.test(arch)) throw invalidPath('canal ou architecture apk non conforme');
+  if (rest.length > 0 || !APK_FILE.test(file)) throw invalidPath("n'est pas un fichier de paquet apk");
+  return path;
+}
+
+/**
+ * Chemin publié d'un paquet. apk cherche le fichier dans le dossier que nomme le champ `A:` de l'index, donc
+ * dans `noarch/` pour un paquet `noarch` (constaté sur apk-tools 2.14.4 et 2.14.12).
+ */
+export function apkPackagePath(entry: ApkPackageEntry): string {
+  if (!APK_VERSION.test(entry.version)) throw invalidPath('version apk non conforme');
+  return assertApkPackagePath(entry.repo, `${apkArchDirectory(entry)}/${entry.name}-${entry.version}.apk`);
 }

@@ -23,10 +23,12 @@ function installedEntry(entry: ResolvedTarHeader): InstalledEntry {
   return installed;
 }
 
+/** `observe` reçoit chaque entrée telle qu'écrite dans l'archive, avant normalisation de son chemin. */
 export function installedTar(
   data: AsyncIterable<Uint8Array>,
   limits: FormatLimits,
   requireEndMarker: boolean,
+  observe?: (entry: ResolvedTarHeader) => void,
 ): InstalledTar {
   const builder = new InventoryBuilder();
   let complete = false;
@@ -36,7 +38,10 @@ export function installedTar(
       maxExtendedHeaderBytes: limits.maxFieldBytes,
       pax: 'installed',
       requireEndMarker,
-      onEntry: (entry) => builder.add(installedEntry(entry)),
+      onEntry: (entry) => {
+        builder.add(installedEntry(entry));
+        observe?.(entry);
+      },
     });
     yield* scanned;
     complete = true;

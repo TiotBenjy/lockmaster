@@ -1,11 +1,12 @@
-// Colonne package_version.metadata (docs/05). Un paquet sans données d'index (deb, et apk pour l'instant)
-// y garde ses seuls champs de contrôle ; un paquet qui en a (rpm) y garde `{ control, index }`. Les deux
-// formes ne se confondent pas : une valeur de contrôle est toujours une chaîne, jamais un objet.
+// Colonne package_version.metadata (docs/05). Un paquet sans données d'index (deb) y garde ses seuls champs de
+// contrôle ; un paquet qui en a (rpm, apk) y garde `{ control, index }`. Les deux formes ne se confondent pas :
+// une valeur de contrôle est toujours une chaîne, jamais un objet.
 
 import { z } from 'zod';
 import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
-import type { RpmIndex, RpmIndexRelation } from '#domain/package-index.types.js';
+import type { ApkIndex, PackageIndex, RpmIndex, RpmIndexRelation } from '#domain/package-index.types.js';
+import { APK_INDEX_CHECKSUM } from '#formats/apk/index-builder.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import type { PackageMetadata, PackageMetadataRow } from './package-metadata.types.js';
 
@@ -70,28 +71,39 @@ const boundedKeys = z.custom<Record<string, unknown>>(
   (value) => typeof value === 'object' && value !== null && Object.keys(value).length <= MAX_CONTROL_KEYS,
 );
 
-const indexedControlSchema = boundedKeys.pipe(z.record(z.string(), fieldText));
+const rpmControlSchema = boundedKeys.pipe(z.record(z.string(), fieldText));
 
 /**
- * Sans données d'index, le paquet est un deb ou un apk : les clés répétées d'un .PKGINFO (`depend`) sont
- * réunies en une valeur, qui n'a d'autre borne que celle du fichier de contrôle entier.
+ * Les clés répétées d'un .PKGINFO (`triggers`) sont réunies en une valeur, qui n'a d'autre borne que celle du
+ * fichier de contrôle entier.
  */
 const controlText = z.string().max(DEFAULT_LIMITS.maxControlTextBytes);
 const controlSchema = boundedKeys.pipe(z.record(z.string(), controlText));
 
-/** Un format de plus (APKINDEX) ajoute son schéma à cette union, discriminée par `format`. */
-const indexedSchema = z.strictObject({
-  control: indexedControlSchema,
-  index: z.discriminatedUnion('format', [rpmIndexSchema]),
-});
+const apkIndexSchema = z.strictObject({
+  format: z.literal('apk'),
+  indexChecksum: z.string().regex(APK_INDEX_CHECKSUM),
+}) satisfies z.ZodType<ApkIndex>;
 
-const metadataSchema = z.union([indexedSchema, controlSchema.transform((control) => ({ control }))]);
+const metadataSchema = z.union([
+  z.strictObject({ control: rpmControlSchema, index: rpmIndexSchema }),
+  z
+    .strictObject({ control: controlSchema, index: apkIndexSchema })
+    .transform(({ control, index }) => ({ control, indexChecksum: index.indexChecksum })),
+  controlSchema.transform((control) => ({ control })),
+]);
 const installedPath = z.string().startsWith('/').max(DEFAULT_LIMITS.rpmMaxPathBytes);
 const filesSchema = z.array(installedPath);
 
-export function serializePackageMetadata(parsed: Pick<ParsedPackage, 'control' | 'index'>): string {
-  if (parsed.index === undefined) return JSON.stringify(parsed.control);
-  return JSON.stringify({ control: parsed.control, index: parsed.index });
+function storedIndex({ index, indexChecksum }: Pick<ParsedPackage, 'index' | 'indexChecksum'>) {
+  if (indexChecksum === undefined) return index;
+  return { format: 'apk', indexChecksum } satisfies PackageIndex;
+}
+
+export function serializePackageMetadata(parsed: Pick<ParsedPackage, 'control' | 'index' | 'indexChecksum'>): string {
+  const index = storedIndex(parsed);
+  if (index === undefined) return JSON.stringify(parsed.control);
+  return JSON.stringify({ control: parsed.control, index });
 }
 
 function parseJson(text: string): unknown {
@@ -111,7 +123,7 @@ function parseColumn<T>(schema: z.ZodType<T>, text: string): T {
   return result.data;
 }
 
-/** Relit les colonnes ; lève PACKAGE_METADATA_INVALID pour toute autre forme que les deux écrites ci-dessus. */
+/** Relit les colonnes ; lève PACKAGE_METADATA_INVALID pour toute autre forme que celles écrites ci-dessus. */
 export function readPackageMetadata(row: PackageMetadataRow): PackageMetadata {
   const metadata = parseColumn(metadataSchema, row.metadata);
   if (!('index' in metadata)) return metadata;

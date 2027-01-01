@@ -19,8 +19,11 @@ import type { PublishTarget } from './targets/types.js';
 
 // Types de la publication par générations (ADR-0003). Le code est dans les fichiers voisins.
 
+/** Ce que l'index APT lit du dépôt : ni ses motifs de noms, ni sa clé. */
+export type AptRepository = Omit<PublishedRepository, 'allowedNames' | 'signingKey'>;
+
 export interface AptGenerationInput {
-  repo: PublishedRepository;
+  repo: AptRepository;
   suite: string;
   packages: readonly PublishablePackage[];
   /** Paquets des générations précédentes encore conservées (by-hash), de la plus récente à la plus ancienne. */

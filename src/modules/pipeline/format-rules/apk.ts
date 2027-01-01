@@ -1,4 +1,5 @@
 import type { ParsedPackage } from '#domain/package.js';
+import { APK_INDEX_CHECKSUM } from '#formats/apk/index-builder.js';
 import { parseApkDependencies } from '#formats/apk/pkginfo.js';
 import { claimedNames } from '#formats/apk/signing-input.js';
 import { compareApkVersion } from '#formats/apk/version.js';
@@ -8,9 +9,6 @@ import { assertSignedNames } from './signed-names.js';
 import type { FormatRules, RelationTargets } from './types.js';
 
 // Règles APK (docs/03 §4).
-
-/** Identifiant `C:` : `Q1`, puis le SHA-1 du membre contrôle en base64. */
-const INDEX_CHECKSUM = /^Q1[A-Za-z0-9+/]{27}=$/;
 
 /** Étiquette (`so:`, `cmd:`, `pc:`, `py3.12:`...) ou chemin (`/bin/sh`), jamais un nom de paquet. */
 function isPackageName(name: string): boolean {
@@ -48,7 +46,7 @@ export const apkRules: FormatRules = {
   // apk n'a pas d'équivalent : ce qui ne se retire pas est listé dans /etc/apk/world, relevé par la règle
   // `sensitive-content`.
   isEssential: () => false,
-  isIndexable: ({ indexChecksum }) => indexChecksum !== undefined && INDEX_CHECKSUM.test(indexChecksum),
+  isIndexable: ({ indexChecksum }) => indexChecksum !== undefined && APK_INDEX_CHECKSUM.test(indexChecksum),
   // Le paquet n'est pas signé (ADR-0017), mais le signataire contrôle chaque nom revendiqué dans l'APKINDEX :
   // un seul hors des motifs fait refuser l'index entier. `replaces` n'y est pas écrit : il relève de la revue.
   assertSignable(repo, { name, control }) {

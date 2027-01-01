@@ -234,8 +234,14 @@ describe('faits d un paquet apk', () => {
 
   it('signale un nom trop long pour un paquet, visé par un conflit ou install_if', async () => {
     const longest = `acme-${'a'.repeat(250)}`;
-    expect(await shadows(['depend', `!${longest} !${longest}a`])).toEqual([`${longest}a`]);
-    expect(await shadows(['install_if', `${longest} ${longest}a`])).toEqual([`${longest}a`]);
+    // La lecture du paquet refuse déjà une telle relation : la règle se vérifie sur un paquet déjà lu.
+    const parsed = await apkPackage();
+    const conflicts = [{ name: longest }, { name: `${longest}a` }];
+    const conditions = { ...parsed.control, install_if: `${longest} ${longest}b` };
+    expect(factsOf(repo, { ...parsed, conflicts, control: conditions }).shadows).toEqual([
+      `${longest}a`,
+      `${longest}b`,
+    ]);
   });
 
   it('ne lit pas un champ `essential` de .PKGINFO comme le ferait dpkg', async () => {

@@ -76,7 +76,8 @@ describe('chemin publié', () => {
   });
 
   it('refuse un nom de fichier apk trop long pour une cible', async () => {
-    const parsed = await apkPackage([], { pkgname: `acme-${'a'.repeat(250)}` });
+    // La lecture du paquet refuse déjà un tel nom : la règle se vérifie sur un paquet déjà lu.
+    const parsed = { ...(await apkPackage()), name: `acme-${'a'.repeat(250)}` };
     expect(() => assertNoPathCollision(db, apk, parsed)).toThrow(refusal('PUBLISHED_PATH_INVALID'));
   });
 });
@@ -115,7 +116,8 @@ describe('noms que le signataire contrôle', () => {
 
   it('refuse un nom trop long pour le journal du signataire', async () => {
     const name = `acme-${'a'.repeat(124)}`;
-    const apkLong = await apkPackage([], { pkgname: name });
+    // La lecture d'un apk refuse déjà un tel nom : la règle se vérifie sur un paquet déjà lu.
+    const apkLong = { ...(await apkPackage()), name };
     expect(() => assertAccepted(apk, apkLong)).toThrow(refusal('PKG_CLAIM_NOT_ALLOWED'));
     const parsed = await rpmPackage({ name });
     expect(() => assertAccepted(rpm, parsed)).toThrow(refusal('PKG_CLAIM_NOT_ALLOWED'));
