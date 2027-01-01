@@ -109,6 +109,14 @@ beforeAll(async () => {
   await fx.addPackage('acme-doc', '2.0_rc1-r1', { arch: 'noarch' });
   await fx.addPackage('acme-altere', '1.0-r0', { arch: ARCH, pkginfo: [['pkgdesc', description('original')]] });
   await fx.addPackage('acme-long', '1.0-r0', { arch: ARCH, pkginfo: [['pkgdesc', 'a'.repeat(5000)]] });
+  // Juste sous les bornes de relations : son seul poids dans l'index ne doit pas gêner les clients.
+  await fx.addPackage('acme-lourd', '1.0-r0', {
+    arch: ARCH,
+    pkginfo: [
+      ...Array.from({ length: 512 }, (_, index) => ['depend', `so:absent${index}.so`] as const),
+      ...Array.from({ length: 2048 }, (_, index) => ['provides', `so:fourni${index}.so=1`] as const),
+    ],
+  });
   await publish();
   server = await startRepoServer({ root });
   const repositoryKey = fx.repo().signingKey;
@@ -182,6 +190,20 @@ describe.each(DISTRIBUTIONS)('%s', (distribution) => {
     expect(install.exitCode, install.output).toBe(0);
     expect(await installedVersion(client, 'acme-doc')).toBe('2.0_rc1-r1');
     expect(await installedVersion(client, 'acme-long')).toBe('1.0-r0');
+  });
+
+  it('installe un paquet en un temps borné à côté du plus lourd admis, et survit à une dépendance absente', async () => {
+    const client = clientOf(distribution);
+    expect(gunzipSync(readFileSync(indexPath())).toString('latin1')).toContain('P:acme-lourd\n');
+    await client.apk('del', 'acme-doc');
+    const start = performance.now();
+    const install = await client.apk('add', `acme-doc@${fx.repoName}`);
+    expect(install.exitCode, install.output).toBe(0);
+    // Environ 0,1 s mesuré ; un paquet hors bornes (13 000 x 9 000) dépassait 60 s.
+    expect(performance.now() - start).toBeLessThan(10_000);
+    const missing = await client.apk('add', `acme-lourd@${fx.repoName}`);
+    expect(missing.output).toContain('no such package');
+    expect(missing.output).not.toContain('Segmentation fault');
   });
 
   it('refuse un paquet dont le membre contrôle ne correspond pas à C:', async () => {

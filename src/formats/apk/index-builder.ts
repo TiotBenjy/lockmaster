@@ -29,6 +29,19 @@ export const MAX_INDEX_METADATA_BYTES = 2048;
  */
 const MAX_RELATION_BYTES = DEFAULT_LIMITS.maxFieldBytes;
 
+/**
+ * Nombre de relations par champ. Au chargement de l'index, chaque commande apk du client coûte (nombre de D:) x
+ * (nombre de p:) pour chaque paquet, même jamais installé : 4000 x 4000 prennent 2,5 s, 512 x 2048 environ 0,1 s
+ * (mesuré sur 2.14.4 et 2.14.12). Maximums des paquets officiels d'Alpine 3.20 et 3.22, main et community :
+ * 396, 1152 et 7.
+ */
+const MAX_RELATIONS = { depend: 512, provides: 2048, install_if: 64 } as const;
+/**
+ * Une relation entière, version comprise : apk plante en signalant une dépendance absente de 300 octets
+ * (« Segmentation fault »), pas de 256 (mesuré sur les mêmes versions). Maximum officiel : 212.
+ */
+const MAX_SINGLE_RELATION_BYTES = 255;
+
 const CHECKSUM = /^Q1[A-Za-z0-9+/]{27}=$/;
 const NUMBER = /^\d{1,15}$/;
 /** Caractères que le lecteur du signataire prend pour une fin de ligne. */
@@ -39,10 +52,15 @@ const TAR_MAGIC = 'ustar';
 const NUMBERS = { t: 'builddate', k: 'provider_priority' } as const;
 /** Textes informatifs, du plus utile au moins utile : les derniers sont omis si la place manque. */
 const TEXTS = { o: 'origin', T: 'pkgdesc', U: 'url', L: 'license', m: 'maintainer', c: 'commit' } as const;
-const RELATIONS = { D: 'depend', p: 'provides', i: 'install_if' } as const;
+const RELATIONS = [
+  ['D', 'depend'],
+  ['p', 'provides'],
+  ['i', 'install_if'],
+] as const;
 const LINE_ORDER = [...'CPVASITULomtckDpi'];
 
 const invalid = (reason: string) => new FormatError('FORMAT_INVALID', `APKINDEX : ${reason}`);
+const exceeded = (reason: string) => new FormatError('FORMAT_LIMIT_EXCEEDED', `APKINDEX : ${reason}`);
 
 /** Vrai si le lecteur strict du signataire accepte `value` dans une ligne. */
 function isWritable(value: string): boolean {
@@ -102,16 +120,23 @@ function addTexts(lines: Map<string, string>, entry: ApkIndexEntry): string[] {
   return omitted;
 }
 
+function assertRelationLimits(key: keyof typeof MAX_RELATIONS, value: string): void {
+  if (lineBytes(value) > MAX_RELATION_BYTES) throw exceeded(`${key} de plus de ${MAX_RELATION_BYTES} octets`);
+  const relations = value.split(/\s+/);
+  if (relations.length > MAX_RELATIONS[key]) throw exceeded(`${key} : plus de ${MAX_RELATIONS[key]} relations`);
+  if (relations.some((relation) => Buffer.byteLength(relation) > MAX_SINGLE_RELATION_BYTES)) {
+    throw exceeded(`${key} : relation de plus de ${MAX_SINGLE_RELATION_BYTES} octets`);
+  }
+}
+
 function addRelations(lines: Map<string, string>, entry: ApkIndexEntry): void {
-  for (const [letter, key] of Object.entries(RELATIONS)) {
+  for (const [letter, key] of RELATIONS) {
     const value = entry.control[key];
     if (value === undefined || value === '') continue;
+    assertRelationLimits(key, value);
     const { conflicts } = parseApkDependencies([value]);
     if (key === 'provides' && conflicts.length > 0) throw invalid('provides en conflit');
     if (!isWritable(value)) throw invalid(`${key} contient « ${TAR_MAGIC} », que le signataire refuse`);
-    if (lineBytes(value) > MAX_RELATION_BYTES) {
-      throw new FormatError('FORMAT_LIMIT_EXCEEDED', `APKINDEX : ${key} de plus de ${MAX_RELATION_BYTES} octets`);
-    }
     lines.set(letter, value);
   }
 }

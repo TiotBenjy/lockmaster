@@ -440,7 +440,14 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
 - Limites d'apk, mesurées sur 2.14.4 et 2.14.12 :
   - les lignes d'un bloc autres que `D:`, `p:` et `i:` tiennent dans 2048 octets, sinon l'installation du paquet
     échoue (« Metadata for package ... is too long ») ;
-  - une ligne de plus de 128 Kio rend **tout l'index** illisible (« No buffer space available »).
+  - une ligne de plus de 128 Kio rend **tout l'index** illisible (« No buffer space available ») ;
+  - au chargement de l'index, chaque commande apk coûte, pour chaque paquet, le produit du nombre de ses `D:` par
+    celui de ses `p:` (4000 x 4000 : 2,5 s), même si le paquet n'est jamais installé ;
+  - une dépendance absente de 300 octets fait planter `apk add` (« Segmentation fault »), pas de 256.
+- Un paquet est donc refusé dès sa lecture au-delà de 512 `depend`, 2048 `provides`, 64 `install_if`, ou si une
+  relation dépasse 255 octets, version comprise. Maximums relevés le 2027-01-01 dans les index officiels (main et
+  community, 24 171 paquets en 3.20 et 26 388 en 3.22) : 396, 1152, 7 et 212 octets. Le pire paquet admis coûte
+  environ 0,1 s ; le coût s'additionne d'un paquet à l'autre du canal.
 - Champ qui ne peut pas être écrit (trop long, séparateur de ligne U+2028 ou U+2029, mot `ustar`) : un texte
   informatif (`T: U: L: o: m: c:`) est omis, le paquet reste publié et l'omission est journalisée
   (`publish.index.fields_omitted`) ; apk s'en passe. L'identité et les relations ne sont jamais omises : le
