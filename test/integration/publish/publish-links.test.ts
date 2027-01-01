@@ -4,18 +4,22 @@ import { join } from 'node:path';
 import * as fc from 'fast-check';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import { listJobs } from '#db/repos/jobs.js';
 import { removeChannelEntry } from '#db/repos/packages.js';
 import { publishablePackages, setGenerationState } from '#db/repos/publication.js';
 import { findRepository } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
+import { createIdGenerator } from '#domain/id.js';
+import { RESYNC_JOB_KIND, resyncJobHandler, VERIFY_JOB_KIND, verifyJobHandler } from '#publish/job.js';
 import { publishChannel, resyncTarget } from '#publish/service.js';
 import { LocalTarget } from '#publish/targets/local.js';
 import type { PublishDeps } from '#publish/types.js';
 import { verifyTarget } from '#publish/verify.js';
-import type { TargetCheck } from '#publish/verify.types.js';
+import type { TargetCheck, TargetEndpoint, VerifyDeps } from '#publish/verify.types.js';
 import { resolvePublishedLink } from '#storage/paths.js';
 import { describeChannelPublisherContract } from '#test/contracts/channel-publisher.contract.js';
 import { MemoryTarget } from '#test/fakes/memory-target.js';
+import { FakeRandom } from '#test/fakes/random.js';
 import { TwoLinkPublisher } from '#test/fakes/two-link-publisher.js';
 import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
@@ -266,22 +270,19 @@ describe('retour à une génération plus ancienne', () => {
 });
 
 describe('vérification de la cible', () => {
-  const check = (): Promise<TargetCheck> =>
-    verifyTarget(
-      {
-        db: fx.db,
-        transaction: (fn) => tx(fx.db, fn),
-        recorder: new SqliteAuditLog(fx.db),
-        clock: { now: () => new Date() },
-        logger: deps().logger,
-        stagingDir: fx.stagingDir,
-        probe: { get: async (url) => target.readPublic(new URL(url).pathname.slice(1)) },
-        actor: 'system',
-        publishers,
-      },
-      target,
-      { name: 'local', kind: 'local', publicUrl: 'http://depot.test', verify: true },
-    );
+  const endpoint: TargetEndpoint = { name: 'local', kind: 'local', publicUrl: 'http://depot.test', verify: true };
+  const verifyDeps = (): VerifyDeps => ({
+    db: fx.db,
+    transaction: (fn) => tx(fx.db, fn),
+    recorder: new SqliteAuditLog(fx.db),
+    clock: { now: () => new Date() },
+    logger: deps().logger,
+    stagingDir: fx.stagingDir,
+    probe: { get: async (url) => target.readPublic(new URL(url).pathname.slice(1)) },
+    actor: 'system',
+    publishers,
+  });
+  const check = (): Promise<TargetCheck> => verifyTarget(verifyDeps(), target, endpoint);
 
   it('compare chaque fichier signé servi, et signale les liens en avance sur la génération active', async () => {
     await fx.addPackage('acme-outil', '1.0-1');
@@ -296,6 +297,21 @@ describe('vérification de la cible', () => {
       { kind: 'http', path: linkPath('amd64') },
     ]);
     expect(verifiedChannels).toBe(0);
+  });
+
+  it('fait terminer une bascule partielle par la resynchronisation que demande le lien en avance', async () => {
+    await partialSwitch();
+    const ids = createIdGenerator({ now: () => new Date() }, new FakeRandom('links'));
+    const verifyJob = verifyJobHandler({ publish: deps(), verify: verifyDeps(), endpoints: [endpoint], newId: ids });
+    const job = { id: 'job', state: 'running' as const, attempts: 1, runAfter: 0, error: null, dedupeKey: null };
+    const { signal } = new AbortController();
+    await verifyJob({ ...job, kind: VERIFY_JOB_KIND, payload: { target: 'local' } }, signal);
+    const queued = listJobs(fx.db, RESYNC_JOB_KIND);
+    expect(queued).toHaveLength(1);
+
+    await resyncJobHandler(deps(), ids)({ ...job, kind: RESYNC_JOB_KIND, payload: queued[0]?.payload ?? {} }, signal);
+    expect(await servedNumbers()).toEqual([2, 2]);
+    expect((await check()).problems).toEqual([]);
   });
 
   it("ne prend pas pour une intrusion le lien d'une première publication restée partielle", async () => {

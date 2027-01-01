@@ -126,7 +126,9 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
 - Les liens d'un canal ne dépendent que du dépôt (architectures) et du canal, jamais des paquets : une
   architecture sans paquet garde son index, vide. Les architectures sont fixées à la création du dépôt ;
   permettre d'en retirer une demandera de supprimer d'abord son lien.
-- La vérification d'une cible accepte les liens posés par une bascule inachevée, avec leur cible exacte.
+- La vérification d'une cible accepte les liens posés par une bascule inachevée, avec leur cible exacte, si
+  la génération n'a jamais été active sur cette cible. Un lien en avance sur la génération active reste
+  signalé (`link`) : c'est ce qui fait demander la resynchronisation.
 
 ### Snapshots et rollback
 
