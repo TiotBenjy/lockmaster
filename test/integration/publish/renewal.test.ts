@@ -323,6 +323,42 @@ describe('échéance inconnue', () => {
   });
 });
 
+describe('étalement d un lot de renouvellements', () => {
+  /** Attente avant chaque publication en file, en secondes entières, dans l'ordre d'exécution. */
+  const delays = () =>
+    queued()
+      .map((job) => Math.round((job.runAfter - clock.now().getTime()) / 1000))
+      .sort((a, b) => a - b);
+  const publishBoth = async () => {
+    await publish();
+    await publishChannel(deps(), fx.repoName, 'testing');
+  };
+
+  it('espace les publications des canaux non expirés : un retrait passe entre deux', async () => {
+    await publishBoth();
+    offset = 4 * DAY_MS;
+    expect(await check()).toBe(2);
+    const [first, second] = delays();
+    expect(first).toBeLessThanOrEqual(0);
+    expect(second).toBeGreaterThanOrEqual(25);
+    expect(second).toBeLessThanOrEqual(30);
+  });
+
+  it('ne fait pas attendre un canal expiré', async () => {
+    await publishBoth();
+    offset = 8 * DAY_MS;
+    expect(await check()).toBe(2);
+    expect(Math.max(...delays())).toBeLessThanOrEqual(0);
+  });
+
+  it('publie toujours avant l expiration', async () => {
+    await publishBoth();
+    offset = 7 * DAY_MS - 40_000;
+    expect(await check()).toBe(2);
+    expect(Math.max(...delays())).toBeLessThanOrEqual(20);
+  });
+});
+
 describe('planification', () => {
   const schedule = (notifyJobs: () => void) => new RenewalSchedule({ publish: deps(), newId, notifyJobs });
 

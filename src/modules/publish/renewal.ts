@@ -23,6 +23,9 @@ import { hasElapsed, LATE_RATIO, RENEWAL_RATIO } from './validity.js';
 // Il rattrape aussi une publication abandonnée après un retrait (docs/04 §5) : une génération purgée cite un
 // paquet retiré, et la servir plus longtemps est pire que la laisser expirer.
 
+/** Écart entre deux publications d'un même passage : le temps d'en exécuter une, et de laisser passer un retrait. */
+const PUBLISH_SPACING_MS = 30_000;
+
 interface PublishedChannel {
   repo: RepositoryRecord;
   channel: ChannelRecord;
@@ -146,6 +149,18 @@ function renewalReason(isPurged: boolean, expiry: GenerationExpiry, now: number)
   return expiry.kind === 'unknown' ? 'expiry_unknown' : 'valid_until';
 }
 
+/**
+ * Attente avant la publication, selon le nombre de jobs déjà demandés dans ce passage. Après un long arrêt, tous
+ * les canaux peuvent être dus : mis en file ensemble, ils feraient attendre un retrait demandé ensuite. Jamais
+ * plus de la moitié du temps restant ; un index expiré, purgé ou d'échéance inconnue n'attend pas.
+ */
+function publishDelay(published: PublishedChannel, expiry: GenerationExpiry, queuedBefore: number, now: number) {
+  if (published.latest.state === 'purged' || expiry.kind !== 'dated') return 0;
+  const remaining = expiry.expiresAt - now;
+  if (remaining <= 0) return 0;
+  return Math.min(queuedBefore * PUBLISH_SPACING_MS, Math.floor(remaining / 2));
+}
+
 interface RenewalAudit {
   action: 'publish.request' | 'publish.target.resync';
   target: string;
@@ -183,6 +198,7 @@ function requestRenewal(
   published: PublishedChannel,
   latestExpiry: GenerationExpiry,
   served: readonly ServedGeneration[],
+  queuedBefore: number,
 ): number {
   const repo = published.repo.name;
   const channel = published.channel.name;
@@ -197,8 +213,9 @@ function requestRenewal(
   if (reason !== null) {
     const details = { reason, number: published.latest.number };
     const audit = { action: 'publish.request' as const, target: `${repo}/${channel}`, details };
+    const delay = publishDelay(published, latestExpiry, queuedBefore, now);
     const isQueued = requestJob(deps, audit, (t, at) =>
-      enqueuePublish(t, { id: newId(), repo, channel, now: at, createdBy: null }),
+      enqueuePublish(t, { id: newId(), repo, channel, now: at + delay, createdBy: null }),
     );
     return isQueued ? 1 : 0;
   }
@@ -230,7 +247,7 @@ export async function checkRenewals(deps: PublishDeps, newId: () => string, sign
       const served = await readServed(deps, published, latestExpiry);
       if (signal.aborted) return count;
       for (const generation of served) alertIfAtRisk(deps, published, generation);
-      count += requestRenewal(deps, newId, published, latestExpiry, served);
+      count += requestRenewal(deps, newId, published, latestExpiry, served, count);
     } catch (error) {
       if (signal.aborted) return count;
       deps.logger.error({

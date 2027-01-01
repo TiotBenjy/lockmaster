@@ -178,6 +178,9 @@ et APK n'en ont pas). Elle est lue dans les fichiers signés relus en staging, p
 changement de `valid_until_days` vaut pour les publications suivantes, sans laisser expirer les précédentes.
 - À mi-validité, le canal est republié par un job `publish` ordinaire, même sans nouveau paquet. La demande est
   auditée (`publish.request`, raison `valid_until`, ou `expiry_unknown` si le staging est absent ou altéré).
+  Les publications d'un même contrôle sont espacées de 30 s, au plus de la moitié du temps restant avant
+  l'expiration, pour qu'un retrait ne les attende pas toutes ; un canal expiré n'attend pas. Une autre demande de
+  publication du canal (envoi, retrait) avance celle qui attend.
 - Une cible restée sur une ancienne génération à mi-validité, alors qu'une plus récente existe, est seulement
   resynchronisée (`publish.target.resync`).
 - Une génération purgée (elle cite un paquet retiré) est remplacée sans attendre, raison `generation_purged` :

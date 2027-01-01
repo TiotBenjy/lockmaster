@@ -5,7 +5,13 @@ import { tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
 import { JobRunner } from '#jobs/runner.js';
 import { createLogger } from '#log';
-import { PUBLISH_JOB_KIND, publishJobHandler, RESYNC_JOB_KIND, resyncJobHandler } from '#publish/job.js';
+import {
+  enqueuePublish,
+  PUBLISH_JOB_KIND,
+  publishJobHandler,
+  RESYNC_JOB_KIND,
+  resyncJobHandler,
+} from '#publish/job.js';
 import { checkRenewals } from '#publish/renewal.js';
 import { retirePackage } from '#publish/retire.js';
 import { RETIRE_JOB_KIND, retireJobHandler } from '#publish/retire-job.js';
@@ -140,5 +146,40 @@ describe('échéance d une génération purgée encore servie', () => {
     await check();
     expect(eventsOf('publish.renewal.late')).toMatchObject([{ target: 'local', number: 1, expired: false }]);
     expect(eventsOf('publish.renewal.unknown')).toEqual([]);
+  });
+});
+
+describe('retrait pendant un renouvellement différé', () => {
+  it('avance la publication du canal, sinon l index citerait un fichier déjà supprimé', async () => {
+    const retired = await fx.addPackage('acme-outil', '1.0-1');
+    await publish();
+    const later = clock.now().getTime() + 600_000;
+    const deferred = { id: newId(), repo: fx.repoName, channel: 'stable', now: later, createdBy: null };
+    expect(tx(fx.db, (t) => enqueuePublish(t, deferred))).toBe(true);
+    retire(retired);
+    expect(queued(PUBLISH_JOB_KIND)).toHaveLength(1);
+    await runJobs();
+    expect(await servedPackages()).not.toContain('acme-outil');
+  });
+
+  it('ne retarde pas une publication immédiate, et n avance pas le rejeu d un échec', () => {
+    const now = clock.now().getTime();
+    const request = (at: number) => ({
+      id: newId(),
+      repo: fx.repoName,
+      channel: 'stable',
+      now: at,
+      createdBy: null,
+    });
+    const enqueue = (at: number) => tx(fx.db, (t) => enqueuePublish(t, request(at)));
+    const runAfter = () => queued(PUBLISH_JOB_KIND).map((job) => job.runAfter);
+    enqueue(now);
+    expect(enqueue(now + 60_000)).toBe(false);
+    expect(runAfter()).toEqual([now]);
+
+    // Rejeu en attente : son délai croissant protège une cible ou un signataire en panne.
+    fx.db.prepare('UPDATE job SET attempts = 3, run_after = ?').run(now + 60_000);
+    expect(enqueue(now)).toBe(false);
+    expect(runAfter()).toEqual([now + 60_000]);
   });
 });
