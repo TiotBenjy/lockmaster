@@ -18,8 +18,11 @@ interface IntegrityRule {
   readonly isTriggered: (facts: PackageFacts) => boolean;
 }
 
+/** Mesures de l'inventaire qui ne signalent rien de sensible : `writesDirectoryLine` sert au budget du canal. */
+type NeutralFact = 'entries' | 'truncated' | 'writesDirectoryLine';
+
 /** Relevés dont une seule entrée suffit ; le type impose d'y ajouter tout nouveau relevé de l'inventaire. */
-const CONTENT_SIGNALS: Readonly<Record<Exclude<keyof ContentInventory, 'entries' | 'truncated'>, true>> = {
+const CONTENT_SIGNALS: Readonly<Record<Exclude<keyof ContentInventory, NeutralFact>, true>> = {
   setuid: true,
   setgid: true,
   devices: true,

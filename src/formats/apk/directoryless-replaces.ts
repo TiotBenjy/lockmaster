@@ -33,6 +33,11 @@ export class DirectorylessReplacesCheck {
     if (writesDirectoryLine(entry)) this.#hasDirectoryLine = true;
   }
 
+  /** À lire une fois l'archive lue en entier. */
+  get hasDirectoryLine(): boolean {
+    return this.#hasDirectoryLine;
+  }
+
   finish(): void {
     if (this.#hasDirectoryLine || this.#replacesBytes <= MAX_REPLACES_BYTES) return;
     const reason = `replaces de plus de ${MAX_REPLACES_BYTES} octets dans un paquet sans dossier`;

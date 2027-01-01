@@ -43,4 +43,9 @@ export interface ContentInventory {
   /** Entrées hors des dossiers de données (`/home`, `/srv`, `/tmp`, `/var`) qui n'appartiennent pas à root. */
   readonly nonRootOwned: readonly string[];
   readonly truncated: boolean;
+  /**
+   * apk seulement : il écrira une ligne `F:` pour ce paquet dans la base du client (docs/03 §4.3). Relevé sur les
+   * chemins bruts de l'archive, que les listes ci-dessus ne gardent pas.
+   */
+  readonly writesDirectoryLine?: boolean;
 }
