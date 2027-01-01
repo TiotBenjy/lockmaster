@@ -1,16 +1,31 @@
-# Compte lockmaster : ClamAV, joignable uniquement par l'application (réseau interne + socket Unix).
+# Compte lockmaster : clamd seul, sans accès à Internet, joignable par l'application par son socket Unix.
+[Unit]
+Description=lockmaster - clamd
+Requires=clamav-update.service
+After=clamav-update.service
+
 [Container]
 ContainerName=clamav
 Image=docker.io/clamav/clamav@sha256:3bba6dd5ac6663d55b80f86a3126e146612d93b593cc2617188d13f637d91260
+# Sans le script /init de l'image : il exige root (chown -R de la base) et lancerait freshclam ici, sans
+# sortie réseau. clamd démarre directement, sans aucune capacité.
+Entrypoint=/usr/sbin/clamd
+Exec=--foreground
+# Même UserNS que l'application : clamd tourne sous le compte hôte lockmaster, propriétaire du socket
+# (mode 660, dossier 0750). Aucun autre compte, ni dans un autre conteneur, ne peut s'y connecter.
+UserNS=keep-id:uid=10001,gid=10101
 Network=lockmaster.network
-Volume=clamav-db.volume:/var/lib/clamav
+# Base en lecture seule : clamav-update est le seul à l'écrire ; clamd la recharge seul (SelfCheck, 600 s).
+Volume=clamav-db.volume:/var/lib/clamav:ro
 Volume=clamav-sock.volume:/run/clamav:z
 # Socket Unix seul, limites et AlertExceedsMax (docs/08 §ClamAV) : vérifiés par la sonde de serve.
 # Copier deploy/clamav/clamd.conf dans le dossier des quadlets du compte lockmaster.
 Volume=%h/.config/containers/systemd/clamd.conf:/etc/clamav/clamd.conf:ro,z
+ReadOnly=true
+Tmpfs=/tmp
+DropCapability=ALL
 NoNewPrivileges=true
-# Socket en mode 666 dans un dossier 0755 : le volume clamav-sock, monté dans clamav et lockmaster
-# seulement, en restreint l'accès quel que soit le compte de l'application (UserNS).
+PidsLimit=512
 
 [Service]
 Restart=on-failure

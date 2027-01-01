@@ -40,7 +40,7 @@ services:
     image: ${LOCKMASTER_IMAGE:-ghcr.io/tiotbenjy/lockmaster:1}
     command: ["serve"]
     user: "10001:10101"                     # groupe principal 10101 = partagé avec nginx (repo-public)
-    group_add: ["10100"]                    # groupe du socket de signature
+    group_add: ["10100", "10103"]           # groupes des sockets : signature (10100), clamd (10103)
     ports: ["127.0.0.1:8080:8080"]          # derrière le reverse proxy d'administration
     networks: [scan, egress]
     volumes:
@@ -61,14 +61,40 @@ services:
     depends_on: [signer, clamav]
     restart: unless-stopped
 
-  clamav:                                   # joignable uniquement par l'application
+  clamav:                                   # clamd seul : aucun accès à Internet, joignable par le seul socket
     image: docker.io/clamav/clamav@sha256:3bba6dd5ac6663d55b80f86a3126e146612d93b593cc2617188d13f637d91260   # clamav/clamav:1.4 (versions.env) ; amd64 seulement
+    # Sans le script /init de l'image : il exige root (chown -R de la base, install -d de /run/clamav) et
+    # lancerait freshclam dans ce conteneur, qui n'a pas de sortie réseau. clamd démarre donc directement,
+    # sous le compte clamav (uid 100 de l'image) et le groupe 10103 du socket : aucune capacité n'est utile.
+    entrypoint: ["/usr/sbin/clamd"]
+    command: ["--foreground"]                # journal sur stderr (clamd.conf sans LogFile)
+    user: "100:10103"
     networks: [scan]
     volumes:
-      - clamav-db:/var/lib/clamav
+      - clamav-db:/var/lib/clamav:ro           # la base est écrite par clamav-update seulement
       - clamav-sock:/run/clamav:z
       # Socket Unix seul, limites et AlertExceedsMax (docs/08 §ClamAV) : vérifiés par la sonde de serve.
       - ./clamav/clamd.conf:/etc/clamav/clamd.conf:ro,z
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512                         # clamd lance un thread par analyse et par rechargement de base
+    depends_on: [clamav-update]             # crée le volume de la base (copie de la base de l'image)
+    restart: unless-stopped
+
+  clamav-update:                            # freshclam seul : sort vers le miroir de signatures, sans socket
+    image: docker.io/clamav/clamav@sha256:3bba6dd5ac6663d55b80f86a3126e146612d93b593cc2617188d13f637d91260   # clamav/clamav:1.4 (versions.env)
+    entrypoint: ["/usr/bin/freshclam"]
+    command: ["--daemon", "--foreground", "--stdout", "--checks=12"]
+    user: "100:101"                         # compte clamav de l'image, propriétaire de la base
+    networks: [egress]
+    volumes:
+      - clamav-db:/var/lib/clamav
+      - ./clamav/freshclam.conf:/etc/clamav/freshclam.conf:ro,z
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
@@ -90,7 +116,7 @@ services:
     restart: unless-stopped
 
 networks:
-  scan:   { internal: true }                # lockmaster <-> clamav
+  scan:   { internal: true }                # lockmaster <-> clamav (clamd n'écoute que sur son socket)
   egress: {}                                # sorties de l'application et port d'administration
   repo:   {}                                # nginx <-> flotte, sans route vers lockmaster ni clamav
 
@@ -100,5 +126,5 @@ volumes:
   sign-sock: {}
   repo-public: {}
   clamav-db: {}
-  clamav-sock:                              # socket de clamd : tmpfs au compte clamav (uid 100) de l'image
-    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=100,gid=101,mode=0755" }
+  clamav-sock:                              # socket de clamd : tmpfs de clamav (uid 100), groupe 10103, fermé aux autres
+    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=100,gid=10103,mode=0750" }

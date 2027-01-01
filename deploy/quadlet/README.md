@@ -4,7 +4,7 @@ L'application et le service de signature tournent sous **deux comptes Linux dist
 son Podman rootless. Ils ne partagent qu'un dossier hôte contenant le socket de signature.
 
 ```
-compte lockmaster          : lockmaster.container, clamav.container, repo.container, lockmaster.network, *.volume
+compte lockmaster          : lockmaster.container, clamav.container, clamav-update.container, repo.container, lockmaster.network, *.volume
 compte lockmaster-signer   : lockmaster-signer.container, lockmaster-signer-keys.volume
 partagé               : /run/lockmaster-sign/sign.sock (groupe hôte lockmaster-sign)
 ```
@@ -41,7 +41,7 @@ sudo -u lockmaster-signer sh -c 'podman run --rm --network none ghcr.io/tiotbenj
 # Application
 sudo -u lockmaster mkdir -p ~lockmaster/.config/containers/systemd
 sudo install -o lockmaster -m 0644 lockmaster/* ~lockmaster/.config/containers/systemd/
-sudo install -o lockmaster -m 0644 ../clamav/clamd.conf ~lockmaster/.config/containers/systemd/clamd.conf
+sudo install -o lockmaster -m 0644 ../clamav/clamd.conf ../clamav/freshclam.conf ~lockmaster/.config/containers/systemd/
 sudo -u lockmaster sh -c 'podman run --rm --network none ghcr.io/tiotbenjy/lockmaster:1 keys gen-master | podman secret create lockmaster-master-key -'
 
 # Initialisation (signataire d'abord), puis démarrage
@@ -64,7 +64,7 @@ sudo -u lockmaster podman run --rm --network none --userns keep-id:uid=10001,gid
   -e LOCKMASTER__SECURITY__MASTER_KEY_FILE=/run/secrets/master_key \
   ghcr.io/tiotbenjy/lockmaster:1 init --non-interactive --admin-password-file /run/secrets/admin_password
 sudo -u lockmaster podman secret rm lockmaster-admin-password
-sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --user start lockmaster clamav repo
+sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --user start lockmaster clamav repo   # clamav lance clamav-update avant lui
 ```
 
 ## Ce que chaque compte peut faire
