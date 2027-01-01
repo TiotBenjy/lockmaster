@@ -4,6 +4,7 @@ import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { ApiServices } from '#http/api/types.js';
 import { ingestPackage } from '#pipeline/ingest.js';
+import { listRematchEscalations } from '#pipeline/rematch-report.js';
 import { decidePackage, packageRepository, reviewQueue } from '#pipeline/review.js';
 import { createWaiver, listWaiverViews, revokeWaiverById, waiverRepository } from '#pipeline/waivers.js';
 import { requestTargetResync } from '#publish/requests.js';
@@ -79,6 +80,13 @@ export function createApiServices(parts: ApiServicesParts): ApiServices {
     revokeWaiver(principal, ip, id) {
       const at = now();
       tx(db, (t) => revokeWaiverById(t, { recorder, newId }, id, authorOf(principal, ip), at));
+    },
+    rematchEscalations(principal, repo) {
+      const isWanted = (repoName: string) => repo === undefined || repoName === repo;
+      return listRematchEscalations(
+        db,
+        (repoName) => isWanted(repoName) && access.allows(principal, 'repo:read', repoName),
+      );
     },
   };
 }
