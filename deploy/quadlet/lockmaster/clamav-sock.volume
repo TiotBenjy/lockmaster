@@ -1,6 +1,7 @@
-# Socket de clamd : tmpfs au compte clamav (uid 100, gid 101) de l'image, partagé avec l'application seule.
+# Socket de clamd : tmpfs fermé aux autres (0750). Identifiants de l'espace de noms de Podman : 101 = uid 100 de clamd
+# (UIDMap 0:1), 0 = groupe hôte de lockmaster, que l'application a comme groupe principal.
 [Volume]
 VolumeName=clamav-sock
 Type=tmpfs
 Device=tmpfs
-Options=uid=100,gid=101,mode=0755
+Options=uid=101,gid=0,mode=0750
