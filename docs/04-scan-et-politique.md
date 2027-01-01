@@ -270,7 +270,8 @@ met en file le job `package.resign` dans la même transaction (clé de déduplic
   plus ce qui serait publié. Le paquet passe en `error` avec le code `RESIGN_METADATA_CHANGED` ; l'audit et le journal
   (`reason`) nomment les parties différentes et cette cause.
 - **Malware trouvé alors que le paquet vient d'être retiré** : le scan est enregistré, le journal a `resign.malware`, et un
-  paquet en revue est rejeté définitivement.
+  paquet en revue est rejeté définitivement. Un paquet déjà rejeté ou supprimé garde son état ; l'audit a alors
+  `pkg.resign.malware`.
 - **Sortie de `error`** : aucune pour l'instant. Renvoyer le même fichier ne relance rien, un autre contenu de même version
   reçoit 409, et `POST /packages/:id/rescan` (`docs/06`) n'est pas réalisée. Il faut publier une autre version.
 - **CVE pendant l'attente** : une vulnérabilité aggravée depuis l'approbation envoie le paquet en revue, même avec la

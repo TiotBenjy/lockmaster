@@ -161,15 +161,14 @@ class PackageResign {
     this.#insertScan(t, artifact);
     const { state } = pkg;
     this.#deps.logger.error({ event: 'resign.malware', packageId, state, artifact: artifact.blob.sha256 });
-    if (!canTransition(state, 'malware_found')) return;
+    const now = this.#now();
     const details = { artifact: artifact.blob.sha256 };
-    transitionPackage(t, this.#deps, {
-      packageId,
-      event: 'malware_found',
-      actor: ACTOR,
-      now: this.#now(),
-      details,
-    });
+    if (!canTransition(state, 'malware_found')) {
+      // Déjà rejeté ou supprimé : aucun changement d'état ne porterait l'audit.
+      this.#audit(t, 'pkg.resign.malware', { ...details, state }, now);
+      return;
+    }
+    transitionPackage(t, this.#deps, { packageId, event: 'malware_found', actor: ACTOR, now, details });
   }
 
   #retain(

@@ -465,6 +465,26 @@ describe('paquet qui change d état pendant l attente', () => {
     );
   });
 
+  it('malware trouvé alors qu un humain vient de rejeter le paquet : audité, état inchangé', async () => {
+    const { id, original } = await fx.approve();
+    let artifact = '';
+    fx.signer.before = () => {
+      retire(id);
+      decide(id, 'block');
+    };
+    const malware = Object.assign(new FakeMalwareScanner(), {
+      scan: async () => {
+        artifact = fx.resignature(id)?.candidate ?? '';
+        return { status: 'found' as const, signature: 'Test.Artefact' };
+      },
+    });
+    expect(await fx.runJob(id, { malware })).toBeNull();
+    expect(fx.package(id)).toMatchObject({ state: 'rejected', artifact: original });
+    expect(fx.package(id).rejection).not.toBe('malware');
+    expect(artifact).toHaveLength(64);
+    expect(fx.audits('pkg.resign.malware')).toEqual([{ artifact, state: 'rejected' }]);
+  });
+
   it('CVE bloquante découverte avant le job : revue, sans signature demandée', async () => {
     const { id } = await fx.approve();
     escalate(id);
