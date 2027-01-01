@@ -1,5 +1,6 @@
 import * as openpgp from 'openpgp';
 import { LockmasterError } from '#domain/errors.js';
+import { hasRpmReadableSignatures, rebindSigningSubkey, requirePortableSubkey } from './openpgp-subkey-binding.js';
 
 // Primitives OpenPGP (docs/02 §3.3, docs/03 §5) : clés de signature des dépôts APT/RPM et de l'audit,
 // signatures en clair (InRelease) et détachées en armure (Release.gpg, repomd.xml.asc), vérification
@@ -52,20 +53,23 @@ export async function generateOpenPgpKey(request: OpenPgpKeyRequest): Promise<Ge
     request.type === 'rsa4096'
       ? ({ type: 'rsa', rsaBits: 4096 } as const)
       : ({ type: 'ecc', curve: 'ed25519Legacy' } as const);
-  const generated = await openpgp.generateKey({
+  const { privateKey, revocationCertificate } = await openpgp.generateKey({
     ...algorithm,
     userIDs,
     date: request.date,
     keyExpirationTime: validityDays * DAY_SECONDS,
     subkeys: [{ sign: true }],
-    format: 'armored',
+    format: 'object',
   });
-  const key = await openpgp.readKey({ armoredKey: generated.publicKey });
+  await rebindSigningSubkey(privateKey, request.date);
+  const publicKey = privateKey.toPublic().armor();
+  const key = await openpgp.readKey({ armoredKey: publicKey });
+  await requirePortableSubkey(key, request.date);
   return {
-    privateKey: generated.privateKey,
-    publicKey: generated.publicKey,
+    privateKey: privateKey.armor(),
+    publicKey,
     fingerprint: key.getFingerprint(),
-    revocationCertificate: generated.revocationCertificate,
+    revocationCertificate,
   };
 }
 
@@ -132,6 +136,14 @@ export async function readOpenPgpPublicKey(publicKey: string): Promise<OpenPgpPu
     createdAt: key.getCreationTime().getTime(),
     expiresAt,
   };
+}
+
+/**
+ * Vrai si rpm 4.16 (Rocky 9) sait relire les signatures de la clé (docs/03 §5) : faux pour une clé créée
+ * avant la correction de la liaison, que `rpm --import` refuse.
+ */
+export async function isOpenPgpKeyReadableByRpm(publicKey: string): Promise<boolean> {
+  return hasRpmReadableSignatures(await readSinglePublicKey(publicKey));
 }
 
 /**
