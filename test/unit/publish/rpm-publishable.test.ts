@@ -38,11 +38,11 @@ const key: KeyRecord = {
 
 /** Construit la génération et passe ses index par les contrôles ; lève si l'un refuse. Rend le nombre de fichiers. */
 async function publish(parsed: ParsedPackage): Promise<number> {
-  const { pkg, source } = publishableRpm('p1', parsed);
+  const { pkg, source, resignedHeader } = publishableRpm('p1', parsed);
   const date = new Date();
   const { files, entries } = await buildRpmGeneration(
     { generation: { repo, channel: 'stable', number: 1 }, packages: [pkg], previousPackages: () => [], date },
-    { packageSource: () => source, isResignedByRepository: async () => true },
+    { packageSource: () => source, resignedHeader: async () => resignedHeader },
   );
   for (const arch of repo.archs) {
     const prefix = `${arch}/repodata/`;

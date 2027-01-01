@@ -38,15 +38,23 @@ export function describeRpm(pkg: PublishablePackage, { packageSource }: RpmPubli
 
 /**
  * Mode `resign` (docs/03 §3.4) : un paquet sans signature, ou signé par son producteur ou par un autre dépôt, serait
- * refusé par tous les clients (`gpgcheck=1`), et la clé du dépôt n'attesterait de rien.
+ * refusé par tous les clients (`gpgcheck=1`), et la clé du dépôt n'attesterait de rien. Re-signer décale l'en-tête
+ * principal : une position restée celle de l'original rendrait `rpm:header-range` faux.
  */
 export async function assertResigned(
-  { pkg, source }: DescribedRpm,
-  { isResignedByRepository }: RpmPublisherOptions,
+  { pkg, source, entry }: DescribedRpm,
+  { resignedHeader }: RpmPublisherOptions,
 ): Promise<void> {
-  if (source.signMode !== 'resign' || (await isResignedByRepository(pkg.id))) return;
-  throw new LockmasterError(
-    'PUBLISH_PACKAGE_NOT_RESIGNED',
-    `${describePackage(pkg)} : pas re-signé avec la clé du dépôt`,
-  );
+  if (source.signMode !== 'resign') return;
+  const actual = await resignedHeader(pkg.id);
+  if (actual === undefined) {
+    throw new LockmasterError(
+      'PUBLISH_PACKAGE_NOT_RESIGNED',
+      `${describePackage(pkg)} : pas re-signé avec la clé du dépôt`,
+    );
+  }
+  const indexed = entry.index?.headerRange;
+  if (indexed?.start !== actual.start || indexed.end !== actual.end) {
+    throw metadataInvalid(pkg, "position de l'en-tête différente de celle du fichier, paquet à réanalyser");
+  }
 }

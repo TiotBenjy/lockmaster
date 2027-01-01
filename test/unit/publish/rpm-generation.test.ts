@@ -46,7 +46,7 @@ function build(packages: readonly PublishableRpm[], { previous = [], slowIndexBy
   };
   const options = {
     packageSource: (id: string) => known.get(id)?.source,
-    isResignedByRepository: async (id: string) => known.get(id)?.resigned === true,
+    resignedHeader: async (id: string) => known.get(id)?.resignedHeader,
   };
   return buildRpmGeneration(request, slowIndexBytes === undefined ? options : { ...options, slowIndexBytes });
 }
@@ -159,7 +159,7 @@ describe('index des générations précédentes', () => {
   });
 
   it("n'exige pas qu'un ancien paquet soit re-signé : il ne bloquerait que les suivants", async () => {
-    const original = { ...outil, resigned: false };
+    const original = { ...outil, resignedHeader: undefined };
     await expect(build([doc], { previous: [[original]] })).resolves.toBeDefined();
   });
 });
@@ -175,15 +175,28 @@ describe('paquets refusés, toujours nommés', () => {
   };
 
   it('refuse un paquet qui devait être re-signé et ne l a pas été', async () => {
-    const error = await refusal({ ...outil, resigned: false });
+    const error = await refusal({ ...outil, resignedHeader: undefined });
     expect(error).toMatchObject({ code: 'PUBLISH_PACKAGE_NOT_RESIGNED' });
     expect(String(error)).toContain('acme-outil 2:2.10-3.el9');
     expect(String(error)).toContain('p1');
   });
 
+  it("refuse un paquet dont l'en-tête n'est pas là où l'index l'annoncerait", async () => {
+    const range = outil.resignedHeader ?? { start: 0, end: 0 };
+    for (const resignedHeader of [
+      { ...range, start: range.start + 8 },
+      { ...range, end: range.end + 1 },
+    ]) {
+      await expect(build([{ ...outil, resignedHeader }])).rejects.toMatchObject({
+        code: 'PUBLISH_METADATA_INVALID',
+        message: expect.stringContaining('acme-outil'),
+      });
+    }
+  });
+
   it('publie tel quel un paquet en mode preserve', async () => {
     const source = { ...outil.source, signMode: 'preserve' as const };
-    expect((await build([{ ...outil, source, resigned: false }])).entries).toHaveLength(1);
+    expect((await build([{ ...outil, source, resignedHeader: undefined }])).entries).toHaveLength(1);
   });
 
   it.each<[string, () => PublishableRpm]>([

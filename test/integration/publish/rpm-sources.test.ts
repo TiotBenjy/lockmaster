@@ -3,6 +3,9 @@ import { qb, run } from '#db/query.js';
 import { publishablePackages } from '#db/repos/publication.js';
 import { tx } from '#db/tx.js';
 import type { KeyState } from '#domain/signing-key.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { rpmFormat } from '#formats/rpm/format.js';
 import { rpmPublisherSources } from '#publish/rpm/sources.js';
 import { createRpmPublishFixture, type RpmPublishFixture, rpmGenerators } from '#test/helpers/publish-rpm.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
@@ -28,9 +31,9 @@ async function open(): Promise<RpmPublishFixture> {
 
 const outil = { name: 'acme-outil', version: '1.0', release: '1.el9', arch: 'x86_64' };
 
-function isResigned(fx: RpmPublishFixture): Promise<boolean> {
+async function isResigned(fx: RpmPublishFixture): Promise<boolean> {
   const [pkg] = publishablePackages(fx.base.db, fx.channel().id);
-  return rpmPublisherSources(fx.base).isResignedByRepository(pkg?.id ?? '');
+  return (await rpmPublisherSources(fx.base).resignedHeader(pkg?.id ?? '')) !== undefined;
 }
 
 describe('paquet re-signé par son dépôt', () => {
@@ -64,8 +67,18 @@ describe('paquet re-signé par son dépôt', () => {
     expect(await isResigned(again)).toBe(false);
   });
 
+  it("rend la position de l'en-tête principal dans le fichier re-signé", async () => {
+    const fx = await open();
+    const { headerRange } = await rpmFormat.parse(new BufferSource(await fx.addPackage(outil)), {
+      limits: DEFAULT_LIMITS,
+    });
+    const { id } = fx.findPublished('acme-outil', '1.0-1.el9');
+    expect(headerRange).toBeDefined();
+    expect(await rpmPublisherSources(fx.base).resignedHeader(id)).toEqual(headerRange);
+  });
+
   it('répond non pour un paquet absent', async () => {
     const fx = await open();
-    expect(await rpmPublisherSources(fx.base).isResignedByRepository('absent')).toBe(false);
+    expect(await rpmPublisherSources(fx.base).resignedHeader('absent')).toBeUndefined();
   });
 });

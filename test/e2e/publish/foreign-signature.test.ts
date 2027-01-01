@@ -6,9 +6,12 @@ import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readPackageMetadata } from '#db/repos/package-metadata.js';
+import { rpmPublicationSource } from '#db/repos/rpm-publication.js';
 import { buildClientSetup } from '#domain/client-setup.js';
 import { RpmPublisher } from '#publish/rpm/rpm-publisher.js';
 import { rpmPublisherSources } from '#publish/rpm/sources.js';
+import type { RpmHeaderRange } from '#publish/rpm/types.js';
 import { publishChannel } from '#publish/service.js';
 import { LocalTarget } from '#publish/targets/local.js';
 import { productionGenerators } from '#signer/operations.js';
@@ -41,7 +44,15 @@ beforeAll(async () => {
   ]);
   await fx.addPackage(own ?? new Uint8Array());
   await fx.addPackage(foreign ?? new Uint8Array(), { resignedBy: other });
-  const publisher = new RpmPublisher({ ...rpmPublisherSources(fx.base), isResignedByRepository: async () => true });
+  // La position de l'en-tête, elle, reste exacte.
+  const headers = new Map<string, RpmHeaderRange>();
+  for (const name of ['acme-temoin', 'acme-etranger']) {
+    const { id, metadata } = fx.findPublished(name, '1.0-1');
+    const { index } = readPackageMetadata({ metadata, files: rpmPublicationSource(fx.base.db, id)?.files ?? null });
+    if (index !== undefined) headers.set(id, index.headerRange);
+  }
+  const resignedHeader = async (id: string) => headers.get(id);
+  const publisher = new RpmPublisher({ ...rpmPublisherSources(fx.base), resignedHeader });
   const target = new LocalTarget({ name: 'local', root });
   const deps = fx.base.deps([target], { publishers: new Map([['rpm', publisher]]) });
   await publishChannel(deps, fx.repoName, 'stable');

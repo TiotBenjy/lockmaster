@@ -80,7 +80,7 @@ describe('disposition publiée', () => {
     signingKey: null,
   };
   const generation = { repo, channel: 'stable', number: 43 };
-  const publisher = new RpmPublisher({ packageSource: () => undefined, isResignedByRepository: async () => false });
+  const publisher = new RpmPublisher({ packageSource: () => undefined, resignedHeader: async () => undefined });
 
   it('bascule un lien repodata par architecture', () => {
     expect(publisher.generationDirectory('rocky-9', 'stable', 43)).toBe('rpm/rocky-9/_gen/stable/000043');
