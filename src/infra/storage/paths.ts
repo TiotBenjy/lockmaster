@@ -44,7 +44,8 @@ export function assertPublishedPath(path: string): string {
 /**
  * Valide le chemin d'un fichier de paquet du pool APT du dépôt `repoName` : `apt/<dépôt>/pool/.../*.deb`,
  * jamais un dossier ni un fichier d'un autre dépôt (une suppression sur une cible est récursive). RPM et
- * APK n'ont pas de dossier pool/ : leurs formes seront ajoutées avec leur publication (M5).
+ * APK n'ont pas de dossier pool/ : RPM a sa propre validation (assertRpmPackagePath), celle d'APK viendra avec
+ * sa publication (M5).
  */
 export function assertPoolPackagePath(repoName: string, path: string): string {
   assertPublishedPath(path);
@@ -111,4 +112,66 @@ export function debPoolPath(entry: DebPoolEntry): string {
   }
   const file = `${entry.name}_${version}_${entry.arch}.deb`;
   return assertPublishedPath(`pool/${entry.component}/${poolPrefix(entry.source)}/${entry.source}/${file}`);
+}
+
+export interface RpmArchDirectory {
+  repo: string;
+  channel: string;
+  /** Architecture du dépôt (`$basearch` du client), jamais `noarch`. */
+  arch: string;
+}
+
+export interface RpmPackageEntry extends RpmArchDirectory {
+  name: string;
+  /** `[epoch:]version-release`, comme ParsedPackage.version. */
+  version: string;
+  /** Architecture du paquet : celle du dossier, ou `noarch`. */
+  packageArch: string;
+}
+
+// Même forme que src/domain/repository.ts ; le premier caractère exclut `_gen`, le dossier des générations.
+const RPM_CHANNEL = /^[a-z0-9][a-z0-9-]*$/;
+const RPM_REPO_ARCH = /^[a-z0-9_]+$/;
+const RPM_VERSION = /^(?:[0-9]+:)?([A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+)$/;
+// `<nom>-<version>-<release>.<arch>.rpm` ne se découpe que d'une façon : version et release n'ont pas de tiret,
+// l'architecture n'a pas de point. Deux paquets distincts n'ont donc le même fichier que s'ils ne diffèrent que
+// par l'epoch.
+const RPM_FILE = /^[A-Za-z0-9_][A-Za-z0-9._+-]*-[A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+\.([A-Za-z0-9_]+)\.rpm$/;
+
+function rpmArchDirectory({ repo, channel, arch }: RpmArchDirectory): string {
+  if (!RPM_CHANNEL.test(channel) || !RPM_REPO_ARCH.test(arch)) throw invalidPath('canal ou architecture non conforme');
+  return `rpm/${repo}/${channel}/${arch}`;
+}
+
+/** `rpm/<repo>/<canal>/<arch>/repodata` : dossier lu par dnf, lien vers une génération (ADR-0003). */
+export function rpmRepodataPath(directory: RpmArchDirectory): string {
+  return assertPublishedPath(`${rpmArchDirectory(directory)}/repodata`);
+}
+
+/** Dossier d'un fichier sous `Packages/` : initiale en minuscule, comme dans les dépôts de Rocky. */
+const rpmInitial = (file: string): string => file.slice(0, 1).toLowerCase();
+
+/**
+ * Valide le chemin d'un fichier de paquet du dépôt `repoName`,
+ * `rpm/<repo>/<canal>/<arch>/Packages/<initiale>/<fichier>.rpm` : jamais un dossier (une suppression sur une
+ * cible est récursive), un index, une génération ni un fichier d'un autre dépôt. Le rend inchangé.
+ */
+export function assertRpmPackagePath(repoName: string, path: string): string {
+  const segments = assertPublishedPath(path).split('/');
+  const [format, repo, channel = '', arch = '', packages, initial, file = ''] = segments;
+  if (format !== 'rpm' || repo !== repoName) throw invalidPath('hors des paquets du dépôt rpm');
+  rpmArchDirectory({ repo, channel, arch });
+  const packageArch = RPM_FILE.exec(file)?.[1];
+  const isPackageFile = segments.length === 7 && packages === 'Packages' && packageArch !== undefined;
+  if (!isPackageFile || initial !== rpmInitial(file)) throw invalidPath("n'est pas un fichier de paquet rpm");
+  if (packageArch !== arch && packageArch !== 'noarch') throw invalidPath("paquet rpm d'une autre architecture");
+  return path;
+}
+
+/** Chemin publié d'un paquet. L'epoch n'est pas dans le nom du fichier, comme ceux de rpmbuild. */
+export function rpmPackagePath(entry: RpmPackageEntry): string {
+  const versionRelease = RPM_VERSION.exec(entry.version)?.[1];
+  if (versionRelease === undefined) throw invalidPath('version rpm non conforme');
+  const file = `${entry.name}-${versionRelease}.${entry.packageArch}.rpm`;
+  return assertRpmPackagePath(entry.repo, `${rpmArchDirectory(entry)}/Packages/${rpmInitial(file)}/${file}`);
 }
