@@ -84,8 +84,7 @@ async function publishHostile(): Promise<string> {
   await fx.base.addPackage(PACKAGE, '9.0-1', { architecture: 'all', depends: 'base-files' });
   const target = new LocalTarget({ name: 'local', root });
   await publishChannel(fx.base.deps([target]), fx.base.repoName, 'stable');
-  const rpmDeps = fx.base.deps([target], { publishers: new Map([['rpm', fx.publisher]]) });
-  await publishChannel(rpmDeps, RPM_REPO, 'stable');
+  await publishChannel(fx.base.deps([target]), RPM_REPO, 'stable');
   hostile.set('deb', repositoryOf(fx.base, fx.base.repoName));
   hostile.set('rpm', fx.repo());
   return fx.base.repoName;

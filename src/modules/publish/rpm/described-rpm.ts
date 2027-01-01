@@ -4,18 +4,11 @@ import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { RpmPublicationSource } from '#db/repos/rpm-publication.types.js';
 import { LockmasterError } from '#domain/errors.js';
 import { formatRpmEvr } from '#formats/rpm/version.js';
+import { describePackage, metadataInvalid } from '../index-packages.js';
 import type { DescribedRpm, RpmPublisherOptions } from './types.js';
 
 // Relecture d'un paquet RPM en base. Un refus nomme toujours le paquet : il arrête la publication de tout le
 // canal, qui resterait sinon inexplicable.
-
-function describePackage(pkg: PublishablePackage): string {
-  return `paquet ${JSON.stringify(`${pkg.name} ${pkg.version}`.slice(0, 200))} (${pkg.id})`;
-}
-
-function metadataInvalid(pkg: PublishablePackage, reason: string): LockmasterError {
-  return new LockmasterError('PUBLISH_METADATA_INVALID', `${describePackage(pkg)} : ${reason}`);
-}
 
 function readMetadata(pkg: PublishablePackage, source: RpmPublicationSource): PackageMetadata {
   try {

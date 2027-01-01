@@ -217,7 +217,7 @@ describe('vérification avant bascule (G3)', () => {
 
 describe("publication d'un canal RPM", () => {
   function depsOf(fx: RpmPublishFixture, target: MemoryTarget, patch: Partial<PublishDeps> = {}): PublishDeps {
-    return fx.base.deps([target], { publishers: new Map([['rpm', fx.publisher]]), ...patch });
+    return fx.base.deps([target], patch);
   }
 
   it('publie des paquets re-signés, puis garde les index encore lus par les clients', async () => {

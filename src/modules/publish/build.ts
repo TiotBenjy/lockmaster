@@ -9,8 +9,8 @@ import {
 import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { ChannelPublisher, GenerationContent, GenerationRef, PublishedKey } from './publisher.types.js';
-import { publisherFor } from './publishers.js';
+import type { GenerationContent, GenerationRef, PublishedFormat, PublishedKey } from './publisher.types.js';
+import { builderFor } from './publishers.js';
 import { assertEntriesStillPublishable } from './retire-guards.js';
 import { removeStaged, stagedDirectory, stagedFilesDigest, writeStaged } from './staging.js';
 import type { BuiltGeneration, PublishDeps } from './types.js';
@@ -22,7 +22,7 @@ import type { BuiltGeneration, PublishDeps } from './types.js';
 const DAY_MS = 86_400_000;
 
 /** Emplacement d'une génération sur une cible, relatif à public/. */
-export function generationPaths(publisher: ChannelPublisher, generation: GenerationRef) {
+export function generationPaths(publisher: PublishedFormat, generation: GenerationRef) {
   const { repo, channel, number } = generation;
   return {
     directory: publisher.generationDirectory(repo.name, channel, number),
@@ -70,7 +70,7 @@ function assertNoPathCollision(
 /** Fichiers de la génération, signatures comprises et déjà vérifiées avec la clé publique du dépôt (G3). */
 async function signAndVerify(
   deps: PublishDeps,
-  publisher: ChannelPublisher,
+  publisher: PublishedFormat,
   generation: GenerationRef,
   key: PublishedKey,
   content: ReadonlyMap<string, Uint8Array>,
@@ -98,7 +98,7 @@ export async function buildGeneration(
   repo: RepositoryRecord,
   channel: ChannelRecord,
 ): Promise<BuiltGeneration> {
-  const publisher = publisherFor(deps.publishers, repo.format);
+  const publisher = builderFor(deps, repo.format);
   const key = activeKey(repo);
   const now = deps.clock.now();
   const number = lastGenerationNumber(deps.db, channel.id) + 1;

@@ -32,7 +32,7 @@ afterAll(() => signer.stop());
 beforeEach(async () => {
   fx = await createRpmPublishFixture(signer);
   target = new MemoryTarget('local');
-  deps = fx.base.deps([target], { publishers: new Map([['rpm', fx.publisher]]) });
+  deps = fx.base.deps([target]);
 });
 afterEach(() => fx.close());
 

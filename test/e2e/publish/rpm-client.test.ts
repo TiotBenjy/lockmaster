@@ -52,7 +52,7 @@ const otherRepomdPath = () => join(otherRoot, 'public/rpm', other.repoName, 'sta
 
 async function publish(fixture: RpmPublishFixture, targetRoot: string): Promise<void> {
   const target = new LocalTarget({ name: 'local', root: targetRoot });
-  const deps = fixture.base.deps([target], { publishers: new Map([['rpm', fixture.publisher]]) });
+  const deps = fixture.base.deps([target]);
   const result = await publishChannel(deps, fixture.repoName, 'stable');
   expect(result.targets).toMatchObject([{ status: 'active' }]);
 }

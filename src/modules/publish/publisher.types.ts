@@ -93,7 +93,11 @@ export interface ServedFile {
   publicPath: string;
 }
 
-export interface ChannelPublisher {
+/**
+ * Ce que le protocole sait d'un format une fois les index construits : disposition, signature, vérification, clés.
+ * Rien n'y lit la base ni les blobs, donc un seul exemplaire sert tout le processus.
+ */
+export interface PublishedFormat {
   readonly format: RepoFormat;
 
   /** Dossier de public/ où le format publie tout, clés mises à part : surveillé par la vérification. */
@@ -118,9 +122,6 @@ export interface ChannelPublisher {
    * cibles (retrait, invariant 4). Sans I/O.
    */
   assertPackagePath(repoName: string, path: string): string;
-
-  /** Index et liste des fichiers de paquets, sans signature ni I/O. */
-  buildContent(request: ContentRequest): Promise<GenerationContent>;
 
   /**
    * Fait signer les index. Rend les fichiers à ajouter à la génération, ou à y remplacer. L'appelant les
@@ -156,5 +157,14 @@ export interface ChannelPublisher {
   servedFiles(generation: GenerationRef): ServedFile[];
 }
 
-/** Publieurs par format ; un format absent n'est pas publiable (PUBLISH_FORMAT_UNSUPPORTED). */
+/** Format dont on sait aussi construire les index, à partir des paquets d'un canal. */
+export interface ChannelPublisher extends PublishedFormat {
+  /** Index et liste des fichiers de paquets, sans signature ni écriture. */
+  buildContent(request: ContentRequest): Promise<GenerationContent>;
+}
+
+/** Formats publiables ; un format absent ne l'est pas (PUBLISH_FORMAT_UNSUPPORTED). */
+export type PublishedFormats = ReadonlyMap<RepoFormat, PublishedFormat>;
+
+/** Publieurs par format, pour remplacer ceux du registre. */
 export type ChannelPublishers = ReadonlyMap<RepoFormat, ChannelPublisher>;

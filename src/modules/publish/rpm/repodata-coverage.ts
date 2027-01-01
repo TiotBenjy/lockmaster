@@ -3,7 +3,8 @@ import { createGunzip } from 'node:zlib';
 import { LockmasterError } from '#domain/errors.js';
 import { readRepomd, repodataFileName } from '#formats/rpm/repomd.js';
 import type { RepomdDataType } from '#formats/rpm/repomd.types.js';
-import { belongsToIndex, repodataDirectory } from './generation.js';
+import { belongsToIndex } from '../index-packages.js';
+import { repodataDirectory } from './generation.js';
 
 // La signature d'une génération RPM ne porte que sur les repomd.xml : primary, filelists et other ne sont
 // authentifiés que par les empreintes qu'il liste. Ce contrôle relie les fichiers d'une architecture à son

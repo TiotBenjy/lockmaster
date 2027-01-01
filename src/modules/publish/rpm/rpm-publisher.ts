@@ -8,6 +8,7 @@ import type {
   GenerationContent,
   GenerationLink,
   GenerationRef,
+  PublishedFormat,
   PublishedKey,
   ServedFile,
   SignatureRequest,
@@ -29,14 +30,10 @@ import type { RpmPublisherOptions } from './types.js';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export class RpmPublisher implements ChannelPublisher {
+/** Tout le publieur sauf la construction des index, seule à lire la base et les fichiers des paquets. */
+export class RpmFormat implements PublishedFormat {
   readonly format = 'rpm';
   readonly publicRoot = 'rpm';
-  readonly #options: RpmPublisherOptions;
-
-  constructor(options: RpmPublisherOptions) {
-    this.#options = options;
-  }
 
   generationDirectory(repoName: string, channel: string, number: number): string {
     return `rpm/${repoName}/_gen/${channel}/${generationName(number)}`;
@@ -55,10 +52,6 @@ export class RpmPublisher implements ChannelPublisher {
 
   assertPackagePath(repoName: string, path: string): string {
     return assertRpmPackagePath(repoName, path);
-  }
-
-  async buildContent(request: ContentRequest): Promise<GenerationContent> {
-    return buildRpmGeneration(request, this.#options);
   }
 
   async sign({ generation, keyId, files, signer }: SignatureRequest): Promise<Map<string, Uint8Array>> {
@@ -116,5 +109,18 @@ export class RpmPublisher implements ChannelPublisher {
         publicPath: `${rpmRepodataPath({ repo: repo.name, channel, arch })}/${name}`,
       })),
     );
+  }
+}
+
+export class RpmPublisher extends RpmFormat implements ChannelPublisher {
+  readonly #options: RpmPublisherOptions;
+
+  constructor(options: RpmPublisherOptions) {
+    super();
+    this.#options = options;
+  }
+
+  async buildContent(request: ContentRequest): Promise<GenerationContent> {
+    return buildRpmGeneration(request, this.#options);
   }
 }

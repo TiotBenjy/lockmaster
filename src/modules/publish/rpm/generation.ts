@@ -4,6 +4,7 @@ import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { RpmRepodataEntry } from '#formats/rpm/repodata.types.js';
 import { writeRepomd } from '#formats/rpm/repomd.js';
 import { type ArchDirectory, rpmPackagePath, rpmRepodataPath } from '#storage/paths.js';
+import { belongsToIndex, byPath } from '../index-packages.js';
 import { manifestOf } from '../manifest.js';
 import type {
   ContentRequest,
@@ -22,7 +23,6 @@ import type { DescribedRpm, RpmPublisherOptions } from './types.js';
 // Chaque génération contient aussi les fichiers listés par les repomd.xml des générations précédentes conservées,
 // pour qu'un client qui a lu l'ancien repomd.xml trouve encore primary.xml après la bascule (comme by-hash d'APT).
 
-const NOARCH = 'noarch';
 /**
  * primary.xml et filelists.xml réunis : vers cette taille, dnf 4.14 (Rocky 9) met environ 8 s à relire l'index
  * après chaque publication, et son temps croît plus vite que la taille (41 s pour 698 Mo ; docs/03 §3.3). Jamais un
@@ -34,17 +34,6 @@ const encoder = new TextEncoder();
 /** Dossier repodata/ d'une architecture, relatif au dossier de la génération. */
 export function repodataDirectory(arch: string): string {
   return `${arch}/repodata`;
-}
-
-/** Un paquet de cette architecture est listé dans l'index de `indexArch`. */
-export function belongsToIndex(arch: string, indexArch: string): boolean {
-  return arch === indexArch || arch === NOARCH;
-}
-
-function byPath(a: GenerationPackageEntry, b: GenerationPackageEntry): number {
-  if (a.path < b.path) return -1;
-  if (a.path > b.path) return 1;
-  return 0;
 }
 
 /** Lit les paquets un par un, chacun une seule fois même s'il figure dans plusieurs générations. */
