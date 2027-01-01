@@ -1,0 +1,140 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { PublishablePackage } from '#db/repos/publication.types.js';
+import type {
+  ChannelPublisher,
+  ContentRequest,
+  GenerationRef,
+  PublishedKey,
+  PublishSigner,
+} from '#publish/publisher.types.js';
+import { assertPublishedPath, resolvePublishedLink } from '#storage/paths.js';
+
+// Suite de conformité de `ChannelPublisher` (ADR-0003, docs/01 §6) : APT, puis RPM et APK, et les faux.
+
+export interface ChannelPublisherFixture {
+  publisher: ChannelPublisher;
+  /** Dépôt dont `key` est la clé active chez `signer`. */
+  repo: GenerationRef['repo'];
+  key: PublishedKey;
+  signer: PublishSigner;
+  /** Au moins un paquet publiable. */
+  packages: readonly PublishablePackage[];
+}
+
+const DAY_MS = 86_400_000;
+
+export function describeChannelPublisherContract(make: () => Promise<ChannelPublisherFixture>): void {
+  describe('contrat ChannelPublisher', () => {
+    let fixture: ChannelPublisherFixture;
+
+    beforeEach(async () => {
+      fixture = await make();
+    });
+
+    const ref = (number = 1, channel = 'stable'): GenerationRef => ({ repo: fixture.repo, channel, number });
+
+    function contentRequest(): ContentRequest {
+      const date = new Date();
+      return {
+        generation: ref(),
+        packages: fixture.packages,
+        previousPackages: () => [],
+        date,
+        validUntil: new Date(date.getTime() + 7 * DAY_MS),
+      };
+    }
+
+    async function signedFiles(): Promise<Map<string, Uint8Array>> {
+      const { publisher, key, signer } = fixture;
+      const content = await publisher.buildContent(contentRequest());
+      const signed = await publisher.sign({ generation: ref(), keyId: key.id, files: content.files, signer });
+      return new Map([...content.files, ...signed]);
+    }
+
+    const directoryOf = (number = 1, channel = 'stable') =>
+      fixture.publisher.generationDirectory(fixture.repo.name, channel, number);
+
+    it('donne un dossier par canal et par génération, sous _gen, qui ne peut être un nom de canal', () => {
+      const directories = [directoryOf(1), directoryOf(2), directoryOf(1, 'testing')];
+      expect(new Set(directories).size).toBe(3);
+      for (const directory of directories) {
+        expect(assertPublishedPath(directory).split('/')).toContain('_gen');
+      }
+    });
+
+    it('bascule le même lien à chaque génération, vers un fichier ou un dossier de celle-ci', async () => {
+      const files = await signedFiles();
+      const first = fixture.publisher.link(ref(1));
+      expect(fixture.publisher.link(ref(2)).path).toBe(first.path);
+      expect(first.path.split('/')).not.toContain('_gen');
+
+      const published = [...files.keys()].map((file) => `${directoryOf()}/${file}`);
+      const resolved = resolvePublishedLink(first.path, first.target);
+      const isPublished = published.some((file) => file === resolved || file.startsWith(`${resolved}/`));
+      expect(isPublished).toBe(true);
+    });
+
+    it('range chaque paquet sous le préfixe du dépôt, distinct de celui des autres et des générations', async () => {
+      const prefix = fixture.publisher.packagePrefix(fixture.repo.name);
+      const content = await fixture.publisher.buildContent(contentRequest());
+      expect(prefix.endsWith('/')).toBe(true);
+      expect(content.entries.length).toBeGreaterThan(0);
+      for (const entry of content.entries) expect(assertPublishedPath(entry.path).startsWith(prefix)).toBe(true);
+      expect(fixture.publisher.packagePrefix(`${fixture.repo.name}2`).startsWith(prefix)).toBe(false);
+    });
+
+    it('produit une génération dont les signatures sont valides', async () => {
+      const files = await signedFiles();
+      await fixture.publisher.verifySignatures(files, fixture.key.publicKey, new Date());
+    });
+
+    it('refuse une génération sans signature, ou dont un fichier signé est altéré ou absent (G3)', async () => {
+      const { publisher, key } = fixture;
+      const unsigned = (await publisher.buildContent(contentRequest())).files;
+      await expect(publisher.verifySignatures(unsigned, key.publicKey, new Date())).rejects.toThrow();
+
+      const files = await signedFiles();
+      for (const { file } of publisher.servedFiles(ref())) {
+        const original = files.get(file) ?? new Uint8Array();
+        const altered = Uint8Array.from(original);
+        const middle = Math.floor(altered.length / 2);
+        altered[middle] = (altered[middle] ?? 0) ^ 0x01;
+        const withAltered = new Map(files).set(file, altered);
+        await expect(publisher.verifySignatures(withAltered, key.publicKey, new Date())).rejects.toThrow();
+
+        const without = new Map(files);
+        without.delete(file);
+        await expect(publisher.verifySignatures(without, key.publicKey, new Date())).rejects.toThrow();
+      }
+    });
+
+    it("annonce une péremption dans l'avenir, ou aucune", async () => {
+      const expiresAt = fixture.publisher.expiresAt(await signedFiles());
+      if (expiresAt !== null) expect(expiresAt.getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it('fait comparer par HTTP des fichiers de la génération, lus à travers le lien', async () => {
+      const files = await signedFiles();
+      const { publisher } = fixture;
+      const link = publisher.link(ref());
+      const served = publisher.servedFiles(ref());
+      expect(served.length).toBeGreaterThan(0);
+      for (const { file, publicPath } of served) {
+        expect(files.has(file)).toBe(true);
+        expect(publicPath === link.path || publicPath.startsWith(`${link.path}/`)).toBe(true);
+        const throughLink = resolvePublishedLink(link.path, link.target) + publicPath.slice(link.path.length);
+        expect(throughLink).toBe(`${directoryOf()}/${file}`);
+      }
+    });
+
+    it('publie la clé sous keys/, dans des fichiers propres au dépôt (SEC-05)', async () => {
+      const own = [...(await fixture.publisher.keyFiles(fixture.repo.name, fixture.key)).keys()];
+      const other = [...(await fixture.publisher.keyFiles('autre', fixture.key)).keys()];
+      expect(own.length).toBeGreaterThan(0);
+      for (const path of own) {
+        expect(assertPublishedPath(path).startsWith('keys/')).toBe(true);
+        expect(other).not.toContain(path);
+      }
+    });
+  });
+}

@@ -1,7 +1,10 @@
-import { createHash } from 'node:crypto';
 import { activeGenerationsOnTarget, recordVerification } from '#db/repos/publication.js';
 import type { ActiveTargetGeneration } from '#db/repos/publication.types.js';
+import { findRepository } from '#db/repos/repositories.js';
+import { LockmasterError } from '#domain/errors.js';
 import { generationPaths } from './build.js';
+import type { GenerationLink, ServedFile } from './publisher.types.js';
+import { publisherFor } from './publishers.js';
 import { errorCode, privateFiles, targetState } from './push.js';
 import { readStagedFile, stagedDirectory } from './staging.js';
 import type { PublishTarget } from './targets/types.js';
@@ -9,9 +12,9 @@ import type { TargetCheck, TargetEndpoint, TargetProblem, VerifyDeps } from './v
 
 // Vérification d'une cible (ADR-0003 étape 5, docs/06 §3) : l'application est le seul écrivain de la
 // cible, donc tout écart avec la base est une dérive (cible modifiée, restaurée ou falsifiée). Contrôles :
-// fichier d'état, liens `dists/<suite>`, liens ou fichiers spéciaux que l'application n'a pas créés (un
-// lien de public/ vers private/htpasswd serait servi par nginx), zone privée, et InRelease servi par
-// nginx comparé à celui signé, relu en staging. Lecture seule : la réparation passe par une
+// fichier d'état, liens de génération (`dists/<suite>` pour APT), liens ou fichiers spéciaux que l'application n'a pas créés (un
+// lien de public/ vers private/htpasswd serait servi par nginx), zone privée, et fichiers signés
+// (InRelease pour APT) servis par nginx, comparés à ceux relus en staging. Lecture seule : la réparation passe par une
 // resynchronisation (job `publish.resync`).
 
 /** Dossiers de public/ que l'application remplit (le reste de public/ n'est pas servi par nginx). */
@@ -37,14 +40,32 @@ function sameFiles(actual: ReadonlyMap<string, Uint8Array>, expected: ReadonlyMa
   return true;
 }
 
-async function checkLinks(target: PublishTarget, actives: readonly ActiveTargetGeneration[]): Promise<TargetProblem[]> {
+/** Génération active d'un canal, avec ce que son publieur en dit. */
+interface ActivePublication {
+  generation: ActiveTargetGeneration;
+  directory: string;
+  link: GenerationLink;
+  servedFiles: ServedFile[];
+}
+
+function activePublications(deps: VerifyDeps, targetName: string): ActivePublication[] {
+  return activeGenerationsOnTarget(deps.db, targetName).map((generation) => {
+    const repo = findRepository(deps.db, generation.repo);
+    if (repo === undefined) throw new LockmasterError('REPO_NOT_FOUND', `dépôt inconnu : ${generation.repo}`);
+    const publisher = publisherFor(deps.publishers, repo.format);
+    const ref = { repo, channel: generation.suite, number: generation.number };
+    return { generation, ...generationPaths(publisher, ref), servedFiles: publisher.servedFiles(ref) };
+  });
+}
+
+async function checkLinks(target: PublishTarget, actives: readonly ActivePublication[]): Promise<TargetProblem[]> {
   const problems: TargetProblem[] = [];
   const expectedLinks = new Set<string>();
   for (const active of actives) {
-    const paths = generationPaths(active.repo, active.suite, active.number);
-    expectedLinks.add(paths.link);
-    const current = await target.readLink(paths.link);
-    if (current !== paths.linkTarget) problems.push({ kind: 'link', path: paths.link });
+    const { path, target: expected } = active.link;
+    expectedLinks.add(path);
+    const current = await target.readLink(path);
+    if (current !== expected) problems.push({ kind: 'link', path });
   }
   for (const prefix of MANAGED_PREFIXES) {
     for (const entry of await target.inventory(prefix)) {
@@ -61,7 +82,7 @@ async function checkLinks(target: PublishTarget, actives: readonly ActiveTargetG
 async function checkTargetFiles(
   deps: VerifyDeps,
   target: PublishTarget,
-  actives: readonly ActiveTargetGeneration[],
+  actives: readonly ActivePublication[],
 ): Promise<TargetProblem[]> {
   const problems: TargetProblem[] = [];
   if (!sameBytes(await target.readState(), targetState(deps, target))) {
@@ -72,45 +93,43 @@ async function checkTargetFiles(
   return problems;
 }
 
-function inReleaseUrl(publicUrl: string, link: string): string {
+function servedUrl(publicUrl: string, publicPath: string): string {
   const base = publicUrl.endsWith('/') ? publicUrl : `${publicUrl}/`;
-  return new URL(`${link}/InRelease`, base).toString();
+  return new URL(publicPath, base).toString();
 }
 
-/** Compare l'InRelease servi par nginx avec celui signé ; rend vrai s'ils sont identiques. */
-async function inReleaseServed(
+/** Compare un fichier signé servi par nginx avec celui du staging ; rend vrai s'ils sont identiques. */
+async function isServed(
   deps: VerifyDeps,
   endpoint: TargetEndpoint,
-  active: ActiveTargetGeneration,
+  directory: string,
+  served: ServedFile,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const paths = generationPaths(active.repo, active.suite, active.number);
-  const expected = await readStagedFile(stagedDirectory(deps.stagingDir, paths.directory), 'InRelease');
+  const expected = await readStagedFile(stagedDirectory(deps.stagingDir, directory), served.file);
   if (expected === null) return false;
-  const served = await deps.probe.get(inReleaseUrl(endpoint.publicUrl, paths.link), signal);
-  if (served === null) return false;
-  const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
-  return digest(served) === digest(expected);
+  const received = await deps.probe.get(servedUrl(endpoint.publicUrl, served.publicPath), signal);
+  return sameBytes(received, expected);
 }
 
 async function checkHttp(
   deps: VerifyDeps,
   endpoint: TargetEndpoint,
-  actives: readonly ActiveTargetGeneration[],
+  actives: readonly ActivePublication[],
   signal?: AbortSignal,
 ): Promise<{ problems: TargetProblem[]; verified: number }> {
   const problems: TargetProblem[] = [];
   let verified = 0;
-  for (const active of actives) {
-    if (!(await inReleaseServed(deps, endpoint, active, signal))) {
-      problems.push({
-        kind: 'http',
-        path: `${generationPaths(active.repo, active.suite, active.number).link}/InRelease`,
-      });
-      continue;
+  for (const { generation, directory, servedFiles } of actives) {
+    const missing: TargetProblem[] = [];
+    for (const served of servedFiles) {
+      const isIdentical = await isServed(deps, endpoint, directory, served, signal);
+      if (!isIdentical) missing.push({ kind: 'http', path: served.publicPath });
     }
+    problems.push(...missing);
+    if (missing.length > 0) continue;
     const at = deps.clock.now().getTime();
-    deps.transaction((t) => recordVerification(t, endpoint.name, active.channelId, active.number, at));
+    deps.transaction((t) => recordVerification(t, endpoint.name, generation.channelId, generation.number, at));
     verified++;
   }
   return { problems, verified };
@@ -145,7 +164,7 @@ export async function verifyTarget(
   endpoint: TargetEndpoint,
   signal?: AbortSignal,
 ): Promise<TargetCheck> {
-  const actives = activeGenerationsOnTarget(deps.db, target.name);
+  const actives = activePublications(deps, target.name);
   const check: TargetCheck = { target: target.name, problems: [], verifiedChannels: 0 };
   try {
     check.problems.push(...(await checkTargetFiles(deps, target, actives)));

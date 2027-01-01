@@ -1,4 +1,3 @@
-import { publicKeyBinary } from '#crypto/openpgp.js';
 import {
   abandonedGenerations,
   activeGenerationsOnTarget,
@@ -14,9 +13,8 @@ import {
 } from '#db/repos/publication.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
-import { generationPaths } from './build.js';
 import type { PublishTarget } from './targets/types.js';
-import type { BuiltGeneration, PublishDeps, RepositoryKeys } from './types.js';
+import type { BuiltGeneration, PublishDeps } from './types.js';
 
 // Étapes 2 à 4 et 6 du protocole d'ADR-0003, pour une cible. Jusqu'à la bascule (pushUntilSwitch) :
 // envoyer les fichiers de paquets manquants (jamais d'écrasement, hash revérifié pendant l'envoi :
@@ -26,12 +24,6 @@ import type { BuiltGeneration, PublishDeps, RepositoryKeys } from './types.js';
 // changer l'état de la génération, qui est servie. L'appelant tient le verrou de la cible.
 
 const encoder = new TextEncoder();
-
-/** Trousseau d'un dépôt sous keys/ : un fichier par dépôt (SEC-05 : une clé ne vaut que pour son dépôt). */
-export function keyringPaths(repoName: string) {
-  const base = `keys/lockmaster-${repoName}-archive-keyring`;
-  return { binary: `${base}.gpg`, armored: `${base}.asc` };
-}
 
 async function sendPackages(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
   for (const entry of built.entries) {
@@ -69,10 +61,9 @@ async function sendGeneration(target: PublishTarget, built: BuiltGeneration): Pr
   }
 }
 
-async function sendKeys(target: PublishTarget, keys: RepositoryKeys): Promise<void> {
-  const paths = keyringPaths(keys.repoName);
-  await target.writePublic(paths.binary, await publicKeyBinary(keys.publicKey));
-  await target.writePublic(paths.armored, encoder.encode(keys.publicKey));
+async function sendKeys(target: PublishTarget, built: BuiltGeneration): Promise<void> {
+  const files = await built.publisher.keyFiles(built.repoName, built.key);
+  for (const [path, data] of files) await target.writePublic(path, data);
 }
 
 /** Zone privée complète : un marqueur vide par dépôt public (les htpasswd arrivent en M6). */
@@ -134,16 +125,16 @@ function generationsToRemove(deps: PublishDeps, target: PublishTarget, built: Bu
 
 async function collectGenerations(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
   for (const number of generationsToRemove(deps, target, built)) {
-    const directory = generationPaths(built.repoName, built.suite, number).directory;
+    const directory = built.publisher.generationDirectory(built.repoName, built.suite, number);
     await target.remove([directory]);
     recordCollect(deps, target, directory, (t) => markTargetRemoved(t, target.name, built.channelId, number));
   }
 }
 
 /** Supprime les fichiers de paquets du dépôt qu'aucune génération gardée ni aucun snapshot ne référence. */
-async function collectPackages(deps: PublishDeps, target: PublishTarget, repoName: string): Promise<void> {
+async function collectPackages(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
   const referenced = referencedPackagePaths(deps.db, target.name);
-  const unreferenced = targetFilesUnder(deps.db, target.name, `apt/${repoName}/pool/`).filter(
+  const unreferenced = targetFilesUnder(deps.db, target.name, built.publisher.packagePrefix(built.repoName)).filter(
     (file) => !referenced.has(file.path),
   );
   for (const file of unreferenced) {
@@ -152,21 +143,16 @@ async function collectPackages(deps: PublishDeps, target: PublishTarget, repoNam
   }
 }
 
-export async function pushUntilSwitch(
-  deps: PublishDeps,
-  target: PublishTarget,
-  built: BuiltGeneration,
-  keys: RepositoryKeys,
-): Promise<void> {
+export async function pushUntilSwitch(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
   await target.prepare();
   const startedAt = deps.clock.now().getTime();
   deps.transaction((t) => markTargetPushing(t, target.name, built.channelId, built.number, startedAt));
 
   await sendPackages(deps, target, built);
   await sendGeneration(target, built);
-  await sendKeys(target, keys);
+  await sendKeys(target, built);
   await target.writePrivate(privateFiles(deps));
-  await target.switchLink(built.link, built.linkTarget);
+  await target.switchLink(built.link.path, built.link.target);
   // Limite connue : si cette transaction locale échouait après la bascule, la génération servie serait
   // notée `failed`. Sans danger : elle reste référencée, puis est ramassée à la bascule suivante.
   recordSwitch(deps, target, built);
@@ -190,7 +176,7 @@ export async function finishOnTarget(deps: PublishDeps, target: PublishTarget, b
   try {
     await target.writeState(targetState(deps, target));
     await collectGenerations(deps, target, built);
-    await collectPackages(deps, target, built.repoName);
+    await collectPackages(deps, target, built);
   } catch (error) {
     deps.logger.warn({
       event: 'publish.target.cleanup_failed',

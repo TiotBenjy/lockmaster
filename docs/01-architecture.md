@@ -221,6 +221,7 @@ Ces principes sont **vérifiés**, pas seulement souhaités : par les suites de 
 | Interface (`types.ts` du module) | Implémentations | Faux de test | Suite de conformité |
 |---|---|---|---|
 | `PackageFormat` (lire, valider, générer les métadonnées) | `formats/deb`, `formats/rpm`, `formats/apk` | - | `package-format.contract.ts` |
+| `ChannelPublisher` (`publish/publisher.types.ts` : arborescence, index, signature et vérification, clés, fichiers comparés par HTTP) | `publish/apt/apt-publisher.ts` (RPM et APK : M5) | - | `channel-publisher.contract.ts` |
 | `PublishTarget` (préparer, envoyer, basculer, vérifier, ramasser) | `targets/local.ts`, `targets/rsync.ts` (`targets/s3.ts` après la v1) | `fakes/memory-target.ts` | `publish-target.contract.ts` |
 | `MalwareScanner` (analyser un flux, état de la base) | `scan/clamd.ts` | `fakes/scanner.ts` | `malware-scanner.contract.ts` |
 | `VulnScanner` (SBOM -> constats) | `scan/grype.ts` | `fakes/vuln-scanner.ts` | `vuln-scanner.contract.ts` |
@@ -232,7 +233,7 @@ Ces principes sont **vérifiés**, pas seulement souhaités : par les suites de 
 
 - **S** : un module, une raison de changer. Un fichier de plus de ~400 lignes ou un service qui
   touche à plus d'un domaine se découpe.
-- **O** : les variantes s'ajoutent par un registre (`formats/registry.ts`, `publish/targets/registry.ts`,
+- **O** : les variantes s'ajoutent par un registre (`formats/registry.ts`, `publish/publishers.ts`, `publish/targets/registry.ts`,
   `auth/connectors/registry.ts`) ; aucun `switch (format)` répété hors des registres.
 - **L** : toute implémentation, faux compris, passe sa suite de conformité. Une suite est une fonction
   `describeXxxContract(factory)` appelée par le test de chaque implémentation.

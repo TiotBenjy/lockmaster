@@ -1,0 +1,97 @@
+import { publicKeyBinary, verifyClearsigned, verifyDetached } from '#crypto/openpgp.js';
+import { LockmasterError } from '#domain/errors.js';
+import { parseRelease } from '#formats/deb/release.js';
+import { generationName, linkTo } from '../layout.js';
+import type {
+  ChannelPublisher,
+  ContentRequest,
+  GenerationContent,
+  GenerationLink,
+  GenerationRef,
+  PublishedKey,
+  ServedFile,
+  SignatureRequest,
+} from '../publisher.types.js';
+import { buildAptGeneration } from './generation.js';
+
+// Publieur APT (docs/03 §2.2 à §2.4) : un lien `dists/<suite>` par canal, un `pool/` commun aux canaux du
+// dépôt, un Release signé en clair (InRelease) et à part (Release.gpg).
+
+const encoder = new TextEncoder();
+
+/** Trousseau d'un dépôt sous keys/ : un fichier par dépôt (SEC-05 : une clé ne vaut que pour son dépôt). */
+export function keyringPaths(repoName: string) {
+  const base = `keys/lockmaster-${repoName}-archive-keyring`;
+  return { binary: `${base}.gpg`, armored: `${base}.asc` };
+}
+
+function textOf(files: ReadonlyMap<string, Uint8Array>, name: string): string {
+  const data = files.get(name);
+  if (data === undefined) throw new LockmasterError('PUBLISH_STAGING_INVALID', `${name} absent du staging`);
+  return new TextDecoder().decode(data);
+}
+
+export class AptPublisher implements ChannelPublisher {
+  readonly format = 'deb';
+
+  generationDirectory(repoName: string, channel: string, number: number): string {
+    return `apt/${repoName}/_gen/${channel}/${generationName(number)}`;
+  }
+
+  link({ repo, channel, number }: GenerationRef): GenerationLink {
+    return linkTo(`apt/${repo.name}/dists/${channel}`, this.generationDirectory(repo.name, channel, number));
+  }
+
+  packagePrefix(repoName: string): string {
+    return `apt/${repoName}/pool/`;
+  }
+
+  async buildContent(request: ContentRequest): Promise<GenerationContent> {
+    const { files, entries, manifestSha256 } = buildAptGeneration({
+      repo: request.generation.repo,
+      suite: request.generation.channel,
+      packages: request.packages,
+      previous: request.previousPackages(),
+      date: request.date,
+      validUntil: request.validUntil,
+    });
+    return { files, entries, manifestSha256 };
+  }
+
+  async sign({ generation, keyId, files, signer }: SignatureRequest): Promise<Map<string, Uint8Array>> {
+    const context = { repo: generation.repo.name, channel: generation.channel, generation: generation.number };
+    const signature = await signer.signAptRelease(keyId, textOf(files, 'Release'), context);
+    return new Map([
+      ['InRelease', encoder.encode(signature.inRelease)],
+      ['Release.gpg', encoder.encode(signature.releaseGpg)],
+    ]);
+  }
+
+  /** Le texte signé rendu par la vérification doit être exactement le Release de la génération. */
+  async verifySignatures(files: ReadonlyMap<string, Uint8Array>, publicKey: string, now: Date): Promise<void> {
+    const release = textOf(files, 'Release');
+    const inRelease = textOf(files, 'InRelease');
+    const releaseGpg = textOf(files, 'Release.gpg');
+    const signedText = await verifyClearsigned(publicKey, inRelease, now);
+    if (signedText !== release) {
+      throw new LockmasterError('PUBLISH_SIGNATURE_INVALID', 'InRelease ne signe pas le Release construit');
+    }
+    await verifyDetached(publicKey, encoder.encode(release), releaseGpg, now);
+  }
+
+  expiresAt(files: ReadonlyMap<string, Uint8Array>): Date {
+    return parseRelease(textOf(files, 'Release')).validUntil;
+  }
+
+  async keyFiles(repoName: string, key: PublishedKey): Promise<Map<string, Uint8Array>> {
+    const paths = keyringPaths(repoName);
+    return new Map([
+      [paths.binary, await publicKeyBinary(key.publicKey)],
+      [paths.armored, encoder.encode(key.publicKey)],
+    ]);
+  }
+
+  servedFiles(generation: GenerationRef): ServedFile[] {
+    return [{ file: 'InRelease', publicPath: `${this.link(generation).path}/InRelease` }];
+  }
+}
