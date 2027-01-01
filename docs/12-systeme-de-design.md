@@ -44,6 +44,8 @@ Définies une seule fois dans `src/web/static/app.css` sous forme de variables C
 littérale ailleurs** (ni dans les composants, ni dans d'autres règles CSS). Thème selon
 `prefers-color-scheme`, surchargeable par l'utilisateur (`/me` -> cookie non sensible
 `lockmaster_theme=light|dark|system`, rendu côté serveur dans `<html data-theme>` pour éviter le flash).
+Chaque jeton s'écrit `light-dark(clair, sombre)` et suit `color-scheme` : une seule liste pour les deux
+thèmes. Navigateurs requis : Chrome et Edge 123, Firefox 120, Safari 17.5.
 
 | Jeton | Clair | Sombre | Usage |
 |---|---|---|---|
@@ -51,7 +53,8 @@ littérale ailleurs** (ni dans les composants, ni dans d'autres règles CSS). Th
 | `--surface` | `#FFFFFF` | `#1B2336` | cartes, tableaux, formulaires |
 | `--surface-2` | `#F1F5F9` | `#272F42` | en-têtes de tableau, zones secondaires |
 | `--text` | `#0F172A` | `#F8FAFC` | texte principal |
-| `--text-muted` | `#475569` | `#94A3B8` (`#A3B1C6` sur `--surface-2`) | texte secondaire |
+| `--text-muted` | `#475569` | `#94A3B8` | texte secondaire |
+| `--text-muted-on-2` | `#475569` | `#A3B1C6` | texte secondaire posé sur `--surface-2` |
 | `--divider` | `#E2E8F0` | `#334155` | séparateurs décoratifs uniquement |
 | `--control-border` | `#64748B` | `#64748B` | bordures de champs et contrôles (>= 3:1) |
 | `--primary` / `--on-primary` | `#1D4ED8` / `#FFFFFF` | `#60A5FA` / `#0F172A` | action principale, navigation active, liens du texte courant |
