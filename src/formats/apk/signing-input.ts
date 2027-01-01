@@ -57,9 +57,9 @@ function canonicalEntries(data: Uint8Array, maxEntryBytes: number, endMarker: bo
  * fichiers. Les provides à espace de noms et les provides sans version ne sont pas contrôlés : leurs
  * noms désignent des bibliothèques ou des virtuels, pas des paquets (risque résiduel, ADR-0009).
  */
-function relationNames(provides: readonly string[], replaces: readonly string[]): string[] {
-  const provided = parseApkDependencies(provides);
-  const replaced = parseApkDependencies(replaces);
+export function claimedNames(provides: string, replaces: string): string[] {
+  const provided = parseApkDependencies(provides === '' ? [] : [provides]);
+  const replaced = parseApkDependencies(replaces === '' ? [] : [replaces]);
   if (provided.conflicts.length > 0 || replaced.conflicts.length > 0)
     throw invalid('APK : provides ou replaces invalide');
   return [
@@ -113,7 +113,7 @@ function indexClaims(text: string): ApkClaims {
     if (packages.length >= MAX_APKINDEX_PACKAGES)
       throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'APKINDEX : trop de paquets');
     packages.push(name);
-    names.push(name, ...relationNames([block.get('p') ?? ''], [block.get('r') ?? '']));
+    names.push(name, ...claimedNames(block.get('p') ?? '', block.get('r') ?? ''));
     block = new Map();
   };
   for (let start = 0; start < text.length; ) {
