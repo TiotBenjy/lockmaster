@@ -23,6 +23,15 @@ export interface ChannelPublisherFixture {
 
 const DAY_MS = 86_400_000;
 
+/** Même taille, un seul bit changé : seule une empreinte le détecte. */
+function flipMiddleByte(data: Uint8Array): Uint8Array {
+  if (data.length === 0) return new Uint8Array([1]);
+  const altered = Uint8Array.from(data);
+  const middle = Math.floor(altered.length / 2);
+  altered[middle] = (altered[middle] ?? 0) ^ 0x01;
+  return altered;
+}
+
 export function describeChannelPublisherContract(make: () => Promise<ChannelPublisherFixture>): void {
   describe('contrat ChannelPublisher', () => {
     let fixture: ChannelPublisherFixture;
@@ -102,15 +111,22 @@ export function describeChannelPublisherContract(make: () => Promise<ChannelPubl
       const files = await signedFiles();
       for (const { file } of publisher.servedFiles(ref())) {
         const original = files.get(file) ?? new Uint8Array();
-        const altered = Uint8Array.from(original);
-        const middle = Math.floor(altered.length / 2);
-        altered[middle] = (altered[middle] ?? 0) ^ 0x01;
-        const withAltered = new Map(files).set(file, altered);
+        const withAltered = new Map(files).set(file, flipMiddleByte(original));
         await expect(publisher.verifySignatures(withAltered, key.publicKey, new Date())).rejects.toThrow();
 
         const without = new Map(files);
         without.delete(file);
         await expect(publisher.verifySignatures(without, key.publicKey, new Date())).rejects.toThrow();
+      }
+    });
+
+    it('refuse une génération dont un index est altéré, même un que les clients ne lisent pas en premier', async () => {
+      const { publisher, key } = fixture;
+      const indexes = [...(await publisher.buildContent(contentRequest())).files.keys()];
+      const files = await signedFiles();
+      for (const index of indexes) {
+        const withAltered = new Map(files).set(index, flipMiddleByte(files.get(index) ?? new Uint8Array()));
+        await expect(publisher.verifySignatures(withAltered, key.publicKey, new Date()), index).rejects.toThrow();
       }
     });
 

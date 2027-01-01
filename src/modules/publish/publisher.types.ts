@@ -99,7 +99,7 @@ export interface ChannelPublisher {
 
   /**
    * Lève si une signature manque, est invalide à la date `now`, ou ne couvre pas exactement les index de
-   * `files`. Appelée après la signature, puis avant tout renvoi d'une génération relue en staging.
+   * `files`, y compris ceux qu'un fichier signé ne désigne que par leur empreinte (Packages, primary.xml). Appelée après la signature, puis avant tout renvoi d'une génération relue en staging.
    */
   verifySignatures(files: ReadonlyMap<string, Uint8Array>, publicKey: string, now: Date): Promise<void>;
 

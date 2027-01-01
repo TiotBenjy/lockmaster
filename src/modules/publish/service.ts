@@ -150,13 +150,25 @@ async function stagedGeneration(
 }
 
 /**
- * Une génération relue en staging est revérifiée avant d'être basculée (G3) : signatures valides avec la
- * clé du dépôt, et une éventuelle péremption (`Valid-Until`) assez loin pour que les clients ne la refusent pas aussitôt. Sinon
- * PUBLISH_GENERATION_STALE : l'appelant demande une nouvelle publication au lieu de pousser.
+ * Une génération relue en staging est revérifiée avant d'être basculée (G3) : signatures valides avec la clé
+ * du dépôt et index intacts (sinon PUBLISH_STAGING_INVALID), péremption éventuelle (`Valid-Until`) assez loin
+ * pour que les clients ne la refusent pas aussitôt (sinon PUBLISH_GENERATION_STALE). Dans les deux cas,
+ * l'appelant demande une nouvelle publication au lieu de pousser.
  */
 async function assertStillPublishable(deps: PublishDeps, built: BuiltGeneration): Promise<void> {
   const now = deps.clock.now();
-  await built.publisher.verifySignatures(built.files, built.key.publicKey, now);
+  try {
+    await built.publisher.verifySignatures(built.files, built.key.publicKey, now);
+  } catch (error) {
+    deps.logger.warn({
+      event: 'publish.staging.invalid',
+      repo: built.repoName,
+      number: built.number,
+      code: errorCode(error, 'PUBLISH_STAGING_INVALID'),
+      ...errorKind(error),
+    });
+    throw new LockmasterError('PUBLISH_STAGING_INVALID', `génération ${built.number} invalide en staging : republier`);
+  }
   const expiresAt = built.publisher.expiresAt(built.files);
   if (expiresAt === null) return;
   if (expiresAt.getTime() - now.getTime() < STALE_MARGIN_MS) {

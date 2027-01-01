@@ -123,6 +123,9 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
 - Le ramassage ne suit que la bascule de **tous** les liens. D'ici là, les états `active` et `failed`
   protègent les deux générations et leurs paquets, y compris du ramassage d'un autre canal du dépôt. La
   génération qui vient de basculer n'est jamais ramassée, même si de plus récentes sont sur la cible.
+- Une génération relue en staging est entièrement revérifiée avant un renvoi : signatures, puis chaque index
+  contre les empreintes que le fichier signé liste (`Release`, `repomd.xml`). Corrompue, absente ou périmée,
+  elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée.
 - Les liens d'un canal ne dépendent que du dépôt (architectures) et du canal, jamais des paquets : une
   architecture sans paquet garde son index, vide. Les architectures sont fixées à la création du dépôt ;
   permettre d'en retirer une demandera de supprimer d'abord son lien.

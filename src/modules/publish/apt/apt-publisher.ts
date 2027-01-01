@@ -13,6 +13,7 @@ import type {
   SignatureRequest,
 } from '../publisher.types.js';
 import { buildAptGeneration } from './generation.js';
+import { assertReleaseCovers } from './release-coverage.js';
 
 // Publieur APT (docs/03 §2.2 à §2.4) : un lien `dists/<suite>` par canal, un `pool/` commun aux canaux du
 // dépôt, un Release signé en clair (InRelease) et à part (Release.gpg).
@@ -72,7 +73,7 @@ export class AptPublisher implements ChannelPublisher {
     ]);
   }
 
-  /** Le texte signé rendu par la vérification doit être exactement le Release de la génération. */
+  /** Le texte signé doit être exactement le Release de la génération, et Release décrire tous ses index. */
   async verifySignatures(files: ReadonlyMap<string, Uint8Array>, publicKey: string, now: Date): Promise<void> {
     const release = textOf(files, 'Release');
     const inRelease = textOf(files, 'InRelease');
@@ -82,6 +83,7 @@ export class AptPublisher implements ChannelPublisher {
       throw new LockmasterError('PUBLISH_SIGNATURE_INVALID', 'InRelease ne signe pas le Release construit');
     }
     await verifyDetached(publicKey, encoder.encode(release), releaseGpg, now);
+    assertReleaseCovers(release, files);
   }
 
   expiresAt(files: ReadonlyMap<string, Uint8Array>): Date {
