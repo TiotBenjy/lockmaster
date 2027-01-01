@@ -12,6 +12,7 @@ import {
   type RpmRelations,
   rpmPackage,
 } from '#test/helpers/format-repository.js';
+import { indexUpstream } from '#test/helpers/upstream.js';
 
 // Faits de la politique d'un paquet rpm ou apk (docs/04 §3, SEC-02) : versions, epoch et noms visés lus selon
 // le format. Un second dépôt possède `openssl`, `bash` et tout nom en `lib*`.
@@ -30,21 +31,6 @@ afterEach(() => {
 function factsOf(repo: RepositoryRecord, parsed: ParsedPackage) {
   const id = addParsedPackage(db, repo, parsed);
   return packageFacts(db, { id, repo, parsed, inventory: PLAIN_CONTENT, distroEndOfLife: false });
-}
-
-/** Version amont connue : le dépôt est la cible d'une source indexée. */
-function indexUpstream(repo: RepositoryRecord, name: string, version: string): void {
-  const source = `source-${repo.id}`;
-  db.prepare(
-    `INSERT OR IGNORE INTO upstream_source (id, name, format, base_url, suites, archs, trusted_keys, target_repo_id)
-     VALUES (?, ?, ?, 'https://amont.example.org/', '[]', '[]', 'cles', ?)`,
-  ).run(source, source, repo.format, repo.id);
-  db.prepare(`INSERT INTO upstream_package VALUES (?, ?, ?, 'x86_64', 'p', 1, ?, '{}', NULL)`).run(
-    source,
-    name,
-    version,
-    'a'.repeat(64),
-  );
 }
 
 describe('faits d un paquet rpm', () => {
@@ -71,7 +57,7 @@ describe('faits d un paquet rpm', () => {
 
   it('compare aux versions amont selon rpmvercmp', async () => {
     // Release absente des règles Debian : « 1.0~rc1 » puis « 1.0 » puis « 1.0^git1 ».
-    indexUpstream(repo, 'acme-app', '1.0-1.el9');
+    indexUpstream(db, repo, 'acme-app', '1.0-1.el9');
     expect(factsOf(repo, await rpmPackage({ version: '1.0~rc1', release: '9' })).exceedsUpstreamVersion).toBe(false);
     expect(factsOf(repo, await rpmPackage({ version: '1.0^git1', release: '1' })).exceedsUpstreamVersion).toBe(true);
   });
@@ -149,6 +135,13 @@ describe('faits d un paquet rpm', () => {
     });
   }
 
+  it('refuse un paquet qui vise trop de noms pour être comparé et relu', async () => {
+    const names = Array.from({ length: 10_001 }, (_, index) => `acme-${index}`);
+    expect(await shadows({ provides: names.slice(1) })).toEqual([]);
+    const tooMany = await rpmPackage({ version: '2.0' }, { provides: names });
+    expect(() => factsOf(repo, tooMany)).toThrow(expect.objectContaining({ code: 'PKG_TOO_MANY_RELATIONS' }));
+  });
+
   it('ne déclare jamais un paquet essentiel', async () => {
     expect(factsOf(repo, await rpmPackage()).essential).toBe(false);
   });
@@ -173,7 +166,7 @@ describe('faits d un paquet apk', () => {
   });
 
   it('compare aux versions amont selon les règles d apk', async () => {
-    indexUpstream(repo, 'acme-app', '1.0-r0');
+    indexUpstream(db, repo, 'acme-app', '1.0-r0');
     expect(factsOf(repo, await apkPackage([], { pkgver: '1.0_rc1-r5' })).exceedsUpstreamVersion).toBe(false);
     expect(factsOf(repo, await apkPackage([], { pkgver: '1.0_p1-r0' })).exceedsUpstreamVersion).toBe(true);
   });

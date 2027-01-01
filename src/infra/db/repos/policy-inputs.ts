@@ -1,9 +1,13 @@
+import { batches } from '../batches.js';
 import type { Db } from '../connection.js';
 import { all, first, qb } from '../query.js';
 import type { NameOwnership, PackageProvenance, PolicyInputPackage } from './policy-inputs.types.js';
 
 // Faits de la politique qui se lisent en base pour un paquet (docs/04 §3, SEC-02) : provenance, versions
 // déjà approuvées, noms possédés par les autres dépôts, index amont. Aucune écriture.
+
+/** Noms par requête IN. */
+const LOOKUP_BATCH = 500;
 
 /** Origine et déposant tels qu'enregistrés à la réception (jamais complétés par une valeur par défaut). */
 export function packageProvenance(db: Db, packageId: string): PackageProvenance | undefined {
@@ -69,16 +73,19 @@ export function upstreamVersions(db: Db, distro: string, name: string): string[]
 
 /** Noms indexés en amont pour la distribution, parmi ceux donnés (noms protégés, SEC-02). */
 export function upstreamNamesAmong(db: Db, distro: string, names: readonly string[]): Set<string> {
-  if (names.length === 0) return new Set();
-  const query = qb
-    .selectFrom('upstream_package')
-    .innerJoin('upstream_source', 'upstream_source.id', 'upstream_package.source_id')
-    .innerJoin('repository', 'repository.id', 'upstream_source.target_repo_id')
-    .select('upstream_package.name')
-    .distinct()
-    .where('repository.distro', '=', distro)
-    .where('upstream_package.name', 'in', [...names]);
-  return new Set(all(db, query).map((row) => row.name));
+  const indexed = new Set<string>();
+  for (const batch of batches(names, LOOKUP_BATCH)) {
+    const query = qb
+      .selectFrom('upstream_package')
+      .innerJoin('upstream_source', 'upstream_source.id', 'upstream_package.source_id')
+      .innerJoin('repository', 'repository.id', 'upstream_source.target_repo_id')
+      .select('upstream_package.name')
+      .distinct()
+      .where('repository.distro', '=', distro)
+      .where('upstream_package.name', 'in', batch);
+    for (const row of all(db, query)) indexed.add(row.name);
+  }
+  return indexed;
 }
 
 function parseNames(text: string): string[] {

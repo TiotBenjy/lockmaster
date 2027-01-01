@@ -85,8 +85,8 @@ export function pipelineJobHandler(deps: PipelineDeps): JobHandler {
 
 /**
  * Échecs qui se reproduiraient à l'identique : analyse hostile (bombe, boucle, mémoire), limite de
- * décompression ou de clamd, distribution inconnue. Les autres (scanner indisponible, délai, base absente ou
- * trop vieille) sont rejoués par la file avec un délai croissant.
+ * décompression ou de clamd, distribution inconnue, paquet qui vise trop de noms. Les autres (scanner indisponible,
+ * délai, base absente ou trop vieille) sont rejoués par la file avec un délai croissant.
  */
 const PERMANENT_CODES = new Set([
   'ANALYSIS_TIMEOUT',
@@ -98,6 +98,7 @@ const PERMANENT_CODES = new Set([
   'GRYPE_DISTRO_UNKNOWN',
   'GRYPE_DISTRO_MISMATCH',
   'GRYPE_OUTPUT_TOO_LARGE',
+  'PKG_TOO_MANY_RELATIONS',
 ]);
 
 export function isPermanentFailure(error: unknown): boolean {

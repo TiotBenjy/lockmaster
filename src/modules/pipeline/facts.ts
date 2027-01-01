@@ -22,6 +22,9 @@ import type { FormatRules } from './format-rules/types.js';
 /** Instance mono-utilisateur : un compte peut lever avec un waiver ce qu'il a lui-même déposé. */
 const SELF_APPROVAL_SETTING = 'review.allow_self_approval';
 
+/** Noms distincts visés par un paquet, comparés un à un dans le fil principal ; 102 au plus dans Rocky 9 et 10. */
+const MAX_RELATION_TARGETS = 10_000;
+
 function rulesOf(subject: FactsSubject): FormatRules {
   return FORMAT_RULES[subject.repo.format];
 }
@@ -52,6 +55,10 @@ function exceedsUpstream(db: Db, subject: FactsSubject): boolean {
 function shadowedNames(db: Db, subject: FactsSubject): string[] {
   const { packages, installConditions, unattributed } = rulesOf(subject).relationTargets(subject.parsed);
   const targets = [...new Set(packages)].filter((name) => name !== subject.parsed.name);
+  const foreignCapabilities = new Set(unattributed);
+  if (targets.length + foreignCapabilities.size > MAX_RELATION_TARGETS) {
+    throw new LockmasterError('PKG_TOO_MANY_RELATIONS', 'paquet qui vise trop de noms');
+  }
   const ownership = otherRepositoriesOwnership(db, subject.repo.id);
   const protectedNames = upstreamNamesAmong(db, subject.repo.distro, targets);
   const matchesOwnedPattern = compileNamePatterns(ownership.patterns);
@@ -59,7 +66,7 @@ function shadowedNames(db: Db, subject: FactsSubject): string[] {
   const foreignConditions = new Set(installConditions.filter((name) => !isOwnName(name)));
   const isShadowed = (name: string) =>
     foreignConditions.has(name) || protectedNames.has(name) || ownership.names.has(name) || matchesOwnedPattern(name);
-  return [...targets.filter(isShadowed), ...new Set(unattributed)];
+  return [...targets.filter(isShadowed), ...foreignCapabilities];
 }
 
 /** Versions, epoch et relations se lisent selon le format du dépôt (format-rules/). */

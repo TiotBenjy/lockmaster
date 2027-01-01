@@ -308,6 +308,8 @@ Noms visés (`shadows`) selon le format :
   fournit. Il en va de même d'un nom de plus de 255 octets.
 - Dans `Provides`, les outils de construction en écrivent dans presque tout paquet : elles ne sont pas signalées,
   sauf un chemin en rpm (`/bin/sh`), que rpmbuild n'écrit jamais de lui-même.
+- Un paquet qui vise plus de 10 000 noms distincts reste en `error` (`PKG_TOO_MANY_RELATIONS`, échec permanent) ;
+  102 au plus dans Rocky 9 et 10.
 - Mesure (index du 2027-01-01) : Rocky 9, 12 542 paquets, aucun conflit sur une capacité, 52 avec un chemin fourni
   (0,4 %), 1 037 avec un `Supplements` sur un autre nom (8 %) ; Rocky 10, 8 924 paquets, 11, 44 et 966. Alpine 3.22,
   26 388 paquets : aucun conflit sur une capacité, 9 377 avec un `install_if` sur un nom extérieur au paquet source
