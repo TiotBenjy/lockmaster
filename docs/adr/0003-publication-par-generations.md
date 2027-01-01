@@ -123,8 +123,8 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
 - Le ramassage ne suit que la bascule de **tous** les liens. D'ici là, les états `active` et `failed`
   protègent les deux générations et leurs paquets, y compris du ramassage d'un autre canal du dépôt. La
   génération qui vient de basculer n'est jamais ramassée, même si de plus récentes sont sur la cible.
-- La vérification parcourt `keys/` et la racine de chaque format qui a un publieur (`apt/`, puis `rpm/` et
-  `apk/`) ; une racine absente de la cible n'est pas un écart.
+- La vérification parcourt toutes les racines que nginx sert (`apt/`, `rpm/`, `apk/`, `snapshots/`, `keys/`),
+  même celles où rien n'est encore publié ; une racine absente de la cible n'est pas un écart.
 - Une génération relue en staging est entièrement revérifiée avant un renvoi : signatures, puis chaque index
   contre les empreintes que le fichier signé liste (`Release`, `repomd.xml`). Corrompue, absente ou périmée,
   elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée.
