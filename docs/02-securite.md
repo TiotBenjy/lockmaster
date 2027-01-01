@@ -196,29 +196,69 @@ Administration des identités (`src/modules/auth/identity/`, service unique pour
   d'un groupe de secours ; supprimer un tel groupe ; réactiver un compte qui a l'un de ces rôles ou appartient à un
   groupe de secours. Tout autre changement s'applique tout de suite.
 - La demande (`access_request`, `docs/05`) fixe son contenu et une **empreinte de l'état visé** : groupe, rôles du
-  groupe, membres touchés, et pour chaque compte son nom, son adresse, son mot de passe et sa désactivation. Un écart à
-  l'approbation la clôt (`stale`) sans rien appliquer. Elle expire au bout de 7 jours. Les membres d'un groupe
-  d'annuaire n'entrent pas dans l'empreinte : l'annuaire les change à chaque synchronisation.
+  groupe, membres touchés, et pour chaque compte son nom, son adresse, son mot de passe, son second facteur et sa
+  désactivation. Un écart à l'approbation la clôt (`stale`) sans rien appliquer. Elle expire au bout de 7 jours. Les
+  membres d'un groupe d'annuaire n'entrent pas dans l'empreinte : l'annuaire les change à chaque synchronisation.
+- L'approbateur lit **tous** les bénéficiaires, avec leur adresse, leur date de création, leur créateur et leur second
+  facteur. Au-delà de 200 comptes touchés, la demande est refusée (`ACCESS_TOO_MANY_MEMBERS`) : à répartir en
+  plusieurs groupes.
 - L'approbateur agit depuis une **session relue dans la transaction** (ouverte, second facteur validé, compte actif,
   rôle admin), n'est pas le demandeur, et n'a été ni créé ni élevé depuis moins de 24 heures. Le demandeur doit être
   encore admin.
+- **Demandeur écarté** : un nouveau mot de passe, une désactivation ou la perte du rôle admin clôt ses demandes en
+  attente, dans la même transaction.
 - **Administrateur unique** : la demande s'applique d'elle-même après 24 heures, sauf si un second admin est apparu
-  entre-temps (elle est alors close, à refaire). Une demande ouverte quand un autre admin existait ne s'applique
+  entre-temps (elle est alors close, à refaire). Un admin désactivé **depuis l'application** compte encore : sinon,
+  désactiver l'autre suffirait à se passer de lui. Seule la CLI l'en retire, en le désactivant ou en confirmant sa
+  désactivation (`lockmaster user disable`, colonne `account.disabled_by_host`). Une demande ouverte quand un autre admin existait ne s'applique
   jamais seule. L'état s'interroge (`soleAdministrator`) et le journal le rappelle au démarrage puis chaque jour.
 - **Prise de contrôle d'un compte** : l'administration ne change ni le mot de passe ni l'adresse d'un compte admin,
   maintainer ou de secours (`ACCOUNT_PRIVILEGED`) ; seule la CLI, sur l'hôte, pose ce mot de passe. Toute autre voie
   qui rend un compte utilisable (réinitialisation, second facteur) doit suivre la même règle.
+- **Compte tenu par un admin** (`account.password_set_by`) : un admin qui crée un compte, en pose le mot de passe ou en
+  change l'adresse peut l'ouvrir à la place de son titulaire. Tant que la colonne est remplie, ce compte n'entre ni
+  dans `admin`, ni dans `maintainer`, ni dans un groupe de secours, et un groupe qui le contient ne reçoit pas ces
+  rôles (`ACCOUNT_PASSWORD_KNOWN`, vérifié à la demande et à l'application). Ce qui la vide :
+  - le titulaire change son mot de passe depuis une session, mot de passe courant vérifié ;
+  - l'hôte pose le mot de passe (`lockmaster user passwd`). L'hôte est de confiance : qui le tient lit et écrit déjà la
+    base. Un compte créé par `lockmaster init` ou `lockmaster user add` n'est donc pas marqué.
+  Un lien de réinitialisation ne la vide pas : il part vers une adresse qu'un admin a pu choisir. Tout code qui
+  enregistre un mot de passe choisi par le titulaire passe par `setHolderPassword` (`src/modules/auth/holder-password.ts`),
+  avec la preuve donnée (`current_password` ou `reset_link`) ; il clôt aussi les demandes du compte.
+- **Risque résiduel** : l'admin qui connaît le mot de passe peut se connecter au compte et le changer « en titulaire ».
+  Rien dans l'application ne distingue les deux. L'approbateur doit donc vérifier auprès de la personne tout compte
+  créé par le demandeur ; la création et la connexion sont auditées. Sans second admin pour approuver, seuls restent
+  le délai de 24 heures et le journal.
 - **Désactivation** : immédiate, sans 4 yeux, pour réagir à un compte compromis ; depuis une session si le compte est
-  privilégié. Risque résiduel : un admin peut désactiver l'autre, devenir unique et attendre 24 heures ; la
-  désactivation et la demande sont auditées et journalisées (`warn`).
+  privilégié. Elle est auditée et journalisée (`warn`). Conséquence : si l'un des deux admins désactive l'autre, plus
+  aucune demande n'aboutit tant que l'hôte n'a pas tranché (`user disable` pour confirmer, `user enable` pour annuler).
+- **Admin compromis, recours de l'hôte** : `lockmaster user passwd` ferme ses sessions, révoque ses jetons et clôt ses
+  demandes, même pour le dernier admin, que `user disable` refuse. S'il avait écarté l'autre admin,
+  `lockmaster user enable` rend la main à celui-ci, puis `user disable` retire le compte compromis. Avant de lui rendre
+  son accès, vérifier aussi son adresse et son second facteur.
 - **Dernier administrateur** : aucun changement ne retire le dernier admin **local** actif (`LAST_ADMIN`) ; un admin
   d'annuaire ne compte pas, il ne se connecte pas si l'annuaire est en panne. Un groupe de secours garde son rôle
   `admin`, son nom et son existence, n'admet que des comptes locaux, et n'est créé que par `lockmaster init`.
 - **Révocation** : un changement de rôle effectif révoque les sessions du compte, dans la même transaction ; un droit
-  gagné date `elevated_at`. Désactivation et nouveau mot de passe révoquent sessions et jetons d'API.
-- **Session ou jeton** : un jeton `user:manage` lit, crée des comptes sans droits et gère les groupes et rôles non
-  privilégiés. Il ne peut ni créer un jeton, ni poser un mot de passe, ni désactiver un compte privilégié, ni ouvrir
-  ou décider une demande à 4 yeux (`SESSION_REQUIRED`).
+  gagné date `elevated_at`. Désactivation et nouveau mot de passe révoquent sessions et jetons d'API ; gagner `admin`,
+  `maintainer` ou l'entrée dans un groupe de secours révoque aussi les jetons, dont les portées vaudraient plus.
+- **Session ou jeton** : un jeton `user:manage` lit, désactive un compte non privilégié et révoque un jeton. Toute
+  autre écriture exige une session d'admin (`SESSION_REQUIRED`) : comptes, profils, groupes, membres, rôles,
+  réactivation, mots de passe, demandes. Un jeton volé ne se fabrique donc pas un accès qui lui survivrait.
+- **Autorisation relue** : chaque écriture relit au début de sa transaction la session ou le jeton, le compte et
+  `user:manage`. Le contrôle fait à la réception des en-têtes ne suffit pas : un corps lent ou un calcul scrypt laisse
+  le temps d'être désactivé.
+- **Noms de groupe** : NFKC, espaces rognés, une seule écriture par nom (pas de lettre cyrillique dans un nom latin) ;
+  le nom du groupe de secours est réservé, casse et séparateurs ignorés. Les noms de compte n'admettent que l'ASCII.
+  Risque résiduel : deux noms écrits chacun dans un seul alphabet peuvent encore se ressembler.
+- **Jetons sans second facteur (risque accepté)** : un compte que ses rôles ne soumettent pas à la MFA crée ses jetons
+  avec son seul mot de passe. Celui d'un `auditor` lit tout l'état d'administration : ajouter `auditor` à
+  `security.mfa_required_roles` est recommandé.
+- **Décisions de revue (limite actuelle)** : `mayDecideFor` (`src/modules/auth/decision-independence.ts`) refuse un
+  décideur créé ou élevé depuis moins de 24 heures, et celui qui est l'auteur du dépôt, a créé son compte ou en a posé
+  le mot de passe ou l'adresse. **La revue des paquets ne l'appelle pas encore** : un admin qui pose le mot de passe
+  d'un uploader peut aujourd'hui déposer sous ce nom puis approuver sous le sien. Une fois câblé, une équipe dont un
+  seul admin a créé tous les comptes aura besoin d'un second décideur, ou de comptes créés par la CLI.
 
 ### 3.6 HTTP
 - `@fastify/helmet` : CSP (ADR-0004), `Strict-Transport-Security` (si TLS), `X-Content-Type-Options`,

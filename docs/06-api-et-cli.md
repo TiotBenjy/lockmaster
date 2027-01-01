@@ -128,10 +128,10 @@ architectures, key, files, commands, warnings}`.
 ### Identités, accès, audit, système
 | Méthode | Chemin | Perm |
 |---|---|---|
-| GET/POST/PATCH | `/users`, `/users/:id` (pas de DELETE : désactivation par `disabled`) | `user:manage` |
-| GET/POST/PATCH/DELETE | `/groups` (groupes locaux), `/groups/:id/members` | `user:manage` (4 yeux si le groupe porte admin/maintainer) |
+| GET/PATCH | `/users`, `/users/:id` (pas de DELETE : désactivation par `disabled` ; création et profil : `/admin/users`) | `user:manage` |
+| GET | `/groups` (groupes locaux), `/groups/:id`, `/groups/:id/members` (écritures : `/admin/groups`) | `user:manage` |
 | GET/POST/DELETE | `/directory-groups` (groupes d'annuaire connus : recherche dans l'AD, ajout pour mapping) | `user:manage` |
-| GET/POST/DELETE | `/group-roles` (liaison groupe local ou d'annuaire -> rôle global ou par dépôt) | `user:manage` (4 yeux pour admin/maintainer) |
+| GET | `/group-roles` (liaison groupe local ou d'annuaire -> rôle global ou par dépôt ; écritures : `/admin/group-roles`) | `user:manage` |
 | GET | `/directory/status` (connecteurs : joignable, dernière synchronisation, contrôleur actif) ; POST `/directory/sync` | `system:read` / `user:manage` |
 | GET | `/access-requests?state=` (demandes à 4 yeux sur les droits, `pending` par défaut) | `user:manage` |
 | GET/DELETE | `/users/:id/tokens`, `/users/:id/tokens/:tokenId` (révocation ; ses propres jetons : `/me/tokens`, hors `/api/v1`) | `user:manage` |
@@ -146,19 +146,24 @@ architectures, key, files, commands, warnings}`.
 | POST | `/targets/:name/resync` (republication complète vers une cible, ex. nouveau miroir) | `repo:manage` (global) |
 
 Administration des identités (M6, `docs/02` §3.5) :
+- Sous `/api/v1` (jeton) : les lectures, `PATCH /users/:id` `{disabled: true}` pour un compte non privilégié, et la
+  révocation d'un jeton. Toutes les autres écritures sont sous `/admin` (session) ; un jeton n'y a pas accès, et
+  `PATCH /api/v1/users/:id` répond 403 `SESSION_REQUIRED` à toute autre demande.
 - `GET /users?limit=&cursor=` -> `{items, nextCursor}`, sans rôles ; `GET /users/:id` ajoute `roles` avec leur groupe
-  d'origine. `POST /users` `{username, password, displayName?, email?}` -> 201, compte local sans rôle.
-  `PATCH /users/:id` : soit `{displayName?, email?}`, soit `{disabled}`.
-- `POST /groups` `{name, description?}` -> 201 ; `PATCH /groups/:id` ; `POST /groups/:id/members` `{accountId}` ;
-  `DELETE /groups/:id/members/:accountId` ; `POST /group-roles` `{group: {kind: local|directory, id}, role, repo}`
-  (`repo` : nom du dépôt, ou `null` écrit explicitement pour un rôle global) ; `DELETE /group-roles/:id`.
-- Changement de droits : 200 `{status: applied}`, ou 202 `{status: pending, request}` s'il attend les 4 yeux. Un jeton
-  reçoit alors 403 `SESSION_REQUIRED`. `GET /access-requests` -> `{items, soleAdministrator}`.
+  d'origine. `POST /admin/users` `{username, password, displayName?, email?}` -> 201, compte local sans rôle.
+  `PATCH /admin/users/:id` : soit `{displayName?, email?}`, soit `{disabled}`.
+- `POST /admin/groups` `{name, description?}` -> 201 ; `PATCH /admin/groups/:id` ; `DELETE /admin/groups/:id` ;
+  `POST /admin/groups/:id/members` `{accountId}` ; `DELETE /admin/groups/:id/members/:accountId` ;
+  `POST /admin/group-roles` `{group: {kind: local|directory, id}, role, repo}` (`repo` : nom du dépôt, ou `null` écrit
+  explicitement pour un rôle global) ; `DELETE /admin/group-roles/:id`. Le nom d'un groupe est rendu normalisé.
+- Changement de droits : 200 `{status: applied}`, ou 202 `{status: pending, request}` s'il attend les 4 yeux.
+  `GET /access-requests` -> `{items, soleAdministrator}` ; `summary.members` liste tous les bénéficiaires :
+  `{accountId, username, disabled, email, createdAt, totpEnabled, createdBy}`.
 - Erreurs : 403 `ACCOUNT_PRIVILEGED`, `ACCESS_FOUR_EYES`, `ACCESS_APPROVER_RECENT`, `TOKEN_SCOPE_DENIED`,
   `TOKEN_BREAK_GLASS` ; 404 `ACCOUNT_NOT_FOUND`, `GROUP_NOT_FOUND`, `GROUP_MEMBER_NOT_FOUND`, `GROUP_ROLE_NOT_FOUND`,
   `TOKEN_NOT_FOUND` (aussi pour le jeton d'un autre), `ACCESS_REQUEST_NOT_FOUND` ; 409 `LAST_ADMIN`,
   `BREAK_GLASS_PROTECTED`, `BREAK_GLASS_LOCAL_ONLY`, `ACCOUNT_DIRECTORY`, `ACCOUNT_DISABLED`, `ACCOUNT_NOT_DISABLED`,
-  `TOKEN_REVOKED`, `..._EXISTS`, `ACCESS_REQUEST_CLOSED`, `ACCESS_REQUEST_EXPIRED`, `ACCESS_REQUEST_STALE` ; 422
+  `ACCOUNT_PASSWORD_KNOWN`, `ACCESS_TOO_MANY_MEMBERS`, `TOKEN_REVOKED`, `..._EXISTS`, `ACCESS_REQUEST_CLOSED`, `ACCESS_REQUEST_EXPIRED`, `ACCESS_REQUEST_STALE` ; 422
   `ACCOUNT_INVALID`, `PASSWORD_WEAK`, `PASSWORD_INVALID`, `GROUP_INVALID`, `ROLE_SCOPE_INVALID`, `TOKEN_INVALID`,
   `ACCESS_REASON_REQUIRED`.
 
@@ -171,7 +176,7 @@ Administration des identités (M6, `docs/02` §3.5) :
 | `POST /login` | public ; formulaire `username`, `password`, `_csrf`, `next` (facultatif) ; `security.login_rate_per_minute` par client |
 | `POST /logout` | toute session, second facteur attendu compris ; formulaire `_csrf` |
 | `GET/POST /me/tokens`, `DELETE /me/tokens/:id` | toute session complète (`anySession`), ses propres jetons seulement ; `POST` `{name, scopes, expiresInDays}` (1 à 366) -> 201 avec la valeur, montrée une seule fois |
-| `/admin/users`, `/admin/groups`, `/admin/group-roles` | `user:manage` ; mêmes écritures que sous `/api/v1`, par une session (JSON, en-tête `X-CSRF-Token`) |
+| `/admin/users`, `/admin/groups`, `/admin/group-roles` | `user:manage` ; écritures par une session (JSON, en-tête `X-CSRF-Token`), 4 yeux si le rôle ou le groupe est privilégié |
 | `POST /admin/users/:id/password` `{password}` | `user:manage` ; 204, refusé pour un compte privilégié ou d'annuaire |
 | `POST /admin/access-requests/:id/approve`, `/reject` `{reason}`, `/cancel` | `user:manage` ; 204 ; un autre admin approuve ou rejette, le demandeur retire |
 
@@ -268,7 +273,10 @@ lockmaster user add --name N [--display-name D] [--email E] [--password-file F]
                                     compte local sans aucun rôle (les rôles viennent des groupes) ; mot de passe
                                     lu dans F ou saisi deux fois sans écho, jamais en argument
 lockmaster user passwd --name N [--password-file F] ; lockmaster user disable --name N
-                                    sessions et jetons révoqués ; le dernier admin local ne se désactive pas
+                                    sessions et jetons révoqués, demandes à 4 yeux closes ; le dernier admin local
+                                    ne se désactive pas : passwd l'arrête (docs/02 §3.5). disable confirme aussi une
+                                    désactivation faite depuis l'application
+lockmaster user enable --name N          réactive un compte, même admin, avec les rôles de ses groupes
 lockmaster user list ; lockmaster user mfa-reset
 lockmaster token create --user U --name N --scopes P[:dépôt][,...] --expires D
                                     jeton d'API (au plus 366 j), valeur affichée une seule fois ; refusé
