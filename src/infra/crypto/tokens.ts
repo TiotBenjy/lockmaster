@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 // Jetons (sessions, API, réinitialisation, docs/02 §3.3) : 32 octets de crypto.randomBytes en base64url ;
 // seule leur empreinte SHA-256 est stockée, et deux empreintes se comparent en temps constant.
@@ -32,6 +32,19 @@ export function generateSecretToken(): GeneratedToken {
 export function generateApiToken(): GeneratedApiToken {
   const token = `${API_PREFIX}${randomBytes(TOKEN_BYTES).toString('base64url')}`;
   return { token, hash: hashToken(token), prefix: token.slice(0, VISIBLE_LENGTH) };
+}
+
+/**
+ * Jeton dérivé d'un jeton secret pour un autre usage (HMAC-SHA256, base64url) : il ne permet pas de retrouver
+ * le premier et se recalcule au lieu d'être stocké.
+ */
+export function deriveToken(token: string, purpose: string): string {
+  return createHmac('sha256', token).update(purpose, 'utf8').digest('base64url');
+}
+
+/** Égalité de deux jetons, en temps constant et sans révéler leur longueur. */
+export function tokensEqual(a: string, b: string): boolean {
+  return tokenHashesEqual(hashToken(a), hashToken(b));
 }
 
 /** Égalité de deux empreintes SHA-256 hexadécimales, en temps constant ; faux si l'une est mal formée. */

@@ -1,6 +1,8 @@
 import type { PasswordHash } from '#crypto/password.js';
 import type { Db } from '../connection.js';
 import { first, qb, run } from '../query.js';
+import type { Tx } from '../tx.js';
+import type { LoginAccount, LoginCounter } from './accounts.types.js';
 
 // Comptes (docs/05). Les droits ne sont jamais portés par le compte : ils viennent de ses groupes
 // (src/infra/db/repos/groups.ts, ADR-0010).
@@ -38,6 +40,40 @@ export function createLocalAccount(db: Db, account: NewLocalAccount): void {
 export function isActiveAccount(db: Db, id: string): boolean {
   const row = first(db, qb.selectFrom('account').select('disabled').where('id', '=', id));
   return row !== undefined && row.disabled === 0;
+}
+
+/** Compte visé par une connexion ; recherche insensible à la casse, comme findAccountByUsername. */
+export function findLoginAccount(db: Db, username: string): LoginAccount | undefined {
+  const query = qb
+    .selectFrom('account')
+    .select([
+      'id',
+      'auth_source as authSource',
+      'password_hash as passwordHash',
+      'totp_enabled as totpEnabled',
+      'disabled',
+      'failed_logins as failedLogins',
+      'locked_until as lockedUntil',
+    ])
+    .where('username', '=', username);
+  const row = first(db, query);
+  if (row === undefined) return undefined;
+  return { ...row, totpEnabled: row.totpEnabled !== 0, disabled: row.disabled !== 0 };
+}
+
+export function setLoginCounter(t: Tx, id: string, { failedLogins, lockedUntil }: LoginCounter): void {
+  const values = { failed_logins: failedLogins, locked_until: lockedUntil };
+  run(t, qb.updateTable('account').set(values).where('id', '=', id));
+}
+
+/** Connexion complète : compteur d'échecs et verrouillage effacés, date de connexion notée. */
+export function completeLogin(t: Tx, id: string, now: number): void {
+  setLoginCounter(t, id, { failedLogins: 0, lockedUntil: null });
+  run(t, qb.updateTable('account').set({ last_login_at: now }).where('id', '=', id));
+}
+
+export function updatePasswordHash(t: Tx, id: string, passwordHash: PasswordHash): void {
+  run(t, qb.updateTable('account').set({ password_hash: passwordHash }).where('id', '=', id));
 }
 
 /** Recherche insensible à la casse (colonne COLLATE NOCASE). */

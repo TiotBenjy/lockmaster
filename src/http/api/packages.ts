@@ -2,7 +2,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { LockmasterError } from '#domain/errors.js';
 import type { IngestInput } from '#pipeline/ingest.types.js';
+import { abortOnDisconnect } from '../disconnect.js';
 import { sendError } from '../errors.js';
+import { KeyedSlots } from '../keyed-slots.js';
 import type { ApiServices } from './types.js';
 
 // Upload d'un paquet (docs/06 §2, docs/04 §2.1) : `PUT|POST /api/v1/repos/:repo/packages`, corps brut
@@ -38,45 +40,11 @@ const UPLOAD_ERRORS: Readonly<Record<string, number>> = {
   UPLOAD_RETRY: 503,
 };
 
-/** Nombre d'uploads en cours par compte : au-delà, 429 (limits.uploads_concurrent_per_principal). */
-class UploadSlots {
-  readonly #running = new Map<string, number>();
-  readonly #max: number;
-
-  constructor(max: number) {
-    this.#max = max;
-  }
-
-  acquire(userId: string): boolean {
-    const running = this.#running.get(userId) ?? 0;
-    if (running >= this.#max) return false;
-    this.#running.set(userId, running + 1);
-    return true;
-  }
-
-  release(userId: string): void {
-    const running = (this.#running.get(userId) ?? 1) - 1;
-    if (running <= 0) this.#running.delete(userId);
-    else this.#running.set(userId, running);
-  }
-}
-
 function declaredLengthTooLarge(request: FastifyRequest, max: number): boolean {
   const header = request.headers['content-length'];
   if (header === undefined) return false;
   const length = Number(header);
   return Number.isSafeInteger(length) && length > max;
-}
-
-/** Annule la réception si le client coupe la connexion avant la réponse. */
-function abortOnDisconnect(reply: FastifyReply): AbortSignal {
-  const controller = new AbortController();
-  // `close` de la requête suit aussi la fin normale du corps : seule la fermeture de la réponse avant
-  // son envoi complet signale un client parti.
-  reply.raw.once('close', () => {
-    if (!reply.raw.writableFinished) controller.abort();
-  });
-  return controller.signal;
 }
 
 /** Vrai si le corps est resté un flux brut (type de contenu d'un paquet, voir `PACKAGE_TYPES`). */
@@ -85,7 +53,7 @@ function isRawBody(request: FastifyRequest): boolean {
   return mediaType !== undefined && PACKAGE_TYPES.includes(mediaType);
 }
 
-async function upload(services: ApiServices, slots: UploadSlots, request: FastifyRequest, reply: FastifyReply) {
+async function upload(services: ApiServices, slots: KeyedSlots, request: FastifyRequest, reply: FastifyReply) {
   if (!isRawBody(request)) return sendError(reply, request, 415);
   const principal = request.principal;
   const params = paramsSchema.safeParse(request.params);
@@ -131,7 +99,8 @@ async function upload(services: ApiServices, slots: UploadSlots, request: Fastif
 export function registerPackageRoutes(app: FastifyInstance, services: ApiServices): void {
   // Le corps reste un flux : la limite de taille est appliquée par l'écriture du blob.
   app.addContentTypeParser(PACKAGE_TYPES, (_request, payload, done) => done(null, payload));
-  const slots = new UploadSlots(services.uploadsPerPrincipal);
+  // Uploads en cours par compte : au-delà, 429 (limits.uploads_concurrent_per_principal).
+  const slots = new KeyedSlots(services.uploadsPerPrincipal);
   // Corps long : http.request_timeout remplace le délai court des requêtes ordinaires (docs/02 §3.6).
   const config = { perm: 'pkg:upload', repoParam: 'repo', longBody: true } as const;
   const handler = (request: FastifyRequest, reply: FastifyReply) => upload(services, slots, request, reply);

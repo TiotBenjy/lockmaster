@@ -2,6 +2,7 @@ import type { ApiAccess } from '#auth/api-access.types.js';
 import type { ApiServices } from '#http/api/types.js';
 import type { JobRunner } from '#jobs/runner.js';
 import type { MalwareScanner, VulnScanner } from '#scan/types.js';
+import type { ServeWeb } from './serve-web.types.js';
 
 // Types de l'assemblage des services de `serve`. Le code est dans serve-services.ts.
 
@@ -31,6 +32,8 @@ export interface ServeScanners {
 export interface ServeServices {
   access: ApiAccess;
   api: ApiServices;
+  /** Interface web : sessions, connexion locale et purge (serve-web.ts). */
+  web: ServeWeb;
   jobs: JobRunner;
   /** Exécuteur du seul job pipeline.run : une analyse longue ne retarde pas les publications. */
   pipelineJobs: JobRunner;

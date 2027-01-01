@@ -1,6 +1,7 @@
 import type { Server } from 'node:http';
 import { BlockList, isIPv4 } from 'node:net';
 import type { Logger } from '#log';
+import { clientOf, plainAddress } from '#net/client-address.js';
 
 // Connexions TCP simultanées par client (docs/02 §3.6) : sans cette limite, un seul client occuperait
 // toutes les connexions du serveur. Les proxys inverses déclarés (`http.trusted_proxies`) sont exemptés :
@@ -23,33 +24,6 @@ interface ClientConnections {
   open: number;
   /** Refus déjà journalisé : une ligne par épisode, pas une par connexion refusée. */
   refusalLogged: boolean;
-}
-
-const MAPPED_IPV4 = /^::ffff:([0-9.]+)$/i;
-const IPV6_GROUPS = 8;
-const IPV6_NETWORK_GROUPS = 4;
-
-/** Adresse sans zone (`%eth0`), une IPv4 mappée en IPv6 ramenée à sa forme IPv4. */
-function plainAddress(address: string): string {
-  const withoutZone = address.split('%')[0] ?? address;
-  return MAPPED_IPV4.exec(withoutZone)?.[1] ?? withoutZone;
-}
-
-/** Préfixe /64 d'une IPv6 : les quatre premiers groupes, `::` développé. */
-function ipv6Network(address: string): string {
-  const [head = '', tail] = address.split('::');
-  const groups = head === '' ? [] : head.split(':');
-  if (tail !== undefined) {
-    const tailGroups = tail === '' ? [] : tail.split(':');
-    const omitted = IPV6_GROUPS - groups.length - tailGroups.length;
-    groups.push(...Array<string>(omitted).fill('0'), ...tailGroups);
-  }
-  return `${groups.slice(0, IPV6_NETWORK_GROUPS).join(':')}::/64`;
-}
-
-/** Client d'une adresse : l'IPv4, ou le /64 d'une IPv6 (un seul poste peut en prendre toutes les adresses). */
-function clientOf(address: string): string {
-  return isIPv4(address) ? address : ipv6Network(address);
 }
 
 function familyOf(address: string): 'ipv4' | 'ipv6' {
