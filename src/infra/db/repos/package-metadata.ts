@@ -58,14 +58,26 @@ const rpmIndexSchema = z.strictObject({
   changelogs: z.array(z.strictObject({ author: fieldText, time: count, text: fieldText })),
 }) satisfies z.ZodType<RpmIndex>;
 
-const indexedControlSchema = z.record(z.string(), fieldText);
+/**
+ * Plus qu'aucun fichier de contrôle de 1 Mio ne peut en porter. Une ligne vide prend au moins `x:\n` dans un
+ * deb et `x = \n` dans un apk, et les noms d'un ou deux caractères sont peu nombreux : 210 598 clés au plus
+ * pour un deb, 135 757 pour un apk (mesurés).
+ */
+const MAX_CONTROL_KEYS = DEFAULT_LIMITS.maxControlTextBytes / 4;
+
+/** Nombre de clés vérifié avant les valeurs : une ligne altérée est refusée sans être parcourue. */
+const boundedKeys = z.custom<Record<string, unknown>>(
+  (value) => typeof value === 'object' && value !== null && Object.keys(value).length <= MAX_CONTROL_KEYS,
+);
+
+const indexedControlSchema = boundedKeys.pipe(z.record(z.string(), fieldText));
 
 /**
  * Sans données d'index, le paquet est un deb ou un apk : les clés répétées d'un .PKGINFO (`depend`) sont
  * réunies en une valeur, qui n'a d'autre borne que celle du fichier de contrôle entier.
  */
 const controlText = z.string().max(DEFAULT_LIMITS.maxControlTextBytes);
-const controlSchema = z.record(z.string(), controlText);
+const controlSchema = boundedKeys.pipe(z.record(z.string(), controlText));
 
 /** Un format de plus (APKINDEX) ajoute son schéma à cette union, discriminée par `format`. */
 const indexedSchema = z.strictObject({

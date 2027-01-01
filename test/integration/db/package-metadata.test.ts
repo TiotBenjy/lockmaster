@@ -29,6 +29,40 @@ function longApk(descriptionBytes: number, dependencies: number): (readonly [str
   return [...others, ['pkgdesc', 'a'.repeat(descriptionBytes)], ...depends];
 }
 
+/** Noms de clés les plus courts d'abord, pour en loger le plus possible dans `maxBytes` octets de contrôle. */
+function shortestKeys(alphabet: string, separatorBytes: number, maxBytes: number): string[] {
+  const keys: string[] = [];
+  let bytes = 0;
+  let prefixes = [''];
+  for (;;) {
+    const longer: string[] = [];
+    for (const prefix of prefixes) {
+      for (const letter of alphabet) {
+        const key = prefix + letter;
+        bytes += key.length + separatorBytes;
+        if (bytes > maxBytes) return keys;
+        keys.push(key);
+        longer.push(key);
+      }
+    }
+    prefixes = longer;
+  }
+}
+
+/** .PKGINFO et `control` d'environ 1 Mio, aux clés vides les plus courtes : le plus grand nombre de clés admis. */
+function apkWithMostKeys(): Uint8Array {
+  const required = DEFAULT_PKGINFO.filter(([key]) => ['pkgname', 'pkgver', 'arch'].includes(key));
+  const keys = shortestKeys('abcdefghijklmnopqstuvwxyz', ' = \n'.length, 1_048_000);
+  return buildApk({ pkginfo: [...required, ...keys.map((key) => [key, ''] as const)] });
+}
+function debWithMostKeys(): Uint8Array {
+  const required =
+    'Package: hello\nVersion: 1\nArchitecture: amd64\nMaintainer: Test <t@example.org>\nDescription: d\n';
+  const alphabet = '!"$%&\'()*+,./;<=>?@[\\]^_`{|}~0123456789abcdefghijklmnopqrstuvwxyz';
+  const keys = shortestKeys(alphabet, ':\n'.length, 1_048_000);
+  return buildDeb({ control: `${required}${keys.join(':\n')}:\n` });
+}
+
 let db: Db;
 beforeEach(() => {
   db = openDatabase(':memory:', { create: true });
@@ -77,6 +111,26 @@ describe('package_version.metadata', () => {
   ])('tout paquet accepté se relit (%s)', async (_label, parse) => {
     const parsed = await parse();
     expect(readPackageMetadata(stored(parsed)).control).toEqual(parsed.control);
+  });
+
+  it.each<[string, number, () => Promise<ParsedPackage>]>([
+    ['apk', 130_000, () => parseApk(new BufferSource(apkWithMostKeys()), options)],
+    ['deb', 210_000, () => parseDeb(new BufferSource(debWithMostKeys()), options)],
+  ])('un %s au plus grand nombre de clés se relit', async (_label, atLeast, parse) => {
+    const parsed = await parse();
+    const control = readPackageMetadata({ metadata: JSON.stringify(parsed.control), files: null }).control;
+    expect(Object.keys(control).length).toBeGreaterThan(atLeast);
+  });
+
+  it('refuse plus de clés de contrôle qu aucun paquet accepté ne peut en avoir', () => {
+    const rowOf = (count: number) => {
+      const control = Object.fromEntries(Array.from({ length: count }, (_, index) => [`k${index}`, '']));
+      return { metadata: JSON.stringify(control), files: null };
+    };
+    expect(Object.keys(readPackageMetadata(rowOf(262_144)).control)).toHaveLength(262_144);
+    expect(() => readPackageMetadata(rowOf(262_145))).toThrow(
+      expect.objectContaining({ code: 'PACKAGE_METADATA_INVALID' }),
+    );
   });
 
   it.each([
