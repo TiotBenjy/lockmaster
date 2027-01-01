@@ -1,6 +1,6 @@
 import type { AuditRecorder } from '#audit/types.js';
 import { apkKeyFingerprint } from '#crypto/apk-rsa.js';
-import { readOpenPgpPublicKey } from '#crypto/openpgp.js';
+import { isOpenPgpKeyReadableByRpm, readOpenPgpPublicKey } from '#crypto/openpgp.js';
 import { findRepository, insertRepository, type NewRepository } from '#db/repos/repositories.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
@@ -93,6 +93,15 @@ async function remoteKey(deps: CreateRepositoryDeps, input: RepositoryDefinition
   return only;
 }
 
+/** Une clé créée avant la correction de la liaison (docs/03 §5) est refusée par `rpm --import` sur Rocky 9. */
+async function requireRpmImportable(publicKey: string): Promise<void> {
+  if (await isOpenPgpKeyReadableByRpm(publicKey)) return;
+  throw new LockmasterError(
+    'REPO_KEY_UNIMPORTABLE',
+    "la clé du signataire pour ce dépôt ne peut pas être importée par rpm 4.16 (Rocky 9) : la remplacer par rotation, retirer l'ancienne, puis relancer la création",
+  );
+}
+
 /** Partie publique vérifiée : empreinte recalculée, usage et identité attendus. */
 async function verified(key: PublicSigningKey, input: RepositoryDefinition): Promise<NewRepository['key']> {
   if (key.purpose !== 'repo' || key.kind !== keyKindOf(input.format) || key.state !== 'active') {
@@ -123,6 +132,7 @@ async function verified(key: PublicSigningKey, input: RepositoryDefinition): Pro
     throw invalidKey('partie publique illisible');
   }
   if (read.fingerprint !== key.fingerprint) throw invalidKey("l'empreinte ne correspond pas à la clé publique");
+  if (input.format === 'rpm') await requireRpmImportable(read.armored);
   return {
     id: key.id,
     kind: key.kind,

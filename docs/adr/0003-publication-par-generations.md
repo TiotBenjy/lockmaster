@@ -19,7 +19,7 @@ que ce que l'application lui publie.
 ```
 <racine de la cible>/                       ex. /srv/lockmaster-repo
   public/                                   <- racine web de nginx (lecture seule pour nginx)
-    keys/                                   clés publiques actives (APT .gpg/.asc, RPM-GPG-KEY-lockmaster, <keyname>.rsa.pub)
+    keys/                                   clés publiques actives (APT .gpg/.asc, RPM-GPG-KEY-lockmaster-<repo>, <keyname>.rsa.pub)
     apt/<repo>/
       pool/<component>/<p>/<source>/<fichier>.deb   fichiers immuables, jamais réécrits
       _gen/<suite>/000043/                  InRelease, Release, Release.gpg, <comp>/binary-<arch>/Packages{,.gz}, by-hash/
@@ -125,10 +125,16 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
   génération qui vient de basculer n'est jamais ramassée, même si de plus récentes sont sur la cible.
 - La vérification parcourt toutes les racines que nginx sert (`apt/`, `rpm/`, `apk/`, `snapshots/`, `keys/`),
   même celles où rien n'est encore publié ; une racine absente de la cible n'est pas un écart.
-- Une génération relue en staging est entièrement revérifiée avant un renvoi : signatures, puis chaque index
+- L'empreinte des fichiers signés d'une génération est enregistrée avec elle (`generation.files_sha256`) et
+  comparée à la relecture du staging, pour tous les formats : une ancienne génération du même canal, copiée à
+  la place de la dernière, a des signatures valides. Une génération sans empreinte (antérieure à la migration
+  0006) est reconstruite.
+- Une génération relue en staging est entièrement revérifiée avant un renvoi : empreinte, signatures, puis chaque index
   contre les empreintes que le fichier signé liste (`Release`, `repomd.xml`). En APT, `Suite` et `Label`
   doivent être ceux du canal : la clé est commune aux canaux du dépôt. Corrompue, d'un autre canal, absente ou périmée,
-  elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée.
+  elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée. Intacte mais de signature non
+  vérifiable (horloge reculée, certificat expiré), elle n'est ni renvoyée ni reconstruite : le job échoue et
+  est rejoué, car une génération signée à une date fausse irait aussi sur les cibles saines.
 - Les liens d'un canal ne dépendent que du dépôt (architectures) et du canal, jamais des paquets : une
   architecture sans paquet garde son index, vide. Les architectures sont fixées à la création du dépôt ;
   permettre d'en retirer une demandera de supprimer d'abord son lien.
@@ -151,6 +157,10 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
 - **Retrait de sécurité** (malware découvert après coup, CVE avec option `retire`) : nouvelle
   génération sans le paquet, **suppression immédiate du fichier** sur toutes les cibles, et les
   générations/snapshots qui le référençaient sont marqués `purged` (plus de rollback vers elles).
+  Précision du 2027-01-01 : l'état change et les générations sont purgées dans une transaction, puis la
+  nouvelle génération (job `publish`) et la suppression sur les cibles (job `publish.retire`, rejoué tant
+  qu'une cible échoue) suivent par la file ; la suppression n'attend pas la nouvelle génération. Détail :
+  `docs/04` §5.
 
 ## Conséquences
 

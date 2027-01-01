@@ -1,3 +1,4 @@
+import { generateKey } from 'openpgp';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { type Db, openDatabase } from '#db/connection.js';
@@ -6,6 +7,7 @@ import { findRepository, listChannels } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
 import type { RepositoryDefinition } from '#domain/repository.js';
+import type { PublicSigningKey } from '#domain/signer-protocol.js';
 import { type CreateRepositoryDeps, createRepository } from '#repos/create.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { testDeps } from '#test/helpers/deps.js';
@@ -80,6 +82,35 @@ const auditRows = () =>
     target: string;
     details: string;
   }[];
+
+/** Signataire qui garde une clé active créée avant la correction de la liaison (docs/03 §5). */
+async function signerWithOldKey(input: RepositoryDefinition): Promise<CreateRepositoryDeps['signer']> {
+  const { publicKey } = await generateKey({
+    type: 'ecc',
+    curve: 'ed25519Legacy',
+    userIDs: [{ name: input.name }],
+    subkeys: [{ sign: true }],
+    format: 'object',
+  });
+  const { name: repoName, format: repoFormat, originLabel, allowedNames } = input;
+  const key: PublicSigningKey = {
+    id: '01ARZ3NDEKTSV4RRFFQ69G5FAV',
+    purpose: 'repo',
+    kind: 'openpgp',
+    identity: { repoName, repoFormat, originLabel, allowedNames: [...allowedNames] },
+    fingerprint: publicKey.getFingerprint(),
+    publicKey: publicKey.armor(),
+    state: 'active',
+    createdAt: publicKey.getCreationTime().getTime(),
+    expiresAt: null,
+  };
+  return {
+    listKeys: async () => [key],
+    generateKey: async () => {
+      throw new Error('aucune génération attendue');
+    },
+  };
+}
 
 describe('createRepository', () => {
   it('génère la clé du dépôt chez le signataire, avec son identité, et rend le certificat une fois', async () => {
@@ -167,5 +198,28 @@ describe('createRepository', () => {
       code: 'REPO_KEY_INVALID',
     });
     expect(findRepository(db, input.name)).toBeUndefined();
+  });
+
+  it("refuse d'adopter pour un dépôt rpm une clé que rpm 4.16 n'importe pas (REPO_KEY_UNIMPORTABLE)", async () => {
+    const input = definition({
+      format: 'rpm',
+      distro: 'rocky-9',
+      codename: null,
+      components: ['main'],
+      archs: ['x86_64'],
+    });
+    const creation = createRepository(serviceDeps({ signer: await signerWithOldKey(input) }), input);
+    await expect(creation).rejects.toMatchObject({
+      code: 'REPO_KEY_UNIMPORTABLE',
+      message: expect.stringContaining('rotation'),
+    });
+    expect(findRepository(db, input.name)).toBeUndefined();
+    expect(auditRows()).toEqual([]);
+  });
+
+  it('adopte la même clé pour un dépôt deb : apt la lit', async () => {
+    const input = definition();
+    const result = await createRepository(serviceDeps({ signer: await signerWithOldKey(input) }), input);
+    expect(result.keyOutcome).toBe('adopted');
   });
 });

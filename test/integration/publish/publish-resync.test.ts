@@ -211,6 +211,89 @@ describe('audit d un staging invalide', () => {
   });
 });
 
+describe('empreinte de la génération en staging', () => {
+  const payload = () => ({ target: 'panne', repo: fx.repoName, channel: 'stable' });
+  const audits = () =>
+    fx.db.prepare("SELECT details FROM audit_event WHERE action LIKE 'publish.staging.%'").all() as {
+      details: string;
+    }[];
+
+  it('refuse, audite et reconstruit une ancienne génération du même canal copiée à la place de la dernière', async () => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    const deps = fx.deps([broken]);
+    await publishChannel(deps, fx.repoName, 'stable');
+    await fx.addPackage('acme-outil', '1.0-2');
+    broken.failNext = 'prepare';
+    await publishChannel(deps, fx.repoName, 'stable');
+
+    // Signatures valides, bon canal, bonne clé : seule l'empreinte distingue la génération 1 de la 2.
+    const generations = join(fx.stagingDir, `apt/${fx.repoName}/_gen/stable`);
+    rmSync(join(generations, '000002'), { recursive: true });
+    cpSync(join(generations, '000001'), join(generations, '000002'), { recursive: true });
+
+    await resyncJobHandler(deps, ids)(job(RESYNC_JOB_KIND, payload()), new AbortController().signal);
+    expect(broken.public.has(inRelease(2))).toBe(false);
+    expect(audits().map((audit) => JSON.parse(audit.details))).toEqual([
+      { code: 'PUBLISH_STAGING_INVALID', number: 2 },
+    ]);
+    expect(listJobs(fx.db, 'publish')).toHaveLength(1);
+    const rebuilt = await publishChannel(deps, fx.repoName, 'stable');
+    expect(rebuilt.targets).toEqual([{ target: 'panne', status: 'active', number: 3 }]);
+  });
+
+  it('reconstruit sans audit de falsification une génération antérieure à l empreinte', async () => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    broken.failNext = 'prepare';
+    const deps = fx.deps([broken]);
+    await publishChannel(deps, fx.repoName, 'stable');
+    fx.db.prepare('UPDATE generation SET files_sha256 = NULL').run();
+    await expect(resyncTarget(deps, 'panne', fx.repoName, 'stable')).rejects.toMatchObject({
+      code: 'PUBLISH_GENERATION_STALE',
+    });
+    await resyncJobHandler(deps, ids)(job(RESYNC_JOB_KIND, payload()), new AbortController().signal);
+    expect(broken.public.has(inRelease(1))).toBe(false);
+    expect(audits()).toEqual([]);
+    expect(listJobs(fx.db, 'publish')).toHaveLength(1);
+  });
+});
+
+describe('staging intact dont la signature ne se vérifie pas', () => {
+  const DAY_MS = 86_400_000;
+  const audits = () =>
+    fx.db.prepare("SELECT action, details FROM audit_event WHERE action LIKE 'publish.staging.%'").all();
+
+  it.each([
+    ['horloge reculée', -30 * DAY_MS],
+    ['certificat expiré', 20 * 366 * DAY_MS],
+  ])('ne bascule rien et ne l audite pas comme falsifié (%s)', async (_case, shift) => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    broken.failNext = 'prepare';
+    await publishChannel(fx.deps([broken]), fx.repoName, 'stable');
+
+    const shifted = fx.deps([broken], { clock: { now: () => new Date(Date.now() + shift) } });
+    const resync = job(RESYNC_JOB_KIND, { target: 'panne', repo: fx.repoName, channel: 'stable' });
+    await expect(resyncJobHandler(shifted, ids)(resync, new AbortController().signal)).rejects.toMatchObject({
+      code: 'PUBLISH_SIGNATURE_UNVERIFIABLE',
+    });
+    expect(broken.public.has(inRelease(1))).toBe(false);
+    expect(audits()).toEqual([
+      {
+        action: 'publish.staging.unverifiable',
+        details: JSON.stringify({ code: 'OPENPGP_SIGNATURE_INVALID', number: 1 }),
+      },
+    ]);
+    // Pas de reconstruction : signée à une date fausse, elle irait aussi sur les cibles saines.
+    expect(listJobs(fx.db, 'publish')).toEqual([]);
+
+    // Horloge corrigée : le rejeu du job renvoie la même génération.
+    await resyncJobHandler(fx.deps([broken]), ids)(resync, new AbortController().signal);
+    expect(broken.public.has(inRelease(1))).toBe(true);
+  });
+});
+
 describe('clé du dépôt à la resynchronisation', () => {
   it("ne renvoie pas une génération signée par une clé qui n'est plus active : met en file une publication", async () => {
     await fx.addPackage('acme-outil', '1.0-1');

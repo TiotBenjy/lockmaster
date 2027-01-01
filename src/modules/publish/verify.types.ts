@@ -32,7 +32,8 @@ export interface TargetEndpoint {
  * - `unavailable` : cible illisible ;
  * - `state` : `.lockmaster-target.json` absent ou différent de la base ;
  * - `link` : lien de génération (`dists/<suite>` pour APT) absent ou qui ne pointe pas vers la génération active ;
- * - `unexpected-entry` : lien ou fichier spécial que l'application n'a pas créé ;
+ * - `unexpected-entry` : lien ou fichier spécial que l'application n'a pas créé, racine servie remplacée par
+ *   un lien ou un fichier, lien de génération remplacé par un fichier ou un dossier ;
  * - `private` : zone privée différente de celle attendue ;
  * - `http` : fichier signé (`InRelease` pour APT) servi par nginx absent ou différent de celui du staging.
  */

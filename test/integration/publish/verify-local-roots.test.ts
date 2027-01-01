@@ -1,0 +1,111 @@
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import { publishChannel } from '#publish/service.js';
+import { LocalTarget } from '#publish/targets/local.js';
+import { verifyTarget } from '#publish/verify.js';
+import type { TargetProblem } from '#publish/verify.types.js';
+import { testDeps } from '#test/helpers/deps.js';
+import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
+import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
+
+// Racine servie remplacée par un tiers (lien ou fichier) : LocalTarget refuse de la parcourir. L'écart est
+// signalé pour cette racine, et il ne doit pas masquer les autres (fichier d'état, autres racines, private/).
+
+let signer: TestSigner;
+let fx: PublishFixture;
+let root: string;
+let target: LocalTarget;
+
+beforeAll(async () => {
+  signer = await startTestSigner({ now: () => new Date() });
+});
+afterAll(() => signer.stop());
+beforeEach(async () => {
+  fx = await createPublishFixture(signer);
+  root = mkdtempSync(join(tmpdir(), 'lockmaster-roots-'));
+  target = new LocalTarget({ name: 'local', root });
+  await fx.addPackage('acme-outil', '1.0-1');
+  await publishChannel(fx.deps([], { targets: [target] }), fx.repoName, 'stable');
+});
+afterEach(() => {
+  fx.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+async function problems(): Promise<TargetProblem[]> {
+  const deps = {
+    db: fx.db,
+    transaction: fx.deps([]).transaction,
+    recorder: new SqliteAuditLog(fx.db),
+    clock: { now: () => new Date() },
+    logger: testDeps().logger,
+    stagingDir: fx.stagingDir,
+    probe: { get: async () => null },
+    actor: 'system',
+  };
+  const endpoint = { name: 'local', kind: 'local' as const, publicUrl: 'http://depot.test/', verify: false };
+  return (await verifyTarget(deps, target, endpoint)).problems;
+}
+
+const publicPath = (path: string) => join(root, 'public', path);
+
+/** Le contenu d'origine est gardé ailleurs : nginx, lui, continuerait de servir à travers le lien. */
+function moveAside(path: string): string {
+  const moved = join(root, 'ailleurs');
+  renameSync(publicPath(path), moved);
+  return moved;
+}
+
+const replacements: [string, (path: string) => void][] = [
+  ['un lien', (path) => symlinkSync(moveAside(path), publicPath(path))],
+  [
+    'un fichier',
+    (path) => {
+      moveAside(path);
+      writeFileSync(publicPath(path), 'x');
+    },
+  ],
+];
+
+describe('racine servie remplacée', () => {
+  it('part d une cible conforme', async () => {
+    expect(await problems()).toEqual([]);
+  });
+
+  it.each(replacements)('signale la racine publiée devenue %s, et tous les autres écarts', async (_kind, replace) => {
+    replace('apt');
+    writeFileSync(join(root, '.lockmaster-target.json'), '{}');
+    writeFileSync(join(root, 'private/intrus'), 'x');
+    mkdirSync(publicPath('rpm'));
+    symlinkSync('../../private/intrus', publicPath('rpm/fuite'));
+    expect(await problems()).toEqual([
+      { kind: 'state', path: '.lockmaster-target.json' },
+      { kind: 'unexpected-entry', path: 'apt' },
+      { kind: 'unexpected-entry', path: 'rpm/fuite' },
+      { kind: 'private', path: null },
+    ]);
+  });
+
+  it('signale une racine sans génération, et garde le contrôle des liens de la racine publiée', async () => {
+    symlinkSync('../private', publicPath('snapshots'));
+    rmSync(publicPath(`apt/${fx.repoName}/dists/stable`));
+    expect(await problems()).toEqual([
+      { kind: 'link', path: `apt/${fx.repoName}/dists/stable` },
+      { kind: 'unexpected-entry', path: 'snapshots' },
+    ]);
+  });
+
+  it('signale un lien de génération remplacé par un dossier, sans masquer les autres écarts', async () => {
+    const suite = `apt/${fx.repoName}/dists/stable`;
+    rmSync(publicPath(suite));
+    mkdirSync(publicPath(suite));
+    writeFileSync(join(root, 'private/intrus'), 'x');
+    expect(await problems()).toEqual([
+      { kind: 'unexpected-entry', path: suite },
+      { kind: 'private', path: null },
+    ]);
+  });
+});

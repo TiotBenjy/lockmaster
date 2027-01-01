@@ -1,6 +1,8 @@
 import { publicKeyBinary, verifyClearsigned, verifyDetached } from '#crypto/openpgp.js';
 import { LockmasterError } from '#domain/errors.js';
+import { aptKeyringFiles } from '#domain/repository-keys.js';
 import { parseRelease } from '#formats/deb/release.js';
+import { assertPoolPackagePath } from '#storage/paths.js';
 import { generationName, linkTo } from '../layout.js';
 import type {
   ChannelPublisher,
@@ -22,8 +24,8 @@ const encoder = new TextEncoder();
 
 /** Trousseau d'un dépôt sous keys/ : un fichier par dépôt (SEC-05 : une clé ne vaut que pour son dépôt). */
 export function keyringPaths(repoName: string) {
-  const base = `keys/lockmaster-${repoName}-archive-keyring`;
-  return { binary: `${base}.gpg`, armored: `${base}.asc` };
+  const { binary, armored } = aptKeyringFiles(repoName);
+  return { binary: `keys/${binary}`, armored: `keys/${armored}` };
 }
 
 function textOf(files: ReadonlyMap<string, Uint8Array>, name: string): string {
@@ -58,6 +60,10 @@ export class AptPublisher implements ChannelPublisher {
 
   packagePrefix(repoName: string): string {
     return `apt/${repoName}/pool/`;
+  }
+
+  assertPackagePath(repoName: string, path: string): string {
+    return assertPoolPackagePath(repoName, path);
   }
 
   async buildContent(request: ContentRequest): Promise<GenerationContent> {

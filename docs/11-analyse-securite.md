@@ -151,8 +151,9 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
      mainteneur pour ce seul dépôt ; elle se pose à 4 yeux (SEC-18) et aucune autre règle ne se désactive
      (`docs/04` §3, `src/domain/policy-integrity.ts`).
   4. **Côté clients** : la page « configuration client » fournit l'épinglage, apt : préférences
-     `Pin: release o=<Origin du dépôt>` priorité 100 par défaut, 500 seulement pour les noms du dépôt ;
-     dnf : `includepkgs=` (noms du dépôt) ; apk : dépôt étiqueté `@<repo>`.
+     `Pin: release o=<Origin du dépôt>,l=<Origin du dépôt> *` priorité 100 par défaut, 500 seulement pour les
+     noms du dépôt, Origin d'une distribution refusée à la création du dépôt ;
+     dnf : `includepkgs=` (noms du dépôt) et `excludepkgs=` (noms que dnf y ajouterait, `docs/03` §3.5) ; apk : dépôt étiqueté `@<repo>`.
   5. **Script APK caché** : apk relit le membre contrôle d'un `.apk` à travers le membre de signature, non
      couvert par `C:` ; un serveur de dépôt compromis peut décaler cette lecture vers un en-tête caché dans
      un script revu et approuvé. Tout `.apk` reçu dont le membre contrôle serait relisible autrement est
@@ -285,8 +286,8 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
 - **Exigence** (intégrée dans docs/08) : réseaux `scan` (interne : Lockmaster + clamav) et `repo` sans route
   vers Lockmaster ; clamd par **socket Unix** sur volume partagé de préférence ; `lockmaster doctor` refuse un
   clamd TCP non local sans tunnel TLS ; **canari** périodique (toutes les 15 min) : un échantillon
-  piégé de chaque format doit revenir `FOUND`, sinon état dégradé et uploads mis en attente ; service
-  clamav durci et épinglé.
+  piégé de chaque format doit revenir `FOUND`, sinon état dégradé et uploads mis en attente
+  (`src/modules/scan/clamav-canary.ts`, `docs/04` §2.3) ; service clamav durci et épinglé.
 
 ### SEC-15 (H) : Grype
 - **Constat vérifié** : Grype charge `./.grype.yaml`, `./.grype/config.yaml`, `~/.grype.yaml` puis

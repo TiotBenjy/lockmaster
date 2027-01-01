@@ -611,6 +611,22 @@ DROP TABLE repository;
 ALTER TABLE repository_new RENAME TO repository;
 ```
 
+### 0006_generation_files_sha256
+
+`generation` garde l'empreinte de ses fichiers signés, comparée à chaque relecture du staging. Le texte haché
+est le JSON des paires `[chemin, sha256]`, triées par chemin, sans espace (`stagedFilesDigest`).
+
+```sql
+-- Empreinte des fichiers signés d'une génération, telle que construite (ADR-0003) : SHA-256 de la liste triée
+-- des chemins et de leurs empreintes. Une ancienne génération du même canal, copiée à la place de la
+-- dernière en staging, a des signatures valides : seule cette empreinte la distingue. NULL = génération
+-- antérieure à cette migration, reconstruite au lieu d'être renvoyée.
+ALTER TABLE generation ADD COLUMN files_sha256 TEXT CHECK (
+  files_sha256 IS NULL
+  OR (typeof(files_sha256) = 'text' AND length(files_sha256) = 64 AND files_sha256 NOT GLOB '*[^0-9a-f]*')
+);
+```
+
 ## Export et vérification de l'audit
 
 `lockmaster audit export` et `GET /audit/export?format=jsonl` (`src/modules/audit/export.ts`) écrivent une ligne
@@ -741,6 +757,12 @@ CREATE TRIGGER master_key_check_no_delete BEFORE DELETE ON master_key_check BEGI
 - `download_stat` est alimenté par `src/modules/stats/` : journaux d'accès JSON envoyés par nginx en syslog
   UDP (ADR-0008), filtrés (sources autorisées, statut 200/206, chemins de paquets uniquement),
   agrégés en mémoire et écrits toutes les 60 s. Facultatif : vide si nginx n'envoie rien.
+- `generation.state = 'purged'` : génération ramassée, ou retirée pour sécurité parce qu'elle publiait un
+  paquet retiré (docs/04 §5, ADR-0003). Elle n'est plus envoyée, basculée, renvoyée ni réactivée, et un
+  `snapshot` qui l'épingle est purgé avec elle : l'état du snapshot se déduit de celui de sa génération,
+  sans colonne propre. Au ramassage, elle ne retient plus que les fichiers de ses paquets encore
+  `approved` (jamais celui d'un paquet retiré). L'option de retrait d'un dépôt (`on_rematch`) vit dans le
+  document de politique (`policy.document`, `overrides.repos.<dépôt>`), pas dans `repository`.
 - `repository.require_auth` et `repo_credential` pilotent ce que l'application publie dans
   `private/` sur les cibles (htpasswd, marqueur public) ; nginx applique (ADR-0008).
 - Les champs `*_enc` sont chiffrés par `src/infra/crypto/seal.ts` (AES-256-GCM, AAD = nom de table +

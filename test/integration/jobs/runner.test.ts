@@ -79,6 +79,30 @@ describe('file de jobs', () => {
     expect(job).toMatchObject({ state: 'failed', attempts: 3, error: 'JOB_FAILED' });
   });
 
+  it("n'abandonne jamais un type déclaré sans plafond : il reste en file au-delà du maximum", async () => {
+    enqueue('a', 'publish.retire');
+    const handlers = {
+      'publish.retire': async () => {
+        throw new LockmasterError('RETIRE_TARGET_FAILED', 'cible injoignable');
+      },
+    };
+    const failing = new JobRunner({
+      db,
+      clock,
+      logger,
+      handlers,
+      maxAttempts: 2,
+      unlimitedRetryKinds: ['publish.retire'],
+    });
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      await failing.drain();
+      now += 60 * 60_000;
+    }
+    const job = listJobs(db, 'publish.retire')[0];
+    expect(job).toMatchObject({ state: 'queued', attempts: 4, error: 'RETIRE_TARGET_FAILED' });
+    expect(job?.runAfter).toBe(now - 60 * 60_000 + retryDelay(4));
+  });
+
   it("garde le code d'une LockmasterError et refuse un type de job sans gestionnaire", async () => {
     enqueue('a');
     await runner({
@@ -152,6 +176,25 @@ describe('file de jobs', () => {
     expect(listJobs(db, 'grype.db_update')[0]?.state).toBe('running');
     release();
     await updating;
+  });
+
+  it('ne prend aucun job tant que sa condition est fausse : le job attend en file sans tentative', async () => {
+    enqueue('a');
+    let ready = false;
+    const seen: string[] = [];
+    const gated = new JobRunner({
+      db,
+      clock,
+      logger,
+      handlers: { publish: async (job) => void seen.push(job.id) },
+      canClaim: () => ready,
+    });
+    expect(await gated.drain()).toBe(0);
+    expect(seen).toEqual([]);
+    expect(listJobs(db, 'publish')[0]).toMatchObject({ state: 'queued', attempts: 0 });
+    ready = true;
+    expect(await gated.drain()).toBe(1);
+    expect(listJobs(db, 'publish')[0]?.state).toBe('succeeded');
   });
 
   it('double le délai de rejeu à chaque échec, plafonné à 15 minutes', () => {

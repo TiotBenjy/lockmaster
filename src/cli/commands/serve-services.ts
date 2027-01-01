@@ -26,6 +26,7 @@ import {
   verifyJobHandler,
 } from '#publish/job.js';
 import { KeyedLocks } from '#publish/locks.js';
+import { RETIRE_JOB_KIND, retireJobHandler } from '#publish/retire-job.js';
 import type { PublishDeps } from '#publish/types.js';
 import type { VerifyDeps } from '#publish/verify.types.js';
 import {
@@ -195,6 +196,7 @@ export function createServeServices(
     malware: scanners.malware,
     vulns: scanners.vulns,
     clamavReady: () => scanners.clamavReady(),
+    clamavEpoch: () => scanners.clamavEpoch(),
     notifyJobs: () => jobs.notify(),
   });
   const main = {
@@ -202,8 +204,19 @@ export function createServeServices(
     [PUBLISH_JOB_KIND]: publishJobHandler(publishDeps, newId),
     [RESYNC_JOB_KIND]: resyncJobHandler(publishDeps, newId),
     [VERIFY_JOB_KIND]: verifyJobHandler({ publish: publishDeps, verify: verifyDeps, endpoints, newId }),
+    [RETIRE_JOB_KIND]: retireJobHandler(publishDeps, newId),
   };
-  const { jobs, pipelineJobs } = createJobLanes({ db, clock, logger, main, pipeline });
+  const unlimitedRetryKinds = [RETIRE_JOB_KIND];
+  const pipelineReady = () => scanners.clamavReady();
+  const { jobs, pipelineJobs } = createJobLanes({
+    db,
+    clock,
+    logger,
+    main,
+    pipeline,
+    pipelineReady,
+    unlimitedRetryKinds,
+  });
   /** Un envoi met en file son analyse ; une décision, sa publication : les deux exécuteurs sont réveillés. */
   const notifyAllJobs = () => {
     jobs.notify();
