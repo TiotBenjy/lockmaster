@@ -168,6 +168,7 @@ export function createServeServices(
   // Re-matching CVE (docs/04 §5) : mis en file au bout de la mise à jour des bases, par grype.db_update ou, sans
   // mise à jour en ligne de la base Grype, par feeds.refresh.
   const databasesUpdated = () => rematchSchedule.enqueue();
+  const refreshAt = parseDailyTime(config.feeds.refresh_at);
   const feedsJobDeps: FeedsJobDeps = {
     db,
     http: createOutboundHttp(),
@@ -187,7 +188,7 @@ export function createServeServices(
   const feeds = createFeedsRefresh({
     jobDeps: grypeLane === undefined ? feedsJobDeps : { ...feedsJobDeps, vulnDatabase: grypeLane.schedule },
     newId,
-    refreshAt: parseDailyTime(config.feeds.refresh_at),
+    refreshAt,
     notifyJobs: () => jobs.notify(),
   });
   const analyzer = new WorkerPool({
@@ -244,7 +245,13 @@ export function createServeServices(
     unlimitedRetryKinds,
     priorityKinds,
   });
-  const rematchSchedule = createRematchSchedule({ db, clock, newId, notify: () => rematchJobs.notify() });
+  const rematchSchedule = createRematchSchedule({
+    db,
+    clock,
+    newId,
+    cycleAt: refreshAt,
+    notify: () => rematchJobs.notify(),
+  });
   /** Un envoi met en file son analyse ; une décision, sa publication : les deux exécuteurs sont réveillés. */
   const notifyAllJobs = () => {
     jobs.notify();

@@ -1,4 +1,6 @@
-import { enqueueJob, hasJobSince } from '#db/repos/jobs.js';
+import { z } from 'zod';
+import { feedState } from '#db/repos/feeds.js';
+import { enqueueJob, jobPayloadsSince } from '#db/repos/jobs.js';
 import {
   clearEscalation,
   closeFailure,
@@ -11,9 +13,10 @@ import type { RematchCandidate } from '#db/repos/rematch.types.js';
 import { pruneRematchRetirements } from '#db/repos/rematch-retirements.js';
 import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { Clock } from '#domain/ports.js';
 import { FormatError } from '#formats/common/errors.js';
+import { lastDailyOccurrence } from '#jobs/daily.js';
 import type { JobHandler } from '#jobs/types.js';
+import { GRYPE_FEED_NAME } from '#scan/grype-database.js';
 import type {
   RematchDeps,
   RematchFailure,
@@ -30,8 +33,9 @@ import {
 
 // Job `cve.rematch` (docs/04 §5) : chaque paquet approuvé est réanalysé à son tour (rematch-package.ts). Il suit
 // la mise à jour des bases, réussie ou non : mis en file par `grype.db_update`, ou, sans mise à jour en ligne de
-// la base Grype, à la fin de `feeds.refresh`, une fois par cycle quotidien (REMATCH_CYCLE_MS). Son exécuteur ne traite que lui, et l'analyseur est partagé avec le
-// pipeline (une analyse Grype à la fois) : il ne retarde ni publication ni retrait. L'échec d'un paquet est
+// la base Grype, à la fin de `feeds.refresh`, une fois par cycle quotidien et par base Grype installée
+// (createRematchSchedule). Son exécuteur ne traite que lui, et l'analyseur est partagé avec le pipeline (une
+// analyse Grype à la fois) : il ne retarde ni publication ni retrait. L'échec d'un paquet est
 // journalisé, compté et audité dans le bilan, sans arrêter les autres ni changer l'état du paquet ; le job reste
 // rejouable (un passage sans changement n'écrit rien).
 //
@@ -51,12 +55,6 @@ const MAX_LISTED_FAILURES = 20;
  * notifiées, et les retraits restants reprennent quand la fenêtre le permet.
  */
 export const REMATCH_MAX_RETIREMENTS = 10;
-/**
- * Un passage automatique par cycle quotidien : les tentatives rejouées de grype.db_update et de feeds.refresh
- * (jusqu'à une cinquantaine sur une dizaine d'heures) ne relancent pas une analyse complète du catalogue.
- * Un peu moins de 24 heures, pour que le cycle du lendemain ne soit jamais sauté.
- */
-export const REMATCH_CYCLE_MS = 20 * 3_600_000;
 /** Échecs qui tiennent à l'environnement de l'analyseur, et non au paquet analysé. */
 const ENVIRONMENT_CODES: ReadonlySet<string> = new Set([
   'GRYPE_UNAVAILABLE',
@@ -70,12 +68,22 @@ const ENVIRONMENT_CODES: ReadonlySet<string> = new Set([
   'GRYPE_DB_ROLLBACK',
 ]);
 
+/**
+ * Charge utile d'un passage : version de la base Grype installée à sa mise en file (`feed_state`, null sans
+ * mise à jour en ligne). Le passage tourne sur cette base ou sur une plus récente (l'anti-retour interdit de
+ * revenir en arrière).
+ */
+const rematchPayloadSchema = z.object({ grypeDb: z.string().nullable() });
+
 /** Met le job en file ; un seul attend à la fois (clé de déduplication). */
-export function enqueueRematch(t: Tx, request: { id: string; now: number; createdBy: string | null }): boolean {
+export function enqueueRematch(
+  t: Tx,
+  request: { id: string; now: number; createdBy: string | null; grypeDb: string | null },
+): boolean {
   return enqueueJob(t, {
     id: request.id,
     kind: REMATCH_JOB_KIND,
-    payload: {},
+    payload: { grypeDb: request.grypeDb },
     dedupeKey: REMATCH_JOB_KIND,
     runAfter: request.now,
     createdBy: request.createdBy,
@@ -83,17 +91,34 @@ export function enqueueRematch(t: Tx, request: { id: string; now: number; create
 }
 
 /**
- * Mise en file pour les jobs qui le précèdent (grype.db_update, feeds.refresh), au plus une fois par cycle :
- * rien si un passage a été mis en file depuis moins de REMATCH_CYCLE_MS.
+ * Vrai si un passage mis en file depuis `cycleStart`, quel que soit son état, couvre la base `grypeDb` : mis en
+ * file alors qu'elle était déjà installée. Un passage de charge utile illisible (antérieur à ce champ) n'en
+ * couvre aucune.
+ */
+function isBaseCovered(t: Tx, cycleStart: number, grypeDb: string | null): boolean {
+  return jobPayloadsSince(t, REMATCH_JOB_KIND, cycleStart).some((payload) => {
+    const parsed = rematchPayloadSchema.safeParse(payload);
+    return parsed.success && parsed.data.grypeDb === grypeDb;
+  });
+}
+
+/**
+ * Mise en file pour les jobs qui le précèdent (grype.db_update, feeds.refresh) : rien si un passage du cycle
+ * en cours couvre déjà la base Grype installée. Le cycle commence à la dernière occurrence de `refresh_at` :
+ * les tentatives rejouées de grype.db_update et de feeds.refresh (jusqu'à une cinquantaine sur une dizaine
+ * d'heures) ne relancent pas l'analyse du catalogue, un passage hors cycle (démarrage sans base) ne fait pas
+ * sauter celui du lendemain, et une nouvelle base installée après un passage sur l'ancienne en obtient un.
  */
 export function createRematchSchedule(options: RematchScheduleOptions): { enqueue(): void } {
   return {
     enqueue() {
-      const now = options.clock.now().getTime();
-      const request = { id: options.newId(), now, createdBy: null };
+      const now = options.clock.now();
+      const cycleStart = lastDailyOccurrence(now, options.cycleAt);
+      const id = options.newId();
       const queued = tx(options.db, (t) => {
-        if (hasJobSince(t, REMATCH_JOB_KIND, now - REMATCH_CYCLE_MS)) return false;
-        return enqueueRematch(t, request);
+        const grypeDb = feedState(t, GRYPE_FEED_NAME)?.version ?? null;
+        if (isBaseCovered(t, cycleStart, grypeDb)) return false;
+        return enqueueRematch(t, { id, now: now.getTime(), createdBy: null, grypeDb });
       });
       if (queued) options.notify();
     },
