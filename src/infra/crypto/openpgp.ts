@@ -1,6 +1,6 @@
 import * as openpgp from 'openpgp';
 import { LockmasterError } from '#domain/errors.js';
-import { rebindSigningSubkey, requirePortableSubkey } from './openpgp-subkey-binding.js';
+import { hasRpmReadableSignatures, rebindSigningSubkey, requirePortableSubkey } from './openpgp-subkey-binding.js';
 
 // Primitives OpenPGP (docs/02 §3.3, docs/03 §5) : clés de signature des dépôts APT/RPM et de l'audit,
 // signatures en clair (InRelease) et détachées en armure (Release.gpg, repomd.xml.asc), vérification
@@ -136,6 +136,14 @@ export async function readOpenPgpPublicKey(publicKey: string): Promise<OpenPgpPu
     createdAt: key.getCreationTime().getTime(),
     expiresAt,
   };
+}
+
+/**
+ * Vrai si rpm 4.16 (Rocky 9) sait relire les signatures de la clé (docs/03 §5) : faux pour une clé créée
+ * avant la correction de la liaison, que `rpm --import` refuse.
+ */
+export async function isOpenPgpKeyReadableByRpm(publicKey: string): Promise<boolean> {
+  return hasRpmReadableSignatures(await readSinglePublicKey(publicKey));
 }
 
 /**

@@ -66,14 +66,27 @@ export async function rebindSigningSubkey(privateKey: openpgp.PrivateKey, date: 
 }
 
 /**
+ * Parties hachées de 255 octets au plus, pour toutes les liaisons de sous-clés et toutes les
+ * autocertifications d'identités. rpm 4.16 ne vérifie que les liaisons (`pgpVerifySelf`) ; les
+ * autocertifications passent par la même structure, donc elles gardent la même limite par précaution.
+ */
+export function hasRpmReadableSignatures(key: openpgp.Key): boolean {
+  const certifications = key.users.flatMap((user) => user.selfCertifications);
+  const bindings = key.subkeys.flatMap((subkey) => subkey.bindingSignatures);
+  return [...certifications, ...bindings].every((signature) => {
+    const hashedBytes = signature.signatureData?.length ?? Number.POSITIVE_INFINITY;
+    return hashedBytes <= RPM_MAX_HASHED_BYTES;
+  });
+}
+
+/**
  * Contrôle la clé publique telle qu'elle sera distribuée, relue depuis son armure : liaison et signature
- * croisée valides, partie hachée lisible par rpm 4.16. Une mise à jour d'OpenPGP.js qui changerait la forme
+ * croisée valides, parties hachées lisibles par rpm 4.16. Une mise à jour d'OpenPGP.js qui changerait la forme
  * de la liaison empêche ainsi de créer la clé, au lieu de livrer une clé refusée par les clients.
  */
 export async function requirePortableSubkey(publicKey: openpgp.Key, date: Date): Promise<void> {
-  const { subkey, binding } = signingSubkey(publicKey);
-  const hashedBytes = binding.signatureData?.length ?? Number.POSITIVE_INFINITY;
-  if (hashedBytes > RPM_MAX_HASHED_BYTES) throw bindingInvalid();
+  const { subkey } = signingSubkey(publicKey);
+  if (!hasRpmReadableSignatures(publicKey)) throw bindingInvalid();
   try {
     await publicKey.getSigningKey(subkey.getKeyID(), date);
   } catch {
