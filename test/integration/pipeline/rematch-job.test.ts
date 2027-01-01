@@ -3,7 +3,7 @@ import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
 import { putFeedState } from '#db/repos/feeds.js';
-import { claimJob, completeJob, listJobs } from '#db/repos/jobs.js';
+import { claimJob, completeJob, enqueueJob, listJobs } from '#db/repos/jobs.js';
 import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import { createIdGenerator } from '#domain/id.js';
@@ -113,6 +113,21 @@ describe('un passage par cycle quotidien, plus un par nouvelle base Grype', () =
 
   const passes = () => listJobs(db, REMATCH_JOB_KIND);
 
+  /** Passage déjà terminé, mis en file à `runAfter` avec la charge utile donnée telle quelle. */
+  function recordedPass(id: string, runAfter: Date, payload: Record<string, unknown>): void {
+    tx(db, (t) => {
+      enqueueJob(t, {
+        id,
+        kind: REMATCH_JOB_KIND,
+        payload,
+        dedupeKey: null,
+        runAfter: runAfter.getTime(),
+        createdBy: null,
+      });
+      completeJob(t, id, runAfter.getTime());
+    });
+  }
+
   it('trois échecs successifs de grype.db_update : un seul cve.rematch pour le cycle', async () => {
     installBase(OLD_BASE);
     const { attempts } = setup(local(1, 4));
@@ -150,6 +165,17 @@ describe('un passage par cycle quotidien, plus un par nouvelle base Grype', () =
     schedule.enqueue();
 
     expect(passes()).toHaveLength(2);
+  });
+
+  it('un passage ancien ({}) ou de charge utile hors schéma ne couvre aucune base', () => {
+    installBase(OLD_BASE);
+    recordedPass('legacy', local(1, 3), {});
+    recordedPass('unreadable', local(1, 3), { grypeDb: 42 });
+    const { schedule } = setup(local(1, 4));
+
+    expect(() => schedule.enqueue()).not.toThrow();
+
+    expect(passes().filter((job) => job.payload['grypeDb'] === OLD_BASE)).toHaveLength(1);
   });
 
   it('le cycle suivant remet un passage en file', () => {
