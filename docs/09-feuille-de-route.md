@@ -419,6 +419,9 @@ l'est, en RSA256.
   calcul 21 avec des fichiers en erreur ; 16 laisse environ 800 octets aux autres dépôts du client. La borne ne couvre
   pas un client configuré sur plusieurs dépôts qui l'atteignent chacun.
 
+Piste non retenue pour l'instant : une étiquette apk courte pour les dépôts au nom long (début du nom, `_`, empreinte du
+nom), qui ramènerait la ligne `s:` de 67 à 27 octets et relèverait ces seuils. L'étiquette reste le nom du dépôt.
+
 - [ ] `publish/rpm` : primary/filelists/other (+ zst optionnel), repomd, `.asc` ; e2e `dnf install`
       sur Rocky 9 et Rocky 10 avec `gpgcheck=1` et `repo_gpgcheck=1`
 - [ ] Signature des RPM (mode `resign`) validée par `rpm -K` ; mode `preserve`
