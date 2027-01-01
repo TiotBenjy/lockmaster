@@ -98,6 +98,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
     checkpoints.start();
     services.scanners.start();
     services.jobs.start();
+    services.pipelineJobs.start();
     services.grypeJobs?.start();
     services.startTargetChecks();
     services.startFeedsRefresh();
@@ -117,6 +118,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
         services.stopReviewSlaChecks();
         await services.scanners.stop();
         await services.jobs.stop();
+        await services.pipelineJobs.stop();
         await services.grypeJobs?.stop();
         await services.closeAnalyzer();
         await checkpoints.stop();
@@ -128,6 +130,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
     stopping.abort();
     await services.scanners.stop();
     await services.jobs.stop();
+    await services.pipelineJobs.stop();
     await services.grypeJobs?.stop();
     await services.closeAnalyzer();
     await checkpoints.stop();
