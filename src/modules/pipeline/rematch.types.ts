@@ -102,6 +102,8 @@ export interface RematchScheduleOptions {
   readonly newId: () => string;
   /** Début du cycle quotidien : `[feeds] refresh_at`, heure locale. */
   readonly cycleAt: DailyTime;
+  /** Journal du plafond de passages par cycle (`cve.rematch.cycle_capped`). */
+  readonly logger: Logger;
   /** Réveille l'exécuteur du job. */
   readonly notify: () => void;
 }

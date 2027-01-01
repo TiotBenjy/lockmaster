@@ -250,6 +250,7 @@ export function createServeServices(
     clock,
     newId,
     cycleAt: refreshAt,
+    logger,
     notify: () => rematchJobs.notify(),
   });
   /** Un envoi met en file son analyse ; une décision, sa publication : les deux exécuteurs sont réveillés. */

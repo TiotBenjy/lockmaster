@@ -37,6 +37,7 @@ describe('mise en file de cve.rematch', () => {
       clock: new FakeClock(NOW),
       newId: () => `rematch-${ids++}`,
       cycleAt: REFRESH_AT,
+      logger: testDeps().logger,
       notify: () => {
         notified++;
       },
@@ -76,12 +77,14 @@ describe('un passage par cycle quotidien, plus un par nouvelle base Grype', () =
 
   function setup(start: Date) {
     const clock = new FakeClock(start);
+    const { logger, logs } = testDeps();
     let ids = 0;
     const schedule = createRematchSchedule({
       db,
       clock,
       newId: () => `rematch-${ids++}`,
       cycleAt: REFRESH_AT,
+      logger,
       notify: () => undefined,
     });
     /** Le passage mis en file s'exécute : sa clé de déduplication disparaît. */
@@ -108,7 +111,7 @@ describe('un passage par cycle quotidien, plus un par nouvelle base Grype', () =
         clock.advance(HOUR);
       }
     }
-    return { clock, schedule, runQueuedPass, attempts };
+    return { clock, logs, schedule, runQueuedPass, attempts };
   }
 
   const passes = () => listJobs(db, REMATCH_JOB_KIND);
@@ -186,6 +189,25 @@ describe('un passage par cycle quotidien, plus un par nouvelle base Grype', () =
     expect(() => schedule.enqueue()).not.toThrow();
 
     expect(passes().filter((job) => job.payload['grypeDb'] === OLD_BASE)).toHaveLength(1);
+  });
+
+  it('source qui annonce une base nouvelle à chaque tentative : trois passages au plus par cycle', () => {
+    const { clock, logs, schedule, runQueuedPass } = setup(local(1, 4));
+    for (let version = 1; version <= 5; version++) {
+      installBase(`v6.0.2 2027-01-01T0${version}:00:00.000Z`);
+      schedule.enqueue();
+      runQueuedPass();
+      clock.advance(HOUR);
+    }
+
+    expect(passes()).toHaveLength(3);
+    const capped = logs.lines.filter((line) => line['event'] === 'cve.rematch.cycle_capped');
+    expect(capped).toHaveLength(2);
+    expect(capped[0]).toMatchObject({ level: 'warn' });
+
+    clock.advance(local(2, 4).getTime() - clock.now().getTime());
+    schedule.enqueue();
+    expect(passes()).toHaveLength(4);
   });
 
   it('le cycle suivant remet un passage en file', () => {

@@ -55,6 +55,13 @@ const MAX_LISTED_FAILURES = 20;
  * notifiées, et les retraits restants reprennent quand la fenêtre le permet.
  */
 export const REMATCH_MAX_RETIREMENTS = 10;
+/**
+ * Passages automatiques au plus par cycle quotidien, quelle que soit la base : une source qui annoncerait une
+ * base plus récente à chaque tentative rejouée (l'anti-retour n'exige qu'une date au moins égale) ne relance pas
+ * l'analyse du catalogue une cinquantaine de fois par jour. Trois laissent place au passage du cycle, à celui
+ * d'une base installée après un premier échec et à un passage hors cycle.
+ */
+export const REMATCH_MAX_RUNS_PER_CYCLE = 3;
 /** Échecs qui tiennent à l'environnement de l'analyseur, et non au paquet analysé. */
 const ENVIRONMENT_CODES: ReadonlySet<string> = new Set([
   'GRYPE_UNAVAILABLE',
@@ -101,11 +108,25 @@ export function enqueueRematch(
  * qu'elle était déjà installée. Un passage de charge utile illisible (antérieur à ce champ) n'en couvre aucune,
  * un passage daté du futur (horloge revenue en arrière) non plus.
  */
-function isBaseCovered(t: Tx, cycle: RematchCycle, grypeDb: string | null): boolean {
-  return jobPayloadsBetween(t, REMATCH_JOB_KIND, cycle.start, cycle.now).some((payload) => {
+function isBaseCovered(cyclePayloads: readonly Record<string, unknown>[], grypeDb: string | null): boolean {
+  return cyclePayloads.some((payload) => {
     const parsed = rematchPayloadSchema.safeParse(payload);
     return parsed.success && parsed.data.grypeDb === grypeDb;
   });
+}
+
+/** Issue d'une demande de mise en file ; `pending` : un passage attend déjà (clé de déduplication). */
+type ScheduleOutcome = 'queued' | 'pending' | 'covered' | 'capped';
+
+/** Met un passage en file dans la transaction, sauf si la base est couverte ou le plafond du cycle atteint. */
+function scheduleInCycle(t: Tx, cycle: RematchCycle, id: string): ScheduleOutcome {
+  const grypeDb = feedState(t, GRYPE_FEED_NAME)?.version ?? null;
+  const cyclePayloads = jobPayloadsBetween(t, REMATCH_JOB_KIND, cycle.start, cycle.now);
+  if (isBaseCovered(cyclePayloads, grypeDb)) return 'covered';
+  if (cyclePayloads.length >= REMATCH_MAX_RUNS_PER_CYCLE) return 'capped';
+  const queued = enqueueRematch(t, { id, now: cycle.now, createdBy: null, grypeDb });
+  if (queued) return 'queued';
+  return 'pending';
 }
 
 /**
@@ -113,7 +134,8 @@ function isBaseCovered(t: Tx, cycle: RematchCycle, grypeDb: string | null): bool
  * en cours couvre déjà la base Grype installée. Le cycle commence à la dernière occurrence de `refresh_at` :
  * les tentatives rejouées de grype.db_update et de feeds.refresh (jusqu'à une cinquantaine sur une dizaine
  * d'heures) ne relancent pas l'analyse du catalogue, un passage hors cycle (démarrage sans base) ne fait pas
- * sauter celui du lendemain, et une nouvelle base installée après un passage sur l'ancienne en obtient un.
+ * sauter celui du lendemain, et une nouvelle base installée après un passage sur l'ancienne en obtient un,
+ * dans la limite de REMATCH_MAX_RUNS_PER_CYCLE passages par cycle.
  */
 export function createRematchSchedule(options: RematchScheduleOptions): { enqueue(): void } {
   return {
@@ -121,12 +143,11 @@ export function createRematchSchedule(options: RematchScheduleOptions): { enqueu
       const now = options.clock.now();
       const cycle: RematchCycle = { start: lastDailyOccurrence(now, options.cycleAt), now: now.getTime() };
       const id = options.newId();
-      const queued = tx(options.db, (t) => {
-        const grypeDb = feedState(t, GRYPE_FEED_NAME)?.version ?? null;
-        if (isBaseCovered(t, cycle, grypeDb)) return false;
-        return enqueueRematch(t, { id, now: cycle.now, createdBy: null, grypeDb });
-      });
-      if (queued) options.notify();
+      const outcome = tx(options.db, (t) => scheduleInCycle(t, cycle, id));
+      if (outcome === 'capped') {
+        options.logger.warn({ event: 'cve.rematch.cycle_capped', max: REMATCH_MAX_RUNS_PER_CYCLE });
+      }
+      if (outcome === 'queued') options.notify();
     },
   };
 }
