@@ -1,18 +1,20 @@
 import { StringDecoder } from 'node:string_decoder';
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordProblem } from '#auth/password-policy.js';
 import { readSecretFile, type SecretFileOptions } from '#config/secret-file.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { Output } from './context.js';
 
-// Mot de passe de l'admin de secours pour `lockmaster init` (docs/02 §3.4, ADR-0010 §4) : lu dans un
-// fichier secret (--admin-password-file, contrôles de readSecretFile) ou saisi deux fois sur un terminal
+// Mot de passe de l'admin de secours pour `lockmaster init` (docs/02 §3.4, ADR-0010 §4), et d'un compte pour
+// `lockmaster user add|passwd` : lu dans un fichier secret (contrôles de readSecretFile) ou saisi deux fois sur un terminal
 // sans écho. Jamais par argument de ligne de commande (visible dans la liste des processus) ni par
 // variable d'environnement (héritée, lisible dans /proc) : aucune de ces voies n'est lue ici. Le mot de
 // passe n'apparaît dans aucun message ni journal. Entrée et sortie injectées (tests).
 
-export const MIN_ADMIN_PASSWORD_LENGTH = 12;
-/** Longueur brute maximale acceptée par PasswordHasher (src/infra/crypto/password.ts). */
-export const MAX_ADMIN_PASSWORD_LENGTH = 1024;
+export const MIN_ADMIN_PASSWORD_LENGTH = MIN_PASSWORD_LENGTH;
+export const MAX_ADMIN_PASSWORD_LENGTH = MAX_PASSWORD_LENGTH;
 const MAX_ATTEMPTS = 3;
+const INIT_PROMPT = "Mot de passe de l'administrateur de secours : ";
+const INIT_FILE_OPTION = '--admin-password-file';
 
 /** Terminal capable d'une saisie sans écho. */
 export interface HiddenInput {
@@ -22,10 +24,14 @@ export interface HiddenInput {
 }
 
 export interface AdminPasswordSource {
-  /** --admin-password-file */
+  /** --admin-password-file, ou l'option nommée par `fileOption`. */
   file?: string;
   nonInteractive: boolean;
   secretFile?: SecretFileOptions;
+  /** Option citée dans les messages ; --admin-password-file par défaut. */
+  fileOption?: string;
+  /** Invite de la première saisie ; celle de l'admin de secours par défaut. */
+  prompt?: string;
 }
 
 export interface PromptIo {
@@ -38,23 +44,23 @@ export interface PromptIo {
 
 /** Longueur (en points de code) et caractères ; le message ne cite jamais le mot de passe. */
 export function checkAdminPassword(password: string): void {
-  if (password.length > MAX_ADMIN_PASSWORD_LENGTH) {
-    throw new LockmasterError(
-      'ADMIN_PASSWORD_INVALID',
-      `mot de passe administrateur trop long (au plus ${MAX_ADMIN_PASSWORD_LENGTH} caractères)`,
-    );
-  }
-  if (/\p{Cc}/u.test(password)) {
-    throw new LockmasterError(
-      'ADMIN_PASSWORD_INVALID',
-      'mot de passe administrateur avec un caractère de contrôle (saut de ligne, tabulation...)',
-    );
-  }
-  if ([...password].length < MIN_ADMIN_PASSWORD_LENGTH) {
-    throw new LockmasterError(
-      'ADMIN_PASSWORD_WEAK',
-      `mot de passe administrateur trop court (au moins ${MIN_ADMIN_PASSWORD_LENGTH} caractères)`,
-    );
+  switch (passwordProblem(password)) {
+    case 'too_long':
+      throw new LockmasterError(
+        'ADMIN_PASSWORD_INVALID',
+        `mot de passe trop long (au plus ${MAX_ADMIN_PASSWORD_LENGTH} caractères)`,
+      );
+    case 'control_character':
+      throw new LockmasterError(
+        'ADMIN_PASSWORD_INVALID',
+        'mot de passe avec un caractère de contrôle (saut de ligne, tabulation...)',
+      );
+    case 'too_short':
+      throw new LockmasterError(
+        'ADMIN_PASSWORD_WEAK',
+        `mot de passe trop court (au moins ${MIN_ADMIN_PASSWORD_LENGTH} caractères)`,
+      );
+    case null:
   }
 }
 
@@ -72,9 +78,9 @@ function decodePasswordFile(bytes: Buffer): string {
   }
 }
 
-async function promptTwice(io: PromptIo): Promise<string> {
+async function promptTwice(io: PromptIo, prompt: string): Promise<string> {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const password = await io.terminal.readHidden("Mot de passe de l'administrateur de secours : ");
+    const password = await io.terminal.readHidden(prompt);
     try {
       checkAdminPassword(password);
     } catch (error) {
@@ -95,16 +101,17 @@ export async function readAdminPassword(source: AdminPasswordSource, io: PromptI
     checkAdminPassword(password);
     return password;
   }
+  const fileOption = source.fileOption ?? INIT_FILE_OPTION;
   if (source.nonInteractive) {
-    throw new LockmasterError('ADMIN_PASSWORD_REQUIRED', '--non-interactive exige --admin-password-file <fichier>');
+    throw new LockmasterError('ADMIN_PASSWORD_REQUIRED', `--non-interactive exige ${fileOption} <fichier>`);
   }
   if (!io.terminal.isTTY) {
     throw new LockmasterError(
       'ADMIN_PASSWORD_NO_TTY',
-      'pas de terminal pour saisir le mot de passe administrateur : utiliser --admin-password-file <fichier>',
+      `pas de terminal pour saisir le mot de passe : utiliser ${fileOption} <fichier>`,
     );
   }
-  return promptTwice(io);
+  return promptTwice(io, source.prompt ?? INIT_PROMPT);
 }
 
 const ESC = 0x1b;

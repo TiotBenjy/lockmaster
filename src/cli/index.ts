@@ -12,6 +12,7 @@ import { repoCreateCommand, repoListCommand } from './commands/repo.js';
 import { serveCommand } from './commands/serve.js';
 import { targetsCheckCommand, targetsListCommand } from './commands/targets.js';
 import { tokenCreateCommand, tokenListCommand, tokenRevokeCommand } from './commands/token.js';
+import { userAddCommand, userDisableCommand, userListCommand, userPasswdCommand } from './commands/user.js';
 import type { CliRuntime, CommandContext } from './context.js';
 
 export type { CliRuntime } from './context.js';
@@ -144,6 +145,34 @@ const COMMANDS: readonly Command[] = [
     summary: "révoque un jeton d'API",
     run: tokenRevokeCommand,
   },
+  {
+    words: ['user', 'add'],
+    options: ['config', 'name', 'display-name', 'email', 'password-file'],
+    allowRoot: false,
+    summary: 'crée un compte local, sans aucun rôle',
+    run: userAddCommand,
+  },
+  {
+    words: ['user', 'passwd'],
+    options: ['config', 'name', 'password-file'],
+    allowRoot: false,
+    summary: "change le mot de passe d'un compte local",
+    run: userPasswdCommand,
+  },
+  {
+    words: ['user', 'disable'],
+    options: ['config', 'name'],
+    allowRoot: false,
+    summary: 'désactive un compte et révoque ses accès',
+    run: userDisableCommand,
+  },
+  {
+    words: ['user', 'list'],
+    options: ['config'],
+    allowRoot: false,
+    summary: 'liste les comptes et leurs rôles',
+    run: userListCommand,
+  },
 ];
 
 const OPTIONS = {
@@ -155,6 +184,9 @@ const OPTIONS = {
   'trusted-fingerprint': { type: 'string' },
   out: { type: 'string' },
   name: { type: 'string' },
+  'display-name': { type: 'string' },
+  email: { type: 'string' },
+  'password-file': { type: 'string' },
   format: { type: 'string' },
   distro: { type: 'string' },
   codename: { type: 'string' },
