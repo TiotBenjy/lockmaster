@@ -96,3 +96,40 @@ export function debPoolPath(entry: DebPoolEntry): string {
   const file = `${entry.name}_${version}_${entry.arch}.deb`;
   return assertPublishedPath(`pool/${entry.component}/${poolPrefix(entry.source)}/${entry.source}/${file}`);
 }
+
+export interface ApkArchDirectory {
+  repo: string;
+  channel: string;
+  arch: string;
+}
+
+export interface ApkPackageEntry extends ApkArchDirectory {
+  name: string;
+  version: string;
+}
+
+// `<nom>-<version>` ne se découpe que d'une façon : une version apk commence par un chiffre et n'a pas de
+// tiret, sauf celui de sa révision finale `-r<n>`. Sinon deux paquets distincts auraient le même chemin.
+const APK_VERSION = /^[0-9][A-Za-z0-9._~]*(?:-r[0-9]+)?$/;
+// Exclut `_gen`, le dossier des générations, que SEGMENT admet.
+const APK_CHANNEL = /^[a-z0-9]/;
+
+function apkArchDirectory({ repo, channel, arch }: ApkArchDirectory): string {
+  if (!APK_CHANNEL.test(channel)) throw invalidPath('canal non conforme');
+  return `apk/${repo}/${channel}/${arch}`;
+}
+
+/** `apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz` : chemin lu par apk (docs/03 §4.2). */
+export function apkIndexPath(directory: ApkArchDirectory): string {
+  return assertPublishedPath(`${apkArchDirectory(directory)}/APKINDEX.tar.gz`);
+}
+
+/**
+ * `apk/<repo>/<canal>/<arch>/<nom>-<version>.apk` : apk cherche le fichier dans le dossier que nomme le champ
+ * `A:` de l'index, donc dans `noarch/` pour un paquet `noarch` (constaté sur apk-tools 2.14.4 et 2.14.12).
+ */
+export function apkPackagePath(entry: ApkPackageEntry): string {
+  for (const segment of [entry.repo, entry.channel, entry.arch, entry.name, entry.version]) assertSegment(segment);
+  if (!APK_VERSION.test(entry.version)) throw invalidPath('version apk non conforme');
+  return assertPublishedPath(`${apkArchDirectory(entry)}/${entry.name}-${entry.version}.apk`);
+}

@@ -25,7 +25,7 @@ export interface ApkClaims {
 /** Taille décompressée maximale du flux n°2 d'un APKINDEX (100 000 paquets tiennent largement). */
 export const MAX_APKINDEX_BYTES = 128 * 1024 * 1024;
 const MAX_APKINDEX_PACKAGES = 500_000;
-const MAX_DESCRIPTION_BYTES = 4096;
+export const MAX_DESCRIPTION_BYTES = 4096;
 /** Même règle que pkgname (metadata.ts). */
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const INDEX_LINE = /^([A-Za-z]):(.*)$/;

@@ -21,8 +21,8 @@ export interface ApkMetadata {
   readonly control: Readonly<Record<string, string>>;
 }
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
-const ARCH = /^[a-z0-9_]+$/;
+export const APK_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+export const APK_ARCH = /^[a-z0-9_]+$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const NUMBER = /^\d{1,15}$/;
 const NUMERIC_KEYS = ['size', 'builddate', 'provider_priority', 'replaces_priority'];
@@ -30,17 +30,17 @@ const NUMERIC_KEYS = ['size', 'builddate', 'provider_priority', 'replaces_priori
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `.PKGINFO : ${reason}`);
 
 export function readApkMetadata(info: PkgInfo): ApkMetadata {
-  const name = required(info, 'pkgname', NAME);
+  const name = required(info, 'pkgname', APK_NAME);
   const version = required(info, 'pkgver');
   if (!isValidApkVersion(version)) throw invalid('pkgver');
-  const arch = required(info, 'arch', ARCH);
+  const arch = required(info, 'arch', APK_ARCH);
   const datahash = required(info, 'datahash', SHA256_HEX);
   for (const key of NUMERIC_KEYS) {
     const value = info.get(key);
     if (value !== undefined && !NUMBER.test(value)) throw invalid(key);
   }
   const origin = info.get('origin');
-  if (origin !== undefined && !NAME.test(origin)) throw invalid('origin');
+  if (origin !== undefined && !APK_NAME.test(origin)) throw invalid('origin');
   const { depends, conflicts } = parseApkDependencies(info.all('depend'));
   const provides = parseApkDependencies(info.all('provides'));
   const replaces = parseApkDependencies(info.all('replaces'));

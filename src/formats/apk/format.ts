@@ -10,6 +10,7 @@ import { installedTar } from '../common/installed-tar.js';
 import { decompressionBudget } from '../common/limits.js';
 import type { ByteSource } from '../common/source.js';
 import type { InnerStream, PackageFormat, ParseOptions } from '../package-format.js';
+import { buildApkIndexBlock } from './index-builder.js';
 import { APK_SCRIPTS, readApkLayout } from './layout.js';
 import { readApkMetadata } from './metadata.js';
 import { parsePkgInfo } from './pkginfo.js';
@@ -22,13 +23,17 @@ export async function parseApk(source: ByteSource, options: ParseOptions): Promi
   const controlBytes = await source.read(layout.control.offset, layout.control.length, options.signal);
   const { digests, tailSha256 } = await computeDigestsWithTail(source, layout.dataStart, options.signal);
   if (tailSha256 !== datahash) throw new FormatError('FORMAT_INVALID', 'paquet APK : datahash faux');
+  const indexChecksum = `Q1${createHash('sha1').update(controlBytes).digest('base64')}`;
+  // Un paquet qu'aucun index signé ne peut décrire (relation démesurée, par exemple) est refusé ici :
+  // approuvé, il ferait échouer la publication de tout le canal.
+  buildApkIndexBlock({ ...metadata, size: source.size, indexChecksum });
   return {
     format: 'apk',
     ...metadata,
     size: source.size,
     digests,
     maintainerScripts: APK_SCRIPTS.filter((script) => layout.controlFiles.has(script)),
-    indexChecksum: `Q1${createHash('sha1').update(controlBytes).digest('base64')}`,
+    indexChecksum,
     signatures: layout.signatures,
   };
 }
