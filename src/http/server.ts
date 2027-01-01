@@ -70,8 +70,8 @@ function createFastify(deps: Deps, hsts: boolean): FastifyInstance {
 function registerBodyDeadlines(app: FastifyInstance, deps: Deps): void {
   const deadlines = new BodyDeadlines(deps.logger);
   deadlines.watch(app.server);
-  app.addHook('onRequest', async (request) => {
-    if (request.routeOptions.config.longBody === true) deadlines.lift(request.raw);
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.routeOptions.config.longBody === true) deadlines.lift(request.raw, reply.raw);
   });
 }
 

@@ -113,6 +113,62 @@ describe('requête ordinaire', () => {
   });
 });
 
+// Node répond lui-même à ces requêtes, sans émettre `request` : le routeur et ses crochets ne les voient pas.
+describe('requête à laquelle Node répond sans passer par le routeur', () => {
+  const MAX_REQUESTS_PER_SOCKET = 1000;
+  const getHealth = 'GET /healthz HTTP/1.1\r\nHost: lockmaster\r\n\r\n';
+
+  async function connectTo(register: (instance: FastifyInstance) => void) {
+    const deps = testDeps();
+    app = await buildServer(deps, { access, register });
+    const port = await listenOnLoopback(app);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    client = await connectRaw(port);
+    return { client, logs: deps.logs };
+  }
+
+  async function expectCutAtShortDelay(started: StartedRequest): Promise<string> {
+    vi.advanceTimersByTime(SHORT_DELAY_MS - 1);
+    started.client.send('x');
+    expect(started.logs.text()).not.toContain('http.body_timeout');
+    vi.advanceTimersByTime(1);
+    expect(started.logs.text()).toContain('http.body_timeout');
+    return started.client.closed();
+  }
+
+  it('Expect inconnu : répond 417, puis coupe au délai court', async () => {
+    const started = await connectTo(registerLogin);
+    started.client.send(postHeaders('/login', 1000, ['Expect: inconnu']));
+    await started.client.receive('HTTP/1.1 417 ');
+    await expectCutAtShortDelay(started);
+  });
+
+  it('trop de requêtes sur la connexion : répond 503, puis coupe au délai court', async () => {
+    const started = await connectTo(registerLogin);
+    started.client.send(getHealth.repeat(MAX_REQUESTS_PER_SOCKET) + postHeaders('/login', 1000));
+    await started.client.receive('HTTP/1.1 503 ');
+    await expectCutAtShortDelay(started);
+  });
+
+  it('trop de requêtes sur la connexion : les réponses en attente arrivent toutes', async () => {
+    const { promise: release, resolve } = Promise.withResolvers<void>();
+    const started = await connectTo((instance) => {
+      instance.get('/lente', { config: { public: true } }, async () => {
+        await release;
+        return 'ok';
+      });
+    });
+    const dropped = once(app?.server ?? started.client.socket, 'dropRequest');
+    const slow = getHealth.replace('/healthz', '/lente');
+    started.client.send(slow + getHealth.repeat(MAX_REQUESTS_PER_SOCKET - 1) + postHeaders('/login', 1000));
+    await dropped;
+    vi.advanceTimersByTime(SHORT_DELAY_MS - 1);
+    resolve();
+    const received = await started.client.receive('HTTP/1.1 503 ');
+    expect(received.match(/HTTP\/1\.1 200 /g)).toHaveLength(MAX_REQUESTS_PER_SOCKET);
+  });
+});
+
 describe('route longBody', () => {
   it("garde le délai long pour l'appelant autorisé", async () => {
     const headers = postHeaders('/api/v1/repos/debian/packages', BODY.length, [TOKEN]);

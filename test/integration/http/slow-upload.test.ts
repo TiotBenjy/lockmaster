@@ -34,7 +34,7 @@ let fx: PublishFixture;
 let app: FastifyInstance;
 let logs: ReturnType<typeof testDeps>['logs'];
 let port: number;
-let client: RawClient | undefined;
+const clients: RawClient[] = [];
 
 beforeAll(async () => {
   signer = await startTestSigner({ now: clock.now });
@@ -64,7 +64,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
-  client?.socket.destroy();
+  for (const client of clients.splice(0)) client.socket.destroy();
   await app.close();
   fx.close();
 });
@@ -92,17 +92,34 @@ function uploadToken(): string {
 }
 
 /** Envoie les en-têtes d'un upload de `length` octets et attend que l'autorisation soit passée. */
-async function startUpload(token: string, length: number): Promise<RawClient> {
+async function startUpload(token: string, length: number, headers: Record<string, string> = {}): Promise<RawClient> {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const started = once(app.server, 'request');
-  client = await connectRaw(port);
-  client.send(
-    `PUT /api/v1/repos/${fx.repoName}/packages HTTP/1.1\r\nHost: lockmaster\r\nAuthorization: Bearer ${token}\r\n` +
-      `Content-Type: application/octet-stream\r\nContent-Length: ${length}\r\n\r\n`,
-  );
+  const client = await connectRaw(port);
+  clients.push(client);
+  const fields = {
+    host: 'lockmaster',
+    authorization: `Bearer ${token}`,
+    'content-type': 'application/octet-stream',
+    'content-length': String(length),
+    ...headers,
+  };
+  const lines = Object.entries(fields).map(([name, value]) => `${name}: ${value}\r\n`);
+  client.send(`PUT /api/v1/repos/${fx.repoName}/packages HTTP/1.1\r\n${lines.join('')}\r\n`);
   await started;
   await new Promise((resolve) => setImmediate(resolve));
   return client;
+}
+
+/** Continue d'envoyer un octet de temps en temps : la connexion tient jusqu'au délai court, pas au-delà. */
+async function expectCutAtShortDelay(upload: RawClient): Promise<void> {
+  for (let elapsed = 0; elapsed < SHORT_DELAY_MS; elapsed += 5000) {
+    expect(logs.text()).not.toContain('http.body_timeout');
+    upload.send('x');
+    vi.advanceTimersByTime(5000);
+  }
+  expect(logs.text()).toContain('http.body_timeout');
+  await upload.closed();
 }
 
 /** Morceaux à envoyer un par un, à raison d'un par délai court. */
@@ -129,12 +146,26 @@ describe('envoi lent sur PUT /api/v1/repos/:repo/packages', () => {
   it('sans jeton valide, refuse (401) et coupe la connexion au délai court', async () => {
     const upload = await startUpload(INVALID_TOKEN, DEB.length);
     expect(await upload.receive('"error"')).toMatch(/^HTTP\/1\.1 401 /);
-    for (let elapsed = 0; elapsed < SHORT_DELAY_MS; elapsed += 5000) {
-      expect(logs.text()).not.toContain('http.body_timeout');
-      upload.send('x');
-      vi.advanceTimersByTime(5000);
-    }
-    expect(logs.text()).toContain('http.body_timeout');
-    await upload.closed();
+    await expectCutAtShortDelay(upload);
+  });
+
+  it.each([
+    ['type de contenu refusé', '415', { 'content-type': 'image/png' }],
+    ['hash annoncé mal formé', '400', { 'x-lockmaster-expected-sha256': 'abc' }],
+    ['taille annoncée trop grande', '413', { 'content-length': '1000000000000' }],
+  ])('%s : rend %s sans lire le corps, puis coupe la connexion au délai court', async (_label, status, headers) => {
+    const upload = await startUpload(uploadToken(), DEB.length, headers);
+    expect(await upload.receive('"error"')).toMatch(new RegExp(`^HTTP/1\\.1 ${status} `));
+    await expectCutAtShortDelay(upload);
+  });
+
+  it('trop d envois simultanés : rend 429, coupe cette connexion, pas les envois en cours', async () => {
+    const token = uploadToken();
+    const running = [await startUpload(token, DEB.length), await startUpload(token, DEB.length)];
+    const refused = await startUpload(token, DEB.length);
+    expect(await refused.receive('"error"')).toMatch(/^HTTP\/1\.1 429 /);
+    await expectCutAtShortDelay(refused);
+    running[0]?.send(DEB.toString('latin1'));
+    expect(await running[0]?.receive('"state"')).toMatch(/^HTTP\/1\.1 202 /);
   });
 });
