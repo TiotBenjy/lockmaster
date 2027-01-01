@@ -42,6 +42,15 @@ const MAX_RELATIONS = { depend: 512, provides: 2048, install_if: 64 } as const;
  * (« Segmentation fault »), pas de 256 (mesuré sur les mêmes versions). Maximum officiel : 212.
  */
 const MAX_SINGLE_RELATION_BYTES = 255;
+/**
+ * `replaces` n'est pas dans l'index, mais un paquet qui le dépasse ne doit pas être publié. apk écrit chaque
+ * paquet de /lib/apk/db/installed par un tampon de 1024 + PATH_MAX = 5120 octets, vidé après la première ligne
+ * `F:` : `r:` (replaces), `q:`, `s:`, `f:`, le chemin du premier dossier (4085 octets au plus) et ses droits s'y
+ * partagent la place (apk_db_write_fdb, src/database.c, 2.14.4 et 2.14.12). Au-delà, apk_db_write_config ignore
+ * l'erreur et remplace la base des paquets installés par une base tronquée, avec un code de retour 0. 768 octets
+ * tiennent avec le plus long chemin. Maximum officiel : 324 (Alpine 3.20 et 3.22, main et community).
+ */
+const MAX_REPLACES_BYTES = 768;
 
 /** Nom d'un fichier sur une cible ; `<nom>-<version>.apk` est le nom qu'apk demande. */
 const MAX_FILE_NAME_BYTES = 255;
@@ -134,13 +143,22 @@ function addTexts(lines: Map<string, string>, entry: ApkIndexEntry): string[] {
   return omitted;
 }
 
+function assertEachRelationFits(key: string, relations: readonly string[]): void {
+  if (relations.every((relation) => Buffer.byteLength(relation) <= MAX_SINGLE_RELATION_BYTES)) return;
+  throw exceeded(`${key} : relation de plus de ${MAX_SINGLE_RELATION_BYTES} octets`);
+}
+
 function assertRelationLimits(key: keyof typeof MAX_RELATIONS, value: string): void {
   if (lineBytes(value) > MAX_RELATION_BYTES) throw exceeded(`${key} de plus de ${MAX_RELATION_BYTES} octets`);
   const relations = value.split(' ');
   if (relations.length > MAX_RELATIONS[key]) throw exceeded(`${key} : plus de ${MAX_RELATIONS[key]} relations`);
-  if (relations.some((relation) => Buffer.byteLength(relation) > MAX_SINGLE_RELATION_BYTES)) {
-    throw exceeded(`${key} : relation de plus de ${MAX_SINGLE_RELATION_BYTES} octets`);
-  }
+  assertEachRelationFits(key, relations);
+}
+
+function assertReplacesLimits(replaces: string): void {
+  if (Buffer.byteLength(replaces) > MAX_REPLACES_BYTES)
+    throw exceeded(`replaces de plus de ${MAX_REPLACES_BYTES} octets`);
+  assertEachRelationFits('replaces', replaces.split(' '));
 }
 
 function addRelations(lines: Map<string, string>, entry: ApkIndexEntry): void {
@@ -156,11 +174,15 @@ function addRelations(lines: Map<string, string>, entry: ApkIndexEntry): void {
   }
 }
 
-/** Bloc d'un paquet ; lève une FormatError si un champ nécessaire ne peut pas figurer dans un index signé. */
+/**
+ * Bloc d'un paquet ; lève une FormatError si un champ nécessaire ne peut pas figurer dans un index signé, ou si
+ * le paquet abîmerait la base d'apk chez le client.
+ */
 export function buildApkIndexBlock(entry: ApkIndexEntry): ApkIndexBlock {
   const lines = requiredLines(entry);
   const omitted = addTexts(lines, entry);
   addRelations(lines, entry);
+  assertReplacesLimits(entry.control['replaces'] ?? '');
   const written = LINE_ORDER.filter((letter) => lines.has(letter));
   const text = written.map((letter) => `${letter}:${lines.get(letter)}\n`).join('');
   return { name: entry.name, version: entry.version, arch: entry.arch, text, omitted };

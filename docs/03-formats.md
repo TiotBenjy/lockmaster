@@ -444,8 +444,18 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   - au chargement de l'index, chaque commande apk coûte, pour chaque paquet, le produit du nombre de ses `D:` par
     celui de ses `p:` (4000 x 4000 : 2,5 s), même si le paquet n'est jamais installé ;
   - une dépendance absente de 300 octets fait planter `apk add` (« Segmentation fault »), pas de 256.
-- Un paquet est donc refusé dès sa lecture au-delà de 512 `depend`, 2048 `provides`, 64 `install_if`, ou si une
-  relation dépasse 255 octets, version comprise. Maximums relevés le 2027-01-01 dans les index officiels (main et
+- `replaces` n'est pas dans l'index, mais apk le recopie dans `/lib/apk/db/installed` par un tampon de
+  1024 + `PATH_MAX` = 5120 octets, partagé avec les lignes `q:`, `s:`, `f:`, le premier `F:` et son `M:`
+  (`apk_db_write_fdb`, `src/database.c`, 2.14.4 et 2.14.12). En cas de dépassement, `apk_db_write_config` ignore
+  l'erreur et enregistre une base tronquée : `apk add` rend 0 et le client ne connaît plus ses autres paquets
+  (mesuré à 6000 octets, et à 2048 avec un premier dossier de 4000 octets). `replaces` est donc borné à 768 octets,
+  espaces compris : le plus long chemin qu'apk accepte (4085 octets) tient encore à côté. Maximum relevé le
+  2027-01-01 dans le `.PKGINFO` des 50 559 paquets officiels x86_64 de 3.20 et 3.22 (main et community) : 324.
+  Les autres lignes ont leur propre tampon (un nom de fichier) ou aucun (`triggers`).
+- Limite connue, non couverte : ce tampon n'est pas vidé pour un paquet sans aucun dossier. Les `replaces` de tels
+  paquets s'additionnent sur le client ; à 768 octets chacun, le septième installé tronque la base.
+- Un paquet est donc refusé dès sa lecture au-delà de 512 `depend`, 2048 `provides`, 64 `install_if`, 768 octets de
+  `replaces`, ou si une relation de ces quatre champs dépasse 255 octets, version comprise. Maximums relevés le 2027-01-01 dans les index officiels (main et
   community, 24 171 paquets en 3.20 et 26 388 en 3.22) : 396, 1152, 7 et 212 octets. Le pire paquet admis coûte
   environ 0,1 s ; le coût s'additionne d'un paquet à l'autre du canal.
 - Champ qui ne peut pas être écrit (trop long, séparateur de ligne U+2028 ou U+2029, mot `ustar`) : un texte

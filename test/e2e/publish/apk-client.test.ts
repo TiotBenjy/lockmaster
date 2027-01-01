@@ -87,6 +87,9 @@ async function withServed(path: string, data: Uint8Array, action: () => Promise<
   }
 }
 
+/** 768 octets, la borne de docs/03 §4.3 : quatre relations et trois espaces. */
+const REPLACES_AT_LIMIT = ['a'.repeat(192), 'b'.repeat(191), 'c'.repeat(191), 'd'.repeat(191)].join(' ');
+
 /** Texte de longueur fixe et peu compressible : les variantes ont des tailles compressées voisines. */
 const description = (seed: string) => createHash('sha256').update(seed).digest('hex').slice(0, 24);
 
@@ -117,6 +120,7 @@ beforeAll(async () => {
       ...Array.from({ length: 2048 }, (_, index) => ['provides', `so:fourni${index}.so=1`] as const),
     ],
   });
+  await fx.addPackage('acme-remplace', '1.0-r0', { arch: ARCH, pkginfo: [['replaces', REPLACES_AT_LIMIT]] });
   await publish();
   server = await startRepoServer({ root });
   const repositoryKey = fx.repo().signingKey;
@@ -204,6 +208,22 @@ describe.each(DISTRIBUTIONS)('%s', (distribution) => {
     const missing = await client.apk('add', `acme-lourd@${fx.repoName}`);
     expect(missing.output).toContain('no such package');
     expect(missing.output).not.toContain('Segmentation fault');
+  });
+
+  it('garde la base des paquets installés avec un replaces à la borne', async () => {
+    const client = clientOf(distribution);
+    await client.apk('del', 'acme-doc');
+    const known = async () => (await client.apk('info')).output.split('\n').filter((line) => /^[a-z0-9]/.test(line));
+    const before = await known();
+    expect(before).toContain('busybox');
+    const install = await client.apk('add', `acme-remplace@${fx.repoName}`);
+    expect(install.exitCode, install.output).toBe(0);
+    // Base relue par une nouvelle commande : tronquée, elle ne connaîtrait plus les paquets suivants.
+    expect((await known()).sort()).toEqual([...before, 'acme-remplace'].sort());
+    expect(await client.readFile('/lib/apk/db/installed')).toContain(`r:${REPLACES_AT_LIMIT}\n`);
+    const next = await client.apk('add', `acme-doc@${fx.repoName}`);
+    expect(next.exitCode, next.output).toBe(0);
+    expect((await known()).sort()).toEqual([...before, 'acme-doc', 'acme-remplace'].sort());
   });
 
   it('refuse un paquet dont le membre contrôle ne correspond pas à C:', async () => {
