@@ -6,9 +6,11 @@ import type { JobRunnerOptions } from './types.js';
 
 // Exécution des jobs persistants (docs/01 §4) : un job à la fois par exécuteur. Un exécuteur ne traite que
 // les types de ses gestionnaires : un job long (mise à jour de la base Grype) a son propre exécuteur et ne
-// retarde pas les autres. Reprise au démarrage (running -> queued), pour ces seuls types. Un échec est rejoué avec un délai croissant (30 s, 1 min, 2 min... plafonné à
-// 15 min) : une cible en panne est retentée sans bloquer la file. Seul le code d'erreur stable est
-// enregistré. L'arrêt annule le job en cours par AbortSignal ; il est repris au démarrage suivant.
+// retarde pas les autres. Reprise au démarrage (running -> queued), pour ces seuls types. Un échec est
+// rejoué avec un délai croissant (30 s, 1 min, 2 min... plafonné à 15 min) : une cible en panne est
+// retentée sans bloquer la file. Après le maximum de tentatives, le job est abandonné, sauf pour un type
+// déclaré sans plafond (`unlimitedRetryKinds`). Seul le code d'erreur stable est enregistré. L'arrêt
+// annule le job en cours par AbortSignal ; il est repris au démarrage suivant.
 
 const BASE_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 15 * 60_000;
@@ -30,6 +32,7 @@ export class JobRunner {
   readonly #options: JobRunnerOptions;
   readonly #pollMs: number;
   readonly #maxAttempts: number;
+  readonly #unlimitedRetryKinds: ReadonlySet<string>;
   readonly #stopping = new AbortController();
   #timer: NodeJS.Timeout | undefined;
   #running: Promise<void> | undefined;
@@ -39,6 +42,7 @@ export class JobRunner {
     this.#options = options;
     this.#pollMs = options.pollMs ?? DEFAULT_POLL_MS;
     this.#maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+    this.#unlimitedRetryKinds = new Set(options.unlimitedRetryKinds ?? []);
   }
 
   start(): void {
@@ -99,7 +103,8 @@ export class JobRunner {
   /** Prochaine tentative, ou null pour abandonner. Un arrêt demandé reprend le job sans attendre. */
   #retryAt(job: JobRecord, now: number): number | null {
     if (this.#stopping.signal.aborted) return now;
-    if (job.attempts >= this.#maxAttempts) return null;
+    const isCapped = !this.#unlimitedRetryKinds.has(job.kind);
+    if (isCapped && job.attempts >= this.#maxAttempts) return null;
     return now + retryDelay(job.attempts);
   }
 
