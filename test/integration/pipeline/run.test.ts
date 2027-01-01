@@ -244,6 +244,22 @@ describe('antivirus', () => {
     expect(await codeOf(() => runPipeline(deps, id))).toBe('CLAMAV_LIMITS_UNVERIFIED');
     expect(state(id)).toBe('error');
   });
+
+  it('ne conclut pas « propre » quand l antivirus tombe pendant l analyse (canari en échec, SEC-14)', async () => {
+    const id = await receiveKnown();
+    let ready = true;
+    const deps = pipelineDeps(fx, { clamavReady: () => ready });
+    const scan = deps.malware.scan.bind(deps.malware);
+    deps.malware.scan = async (data, signal) => {
+      const verdict = await scan(data, signal);
+      ready = false;
+      return verdict;
+    };
+    expect(await codeOf(() => runPipeline(deps, id))).toBe('CLAMAV_LIMITS_UNVERIFIED');
+    expect(state(id)).toBe('error');
+    expect(scanRuns(id).at(-1)).toEqual({ scanner: 'clamav', status: 'error' });
+    expect(listJobs(fx.db, 'publish')).toEqual([]);
+  });
 });
 
 describe('échecs et reprises (fail closed)', () => {

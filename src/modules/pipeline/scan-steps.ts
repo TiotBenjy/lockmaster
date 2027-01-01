@@ -23,6 +23,14 @@ import type {
 
 export const RAW_STREAM = 'raw';
 
+/** Antivirus non prêt : limites de clamd non vérifiées, ou canari en échec (SEC-14). */
+function notReady(): LockmasterError {
+  return new LockmasterError(
+    'CLAMAV_LIMITS_UNVERIFIED',
+    'antivirus non prêt (limites de clamd ou canari) : analyse refusée',
+  );
+}
+
 async function signatureVersionOf(malware: MalwareScanner, signal?: AbortSignal): Promise<string | null> {
   try {
     const version = await malware.signatureVersion(signal);
@@ -38,9 +46,7 @@ export async function clamavStep(
   target: AnalysisTarget,
   signal?: AbortSignal,
 ): Promise<ClamavOutcome> {
-  if (!deps.clamavReady()) {
-    throw new LockmasterError('CLAMAV_LIMITS_UNVERIFIED', 'limites de clamd non vérifiées : analyse refusée');
-  }
+  if (!deps.clamavReady()) throw notReady();
   const signatureVersion = await signatureVersionOf(deps.malware, signal);
   const streams: StreamVerdict[] = [];
   const raw = await deps.malware.scan(createReadStream(target.path), signal);
@@ -61,6 +67,8 @@ export async function clamavStep(
     const options = signal === undefined ? {} : { signal };
     const inspection = await deps.analyzer.inspect(target, consume, options);
     if (found !== undefined) return malware(streams, found, signatureVersion);
+    // Un canari en échec pendant l'analyse rend ses verdicts « OK » douteux : rien n'est conclu « propre ».
+    if (!deps.clamavReady()) throw notReady();
     return { kind: 'clean', streams, inventory: inspection.inventory, signatureVersion };
   } catch (error) {
     // clamd a pu répondre FOUND avant la fin d'un flux et cesser de le lire : l'analyseur signale alors un

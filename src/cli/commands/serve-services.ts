@@ -203,7 +203,8 @@ export function createServeServices(
     [RESYNC_JOB_KIND]: resyncJobHandler(publishDeps, newId),
     [VERIFY_JOB_KIND]: verifyJobHandler({ publish: publishDeps, verify: verifyDeps, endpoints, newId }),
   };
-  const { jobs, pipelineJobs } = createJobLanes({ db, clock, logger, main, pipeline });
+  const pipelineReady = () => scanners.clamavReady();
+  const { jobs, pipelineJobs } = createJobLanes({ db, clock, logger, main, pipeline, pipelineReady });
   /** Un envoi met en file son analyse ; une décision, sa publication : les deux exécuteurs sont réveillés. */
   const notifyAllJobs = () => {
     jobs.notify();

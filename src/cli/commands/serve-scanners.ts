@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { Deps } from '#app';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { ClamavCanary } from '#scan/clamav-canary.js';
 import { ClamavHealth } from '#scan/clamav-health.js';
 import { createClamdScanner } from '#scan/clamd.js';
 import { GatedMalwareScanner } from '#scan/gated-scanner.js';
@@ -10,8 +11,8 @@ import { SerialVulnScanner } from '#scan/serial-vuln-scanner.js';
 import type { GrypeOptions } from '#scan/types.js';
 import type { ServeScanners, ServeServiceOptions } from './serve-services.types.js';
 
-// Analyseurs de `serve` (docs/04 §2.3 et §2.4) : clamd surveillé (sonde des limites, âge des signatures) et
-// Grype, une analyse à la fois. Les tests qui démarrent le serveur dans leur processus passent leurs faux.
+// Analyseurs de `serve` (docs/04 §2.3 et §2.4) : clamd surveillé (sonde des limites, âge des signatures,
+// canari SEC-14) et Grype, une analyse à la fois. Les tests qui démarrent le serveur dans leur processus passent leurs faux.
 
 /** Client d'analyse : la base installée (lien `current` basculé par grype.db_update), pas la racine de db_dir. */
 export function grypeScannerOptions(deps: Deps): GrypeOptions {
@@ -49,12 +50,20 @@ export function createServeScanners(deps: Deps, options: ServeServiceOptions): S
     clock,
     logger,
   );
+  // La sonde parle à clamd directement ; le pipeline et le canari passent par la borne de la taille éprouvée.
+  const gated = new GatedMalwareScanner(malware, health);
+  const canary = new ClamavCanary({ scanner: gated, limits: health, intervalMs: clamav.canary_interval, logger });
   return {
-    // La sonde parle à clamd directement ; le pipeline passe par la borne de la taille éprouvée.
-    malware: new GatedMalwareScanner(malware, health),
+    malware: gated,
     vulns: new SerialVulnScanner(vulns),
-    clamavReady: () => health.limitsVerified(),
-    start: () => health.start(),
-    stop: () => health.stop(),
+    clamavReady: () => health.limitsVerified() && canary.passed(),
+    start: () => {
+      health.start();
+      canary.start();
+    },
+    stop: async () => {
+      await canary.stop();
+      await health.stop();
+    },
   };
 }

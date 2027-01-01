@@ -23,7 +23,7 @@ export interface PipelineDeps {
   malware: MalwareScanner;
   /** Une analyse à la fois (SerialVulnScanner), partagée avec le re-matching. */
   vulns: VulnScanner;
-  /** Vrai une fois la sonde de limites de clamd réussie ; sinon l'antivirus échoue (fail closed). */
+  /** Vrai une fois la sonde de limites de clamd et le canari réussis ; sinon l'antivirus échoue (fail closed). */
   clamavReady: () => boolean;
   /** Réveille l'exécuteur de jobs (publication mise en file). */
   notifyJobs: () => void;

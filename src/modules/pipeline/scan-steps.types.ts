@@ -10,7 +10,10 @@ import type { PackageAnalyzer } from './sandbox/types.js';
 export interface ClamavStepDeps {
   readonly analyzer: PackageAnalyzer;
   readonly malware: MalwareScanner;
-  /** Vrai une fois la sonde de limites de clamd réussie (docs/04 §2.3) ; sinon aucun paquet n'est analysé. */
+  /**
+   * Vrai une fois la sonde de limites de clamd et le canari réussis (docs/04 §2.3, SEC-14) ; sinon aucun paquet
+   * n'est analysé, et une analyse en cours ne conclut pas « propre ».
+   */
   readonly clamavReady: () => boolean;
 }
 

@@ -12,7 +12,10 @@ export interface ServeServiceOptions {
    * de l'environnement ne le pose (A9, garde dans scripts/check-forbidden.mjs).
    */
   approveWithoutScanForTests?: boolean;
-  /** Analyseurs à la place de clamd et de Grype, pour les tests qui démarrent le serveur dans leur processus. */
+  /**
+   * Analyseurs à la place de clamd et de Grype, pour les tests qui démarrent le serveur dans leur processus ;
+   * le faux clamd passe lui aussi par la sonde des limites et le canari.
+   */
   scanners?: Pick<ServeScanners, 'malware' | 'vulns'>;
 }
 
@@ -20,7 +23,10 @@ export interface ServeServiceOptions {
 export interface ServeScanners {
   malware: MalwareScanner;
   vulns: VulnScanner;
-  /** Sonde des limites de clamd réussie : condition de /readyz et de toute analyse antivirus. */
+  /**
+   * Sonde des limites de clamd et canari (SEC-14) réussis : condition de /readyz, de la prise d'un paquet par
+   * pipeline.run et de tout verdict antivirus « propre ».
+   */
   clamavReady(): boolean;
   start(): void;
   stop(): Promise<void>;
