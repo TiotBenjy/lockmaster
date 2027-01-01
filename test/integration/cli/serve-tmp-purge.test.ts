@@ -60,6 +60,19 @@ describe('purge de data/tmp au démarrage de serve', () => {
     expect(readdirSync(tmp)).toEqual(['writing.part']);
   });
 
+  it('ne purge rien quand data_dir ne contient pas d installation (base absente, code 78)', async () => {
+    const install = installation(await freePort());
+    cleanups.push(install.cleanup);
+    const tmp = join(install.dataDir, 'tmp');
+    mkdirSync(tmp, { recursive: true });
+    staleFile(join(tmp, 'not-ours.txt'));
+
+    const result = await cli(['serve', '--config', install.config]);
+
+    expect(result.code).toBe(78);
+    expect(readdirSync(tmp)).toEqual(['not-ours.txt']);
+  });
+
   it('refuse de démarrer (code 78) si data/tmp est un lien symbolique, sans toucher à sa cible', async () => {
     const install = await initializedInstall();
     const outside = join(install.root, 'outside');

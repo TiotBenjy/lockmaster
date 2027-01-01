@@ -77,9 +77,15 @@ export interface RunningServer {
 
 export async function startServer(config: Config, options: ServeServiceOptions = {}): Promise<RunningServer> {
   const deps = createDeps(config);
-  // Avant la file de jobs et l'écoute HTTP : restes d'un arrêt brutal (docs/08 §4 bis).
-  await purgeTmpDirectory({ dir: join(config.server.data_dir, 'tmp'), clock: deps.clock, logger: deps.logger });
   const db = preflight(config);
+  // Après les contrôles de démarrage (data_dir est bien une installation), avant la file de jobs et
+  // l'écoute HTTP : restes d'un arrêt brutal (docs/08 §4 bis).
+  try {
+    await purgeTmpDirectory({ dir: join(config.server.data_dir, 'tmp'), clock: deps.clock, logger: deps.logger });
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   const monitor = new EventLoopMonitor({ thresholdMs: EVENT_LOOP_THRESHOLD_MS });
   // Annule une demande de signature en cours à l'arrêt : sinon SIGTERM attendrait signer.timeout.
   const stopping = new AbortController();

@@ -14,7 +14,7 @@ import type { TmpPurgeOptions, TmpPurgeResult } from './tmp-purge.types.js';
  * Âge minimal d'une entrée supprimée. Un autre processus lockmaster peut écrire dans tmp/ au même moment
  * (un second `serve` lancé par erreur purge avant d'échouer sur le port occupé, une commande CLI) : une
  * entrée récente peut être en cours d'écriture. 24 h dépasse largement la plus longue écriture bornée
- * (mise à jour de la base Grype : 2 h au plus ; analyse Grype, clamd : 1 h au plus).
+ * (mise à jour de la base Grype : 2 h au plus ; analyse Grype : 1 h au plus).
  */
 export const TMP_PURGE_MIN_AGE_MS = 24 * 3_600_000;
 
