@@ -362,8 +362,9 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     Il peut aussi fausser le `MD5` et la taille
     décompressée écrits dans l'en-tête de signature, que rien ne signe, et les champs de `parsed` que l'étape 2 ne
     compare pas : l'appelant n'en tire ni décision ni métadonnée. L'analyse ClamAV de l'étape 6 reste due.
-    La re-signature aura sa propre échéance, fonction de la taille du paquet : la décompression bzip2 est projetée à
-    85 s pour 1 Gio décompressé, au-delà des 30 s de la réception. Un échec ou un dépassement laisse le paquet non
+    La re-signature aura sa propre échéance, fonction de la taille du paquet, avec une marge : la décompression
+    bzip2 est projetée à 85 s pour 1 Gio décompressé, au-delà des 30 s de la réception, et une machine chargée a mis
+    jusqu'à 19,5 s pour 128 Mio, soit environ 156 s pour 1 Gio au même rythme. Un échec ou un dépassement laisse le paquet non
     publié.
     Le lead et l'en-tête de signature sont entièrement réécrits : rien de l'ancien n'est repris, puisque rien ne le
     signe. Tags écrits : `RSAHEADER`, `SHA1HEADER`, `SHA256HEADER`, `SIZE`, `MD5`, `PAYLOADSIZE` (1007, taille du
