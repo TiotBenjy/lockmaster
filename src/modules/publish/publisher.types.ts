@@ -14,12 +14,11 @@ import type { SignerClient } from '#signer-client/client.js';
  */
 export type PublishSigner = Pick<SignerClient, 'signAptRelease'> & Partial<Pick<SignerClient, 'signApkIndex'>>;
 
-/**
- * Ce qu'un publieur a besoin de savoir du dépôt. Les motifs de noms et la clé ne servent qu'au publieur APK,
- * qui refuse de publier s'ils manquent ; `buildGeneration` transmet toujours le dépôt entier.
- */
-export type PublishedRepository = Pick<RepositoryRecord, 'name' | 'codename' | 'components' | 'archs' | 'originLabel'> &
-  Partial<Pick<RepositoryRecord, 'allowedNames' | 'signingKey'>>;
+/** Ce qu'un publieur a besoin de savoir du dépôt. */
+export type PublishedRepository = Pick<
+  RepositoryRecord,
+  'name' | 'codename' | 'components' | 'archs' | 'originLabel' | 'allowedNames' | 'signingKey'
+>;
 
 /** Clé de signature du dépôt, partie publique. */
 export type PublishedKey = Omit<NonNullable<RepositoryRecord['signingKey']>, 'state'>;

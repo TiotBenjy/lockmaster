@@ -22,6 +22,7 @@ const repo = {
   archs: ['x86_64'],
   originLabel: 'interne',
   allowedNames: ['*'],
+  signingKey: null,
 };
 
 const key: KeyRecord = {

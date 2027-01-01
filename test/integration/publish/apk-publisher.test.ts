@@ -130,7 +130,7 @@ describe('publieur APK', () => {
     const invalid = { code: 'PUBLISH_STAGING_INVALID' };
     await expect(verify(renamed)).rejects.toMatchObject(invalid);
     await expect(verify(new Map(files).set(ARM, renamed.get(ARM) ?? new Uint8Array()))).rejects.toMatchObject(invalid);
-    const { signingKey: _key, ...withoutKey } = fx.repo();
+    const withoutKey = { ...fx.repo(), signingKey: null };
     await expect(verify(files, withoutKey)).rejects.toMatchObject({ code: 'PUBLISH_KEY_UNAVAILABLE' });
   });
 
@@ -154,17 +154,17 @@ describe('publieur APK', () => {
     const unavailable = { code: 'PUBLISH_KEY_UNAVAILABLE' };
     const other = { generation, keyId: 'autre', files, signer: signer.client };
     await expect(fx.publisher.sign(other)).rejects.toMatchObject(unavailable);
-    const { signingKey: _key, ...withoutKey } = fx.repo();
+    const withoutKey = { ...fx.repo(), signingKey: null };
     const keyless = { generation: { ...generation, repo: withoutKey }, keyId, files, signer: signer.client };
     await expect(fx.publisher.sign(keyless)).rejects.toMatchObject(unavailable);
     const aptOnly = { signAptRelease: signer.client.signAptRelease };
     await expect(fx.publisher.sign({ generation, keyId, files, signer: aptOnly })).rejects.toMatchObject(unavailable);
   });
 
-  it('refuse tout paquet si les motifs de noms du dépôt manquent', async () => {
+  it('refuse tout paquet sans motif de noms pour le dépôt', async () => {
     const fx = await apkFixture();
     await fx.addPackage('acme-outil', '1.0-r0');
-    const { allowedNames: _names, ...repo } = fx.repo();
+    const repo = { ...fx.repo(), allowedNames: [] };
     const date = new Date();
     const generation = { repo, channel: 'stable', number: 1 };
     const request = { generation, packages: packagesOf(fx), previousPackages: () => [], date, validUntil: date };

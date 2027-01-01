@@ -34,7 +34,7 @@ const keyUnavailable = (reason: string) => new LockmasterError('PUBLISH_KEY_UNAV
 
 /** apk cherche la clé sous le nom inscrit dans l'index : c'est celui que donnent les instructions client. */
 function repositoryKeyFile({ name, signingKey }: PublishedRepository): string {
-  if (signingKey === undefined || signingKey === null) throw keyUnavailable(`dépôt ${name} sans clé`);
+  if (signingKey === null) throw keyUnavailable(`dépôt ${name} sans clé`);
   return apkKeyFile({ ...signingKey, repoName: name });
 }
 
