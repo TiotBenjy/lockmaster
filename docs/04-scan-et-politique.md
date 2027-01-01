@@ -104,9 +104,14 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   preuve ne vaut que jusqu'à la taille éprouvée : `GatedMalwareScanner` refuse tout flux plus long
   (`CLAMAV_STREAM_TOO_LARGE`, paquet en `error`). Tant que la sonde n'a pas réussi, `/readyz` répond 503 et
   l'étape antivirus échoue (`CLAMAV_LIMITS_UNVERIFIED`) ; clamd injoignable fait tomber la preuve jusqu'à la
-  sonde suivante. Limite connue : clamd ne plafonne pas `MaxRecursion` ; un clamd sans `AlertExceedsMax`
-  réglé au-delà de 1024 niveaux, ou au-delà de `maxInstalledFiles` fichiers, passe la sonde sans analyser
-  ce qui dépasse. La commande `lockmaster doctor` n'existe pas encore : elle reprendra cette sonde.
+  sonde suivante. Limites connues : la sonde prouve l'alerte, elle ne borne pas ce que clamd décompresse
+  lui-même. Sans `AlertExceedsMax`, un clamd réglé assez haut pour passer les trois sondes (récursion d'au
+  moins 1024 niveaux, au moins `maxInstalledFiles` + 1 fichiers, tailles au moins égales à la taille
+  éprouvée) laisse dépasser n'importe laquelle de ses limites par une archive compressée interne au paquet
+  (un `.gz` de `data.tar` qui se décompresse au-delà de `MaxFileSize`, une archive qui contient plus de
+  fichiers que la sonde), sans rien signaler. La configuration livrée et les réglages par défaut de clamd
+  échouent à la sonde. Un clamd redémarré avec une autre configuration mais la même version, sans
+  qu'aucune analyse n'échoue pendant la coupure, garde sa preuve jusqu'à la sonde quotidienne. La commande `lockmaster doctor` n'existe pas encore : elle reprendra cette sonde.
   Une réponse `Heuristics.Limits.Exceeded... FOUND` est traitée comme **error** (paquet trop gros
   pour être analysé, refus explicite), pas comme malware ; toute autre signature `FOUND` = malware.
 - Client (`src/modules/scan/clamd.ts`, `clamd-protocol.ts`) : une connexion par commande, échéance

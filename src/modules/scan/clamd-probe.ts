@@ -60,7 +60,8 @@ async function probeSize(scanner: MalwareScanner, maxBytes: number, signal?: Abo
 function filesProbeCount(maxFiles: number, probedBytes: number): number {
   let count = maxFiles + 1;
   if (filesProbeBytes(count) > probedBytes) {
-    // Chaque fichier occupe deux blocs : au plus ce que la taille éprouvée laisse passer.
+    // Chaque fichier de la sonde occupe deux blocs (en-tête et un octet) : au plus ce que la taille
+    // éprouvée laisse passer. Borne approchée : un fichier vide n'occupe qu'un bloc (docs/04 §2.3).
     count = Math.floor((probedBytes - filesProbeBytes(0)) / (filesProbeBytes(1) - filesProbeBytes(0)));
   }
   return Math.max(1, count);
