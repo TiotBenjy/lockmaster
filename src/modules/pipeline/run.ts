@@ -12,11 +12,11 @@ import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
 import { evaluate } from '#domain/policy.js';
 import type { PolicyEvaluation, PolicyVerdict } from '#domain/policy.types.js';
-import { DEFAULT_RULE_ID } from '#domain/policy-values.js';
 import { FormatError } from '#formats/common/errors.js';
 import type { JobHandler } from '#jobs/types.js';
 import { admitToEntryChannel } from './admission.js';
 import { packageFacts } from './facts.js';
+import { decisionOf, findingRows } from './policy-decision.js';
 import { currentPolicy } from './policy-store.js';
 import { policySummary } from './policy-summary.js';
 import type { PipelineDeps, PipelineOutcome } from './run.types.js';
@@ -261,13 +261,6 @@ async function scanVulnerabilities(
   }
 }
 
-function decisionOf(evaluation: PolicyEvaluation): DecisionInput {
-  const ruleIds = evaluation.triggered.map((rule) => rule.ruleId);
-  // Aucune règle déclenchée : le verdict vient de `defaults.verdict`, enregistré sous la règle `default`.
-  if (ruleIds.length === 0) ruleIds.push(DEFAULT_RULE_ID);
-  return { verdict: evaluation.verdict, ruleId: ruleIds[0] ?? null, reason: `politique : ${ruleIds.join(', ')}` };
-}
-
 export async function runPipeline(
   deps: PipelineDeps,
   packageId: string,
@@ -339,19 +332,7 @@ function concludePolicy(deps: PipelineDeps, run: PipelineRun, conclusion: Policy
     (t) => {
       insertFindings(
         t,
-        grype.findings.map(({ finding, policy }) => ({
-          scanRunId: conclusion.grypeRunId,
-          packageId,
-          vulnId: finding.vulnId,
-          severity: finding.severity,
-          cvss: finding.cvss,
-          epss: policy.epss,
-          epssPercentile: policy.epssPercentile,
-          inKev: policy.inKev,
-          fixState: finding.fixState,
-          fixVersions: finding.fixVersions,
-          firstSeen: now,
-        })),
+        findingRows(grype.findings, { scanRunId: conclusion.grypeRunId, packageId, firstSeen: () => now }),
       );
       if (event === 'policy_allow') {
         const { repo } = conclusion;

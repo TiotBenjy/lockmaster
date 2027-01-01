@@ -18,6 +18,7 @@ export class FakeVulnScanner implements VulnScanner {
   /** Erreur rendue par chaque appel, pour simuler une panne. */
   failure: LockmasterError | undefined;
   readonly #findings = new Map<string, readonly VulnFinding[]>();
+  readonly #failures = new Map<string, LockmasterError>();
 
   constructor() {
     for (const { vulnerable, fixed, vulnId } of Object.values(VULN_SAMPLES)) {
@@ -31,14 +32,23 @@ export class FakeVulnScanner implements VulnScanner {
     this.#findings.set(`${pkg.name}@${pkg.version}`, findings);
   }
 
+  /** Fait échouer l'analyse de ce seul paquet (reconnu par nom et version) ; `undefined` la rétablit. */
+  failFor(pkg: { readonly name: string; readonly version: string }, error: LockmasterError | undefined): void {
+    const key = `${pkg.name}@${pkg.version}`;
+    if (error === undefined) this.#failures.delete(key);
+    else this.#failures.set(key, error);
+  }
+
   async scan(sbom: CycloneDxBom, signal?: AbortSignal): Promise<VulnReport> {
     this.#throwIfUnavailable(signal);
     const distro = sbomDistro(sbom).id;
     if (distro === UNCOVERED_DISTRO) {
       throw new LockmasterError('GRYPE_DISTRO_UNKNOWN', 'distribution absente de la base');
     }
-    this.scanned.push(sbom);
     const [component] = sbom.components;
+    const failure = this.#failures.get(`${component.name}@${component.version}`);
+    if (failure !== undefined) throw failure;
+    this.scanned.push(sbom);
     const findings = this.#findings.get(`${component.name}@${component.version}`) ?? [];
     return { scannerVersion: 'fake', database: DATABASE, distroEndOfLife: distro === END_OF_LIFE_DISTRO, findings };
   }
