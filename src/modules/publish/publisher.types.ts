@@ -1,4 +1,4 @@
-import type { PublishablePackage } from '#db/repos/publication.types.js';
+import type { PublishableIdentity, PublishablePackage } from '#db/repos/publication.types.js';
 import type { RepositoryRecord } from '#db/repos/repositories.js';
 import type { RepoFormat } from '#domain/signing-key.js';
 import type { SignerClient } from '#signer-client/client.js';
@@ -9,7 +9,7 @@ import type { SignerClient } from '#signer-client/client.js';
 // implémentation inscrite dans publishers.ts, qui passe test/contracts/channel-publisher.contract.ts.
 
 /** Signatures que les publieurs demandent au signataire. */
-export type PublishSigner = Pick<SignerClient, 'signAptRelease' | 'signApkIndex'>;
+export type PublishSigner = Pick<SignerClient, 'signAptRelease' | 'signApkIndex' | 'signRpmRepomd'>;
 
 /** Ce qu'un publieur a besoin de savoir du dépôt. */
 export type PublishedRepository = Pick<
@@ -51,6 +51,12 @@ export interface ContentRequest {
   validUntil: Date;
 }
 
+/** Même demande sans les métadonnées des paquets, pour un publieur qui les relit un par un. */
+export interface IdentityContentRequest extends Omit<ContentRequest, 'packages' | 'previousPackages'> {
+  packages: readonly PublishableIdentity[];
+  previousPackages: () => readonly (readonly PublishableIdentity[])[];
+}
+
 /** Champs informatifs d'un paquet que son index ne peut pas contenir ; le paquet reste publié. */
 export interface IndexOmission {
   packageId: string;
@@ -65,6 +71,16 @@ export interface SlowIndex {
   threshold: number;
 }
 
+/**
+ * Index d'une génération précédente que la nouvelle ne contient pas, faute de pouvoir relire l'un de ses paquets. Ce
+ * paquet n'est plus dans le canal : sinon, la publication aurait échoué.
+ */
+export interface AbandonedIndex {
+  arch: string;
+  /** Premier paquet illisible rencontré. */
+  packageId: string;
+}
+
 /** Contenu d'une génération avant signature. */
 export interface GenerationContent {
   /** Chemins relatifs au dossier de la génération. */
@@ -76,6 +92,8 @@ export interface GenerationContent {
   omissions?: readonly IndexOmission[];
   /** À journaliser : un canal dont les index sont devenus coûteux pour les clients. */
   slowIndexes?: readonly SlowIndex[];
+  /** À journaliser : les clients qui tiennent encore ces anciens index doivent relire le nouveau. */
+  abandonedIndexes?: readonly AbandonedIndex[];
 }
 
 export interface SignatureRequest {
@@ -93,7 +111,11 @@ export interface ServedFile {
   publicPath: string;
 }
 
-export interface ChannelPublisher {
+/**
+ * Ce que le protocole sait d'un format une fois les index construits : disposition, signature, vérification, clés.
+ * Rien n'y lit la base ni les blobs, donc un seul exemplaire sert tout le processus.
+ */
+export interface PublishedFormat {
   readonly format: RepoFormat;
 
   /** Dossier de public/ où le format publie tout, clés mises à part : surveillé par la vérification. */
@@ -118,9 +140,6 @@ export interface ChannelPublisher {
    * cibles (retrait, invariant 4). Sans I/O.
    */
   assertPackagePath(repoName: string, path: string): string;
-
-  /** Index et liste des fichiers de paquets, sans signature ni I/O. */
-  buildContent(request: ContentRequest): Promise<GenerationContent>;
 
   /**
    * Fait signer les index. Rend les fichiers à ajouter à la génération, ou à y remplacer. L'appelant les
@@ -156,5 +175,20 @@ export interface ChannelPublisher {
   servedFiles(generation: GenerationRef): ServedFile[];
 }
 
-/** Publieurs par format ; un format absent n'est pas publiable (PUBLISH_FORMAT_UNSUPPORTED). */
+/** Format dont on sait aussi construire les index, à partir des paquets d'un canal. */
+export interface ChannelPublisher extends PublishedFormat {
+  /** Index et liste des fichiers de paquets, sans signature ni écriture. */
+  buildContent(request: ContentRequest): Promise<GenerationContent>;
+
+  /**
+   * Même résultat, pour un format dont les métadonnées de tout un canal ne tiendraient pas en mémoire. Présente,
+   * elle est préférée à `buildContent` et les métadonnées ne sont pas chargées.
+   */
+  buildFromIdentities?(request: IdentityContentRequest): Promise<GenerationContent>;
+}
+
+/** Formats publiables ; un format absent ne l'est pas (PUBLISH_FORMAT_UNSUPPORTED). */
+export type PublishedFormats = ReadonlyMap<RepoFormat, PublishedFormat>;
+
+/** Publieurs par format, pour remplacer ceux du registre. */
 export type ChannelPublishers = ReadonlyMap<RepoFormat, ChannelPublisher>;

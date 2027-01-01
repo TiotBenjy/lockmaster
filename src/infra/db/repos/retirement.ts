@@ -20,8 +20,48 @@ export function packageChannels(db: Db, packageId: string): PackageChannel[] {
 }
 
 /**
- * Générations des canaux du dépôt, purgées comprises, qui publient le contenu `artifact` : ce qu'un
- * retrait doit purger, republier et supprimer des cibles. Triées par canal puis numéro.
+ * Fichiers successifs d'un même paquet, celui-ci compris : son original et tout ce qui en est re-signé. Un
+ * paquet re-signé après sa publication change de fichier, et l'ancien est encore servi. Un `.deb` ou un `.apk`
+ * n'est jamais re-signé : il est seul.
+ */
+export function artifactFamily(db: Db, artifact: string): Set<string> {
+  const query = qb
+    .withRecursive('family(sha256)', (cte) =>
+      cte
+        .selectFrom('artifact')
+        .select('artifact.sha256')
+        .where('artifact.sha256', '=', artifact)
+        .union(
+          cte
+            .selectFrom('artifact')
+            .innerJoin('family', (join) =>
+              join.on((eb) =>
+                eb.or([
+                  eb('artifact.derived_from', '=', eb.ref('family.sha256')),
+                  // De la version re-signée vers l'original.
+                  eb(
+                    'artifact.sha256',
+                    '=',
+                    eb
+                      .selectFrom('artifact as known')
+                      .select('known.derived_from')
+                      .whereRef('known.sha256', '=', 'family.sha256'),
+                  ),
+                ]),
+              ),
+            )
+            .select('artifact.sha256'),
+        ),
+    )
+    .selectFrom('family')
+    .select('family.sha256');
+  return new Set(all(db, query).map((row) => row.sha256));
+}
+
+/**
+ * Générations des canaux du dépôt, purgées comprises, qui publient le contenu `artifact` ou un autre fichier du
+ * même paquet (`artifactFamily`) : ce qu'un retrait doit purger, republier et supprimer des cibles. Triées par
+ * canal puis numéro.
  */
 export function artifactPublications(db: Db, repoId: string, artifact: string): ArtifactPublication[] {
   const query = qb
@@ -43,7 +83,7 @@ export function artifactPublications(db: Db, repoId: string, artifact: string): 
       'generation_entry.path as path',
     ])
     .where('channel.repo_id', '=', repoId)
-    .where('generation_entry.artifact', '=', artifact)
+    .where('generation_entry.artifact', 'in', [...artifactFamily(db, artifact)])
     .orderBy('channel.name')
     .orderBy('generation_entry.number');
   return all(db, query);

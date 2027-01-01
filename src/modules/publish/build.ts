@@ -1,16 +1,24 @@
 import {
+  generationIdentities,
   generationPackages,
   insertGeneration,
   keptGenerations,
   lastGenerationNumber,
   poolPathConflicts,
+  publishableIdentities,
   publishablePackages,
 } from '#db/repos/publication.js';
-import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { ChannelPublisher, GenerationContent, GenerationRef, PublishedKey } from './publisher.types.js';
-import { publisherFor } from './publishers.js';
+import type {
+  ChannelPublisher,
+  ContentRequest,
+  GenerationContent,
+  GenerationRef,
+  PublishedFormat,
+  PublishedKey,
+} from './publisher.types.js';
+import { builderFor } from './publishers.js';
 import { assertEntriesStillPublishable } from './retire-guards.js';
 import { removeStaged, stagedDirectory, stagedFilesDigest, writeStaged } from './staging.js';
 import type { BuiltGeneration, PublishDeps } from './types.js';
@@ -22,7 +30,7 @@ import type { BuiltGeneration, PublishDeps } from './types.js';
 const DAY_MS = 86_400_000;
 
 /** Emplacement d'une génération sur une cible, relatif à public/. */
-export function generationPaths(publisher: ChannelPublisher, generation: GenerationRef) {
+export function generationPaths(publisher: PublishedFormat, generation: GenerationRef) {
   const { repo, channel, number } = generation;
   return {
     directory: publisher.generationDirectory(repo.name, channel, number),
@@ -38,10 +46,29 @@ function activeKey(repo: RepositoryRecord) {
   return key;
 }
 
-/** Paquets des K-1 générations précédentes conservées, dont les index restent en by-hash. */
-function previousPackages(deps: PublishDeps, channelId: string): PublishablePackage[][] {
-  const previous = keptGenerations(deps.db, channelId).slice(0, deps.generationsKept - 1);
-  return previous.map((generation) => generationPackages(deps.db, channelId, generation.number));
+/** Index de la génération, et ceux des K-1 précédentes conservées, que des clients lisent peut-être encore. */
+function buildContent(
+  { db, generationsKept }: PublishDeps,
+  publisher: ChannelPublisher,
+  channelId: string,
+  common: Pick<ContentRequest, 'generation' | 'date' | 'validUntil'>,
+): Promise<GenerationContent> {
+  const previousNumbers = () =>
+    keptGenerations(db, channelId)
+      .slice(0, generationsKept - 1)
+      .map(({ number }) => number);
+  if (publisher.buildFromIdentities !== undefined) {
+    return publisher.buildFromIdentities({
+      ...common,
+      packages: publishableIdentities(db, channelId),
+      previousPackages: () => previousNumbers().map((number) => generationIdentities(db, channelId, number)),
+    });
+  }
+  return publisher.buildContent({
+    ...common,
+    packages: publishablePackages(db, channelId),
+    previousPackages: () => previousNumbers().map((number) => generationPackages(db, channelId, number)),
+  });
 }
 
 /**
@@ -70,7 +97,7 @@ function assertNoPathCollision(
 /** Fichiers de la génération, signatures comprises et déjà vérifiées avec la clé publique du dépôt (G3). */
 async function signAndVerify(
   deps: PublishDeps,
-  publisher: ChannelPublisher,
+  publisher: PublishedFormat,
   generation: GenerationRef,
   key: PublishedKey,
   content: ReadonlyMap<string, Uint8Array>,
@@ -91,6 +118,9 @@ function logIndexWarnings(deps: PublishDeps, repo: string, channel: string, cont
   for (const { arch, resolutionCost, threshold } of content.slowIndexes ?? []) {
     deps.logger.warn({ event: 'publish.index.slow_for_clients', repo, channel, arch, resolutionCost, threshold });
   }
+  for (const { arch, packageId } of content.abandonedIndexes ?? []) {
+    deps.logger.warn({ event: 'publish.index.previous_abandoned', repo, channel, arch, packageId });
+  }
 }
 
 export async function buildGeneration(
@@ -98,19 +128,14 @@ export async function buildGeneration(
   repo: RepositoryRecord,
   channel: ChannelRecord,
 ): Promise<BuiltGeneration> {
-  const publisher = publisherFor(deps.publishers, repo.format);
+  const publisher = builderFor(deps, repo.format);
   const key = activeKey(repo);
   const now = deps.clock.now();
   const number = lastGenerationNumber(deps.db, channel.id) + 1;
   const generation = { repo, channel: channel.name, number };
 
-  const content = await publisher.buildContent({
-    generation,
-    packages: publishablePackages(deps.db, channel.id),
-    previousPackages: () => previousPackages(deps, channel.id),
-    date: now,
-    validUntil: new Date(now.getTime() + deps.validUntilDays * DAY_MS),
-  });
+  const validUntil = new Date(now.getTime() + deps.validUntilDays * DAY_MS);
+  const content = await buildContent(deps, publisher, channel.id, { generation, date: now, validUntil });
 
   assertNoPathCollision(deps, repo.id, content.entries);
   logIndexWarnings(deps, repo.name, channel.name, content);

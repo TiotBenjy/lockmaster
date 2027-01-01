@@ -8,8 +8,8 @@ import { buildPackagesIndex } from '#formats/deb/packages-index.js';
 import type { ReleaseFile } from '#formats/deb/release-builder.js';
 import { buildRelease } from '#formats/deb/release-builder.js';
 import { debPoolPath } from '#storage/paths.js';
+import { byPath } from '../index-packages.js';
 import { manifestOf } from '../manifest.js';
-import type { GenerationPackageEntry } from '../publisher.types.js';
 import type { AptGenerationContent, AptGenerationInput, AptRepository } from '../types.js';
 
 // Contenu d'une génération APT d'un canal (docs/03 §2.2 à §2.4, ADR-0003), sans I/O.
@@ -107,12 +107,6 @@ function releaseFiles(indexes: ReadonlyMap<string, Uint8Array>): ReleaseFile[] {
     result.push({ path, size: data.length, sha256: sha256(data), sha512: sha512(data) });
   }
   return result;
-}
-
-function byPath(a: GenerationPackageEntry, b: GenerationPackageEntry): number {
-  if (a.path < b.path) return -1;
-  if (a.path > b.path) return 1;
-  return 0;
 }
 
 /** Label publié : propre au canal, pour l'épinglage côté client (docs/03 §2.4). */

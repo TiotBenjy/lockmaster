@@ -32,6 +32,7 @@ export interface RpmHeader {
   uint16(tag: number): number[];
   uint32(tag: number): number[];
   uint64(tag: number): number[];
+  binary(tag: number): Uint8Array | undefined;
 }
 
 const MAGIC = [0x8e, 0xad, 0xe8, 0x01, 0, 0, 0, 0];
@@ -232,6 +233,12 @@ function accessors(bytes: Uint8Array, entries: ReadonlyMap<number, Entry>): RpmH
     if (!types.includes(entry.type)) throw invalid(`tag ${tag} de type ${entry.type} au lieu de ${types.join(' ou ')}`);
     return [...entry.strings];
   };
+  const binary = (tag: number): Uint8Array | undefined => {
+    const entry = entries.get(tag);
+    if (entry === undefined) return undefined;
+    if (entry.type !== RPM_TYPE.BIN) throw invalid(`tag ${tag} de type ${entry.type} au lieu de ${RPM_TYPE.BIN}`);
+    return entry.data;
+  };
   return {
     bytes,
     byteLength: bytes.length,
@@ -241,6 +248,7 @@ function accessors(bytes: Uint8Array, entries: ReadonlyMap<number, Entry>): RpmH
     uint16: (tag) => numbers(tag, RPM_TYPE.INT16, 2),
     uint32: (tag) => numbers(tag, RPM_TYPE.INT32, 4),
     uint64: (tag) => numbers(tag, RPM_TYPE.INT64, 8),
+    binary,
   };
 }
 

@@ -53,6 +53,15 @@ export async function locateMainHeader(source: ByteSource, options: ParseOptions
   return { headerStart, length: await readHeaderLength(source, headerStart, 'main', options) };
 }
 
+/**
+ * Signature OpenPGP de l'en-tête principal (RSAHEADER), telle quelle : ni vérifiée, ni comparée au reste du paquet,
+ * qui n'est pas lu. Undefined si le paquet n'en a pas.
+ */
+export async function readHeaderSignature(source: ByteSource, options: ParseOptions): Promise<Uint8Array | undefined> {
+  checkLead(await readAt(source, 0, LEAD_BYTES, options));
+  return (await readHeader(source, LEAD_BYTES, 'signature', options)).binary(SIG.RSA);
+}
+
 /** L'en-tête de signature est complété à un multiple de 8 octets. */
 function mainHeaderStart(signatureLength: number): number {
   return LEAD_BYTES + signatureLength + ((8 - (signatureLength % 8)) % 8);

@@ -35,6 +35,8 @@ export interface PackageOptions {
   ownerRepoId?: string;
   /** Contenu différent à version égale (champ Description modifié). */
   variant?: string;
+  /** Champ Depends, à la place de celui du constructeur, qu'aucun vrai client ne peut satisfaire. */
+  depends?: string;
 }
 
 export interface PublishFixture {
@@ -111,6 +113,7 @@ export async function createPublishFixture(signer: TestSigner): Promise<PublishF
       Version: version,
       Architecture: options.architecture ?? 'amd64',
     };
+    if (options.depends !== undefined) control['Depends'] = options.depends;
     if (options.variant !== undefined) control['Description'] = `variante ${options.variant}`;
     const bytes = buildDeb({ control });
     const parsed = await parseDeb(new BufferSource(bytes), { limits: DEFAULT_LIMITS });
