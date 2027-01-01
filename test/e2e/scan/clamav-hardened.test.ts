@@ -168,7 +168,7 @@ describe('clamd durci, compose : compte 100:10103, socket du groupe 10103', () =
   });
 });
 
-describe.skipIf(!isPodman)('clamd durci, quadlet : même UserNS que l\'application (keep-id)', () => {
+describe.skipIf(!isPodman)("clamd durci, quadlet : même UserNS que l'application (keep-id)", () => {
   const KEEP_ID = ['--userns', 'keep-id:uid=10001,gid=10101'];
   let sock: string;
 

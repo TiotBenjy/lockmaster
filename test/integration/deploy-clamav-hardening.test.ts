@@ -30,7 +30,7 @@ const versionsImage = /^CLAMAV_IMAGE=(\S+)$/m.exec(read('packaging/versions.env'
 describe.each([['clamav'], ['clamav-update']])('compose : service %s durci', (name) => {
   const block = serviceBlock(name);
 
-  it("image épinglée par digest, celle de versions.env, sans port publié ni capacité, système en lecture seule", () => {
+  it('image épinglée par digest, celle de versions.env, sans port publié ni capacité, système en lecture seule', () => {
     const image = /^ {4}image: (\S+)/m.exec(block)?.[1] ?? '';
     expect(image).toMatch(pinned);
     expect(image).toBe(versionsImage);
@@ -127,7 +127,7 @@ describe('quadlets : clamav et clamav-update', () => {
 describe('quadlet repo : nginx ne reçoit que le groupe du compte lockmaster', () => {
   const repo = codeLines(quadlet('repo.container')).join('\n');
 
-  it("nginx garde un UID de subuid (pas de keep-id) et rejoint le groupe 10101 projeté depuis le groupe hôte", () => {
+  it('nginx garde un UID de subuid (pas de keep-id) et rejoint le groupe 10101 projeté depuis le groupe hôte', () => {
     expect(repo).not.toMatch(/^UserNS=/m);
     expect(repo).toMatch(/^User=101$/m);
     expect(repo).toMatch(/^GIDMap=10101:0:1$/m);
