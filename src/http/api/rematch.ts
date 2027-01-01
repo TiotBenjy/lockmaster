@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { isRepositoryName } from '#domain/repository.js';
 import { sendError } from '../errors.js';
 import type { ApiServices, RematchPage } from './types.js';
 
@@ -7,12 +8,12 @@ import type { ApiServices, RematchPage } from './types.js';
 // paquets publiés qui ne sont plus réévalués. Lecture seule. La permission sur un dépôt au moins suffit à la
 // route (`anyRepo`) ; le service ne rend que les dépôts lisibles, au plus `limit` lignes (`truncated`).
 
-const REPO_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Lignes au plus par réponse : une liste bornée, quelle que soit la taille du catalogue. */
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
 const reportQuery = z.strictObject({
-  repo: z.string().regex(REPO_NAME).optional(),
+  // Même règle que la création d'un dépôt : un nom qu'elle admet (« debian-12.5 ») se filtre.
+  repo: z.string().refine(isRepositoryName, 'nom de dépôt invalide').optional(),
   limit: z.coerce.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT),
 });
 

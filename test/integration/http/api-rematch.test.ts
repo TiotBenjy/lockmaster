@@ -169,6 +169,19 @@ describe('GET /api/v1/rematch/escalations', () => {
     expect((await escalations(auditor, '?repo=Pas%20un%20nom')).statusCode).toBe(400);
   });
 
+  it('accepte tout nom de dépôt valide au filtre, point compris, et refuse un nom invalide', async () => {
+    await fx.createDebRepository('debian-12.5');
+    const dotted = await escalated('debian-12.5');
+    const auditor = tokenOf('auditor', ['repo:read']).token;
+
+    expect((await escalations(auditor, '?repo=debian-12.5')).json()).toEqual({
+      items: [expect.objectContaining({ packageId: dotted })],
+      truncated: false,
+    });
+    expect((await escalations(auditor, '?repo=.debian')).statusCode).toBe(400);
+    expect((await report('failures', auditor, '?repo=debian-12.5')).statusCode).toBe(200);
+  });
+
   it('rend une liste vide pour un dépôt demandé mais non lisible', async () => {
     await escalated('autre');
     const reader = tokenOf('reader', ['repo:read'], fx.repoName).token;
