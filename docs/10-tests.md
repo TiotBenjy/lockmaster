@@ -54,7 +54,12 @@ sh packaging/grype-dev.sh --db   # et la base officielle : environ 4 Gio, plusie
 ```
 
 S'ils manquent, le test échoue en citant cette commande. Il ne cherche que des CVE anciennes et closes
-(`test/helpers/vuln-samples.ts`) et accepte une base de tout âge : inutile de la retélécharger. Les sorties réelles
+(`test/helpers/vuln-samples.ts`) et accepte une base de tout âge : inutile de la retélécharger.
+
+Les e2e qui démarrent `serve` (`test/e2e/publish/lockmaster-apt.test.ts`, `security-pipeline.test.ts`, support
+`test/e2e/support/lockmaster-instance.ts`) utilisent aussi ce binaire et cette base, avec le vrai clamd : aucun
+faux analyseur en e2e. `serve` refuse une base plus vieille que `scanners.grype.max_db_age`, borné à 90 jours :
+au-delà, ces tests échouent d'emblée en demandant de relancer `sh packaging/grype-dev.sh --db`. Les sorties réelles
 réduites utilisées par les tests unitaires sont décrites dans `test/fixtures/scan/README.md`.
 
 ## Fixtures

@@ -7,12 +7,6 @@ import type { MalwareScanner, VulnScanner } from '#scan/types.js';
 
 export interface ServeServiceOptions {
   /**
-   * Drapeau de test de M3 (supprimé en M4) : approuve un paquet reçu sans scan. Passé seulement par les
-   * tests qui démarrent le serveur dans leur processus ; aucune option de la CLI, de la configuration ni
-   * de l'environnement ne le pose (A9, garde dans scripts/check-forbidden.mjs).
-   */
-  approveWithoutScanForTests?: boolean;
-  /**
    * Analyseurs à la place de clamd et de Grype, pour les tests qui démarrent le serveur dans leur processus ;
    * le faux clamd passe lui aussi par la sonde des limites et le canari.
    */
@@ -42,7 +36,10 @@ export interface ServeServices {
   pipelineJobs: JobRunner;
   /** Exécuteur du seul job grype.db_update, absent si la base Grype n'est pas mise à jour en ligne. */
   grypeJobs: JobRunner | undefined;
-  /** Démarre et arrête la vérification périodique des cibles (publish.verify_interval). */
+  /**
+   * Démarre et arrête les contrôles périodiques de la publication : vérification des cibles
+   * (publish.verify_interval) et renouvellement des index qui expirent (au démarrage puis toutes les heures).
+   */
   startTargetChecks(): void;
   stopTargetChecks(): void;
   /** Démarre et arrête la planification du job feeds.refresh ([feeds] refresh_at). */

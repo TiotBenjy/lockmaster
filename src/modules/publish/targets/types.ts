@@ -19,6 +19,14 @@ export interface PackageFile {
 
 export type PutPackageOutcome = 'written' | 'present';
 
+export interface PrepareOptions {
+  /**
+   * La cible a déjà servi une génération : une zone absente lève TARGET_ZONE_MISSING sans rien créer, car le
+   * volume n'est sans doute pas monté.
+   */
+  zonesMustExist?: boolean;
+}
+
 export interface InventoryEntry {
   /** Chemin relatif à public/. */
   path: string;
@@ -27,11 +35,15 @@ export interface InventoryEntry {
   linkTarget?: string;
 }
 
+/**
+ * Après `prepare`, une lecture distingue une zone (public/ ou private/) absente, TARGET_ZONE_MISSING (cible
+ * indisponible, rien à réparer), d'une zone remplacée par un lien ou un fichier, TARGET_DRIFT.
+ */
 export interface PublishTarget {
   readonly name: string;
 
-  /** Crée public/ et private/ si besoin et vérifie que la cible est utilisable. */
-  prepare(signal?: AbortSignal): Promise<void>;
+  /** Crée public/ et private/ si besoin (sauf `zonesMustExist`) et vérifie que la cible est utilisable. */
+  prepare(options?: PrepareOptions, signal?: AbortSignal): Promise<void>;
 
   /**
    * Envoie un fichier de paquet. Déjà présent avec le même sha256 : `present`, rien n'est écrit. Présent
@@ -71,15 +83,17 @@ export interface PublishTarget {
 
   /**
    * Remplace toute la zone privée par `files` (chemins relatifs à private/) : chaque fichier est écrit de
-   * façon atomique, ceux qui n'y figurent plus sont supprimés.
+   * façon atomique, ceux qui n'y figurent plus sont supprimés. Un lien ou un fichier spécial trouvé sous
+   * private/ est supprimé avant toute écriture, sans être suivi ; private/ lui-même remplacé lève TARGET_DRIFT.
    */
   writePrivate(files: ReadonlyMap<string, Uint8Array>, signal?: AbortSignal): Promise<void>;
 
-  /** Fichiers de la zone privée et leur contenu (détection de dérive, A16). */
+  /** Fichiers de la zone privée et leur contenu (A16) ; TARGET_DRIFT si un lien ou un fichier spécial y est posé. */
   readPrivate(): Promise<Map<string, Uint8Array>>;
 
   /** Écrit `.lockmaster-target.json` (identité de la cible et générations actives) de façon atomique. */
   writeState(state: Uint8Array): Promise<void>;
+  /** État écrit par `writeState`, ou null s'il n'existe pas ; TARGET_DRIFT si ce n'est pas un vrai fichier. */
   readState(): Promise<Uint8Array | null>;
 
   /** Supprime des fichiers ou dossiers de public/ (ramassage, retrait) ; un chemin absent est ignoré. */

@@ -161,14 +161,35 @@ celle attendue, et `InRelease` servi par nginx (`public_url`, si `verify = true`
 signé. Un écart de ce type fait mettre en file une resynchronisation. Un lien ou un fichier spécial que
 l'application n'a pas créé est signalé (journal, audit `publish.target.drift`) mais jamais supprimé, de même
 qu'une racine servie (`apt/`, `rpm/`...) remplacée par un lien ou un fichier ; les autres contrôles continuent.
+Une cible sans `public/` ou `private/` (volume non monté) est déclarée indisponible et n'est pas resynchronisée :
+l'arborescence serait recréée sous le point de montage. Pour la même raison, une publication ou une
+resynchronisation vers une cible qui a déjà servi une génération échoue (`TARGET_ZONE_MISSING`) sans rien créer.
 Une cible en échec est reprise par un job rejoué (30 s, doublé à chaque essai, au plus 15 min) sans
 bloquer les autres cibles. Une génération relue en staging n'est renvoyée que si ses fichiers ont
-l'empreinte enregistrée à sa construction, si ses signatures se vérifient et si son `Valid-Until` est à
-plus d'un jour. Si elle est altérée, absente ou périmée, le canal est republié ; un staging altéré est en
-plus audité (`publish.staging.invalid`). Un staging intact dont la signature ne se vérifie pas (horloge reculée, certificat
-expiré) n'est pas une falsification : rien n'est renvoyé ni republié, l'audit est
+l'empreinte enregistrée à sa construction, si ses signatures se vérifient et si moins des trois quarts de
+sa validité sont écoulés. Si elle est altérée, absente, périmée ou refusée par une règle plus récente
+qu'elle, le canal est republié ; un staging altéré est en plus audité (`publish.staging.invalid`). Un
+staging intact dont la signature ne se vérifie pas (horloge reculée, certificat expiré) n'est pas une
+falsification : rien n'est renvoyé ni republié, l'audit est
 `publish.staging.unverifiable` et le job échoue (`PUBLISH_SIGNATURE_UNVERIFIABLE`) ; il est rejoué et
 aboutit une fois la cause corrigée.
+
+Au démarrage puis toutes les heures, `serve` contrôle aussi l'échéance des index (`Valid-Until` pour APT ; RPM
+et APK n'en ont pas). Elle est lue dans les fichiers signés relus en staging, pas dans la configuration : un
+changement de `valid_until_days` vaut pour les publications suivantes, sans laisser expirer les précédentes.
+- À mi-validité, le canal est republié par un job `publish` ordinaire, même sans nouveau paquet. La demande est
+  auditée (`publish.request`, raison `valid_until`, ou `expiry_unknown` si le staging est absent ou altéré).
+  Les publications d'un même contrôle sont espacées de 30 s, au plus de la moitié du temps restant avant
+  l'expiration, pour qu'un retrait ne les attende pas toutes ; un canal expiré n'attend pas. Une autre demande de
+  publication du canal (envoi, retrait) avance celle qui attend.
+- Une cible restée sur une ancienne génération à mi-validité, alors qu'une plus récente existe, est seulement
+  resynchronisée (`publish.target.resync`).
+- Une génération purgée (elle cite un paquet retiré) est remplacée sans attendre, raison `generation_purged` :
+  c'est le recours si la publication demandée par le retrait a été abandonnée.
+- Un canal jamais publié est ignoré, et rien n'est ajouté si un job du canal attend déjà.
+- Aux trois quarts de la validité, un index encore servi est signalé à chaque contrôle par une erreur
+  `publish.renewal.late` (`docs/08` §8). Si son échéance ne peut pas être lue, l'erreur est
+  `publish.renewal.unknown`.
 
 ## 4. CLI `lockmaster`
 

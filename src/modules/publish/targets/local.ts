@@ -17,7 +17,7 @@ import {
 import { dirname, join, sep } from 'node:path';
 import { LockmasterError } from '#domain/errors.js';
 import { assertPublishedPath, resolvePublishedLink } from '#storage/paths.js';
-import type { InventoryEntry, PackageFile, PublishTarget, PutPackageOutcome } from './types.js';
+import type { InventoryEntry, PackageFile, PrepareOptions, PublishTarget, PutPackageOutcome } from './types.js';
 
 // Cible `local` (ADR-0003) : dossier du même hôte (ou volume partagé) que nginx sert en lecture seule.
 // Écritures : fichier temporaire caché (O_EXCL, O_NOFOLLOW), fsync, puis lien dur (fichiers de paquets :
@@ -32,6 +32,8 @@ const DIR_MODE = 0o750;
 const STATE_FILE = '.lockmaster-target.json';
 
 const drift = (reason: string) => new LockmasterError('TARGET_DRIFT', `cible locale : ${reason}`);
+const zoneMissing = (zone: string) =>
+  new LockmasterError('TARGET_ZONE_MISSING', `cible locale : ${zone} absent (volume non monté ?)`);
 const errno = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const tmpName = () => `.tmp-${randomBytes(12).toString('hex')}`;
 
@@ -109,10 +111,13 @@ export class LocalTarget implements PublishTarget {
     this.#private = join(options.root, 'private');
   }
 
-  /** La zone (public/ ou private/) doit être un vrai dossier, revérifié à chaque opération. */
+  /**
+   * La zone (public/ ou private/) doit être un vrai dossier, revérifié à chaque opération. Absente, ce n'est pas
+   * une dérive : le volume n'est sans doute pas monté, et réparer écrirait sous le point de montage.
+   */
   async #zone(base: string): Promise<void> {
     const stats = await lstat(base).catch((error) =>
-      Promise.reject(errno(error) === 'ENOENT' ? drift(`${base} absent (prepare non fait ?)`) : error),
+      Promise.reject(errno(error) === 'ENOENT' ? zoneMissing(base) : error),
     );
     if (!stats.isDirectory()) throw drift(`${base} n'est pas un dossier`);
   }
@@ -133,8 +138,13 @@ export class LocalTarget implements PublishTarget {
     }
   }
 
-  async prepare(): Promise<void> {
+  async prepare(options: PrepareOptions = {}): Promise<void> {
     if (!(await lstat(this.#root)).isDirectory()) throw drift("la racine n'est pas un dossier");
+    if (options.zonesMustExist === true) {
+      await this.#zone(this.#public);
+      await this.#zone(this.#private);
+      return;
+    }
     for (const dir of [this.#public, this.#private]) {
       try {
         if (!(await lstat(dir)).isDirectory()) throw drift(`${dir} n'est pas un dossier`);
@@ -313,16 +323,19 @@ export class LocalTarget implements PublishTarget {
   }
 
   /**
-   * Ordre fail-closed (A17) : les marqueurs public-repos/* retirés disparaissent d'abord (le dépôt redevient
-   * privé même si la suite échoue), puis les htpasswd et autres fichiers sont écrits, puis les nouveaux
-   * marqueurs en dernier, enfin les fichiers obsolètes sont supprimés.
+   * Ordre fail-closed (A17) : les liens et fichiers spéciaux sont retirés avant tout, sans être suivis (un lien
+   * à la place de public-repos/ peut ouvrir un dépôt privé, et ferait échouer les écritures) ; puis les
+   * marqueurs public-repos/* retirés disparaissent (le dépôt redevient privé même si la suite échoue), puis les
+   * htpasswd et autres fichiers sont écrits, puis les nouveaux marqueurs, enfin les fichiers obsolètes sont
+   * supprimés.
    */
   async writePrivate(files: ReadonlyMap<string, Uint8Array>): Promise<void> {
     for (const path of files.keys()) assertPublishedPath(path);
     const isMarker = (path: string) => path.startsWith('public-repos/');
-    const stale = (await this.#walk(this.#private, ''))
-      .filter((entry) => entry.kind !== 'directory' && !files.has(entry.path))
-      .map((entry) => entry.path);
+    const entries = await this.#walk(this.#private, '');
+    const foreign = entries.filter((entry) => entry.kind === 'link' || entry.kind === 'other');
+    for (const entry of foreign) await this.#removePrivate(entry.path);
+    const stale = entries.filter((entry) => entry.kind === 'file' && !files.has(entry.path)).map((entry) => entry.path);
     for (const path of stale.filter(isMarker)) await this.#removePrivate(path);
     const ordered = [...files].sort(([a], [b]) => Number(isMarker(a)) - Number(isMarker(b)));
     for (const [path, data] of ordered) {
@@ -355,13 +368,10 @@ export class LocalTarget implements PublishTarget {
   }
 
   async readState(): Promise<Uint8Array | null> {
+    const path = join(this.#root, STATE_FILE);
     try {
-      const handle = await open(join(this.#root, STATE_FILE), constants.O_RDONLY | constants.O_NOFOLLOW);
-      try {
-        return new Uint8Array(await handle.readFile());
-      } finally {
-        await handle.close();
-      }
+      if (!(await lstat(path)).isFile()) throw drift(`${STATE_FILE} n'est pas un fichier`);
+      return await readNoFollow(path);
     } catch (error) {
       if (errno(error) === 'ENOENT') return null;
       throw error;
