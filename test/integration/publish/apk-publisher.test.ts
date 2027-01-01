@@ -136,7 +136,7 @@ describe('publieur APK', () => {
 
   it('publie un dépôt au nom le plus long que le signataire accepte', async () => {
     // L'entrée .SIGN.RSA256.<clé> est limitée à 99 caractères : le nom du dépôt y est tronqué.
-    const fx = await apkFixture(`a${'b'.repeat(62)}`);
+    const fx = await apkFixture(`a${'b'.repeat(63)}`);
     await fx.addPackage('acme-outil', '1.0-r0');
     const target = new MemoryTarget('local');
     const deps = fx.base.deps([target], { publishers: new Map([['apk', fx.publisher]]) });

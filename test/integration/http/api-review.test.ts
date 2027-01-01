@@ -195,6 +195,29 @@ describe('GET /api/v1/review', () => {
   });
 });
 
+describe('nom de dépôt avec un point', () => {
+  const DOTTED = 'debian-12.5';
+  beforeEach(() => fx.createDebRepository(DOTTED));
+
+  it('est accepté par le filtre de la file de revue', async () => {
+    await pending(caller('uploader', ['pkg:upload'], fx.repoName));
+    const response = await queue(reviewer(), `?repo=${DOTTED}`);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ items: [] });
+  });
+
+  it('est accepté par la création d une exception', async () => {
+    const own = reviewer(DOTTED);
+    expect((await postWaiver(own, waiverPayload({ repo: DOTTED }))).statusCode).toBe(201);
+    expect((await listWaivers(own)).json()).toMatchObject({ items: [{ repo: DOTTED }] });
+  });
+
+  it.each(['..', 'a..b', '.cache', 'a'.repeat(65)])('un nom interdit reste refusé (%s)', async (repo) => {
+    expect((await queue(reviewer(), `?repo=${repo}`)).statusCode).toBe(400);
+    expect((await postWaiver(reviewer(), waiverPayload({ repo }))).statusCode).toBe(400);
+  });
+});
+
 describe('POST /api/v1/packages/:id/decisions', () => {
   it('approuve par un second relecteur ; l audit porte son jeton', async () => {
     const id = await pending(caller('uploader', ['pkg:upload'], fx.repoName));

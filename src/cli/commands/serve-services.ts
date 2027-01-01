@@ -208,6 +208,7 @@ export function createServeServices(
     [RETIRE_JOB_KIND]: retireJobHandler(publishDeps, newId),
   };
   const unlimitedRetryKinds = [RETIRE_JOB_KIND];
+  const priorityKinds = [RETIRE_JOB_KIND];
   const pipelineReady = () => scanners.clamavReady();
   const { jobs, pipelineJobs } = createJobLanes({
     db,
@@ -217,6 +218,7 @@ export function createServeServices(
     pipeline,
     pipelineReady,
     unlimitedRetryKinds,
+    priorityKinds,
   });
   /** Un envoi met en file son analyse ; une décision, sa publication : les deux exécuteurs sont réveillés. */
   const notifyAllJobs = () => {

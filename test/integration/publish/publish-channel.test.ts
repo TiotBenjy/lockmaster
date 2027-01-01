@@ -75,6 +75,15 @@ describe('publishChannel', () => {
     expect(fx.channel().currentGeneration).toBe(1);
   });
 
+  it('publie un dépôt au nom le plus long (64 caractères)', async () => {
+    const name = `a${'b'.repeat(63)}`;
+    await fx.createDebRepository(name);
+    const target = new MemoryTarget('local');
+    const result = await publishChannel(fx.deps([target]), name, 'stable');
+    expect(result.targets).toEqual([{ target: 'local', status: 'active', number: 1 }]);
+    expect(target.public.has(keyringPaths(name).armored)).toBe(true);
+  });
+
   it('ne publie que les paquets approved', async () => {
     await fx.addPackage('acme-outil', '1.0-1');
     await fx.addPackage('acme-attente', '1.0-1', { state: 'pending_review' });
