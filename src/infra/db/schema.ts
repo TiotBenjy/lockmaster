@@ -132,7 +132,7 @@ export interface RematchRetirementTable {
   retired_at: number;
 }
 
-/** Re-signature d'un RPM approuvé, en attente tant que `completed_at` est nul (0009_package_resignature). */
+/** Re-signature d'un RPM approuvé, en attente si `completed_at` est nul ou dépassé (0009_package_resignature). */
 export interface PackageResignatureTable {
   package_id: string;
   original: string;
@@ -143,6 +143,7 @@ export interface PackageResignatureTable {
   requested_at: number;
   completed_at: number | null;
   last_error: string | null;
+  failures: Generated<number>;
 }
 
 export interface FindingTable {

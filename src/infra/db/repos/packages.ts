@@ -21,7 +21,12 @@ import type {
  * Ajoute l'artefact s'il n'existe pas encore : un contenu identique garde sa ligne. `derivedFrom` : original d'un
  * artefact re-signé.
  */
-export function ensureArtifact(t: Tx, parsed: ParsedPackage, now: number, derivedFrom: string | null = null): void {
+export function ensureArtifact(
+  t: Tx,
+  parsed: Pick<ParsedPackage, 'format' | 'size' | 'digests'>,
+  now: number,
+  derivedFrom: string | null = null,
+): void {
   const row = {
     sha256: parsed.digests.sha256,
     sha512: parsed.digests.sha512,

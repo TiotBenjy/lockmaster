@@ -6,6 +6,7 @@ import { findRepositoryById } from '#db/repos/repositories.js';
 import {
   completeResignature,
   findResignature,
+  isResignaturePending,
   setResignatureCandidate,
   setResignatureError,
 } from '#db/repos/resignature.js';
@@ -65,7 +66,7 @@ interface PendingResignature {
 function pendingResignature(db: Tx | ResignDeps['db'], packageId: string): PendingResignature | undefined {
   const pkg = findPackageById(db, packageId);
   const resignature = findResignature(db, packageId);
-  if (pkg?.state !== 'approved' || resignature === undefined || resignature.completedAt !== null) return undefined;
+  if (pkg?.state !== 'approved' || resignature === undefined || !isResignaturePending(resignature)) return undefined;
   return { pkg, resignature };
 }
 
@@ -170,7 +171,12 @@ class PackageResign {
   #retain(t: Tx, task: ResignTask, parsed: ParsedPackage, requestedBy: string | null): void {
     const now = this.#now();
     const { packageId, original, repo, key } = task;
-    completeResignature(t, { packageId, original, parsed, keyFingerprint: key.fingerprint, now });
+    if (parsed.index?.format !== 'rpm') {
+      throw new LockmasterError('RESIGN_PACKAGE_MISMATCH', 'artefact sans données d index');
+    }
+    const { headerRange, archiveSize } = parsed.index;
+    const index = { headerRange, archiveSize };
+    completeResignature(t, { packageId, original, artifact: parsed, index, keyFingerprint: key.fingerprint, now });
     const details = { repo: repo.name, original, artifact: parsed.digests.sha256, key: key.fingerprint };
     this.#audit(t, 'pkg.resign', details, now);
     enterEntryChannel(t, this.#deps.newId, { packageId, repoId: repo.id, repoName: repo.name, by: requestedBy, now });
@@ -199,7 +205,7 @@ class PackageResign {
     tx(this.#deps.db, (t) => {
       if (pendingResignature(t, packageId) === undefined) return;
       const now = this.#now();
-      const isNewCode = setResignatureError(t, packageId, code);
+      const isNewCode = setResignatureError(t, packageId, code) === 1;
       // Sans plafond d'essais, une panne n'est auditée qu'à son début ; le journal, lui, a chaque essai.
       if (isNewCode || isFinal) this.#audit(t, 'pkg.resign.failed', { code, final: isFinal }, now);
       if (!isFinal) return;

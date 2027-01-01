@@ -1,7 +1,7 @@
 import { enqueueJob } from '#db/repos/jobs.js';
 import { findPackageById } from '#db/repos/packages.js';
 import { findRepositoryById } from '#db/repos/repositories.js';
-import { findResignature, repositoryResigns, requestResignature } from '#db/repos/resignature.js';
+import { findResignature, isResignaturePending, repositoryResigns, requestResignature } from '#db/repos/resignature.js';
 import type { Tx } from '#db/tx.js';
 import type { IdGenerator } from '#domain/id.js';
 import type { AdmissionInput } from './admission.types.js';
@@ -14,7 +14,7 @@ export const RESIGN_JOB_KIND = 'package.resign';
 /** Vrai si le contenu du paquet est déjà l'artefact signé par la clé actuelle du dépôt (retrait puis retour). */
 function isAlreadyResigned(t: Tx, input: AdmissionInput): boolean {
   const resignature = findResignature(t, input.packageId);
-  if (resignature === undefined || resignature.resigned === null) return false;
+  if (resignature === undefined || isResignaturePending(resignature)) return false;
   const isCurrentContent = findPackageById(t, input.packageId)?.artifact === resignature.resigned;
   const activeKey = findRepositoryById(t, input.repoId)?.signingKey;
   return isCurrentContent && activeKey?.fingerprint === resignature.keyFingerprint;

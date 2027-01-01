@@ -11,6 +11,7 @@ const ORIGINAL = 'a'.repeat(64);
 const RESIGNED = 'b'.repeat(64);
 const FOREIGN = 'c'.repeat(64);
 const FINGERPRINT = '1'.repeat(40);
+const NEXT_FINGERPRINT = '2'.repeat(40);
 
 let db: Db;
 const run = (sql: string, ...params: unknown[]) => db.prepare(sql).run(...params);
@@ -22,6 +23,16 @@ function insertArtifact(sha256: string, derivedFrom: string | null, format = 'rp
     sha256,
     format,
     derivedFrom,
+  );
+}
+
+function insertKey(repoId: string, fingerprint: string): void {
+  run(
+    `INSERT INTO signing_key (id, kind, purpose, repo_id, fingerprint, public_key, state, created_at)
+     VALUES (?, 'openpgp', 'repo', ?, ?, 'k', 'active', 0)`,
+    `cle-${fingerprint.slice(0, 1)}`,
+    repoId,
+    fingerprint,
   );
 }
 
@@ -50,11 +61,11 @@ function insertPackage(id: string, repoId: string, artifact = ORIGINAL): void {
 
 const request = (packageId = 'p', original = ORIGINAL) =>
   run('INSERT INTO package_resignature (package_id, original, requested_at) VALUES (?, ?, 1)', packageId, original);
-const complete = (resigned = RESIGNED, packageId = 'p') =>
+const complete = (resigned = RESIGNED, packageId = 'p', fingerprint = FINGERPRINT) =>
   run(
     `UPDATE package_resignature SET resigned = ?, key_fingerprint = ?, completed_at = 2 WHERE package_id = ?`,
     resigned,
-    FINGERPRINT,
+    fingerprint,
     packageId,
   );
 const replaceArtifact = (sha256: string) => run("UPDATE package_version SET artifact = ? WHERE id = 'p'", sha256);
@@ -68,6 +79,7 @@ beforeEach(() => {
   insertArtifact(RESIGNED, ORIGINAL);
   insertArtifact(FOREIGN, null);
   insertRepository('rpm', 'rpm', 'resign');
+  insertKey('rpm', FINGERPRINT);
   insertPackage('p', 'rpm');
 });
 afterEach(() => db.close());
@@ -108,8 +120,7 @@ describe('contenu d un paquet', () => {
 
   it('refuse un artefact qui ne dérive pas de l original', () => {
     request();
-    complete(FOREIGN);
-    expect(() => replaceArtifact(FOREIGN)).toThrow(/re-signed artifact/);
+    expect(() => complete(FOREIGN)).toThrow(/derive from the original/);
   });
 });
 
@@ -122,9 +133,10 @@ describe('nouvelle re-signature du même paquet, après une rotation de clé', (
     replaceArtifact(RESIGNED);
     enterChannel();
 
-    run('UPDATE package_resignature SET resigned = NULL, key_fingerprint = NULL, completed_at = NULL');
+    run('UPDATE package_resignature SET requested_at = 5');
     expect(() => replaceArtifact(second)).toThrow(/re-signed artifact/);
-    complete(second);
+    insertKey('rpm', NEXT_FINGERPRINT);
+    complete(second, 'p', NEXT_FINGERPRINT);
     replaceArtifact(second);
 
     expect(db.prepare('SELECT original, resigned FROM package_resignature').all()).toEqual([
@@ -146,13 +158,85 @@ describe('package_resignature', () => {
   it('n est achevée qu avec l artefact, la clé et la date, et jamais par l original lui-même', () => {
     request();
     expect(() => run('UPDATE package_resignature SET completed_at = 2')).toThrow(/CHECK/);
-    expect(() => run('UPDATE package_resignature SET resigned = ?', RESIGNED)).toThrow(/CHECK/);
-    expect(() => complete(ORIGINAL)).toThrow(/CHECK/);
+    expect(() => run('UPDATE package_resignature SET resigned = ?', RESIGNED)).toThrow(/signed by a repository key/);
+    expect(() => complete(ORIGINAL)).toThrow(/derive from the original/);
     expect(() => complete()).not.toThrow();
   });
 });
 
+describe('re-signature achevée', () => {
+  beforeEach(() => {
+    request();
+    complete();
+    replaceArtifact(RESIGNED);
+  });
+
+  it('ne redevient pas vide, et n est remplacée par aucune autre ligne', () => {
+    const undo = 'UPDATE package_resignature SET resigned = NULL, key_fingerprint = NULL, completed_at = NULL';
+    expect(() => run(undo)).toThrow(/undone/);
+    const replace = 'INSERT OR REPLACE INTO package_resignature (package_id, original, requested_at) VALUES (?, ?, 9)';
+    expect(() => run(replace, 'p', RESIGNED)).toThrow(/requested once/);
+  });
+
+  it('ne se supprime pas tant que le paquet est dans un canal', () => {
+    enterChannel();
+    expect(() => run('DELETE FROM package_resignature')).toThrow(/cannot be deleted/);
+    run('DELETE FROM channel_entry');
+    expect(() => run('DELETE FROM package_resignature')).not.toThrow();
+  });
+
+  it('disparaît avec son paquet, qui ne se supprime pas lui-même d un canal', () => {
+    enterChannel();
+    expect(() => run("DELETE FROM package_version WHERE id = 'p'")).toThrow();
+    run('DELETE FROM channel_entry');
+    run("DELETE FROM package_version WHERE id = 'p'");
+    expect(db.prepare('SELECT 1 FROM package_resignature').all()).toEqual([]);
+  });
+
+  it('une demande en attente ferme l entrée du canal', () => {
+    run('UPDATE package_resignature SET requested_at = 5');
+    expect(() => enterChannel()).toThrow(/re-signed/);
+  });
+});
+
+describe('clé qui a signé', () => {
+  it('est une clé de ce dépôt', () => {
+    request();
+    expect(() => complete(RESIGNED, 'p', NEXT_FINGERPRINT)).toThrow(/repository key/);
+    insertRepository('autre', 'rpm', 'resign');
+    insertKey('autre', NEXT_FINGERPRINT);
+    expect(() => complete(RESIGNED, 'p', NEXT_FINGERPRINT)).toThrow(/repository key/);
+  });
+
+  it('une ligne ne naît pas achevée', () => {
+    const insert = `INSERT INTO package_resignature (package_id, original, resigned, key_fingerprint, requested_at, completed_at)
+      VALUES ('p', ?, ?, ?, 1, 2)`;
+    expect(() => run(insert, ORIGINAL, RESIGNED, FINGERPRINT)).toThrow(/start pending/);
+  });
+});
+
+describe('mode de signature d un dépôt rpm', () => {
+  const setMode = (id: string, mode: string) => run('UPDATE repository SET sign_mode = ? WHERE id = ?', mode, id);
+
+  it('ne change plus dès qu il a un paquet, dans un sens comme dans l autre', () => {
+    expect(() => setMode('rpm', 'preserve')).toThrow(/cannot change its sign mode/);
+    expect(() => run("UPDATE repository SET format = 'deb' WHERE id = 'rpm'")).toThrow(/cannot change its sign mode/);
+    insertRepository('amont', 'rpm', 'preserve');
+    expect(() => setMode('amont', 'resign')).not.toThrow();
+    expect(() => setMode('amont', 'preserve')).not.toThrow();
+    insertPackage('q', 'amont', FOREIGN);
+    expect(() => setMode('amont', 'resign')).toThrow(/cannot change its sign mode/);
+  });
+});
+
 describe('entrée dans un canal', () => {
+  it('ne change pas de paquet une fois écrite', () => {
+    insertRepository('deb', 'deb', 'resign');
+    insertPackage('q', 'deb', FOREIGN);
+    enterChannel('q', 'canal-deb');
+    expect(() => run("UPDATE channel_entry SET package_id = 'p'")).toThrow(/immutable/);
+  });
+
   it('refusée sans demande, pendant l attente, et tant que le paquet garde son original', () => {
     expect(() => enterChannel()).toThrow(/re-signed/);
     request();

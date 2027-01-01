@@ -232,6 +232,7 @@ const DECLARED = {
     'requested_at',
     'completed_at',
     'last_error',
+    'failures',
   ],
 } as const satisfies DeclaredColumns;
 

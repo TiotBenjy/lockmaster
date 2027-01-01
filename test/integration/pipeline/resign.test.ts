@@ -247,7 +247,9 @@ describe('nouvelle re-signature après une rotation de clé', () => {
       .run(replacement.fingerprint, replacement.publicKey);
     fx.signer.key = replacement;
 
-    tx(fx.db, (t) => requestResignature(t, { packageId: id, requestedBy: null, now: Date.now() }));
+    // Même si l'horloge a reculé depuis la première, la demande est en attente.
+    const now = Date.now() - 3_600_000;
+    tx(fx.db, (t) => requestResignature(t, { packageId: id, requestedBy: null, now }));
     expect(fx.published()).toEqual([first]);
     expect(await fx.runJob(id)).toBeNull();
 
