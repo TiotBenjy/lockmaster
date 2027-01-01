@@ -14,7 +14,6 @@ const PLANNED = [
   'src/modules/upstream/',
   'src/web/client/',
   'src/web/contracts/',
-  'src/web/static/vendor',
 ];
 
 const sourceFiles = readdirSync(join(REPO_ROOT, 'src'), { recursive: true, withFileTypes: true })
