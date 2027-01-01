@@ -44,17 +44,26 @@ function steps(deps: FeedsJobDeps): Step[] {
   return list;
 }
 
-/** Sans mise à jour en ligne de la base Grype, la suite de la chaîne (re-matching) part d'ici. */
-function followUp(deps: FeedsJobDeps): void {
-  if (deps.vulnDatabase !== undefined) return;
-  deps.databasesUpdated?.();
+/**
+ * Suite de la chaîne (re-matching, docs/04 §5), que les flux réussissent ou non : un flux en panne reste
+ * inconnu et présumé par la politique. Elle part d'ici, sauf si la mise à jour de la base Grype a été mise en
+ * file : ce job-là la préviendra.
+ */
+function followUp(deps: FeedsJobDeps, failed: readonly string[]): void {
+  const isGrypeQueued = deps.vulnDatabase !== undefined && !failed.includes('grype');
+  if (isGrypeQueued) return;
+  try {
+    deps.databasesUpdated?.();
+  } catch (error) {
+    deps.logger.error({ event: 'feeds.followup_failed', code: codeOf(error) });
+  }
 }
 
 export function feedsRefreshJobHandler(deps: FeedsJobDeps): JobHandler {
   return async (_job, signal) => {
     if (deps.offline) {
       deps.logger.info({ event: 'feeds.offline' });
-      followUp(deps);
+      followUp(deps, []);
       return;
     }
     const failed: string[] = [];
@@ -68,9 +77,9 @@ export function feedsRefreshJobHandler(deps: FeedsJobDeps): JobHandler {
         deps.observer?.feedFailed(name, code);
       }
     }
+    followUp(deps, failed);
     if (failed.length > 0) {
       throw new LockmasterError('FEEDS_REFRESH_FAILED', `flux en échec : ${failed.join(', ')}`);
     }
-    followUp(deps);
   };
 }

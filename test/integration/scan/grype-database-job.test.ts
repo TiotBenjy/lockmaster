@@ -109,7 +109,7 @@ describe('gestionnaire de grype.db_update', () => {
     expect(logs.lines).toContainEqual(expect.objectContaining({ event: 'feeds.followup_failed' }));
   });
 
-  it('un échec est journalisé, signalé à l observateur, et fait rejouer le job avec son code', async () => {
+  it('un échec est journalisé, signalé à l observateur, prévient la suite et fait rejouer le job', async () => {
     const updater = new FakeVulnDatabaseUpdater();
     updater.failure = new LockmasterError('GRYPE_DB_ROLLBACK', 'base plus ancienne');
     const failures: string[] = [];
@@ -118,7 +118,8 @@ describe('gestionnaire de grype.db_update', () => {
     let followed = 0;
     const handler = grypeDbUpdateJobHandler({ updater, logger, observer, databasesUpdated: () => followed++ });
     await expect(handler(JOB, new AbortController().signal)).rejects.toMatchObject({ code: 'GRYPE_DB_ROLLBACK' });
-    expect(followed).toBe(0);
+    // Le re-matching part quand même : GRYPE_DB_STALE l'arrête si la base installée est trop vieille.
+    expect(followed).toBe(1);
     expect(failures).toEqual(['grype GRYPE_DB_ROLLBACK']);
     expect(logs.lines).toContainEqual(
       expect.objectContaining({ event: 'feeds.failed', feed: 'grype', code: 'GRYPE_DB_ROLLBACK' }),

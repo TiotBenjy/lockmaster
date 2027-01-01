@@ -275,11 +275,25 @@ describe('job feeds.refresh', () => {
       expect(spy.count()).toBe(0);
     });
 
-    it('un flux en échec ne la prévient pas : le job rejoué le fera', async () => {
+    it('un flux en échec la prévient quand même : le re-matching ne dépend pas de KEV ni d EPSS', async () => {
       http.serve(site({ [EPSS_PATH]: body(epssOf(5)) }));
       const spy = follower();
-      await codeOf(run({ ...deps, offline: false, databasesUpdated: spy.databasesUpdated }));
-      expect(spy.count()).toBe(0);
+      expect(await codeOf(run({ ...deps, offline: false, databasesUpdated: spy.databasesUpdated }))).toBe(
+        'FEEDS_REFRESH_FAILED',
+      );
+      expect(spy.count()).toBe(1);
+    });
+
+    it('base Grype en ligne mais sa mise en file échoue : prévenue par ce job', async () => {
+      const spy = follower();
+      const vulnDatabase = {
+        enqueue: () => {
+          throw new LockmasterError('DB_BUSY', 'base occupée');
+        },
+        isInstalled: () => true,
+      };
+      await codeOf(run({ ...deps, offline: false, vulnDatabase, databasesUpdated: spy.databasesUpdated }));
+      expect(spy.count()).toBe(1);
     });
   });
 
