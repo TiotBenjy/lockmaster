@@ -41,6 +41,7 @@ export async function readControlArchive(
   const tar = await decompressToBuffer(source.stream(member.offset, member.size, options.signal), compression, {
     maxOutputBytes: decompressionBudget(options.limits, member.size, options.limits.maxControlBytes),
     limits: options.limits,
+    inputBytes: member.size,
     signal: options.signal,
   });
   const entries = parseTar(tar, {
@@ -63,7 +64,10 @@ export async function readControlArchive(
   return { control: controlFile, maintainerScripts: MAINTAINER_SCRIPTS.filter((script) => files.has(script)) };
 }
 
-/** Flux décompressé et borné d'un membre : ratio et plafond de `limits.ts` (SEC-22). */
+/**
+ * Flux décompressé et borné d'un membre : ratio et plafond de `limits.ts` (SEC-22). Le membre est lu jusqu'au dernier
+ * octet : dpkg d'Ubuntu 22.04 lirait une trame zstd v0.7 placée à la suite, que notre décodeur ignore (SEC-01).
+ */
 export async function* decompressStream(
   source: ByteSource,
   offset: number,
@@ -75,6 +79,7 @@ export async function* decompressStream(
   yield* decompress(source.stream(offset, size, options.signal), compression, {
     maxOutputBytes: decompressionBudget(options.limits, size, ceiling),
     limits: options.limits,
+    inputBytes: size,
     signal: options.signal,
   });
 }

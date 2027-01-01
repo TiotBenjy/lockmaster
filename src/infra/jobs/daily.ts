@@ -23,6 +23,14 @@ export function msUntilDaily(now: Date, at: DailyTime): number {
   return next.getTime() - now.getTime();
 }
 
+/** Instant de la dernière occurrence atteinte, à l'heure locale : celle du jour, ou de la veille si elle est à venir. */
+export function lastDailyOccurrence(now: Date, at: DailyTime): number {
+  const last = new Date(now.getTime());
+  last.setHours(at.hour, at.minute, 0, 0);
+  if (last.getTime() > now.getTime()) last.setDate(last.getDate() - 1);
+  return last.getTime();
+}
+
 export class DailySchedule {
   readonly #clock: Clock;
   readonly #at: DailyTime;
