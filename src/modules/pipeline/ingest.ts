@@ -1,5 +1,4 @@
 import { artifactExists, findPackageByIdentity, insertPackage, listPackageVariants } from '#db/repos/packages.js';
-import type { PackageState } from '#db/repos/packages.types.js';
 import { findRepository, type RepositoryRecord } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
@@ -133,7 +132,7 @@ function record(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage,
       return { packageId: existing.id, state: existing.state, created: false };
     }
     assertNoPathCollision(deps, repo, parsed);
-    const state: PackageState = 'received';
+    const state = 'received';
     const packageId = deps.newId();
     insertPackage(t, { id: packageId, repoId: repo.id, parsed, state, uploadedBy: input.uploader.userId, now });
     // Le pipeline de sécurité prend le paquet dans la même transaction : un paquet reçu n'est jamais oublié.
