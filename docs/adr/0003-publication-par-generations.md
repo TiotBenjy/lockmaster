@@ -19,7 +19,7 @@ que ce que l'application lui publie.
 ```
 <racine de la cible>/                       ex. /srv/lockmaster-repo
   public/                                   <- racine web de nginx (lecture seule pour nginx)
-    keys/                                   clés publiques actives (APT .gpg/.asc, RPM-GPG-KEY-lockmaster, <keyname>.rsa.pub)
+    keys/                                   clés publiques actives (APT .gpg/.asc, RPM-GPG-KEY-lockmaster-<repo>, <keyname>.rsa.pub)
     apt/<repo>/
       pool/<component>/<p>/<source>/<fichier>.deb   fichiers immuables, jamais réécrits
       _gen/<suite>/000043/                  InRelease, Release, Release.gpg, <comp>/binary-<arch>/Packages{,.gz}, by-hash/
@@ -101,6 +101,47 @@ file de jobs. Une génération qui n'a jamais basculé sur une cible (`failed`, 
 dès la bascule suivante, et une erreur après la bascule (état de la cible, ramassage) ne change pas
 l'état de la génération servie : elle est journalisée et le ramassage reprend à la publication suivante.
 
+Précision du 2027-01-01 (M5, plusieurs liens par génération) : une génération couvre toujours un canal
+entier. Un canal APT n'a qu'un lien (`dists/<suite>`) ; un canal RPM ou APK en a un par architecture, et
+ses métadonnées sont regroupées dans un seul dossier, ce qui remplace pour ces deux formats la disposition
+`<arch>/_gen/<N>` donnée plus haut :
+
+```
+rpm/<repo>/_gen/<canal>/<N>/<arch>/repodata/
+rpm/<repo>/<canal>/<arch>/repodata           -> ../../_gen/<canal>/<N>/<arch>/repodata
+apk/<repo>/_gen/<canal>/<N>/<arch>/APKINDEX.tar.gz
+apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/APKINDEX.tar.gz
+```
+
+`_gen` ne peut pas être un nom de canal : celui-ci commence par une lettre minuscule ou un chiffre
+(`src/domain/repository.ts` et contrainte SQL).
+
+- Les liens basculent l'un après l'autre, chacun de façon atomique. Il n'y a pas d'atomicité entre
+  architectures ; un client n'en lit qu'une, donc il voit toujours un état cohérent.
+- Une panne au milieu laisse des architectures sur l'ancienne génération. La nouvelle passe à `failed` sur
+  la cible, l'ancienne y reste `active`, et la resynchronisation reprend la même génération.
+- Le ramassage ne suit que la bascule de **tous** les liens. D'ici là, les états `active` et `failed`
+  protègent les deux générations et leurs paquets, y compris du ramassage d'un autre canal du dépôt. La
+  génération qui vient de basculer n'est jamais ramassée, même si de plus récentes sont sur la cible.
+- La vérification parcourt toutes les racines que nginx sert (`apt/`, `rpm/`, `apk/`, `snapshots/`, `keys/`),
+  même celles où rien n'est encore publié ; une racine absente de la cible n'est pas un écart.
+- L'empreinte des fichiers signés d'une génération est enregistrée avec elle (`generation.files_sha256`) et
+  comparée à la relecture du staging, pour tous les formats : une ancienne génération du même canal, copiée à
+  la place de la dernière, a des signatures valides. Une génération sans empreinte (antérieure à la migration
+  0006) est reconstruite.
+- Une génération relue en staging est entièrement revérifiée avant un renvoi : empreinte, signatures, puis chaque index
+  contre les empreintes que le fichier signé liste (`Release`, `repomd.xml`). En APT, `Suite` et `Label`
+  doivent être ceux du canal : la clé est commune aux canaux du dépôt. Corrompue, d'un autre canal, absente ou périmée,
+  elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée. Intacte mais de signature non
+  vérifiable (horloge reculée, certificat expiré), elle n'est ni renvoyée ni reconstruite : le job échoue et
+  est rejoué, car une génération signée à une date fausse irait aussi sur les cibles saines.
+- Les liens d'un canal ne dépendent que du dépôt (architectures) et du canal, jamais des paquets : une
+  architecture sans paquet garde son index, vide. Les architectures sont fixées à la création du dépôt ;
+  permettre d'en retirer une demandera de supprimer d'abord son lien.
+- La vérification d'une cible accepte les liens posés par une bascule inachevée, avec leur cible exacte, si
+  la génération n'a jamais été active sur cette cible. Un lien en avance sur la génération active reste
+  signalé (`link`) : c'est ce qui fait demander la resynchronisation.
+
 ### Snapshots et rollback
 
 - Un **snapshot nommé** épingle une génération : ses métadonnées et fichiers ne sont pas ramassés.
@@ -116,6 +157,10 @@ l'état de la génération servie : elle est journalisée et le ramassage repren
 - **Retrait de sécurité** (malware découvert après coup, CVE avec option `retire`) : nouvelle
   génération sans le paquet, **suppression immédiate du fichier** sur toutes les cibles, et les
   générations/snapshots qui le référençaient sont marqués `purged` (plus de rollback vers elles).
+  Précision du 2027-01-01 : l'état change et les générations sont purgées dans une transaction, puis la
+  nouvelle génération (job `publish`) et la suppression sur les cibles (job `publish.retire`, rejoué tant
+  qu'une cible échoue) suivent par la file ; la suppression n'attend pas la nouvelle génération. Détail :
+  `docs/04` §5.
 
 ## Conséquences
 

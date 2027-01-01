@@ -89,6 +89,8 @@ describe('validation', () => {
     ['rôle MFA inconnu', { security: { mfa_required_roles: ['root'] } }],
     ['délai clamd nul', { scanners: { clamav: { timeout: '0s' } } }],
     ['délai clamd au-delà d une heure', { scanners: { clamav: { timeout: '2h' } } }],
+    ['canari clamav plus d une fois par minute', { scanners: { clamav: { canary_interval: '30s' } } }],
+    ['canari clamav espacé de plus d une heure', { scanners: { clamav: { canary_interval: '2h' } } }],
     ['délai grype nul', { scanners: { grype: { timeout: '0s' } } }],
     ['délai grype au-delà d une heure', { scanners: { grype: { timeout: '2h' } } }],
     ['âge de base grype nul', { scanners: { grype: { max_db_age: '0s' } } }],
@@ -109,6 +111,10 @@ describe('validation', () => {
     const { grype } = configSchema.parse(MINIMAL).scanners;
     expect(grype.db_update_url).toBe('https://grype.anchore.io/databases');
     expect(grype.update_timeout).toBe(30 * 60_000);
+  });
+
+  it('passe le canari ClamAV toutes les 15 minutes par défaut (SEC-14)', () => {
+    expect(configSchema.parse(MINIMAL).scanners.clamav.canary_interval).toBe(15 * 60_000);
   });
 
   it('convertit durées et adresses', () => {

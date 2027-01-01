@@ -39,6 +39,7 @@ describe('exécuteurs de serve', () => {
       logger,
       main: { [PUBLISH_JOB_KIND]: async (job) => void published.push(job.id) },
       pipeline: () => blocked,
+      pipelineReady: () => true,
       rematch: async () => {},
     });
     enqueue('analyse', PIPELINE_JOB_KIND);
@@ -65,6 +66,7 @@ describe('exécuteurs de serve', () => {
       logger,
       main: {},
       pipeline: () => blocked,
+      pipelineReady: () => true,
       rematch: async (job) => void rematched.push(job.id),
     });
     enqueue('analyse', PIPELINE_JOB_KIND);
@@ -77,10 +79,52 @@ describe('exécuteurs de serve', () => {
     await Promise.all([lanes.jobs.stop(), lanes.pipelineJobs.stop(), lanes.rematchJobs.stop()]);
   });
 
+  it('l exécuteur principal rejoue sans plafond les types déclarés comme tels', async () => {
+    const lanes = createJobLanes({
+      db,
+      clock,
+      logger,
+      main: {
+        'publish.retire': async () => {
+          throw new Error('cible injoignable');
+        },
+      },
+      pipeline: async () => {},
+      pipelineReady: () => true,
+      rematch: async () => {},
+      unlimitedRetryKinds: ['publish.retire'],
+    });
+    enqueue('retrait', 'publish.retire');
+    tx(db, (t) => t.prepare("UPDATE job SET attempts = 99 WHERE id = 'retrait'").run());
+
+    await lanes.jobs.drain();
+
+    expect(listJobs(db, 'publish.retire')[0]).toMatchObject({ state: 'queued', attempts: 100 });
+  });
+
+  it('l exécuteur de pipeline.run ne prend aucun paquet tant que l antivirus n est pas prêt (SEC-14)', async () => {
+    let ready = false;
+    const analysed: string[] = [];
+    const lanes = createJobLanes({
+      db,
+      clock,
+      logger,
+      main: {},
+      pipeline: async (job) => void analysed.push(job.id),
+      pipelineReady: () => ready,
+      rematch: async () => {},
+    });
+    enqueue('analyse', PIPELINE_JOB_KIND);
+    expect(await lanes.pipelineJobs.drain()).toBe(0);
+    expect(listJobs(db, PIPELINE_JOB_KIND)[0]).toMatchObject({ state: 'queued', attempts: 0 });
+    ready = true;
+    expect(await lanes.pipelineJobs.drain()).toBe(1);
+    expect(analysed).toEqual(['analyse']);
+  });
+
   it.each([PIPELINE_JOB_KIND, REMATCH_JOB_KIND])('l exécuteur principal ne prend jamais %s', (kind) => {
     const noop = async () => {};
-    expect(() => createJobLanes({ db, clock, logger, main: { [kind]: noop }, pipeline: noop, rematch: noop })).toThrow(
-      kind,
-    );
+    const options = { db, clock, logger, pipeline: noop, pipelineReady: () => true, rematch: noop };
+    expect(() => createJobLanes({ ...options, main: { [kind]: noop } })).toThrow(kind);
   });
 });

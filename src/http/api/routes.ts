@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { registerClientSetupRoutes } from './client-setup.js';
 import { registerPackageRoutes } from './packages.js';
 import { registerRematchRoutes } from './rematch.js';
 import { registerReviewRoutes } from './review.js';
@@ -13,4 +14,5 @@ export async function registerApiRoutes(app: FastifyInstance, services: ApiServi
   registerTargetRoutes(app, services);
   registerReviewRoutes(app, services);
   registerRematchRoutes(app, services);
+  registerClientSetupRoutes(app, services);
 }

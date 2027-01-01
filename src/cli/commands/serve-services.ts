@@ -27,6 +27,7 @@ import {
   verifyJobHandler,
 } from '#publish/job.js';
 import { KeyedLocks } from '#publish/locks.js';
+import { RETIRE_JOB_KIND, retireJobHandler } from '#publish/retire-job.js';
 import type { PublishDeps } from '#publish/types.js';
 import type { VerifyDeps } from '#publish/verify.types.js';
 import {
@@ -206,6 +207,7 @@ export function createServeServices(
     malware: scanners.malware,
     vulns: scanners.vulns,
     clamavReady: () => scanners.clamavReady(),
+    clamavEpoch: () => scanners.clamavEpoch(),
     notifyJobs: () => jobs.notify(),
   });
   const main = {
@@ -213,7 +215,10 @@ export function createServeServices(
     [PUBLISH_JOB_KIND]: publishJobHandler(publishDeps, newId),
     [RESYNC_JOB_KIND]: resyncJobHandler(publishDeps, newId),
     [VERIFY_JOB_KIND]: verifyJobHandler({ publish: publishDeps, verify: verifyDeps, endpoints, newId }),
+    [RETIRE_JOB_KIND]: retireJobHandler(publishDeps, newId),
   };
+  const unlimitedRetryKinds = [RETIRE_JOB_KIND];
+  const pipelineReady = () => scanners.clamavReady();
   // Même analyseur que le pipeline (SerialVulnScanner) : une seule analyse Grype à la fois.
   const rematch = rematchJobHandler({
     db,
@@ -224,7 +229,16 @@ export function createServeServices(
     vulns: scanners.vulns,
     notifyJobs: () => jobs.notify(),
   });
-  const { jobs, pipelineJobs, rematchJobs } = createJobLanes({ db, clock, logger, main, pipeline, rematch });
+  const { jobs, pipelineJobs, rematchJobs } = createJobLanes({
+    db,
+    clock,
+    logger,
+    main,
+    pipeline,
+    pipelineReady,
+    rematch,
+    unlimitedRetryKinds,
+  });
   const rematchSchedule = createRematchSchedule({ db, clock, newId, notify: () => rematchJobs.notify() });
   /** Un envoi met en file son analyse ; une décision, sa publication : les deux exécuteurs sont réveillés. */
   const notifyAllJobs = () => {

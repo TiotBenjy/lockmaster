@@ -1,4 +1,4 @@
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { listJobs } from '#db/repos/jobs.js';
@@ -137,6 +137,160 @@ describe('génération relue en staging (G3)', () => {
     writeFileSync(staged, readFileSync(staged, 'utf8').replace('Suite: stable', 'Suite: altere'));
     await expect(resyncTarget(deps, 'panne', fx.repoName, 'stable')).rejects.toBeDefined();
     expect(broken.public.has(inRelease(1))).toBe(false);
+  });
+});
+
+describe('staging corrompu à la resynchronisation', () => {
+  it.each(['InRelease', 'Release.gpg', 'main/binary-amd64/Packages', 'main/binary-amd64/Packages.gz'])(
+    'met en file une nouvelle publication au lieu d échouer sans fin (%s)',
+    async (file) => {
+      await fx.addPackage('acme-outil', '1.0-1');
+      const broken = new MemoryTarget('panne');
+      broken.failNext = 'prepare';
+      const deps = fx.deps([broken]);
+      await publishChannel(deps, fx.repoName, 'stable');
+      writeFileSync(join(fx.stagingDir, `apt/${fx.repoName}/_gen/stable/000001/${file}`), 'corrompu');
+
+      const payload = { target: 'panne', repo: fx.repoName, channel: 'stable' };
+      await resyncJobHandler(deps, ids)(job(RESYNC_JOB_KIND, payload), new AbortController().signal);
+      expect(broken.public.has(inRelease(1))).toBe(false);
+      expect(listJobs(fx.db, 'publish').map((queued) => queued.payload)).toEqual([
+        { repo: fx.repoName, channel: 'stable' },
+      ]);
+
+      // La publication mise en file construit une génération neuve, sans relire celle qui est corrompue.
+      const rebuilt = await publishChannel(deps, fx.repoName, 'stable');
+      expect(rebuilt.targets).toEqual([{ target: 'panne', status: 'active', number: 2 }]);
+    },
+  );
+});
+
+describe('audit d un staging invalide', () => {
+  const invalidStagings = () =>
+    fx.db.prepare("SELECT target, details FROM audit_event WHERE action = 'publish.staging.invalid'").all();
+
+  async function resyncAfter(corrupt: (directory: string) => void): Promise<void> {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    broken.failNext = 'prepare';
+    const deps = fx.deps([broken]);
+    await publishChannel(deps, fx.repoName, 'stable');
+    corrupt(join(fx.stagingDir, `apt/${fx.repoName}/_gen/stable/000001`));
+    const payload = { target: 'panne', repo: fx.repoName, channel: 'stable' };
+    await resyncJobHandler(deps, ids)(job(RESYNC_JOB_KIND, payload), new AbortController().signal);
+    expect(listJobs(fx.db, 'publish')).toHaveLength(1);
+  }
+
+  const entry = (code: string) => ({
+    target: `${fx.repoName}/stable`,
+    details: JSON.stringify({ code, number: 1 }),
+  });
+
+  it('garde la trace d un index falsifié, alors que le job réussit', async () => {
+    await resyncAfter((directory) => writeFileSync(join(directory, 'main/binary-amd64/Packages'), 'corrompu'));
+    expect(invalidStagings()).toEqual([entry('PUBLISH_STAGING_INVALID')]);
+  });
+
+  it('garde le code d origine d une signature refusée', async () => {
+    await resyncAfter((directory) => writeFileSync(join(directory, 'InRelease'), 'corrompu'));
+    expect(invalidStagings()).toEqual([entry('OPENPGP_SIGNATURE_INVALID')]);
+  });
+
+  it('refuse une génération valide d un autre canal, copiée à la place', async () => {
+    await publishChannel(fx.deps([new MemoryTarget('autre')]), fx.repoName, 'testing');
+    await resyncAfter((directory) => {
+      rmSync(directory, { recursive: true });
+      cpSync(join(fx.stagingDir, `apt/${fx.repoName}/_gen/testing/000001`), directory, { recursive: true });
+    });
+    expect(invalidStagings()).toEqual([entry('PUBLISH_STAGING_INVALID')]);
+  });
+
+  it('garde la trace d un lien posé dans le staging', async () => {
+    await resyncAfter((directory) => symlinkSync('/etc/passwd', join(directory, 'fuite')));
+    expect(invalidStagings()).toEqual([entry('PUBLISH_STAGING_INVALID')]);
+  });
+});
+
+describe('empreinte de la génération en staging', () => {
+  const payload = () => ({ target: 'panne', repo: fx.repoName, channel: 'stable' });
+  const audits = () =>
+    fx.db.prepare("SELECT details FROM audit_event WHERE action LIKE 'publish.staging.%'").all() as {
+      details: string;
+    }[];
+
+  it('refuse, audite et reconstruit une ancienne génération du même canal copiée à la place de la dernière', async () => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    const deps = fx.deps([broken]);
+    await publishChannel(deps, fx.repoName, 'stable');
+    await fx.addPackage('acme-outil', '1.0-2');
+    broken.failNext = 'prepare';
+    await publishChannel(deps, fx.repoName, 'stable');
+
+    // Signatures valides, bon canal, bonne clé : seule l'empreinte distingue la génération 1 de la 2.
+    const generations = join(fx.stagingDir, `apt/${fx.repoName}/_gen/stable`);
+    rmSync(join(generations, '000002'), { recursive: true });
+    cpSync(join(generations, '000001'), join(generations, '000002'), { recursive: true });
+
+    await resyncJobHandler(deps, ids)(job(RESYNC_JOB_KIND, payload()), new AbortController().signal);
+    expect(broken.public.has(inRelease(2))).toBe(false);
+    expect(audits().map((audit) => JSON.parse(audit.details))).toEqual([
+      { code: 'PUBLISH_STAGING_INVALID', number: 2 },
+    ]);
+    expect(listJobs(fx.db, 'publish')).toHaveLength(1);
+    const rebuilt = await publishChannel(deps, fx.repoName, 'stable');
+    expect(rebuilt.targets).toEqual([{ target: 'panne', status: 'active', number: 3 }]);
+  });
+
+  it('reconstruit sans audit de falsification une génération antérieure à l empreinte', async () => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    broken.failNext = 'prepare';
+    const deps = fx.deps([broken]);
+    await publishChannel(deps, fx.repoName, 'stable');
+    fx.db.prepare('UPDATE generation SET files_sha256 = NULL').run();
+    await expect(resyncTarget(deps, 'panne', fx.repoName, 'stable')).rejects.toMatchObject({
+      code: 'PUBLISH_GENERATION_STALE',
+    });
+    await resyncJobHandler(deps, ids)(job(RESYNC_JOB_KIND, payload()), new AbortController().signal);
+    expect(broken.public.has(inRelease(1))).toBe(false);
+    expect(audits()).toEqual([]);
+    expect(listJobs(fx.db, 'publish')).toHaveLength(1);
+  });
+});
+
+describe('staging intact dont la signature ne se vérifie pas', () => {
+  const DAY_MS = 86_400_000;
+  const audits = () =>
+    fx.db.prepare("SELECT action, details FROM audit_event WHERE action LIKE 'publish.staging.%'").all();
+
+  it.each([
+    ['horloge reculée', -30 * DAY_MS],
+    ['certificat expiré', 20 * 366 * DAY_MS],
+  ])('ne bascule rien et ne l audite pas comme falsifié (%s)', async (_case, shift) => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    broken.failNext = 'prepare';
+    await publishChannel(fx.deps([broken]), fx.repoName, 'stable');
+
+    const shifted = fx.deps([broken], { clock: { now: () => new Date(Date.now() + shift) } });
+    const resync = job(RESYNC_JOB_KIND, { target: 'panne', repo: fx.repoName, channel: 'stable' });
+    await expect(resyncJobHandler(shifted, ids)(resync, new AbortController().signal)).rejects.toMatchObject({
+      code: 'PUBLISH_SIGNATURE_UNVERIFIABLE',
+    });
+    expect(broken.public.has(inRelease(1))).toBe(false);
+    expect(audits()).toEqual([
+      {
+        action: 'publish.staging.unverifiable',
+        details: JSON.stringify({ code: 'OPENPGP_SIGNATURE_INVALID', number: 1 }),
+      },
+    ]);
+    // Pas de reconstruction : signée à une date fausse, elle irait aussi sur les cibles saines.
+    expect(listJobs(fx.db, 'publish')).toEqual([]);
+
+    // Horloge corrigée : le rejeu du job renvoie la même génération.
+    await resyncJobHandler(fx.deps([broken]), ids)(resync, new AbortController().signal);
+    expect(broken.public.has(inRelease(1))).toBe(true);
   });
 });
 

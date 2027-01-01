@@ -14,7 +14,8 @@ const END_OF_ARCHIVE = new Uint8Array(2 * BLOCK);
 // les antivirus des hôtes où Lockmaster est installé.
 const EICAR_PARTS = ['X5O!P%@AP[4\\PZX54(P^)7CC)7}$', 'EICAR-STANDARD-ANTIVIRUS', '-TEST-FILE!$H+H*'];
 
-function eicarBytes(): Uint8Array {
+/** Fichier de test EICAR, assemblé à chaque appel (sondes des limites, échantillons du canari). */
+export function eicarBytes(): Uint8Array {
   return new TextEncoder().encode(EICAR_PARTS.join(''));
 }
 
@@ -44,14 +45,15 @@ function paddedSize(size: number): number {
 }
 
 /** Membre tar complet : en-tête, contenu, bourrage jusqu'au bloc suivant. */
-function tarMember(name: string, data: Uint8Array): Uint8Array {
+export function tarMember(name: string, data: Uint8Array): Uint8Array {
   const member = new Uint8Array(BLOCK + paddedSize(data.length));
   member.set(tarHeader(name, data.length));
   member.set(data, BLOCK);
   return member;
 }
 
-function tarArchive(members: readonly Uint8Array[]): Uint8Array {
+/** Archive tar : les membres, puis les deux blocs nuls de fin. */
+export function tarArchive(members: readonly Uint8Array[]): Uint8Array {
   return Buffer.concat([...members, END_OF_ARCHIVE]);
 }
 

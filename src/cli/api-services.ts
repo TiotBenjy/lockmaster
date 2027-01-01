@@ -9,6 +9,7 @@ import { decidePackage, packageRepository, reviewQueue } from '#pipeline/review.
 import { createWaiver, listWaiverViews, revokeWaiverById, waiverRepository } from '#pipeline/waivers.js';
 import { requestTargetResync } from '#publish/requests.js';
 import { targetsOverview } from '#publish/targets-overview.js';
+import { repositoryClientSetup } from '#repos/client-setup.js';
 import type { ApiServicesParts } from './api-services.types.js';
 
 // Services de l'API /api/v1, assemblés pour `serve` (et les tests d'intégration de l'API).
@@ -46,6 +47,7 @@ export function createApiServices(parts: ApiServicesParts): ApiServices {
     },
     maxUploadBytes: parts.ingest.maxUploadBytes,
     uploadsPerPrincipal: parts.uploadsPerPrincipal,
+    clientSetup: (request) => repositoryClientSetup({ db, endpoints }, request),
     listTargets: () => targetsOverview(db, endpoints),
     requestTargetResync(target, actor, ip) {
       const context = { actor, ip, now: clock.now().getTime(), newId };

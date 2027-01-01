@@ -1,4 +1,3 @@
-import { verifyClearsigned, verifyDetached } from '#crypto/openpgp.js';
 import {
   generationPackages,
   insertGeneration,
@@ -10,8 +9,10 @@ import {
 import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
-import { buildAptGeneration } from './apt/generation.js';
-import { removeStaged, stagedDirectory, writeStaged } from './staging.js';
+import type { ChannelPublisher, GenerationRef, PublishedKey } from './publisher.types.js';
+import { publisherFor } from './publishers.js';
+import { assertEntriesStillPublishable } from './retire-guards.js';
+import { removeStaged, stagedDirectory, stagedFilesDigest, writeStaged } from './staging.js';
 import type { BuiltGeneration, PublishDeps } from './types.js';
 
 // Étape 1 du protocole d'ADR-0003 : construire la génération N+1 d'un canal depuis la base, la faire
@@ -20,17 +21,12 @@ import type { BuiltGeneration, PublishDeps } from './types.js';
 
 const DAY_MS = 86_400_000;
 
-/** Numéro sur 6 chiffres, pour que l'ordre alphabétique des dossiers soit celui des générations. */
-export function generationName(number: number): string {
-  return String(number).padStart(6, '0');
-}
-
-export function generationPaths(repoName: string, suite: string, number: number) {
-  const name = generationName(number);
+/** Emplacement d'une génération sur une cible, relatif à public/. */
+export function generationPaths(publisher: ChannelPublisher, generation: GenerationRef) {
+  const { repo, channel, number } = generation;
   return {
-    directory: `apt/${repoName}/_gen/${suite}/${name}`,
-    link: `apt/${repoName}/dists/${suite}`,
-    linkTarget: `../_gen/${suite}/${name}`,
+    directory: publisher.generationDirectory(repo.name, channel, number),
+    links: publisher.links(generation),
   };
 }
 
@@ -71,18 +67,20 @@ function assertNoPathCollision(
   }
 }
 
-/** Le texte signé rendu par la vérification doit être exactement le Release construit. */
-export async function verifySignatures(
-  publicKey: string,
-  release: string,
-  signature: { inRelease: string; releaseGpg: string },
-  now: Date,
-): Promise<void> {
-  const signedText = await verifyClearsigned(publicKey, signature.inRelease, now);
-  if (signedText !== release) {
-    throw new LockmasterError('PUBLISH_SIGNATURE_INVALID', 'InRelease ne signe pas le Release construit');
-  }
-  await verifyDetached(publicKey, new TextEncoder().encode(release), signature.releaseGpg, now);
+/** Fichiers de la génération, signatures comprises et déjà vérifiées avec la clé publique du dépôt (G3). */
+async function signAndVerify(
+  deps: PublishDeps,
+  publisher: ChannelPublisher,
+  generation: GenerationRef,
+  key: PublishedKey,
+  content: ReadonlyMap<string, Uint8Array>,
+): Promise<Map<string, Uint8Array>> {
+  const signed = await publisher.sign({ generation, keyId: key.id, files: content, signer: deps.signer });
+  const files = new Map([...content, ...signed]);
+  // Vérifiée à l'heure qui suit la signature : OpenPGP refuse une signature postérieure à la date de
+  // vérification, et l'aller-retour vers le signataire peut franchir une seconde.
+  await publisher.verifySignatures(files, key.publicKey, deps.clock.now(), generation);
+  return files;
 }
 
 export async function buildGeneration(
@@ -90,48 +88,31 @@ export async function buildGeneration(
   repo: RepositoryRecord,
   channel: ChannelRecord,
 ): Promise<BuiltGeneration> {
-  if (repo.format !== 'deb') {
-    throw new LockmasterError('PUBLISH_FORMAT_UNSUPPORTED', `format ${repo.format} publié à partir de M5`);
-  }
+  const publisher = publisherFor(deps.publishers, repo.format);
   const key = activeKey(repo);
   const now = deps.clock.now();
   const number = lastGenerationNumber(deps.db, channel.id) + 1;
-  const packages = publishablePackages(deps.db, channel.id);
+  const generation = { repo, channel: channel.name, number };
 
-  const content = buildAptGeneration({
-    repo: {
-      name: repo.name,
-      codename: repo.codename,
-      components: repo.components,
-      archs: repo.archs,
-      originLabel: repo.originLabel,
-    },
-    suite: channel.name,
-    packages,
-    previous: previousPackages(deps, channel.id),
+  const content = await publisher.buildContent({
+    generation,
+    packages: publishablePackages(deps.db, channel.id),
+    previousPackages: () => previousPackages(deps, channel.id),
     date: now,
     validUntil: new Date(now.getTime() + deps.validUntilDays * DAY_MS),
   });
 
   assertNoPathCollision(deps, repo.id, content.entries);
-  const context = { repo: repo.name, channel: channel.name, generation: number };
-  const signature = await deps.signer.signAptRelease(key.id, content.release, context);
-  // Vérifiée à l'heure qui suit la signature : OpenPGP refuse une signature postérieure à la date de
-  // vérification, et l'aller-retour vers le signataire peut franchir une seconde.
-  await verifySignatures(key.publicKey, content.release, signature, deps.clock.now());
+  const files = await signAndVerify(deps, publisher, generation, key, content.files);
 
-  const files = new Map(content.files);
-  files.set('InRelease', new TextEncoder().encode(signature.inRelease));
-  files.set('Release.gpg', new TextEncoder().encode(signature.releaseGpg));
-
-  const paths = generationPaths(repo.name, channel.name, number);
+  const paths = generationPaths(publisher, generation);
   const staged = stagedDirectory(deps.stagingDir, paths.directory);
   // La base ne connaît pas la génération N : un dossier N en staging vient d'une construction interrompue.
   await removeStaged(staged);
   await writeStaged(staged, files);
 
   try {
-    recordBuild(deps, { repo, channel, number, now, keyFingerprint: key.fingerprint, content });
+    recordBuild(deps, { repo, channel, number, now, keyFingerprint: key.fingerprint, content, files });
   } catch (error) {
     await removeStaged(staged);
     throw error;
@@ -143,6 +124,8 @@ export async function buildGeneration(
     channelId: channel.id,
     suite: channel.name,
     number,
+    publisher,
+    key,
     ...paths,
     files,
     entries: content.entries,
@@ -156,14 +139,18 @@ interface BuildRecord {
   now: Date;
   keyFingerprint: string;
   content: { manifestSha256: string; entries: readonly { path: string; artifact: string }[] };
+  /** Fichiers de la génération, signatures comprises, tels qu'écrits en staging. */
+  files: ReadonlyMap<string, Uint8Array>;
 }
 
 /** Génération et entrée d'audit dans la même transaction (invariant 9). */
 function recordBuild(deps: PublishDeps, build: BuildRecord): void {
-  const { repo, channel, number, now, keyFingerprint, content } = build;
+  const { repo, channel, number, now, keyFingerprint, content, files } = build;
   // Paquets réellement publiés (après le filtre d'architecture de la génération).
   const packageCount = content.entries.length;
+  const filesSha256 = stagedFilesDigest(files);
   deps.transaction((t) => {
+    assertEntriesStillPublishable(t, channel.id, content.entries);
     insertGeneration(t, {
       channelId: channel.id,
       number,
@@ -171,6 +158,7 @@ function recordBuild(deps: PublishDeps, build: BuildRecord): void {
       keyFingerprint,
       packageCount,
       manifestSha256: content.manifestSha256,
+      filesSha256,
       entries: content.entries,
     });
     deps.recorder.record(t, {

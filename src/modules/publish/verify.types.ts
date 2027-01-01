@@ -3,6 +3,7 @@ import type { Db } from '#db/connection.js';
 import type { Tx } from '#db/tx.js';
 import type { Clock } from '#domain/ports.js';
 import type { Logger } from '#log';
+import type { ChannelPublishers } from './publisher.types.js';
 
 // Types de la vérification des cibles (ADR-0003 étape 5, docs/06 §3). Le code est dans verify.ts et
 // http-probe.ts.
@@ -30,10 +31,11 @@ export interface TargetEndpoint {
  * Écart constaté sur une cible :
  * - `unavailable` : cible illisible ;
  * - `state` : `.lockmaster-target.json` absent ou différent de la base ;
- * - `link` : lien `dists/<suite>` absent ou qui ne pointe pas vers la génération active ;
- * - `unexpected-entry` : lien ou fichier spécial que l'application n'a pas créé ;
+ * - `link` : lien de génération (`dists/<suite>` pour APT) absent ou qui ne pointe pas vers la génération active ;
+ * - `unexpected-entry` : lien ou fichier spécial que l'application n'a pas créé, racine servie remplacée par
+ *   un lien ou un fichier, lien de génération remplacé par un fichier ou un dossier ;
  * - `private` : zone privée différente de celle attendue ;
- * - `http` : `InRelease` servi par nginx absent ou différent de celui signé.
+ * - `http` : fichier signé (`InRelease` pour APT) servi par nginx absent ou différent de celui du staging.
  */
 export type TargetProblemKind = 'unavailable' | 'state' | 'link' | 'unexpected-entry' | 'private' | 'http';
 
@@ -46,7 +48,7 @@ export interface TargetProblem {
 export interface TargetCheck {
   target: string;
   problems: TargetProblem[];
-  /** Canaux dont l'InRelease servi par HTTP a été comparé avec succès. */
+  /** Canaux dont chaque fichier signé (InRelease pour APT) servi par HTTP a été comparé avec succès. */
   verifiedChannels: number;
 }
 
@@ -56,8 +58,10 @@ export interface VerifyDeps {
   recorder: AuditRecorder;
   clock: Clock;
   logger: Logger;
-  /** Dossier `data/staging` : l'InRelease attendu y est relu (lecture seule). */
+  /** Dossier `data/staging` : les fichiers signés attendus y sont relus (lecture seule). */
   stagingDir: string;
   probe: HttpProbe;
   actor: string;
+  /** Publieurs par format, si ce ne sont pas ceux du registre (publishers.ts). */
+  publishers?: ChannelPublishers;
 }

@@ -49,7 +49,7 @@ CREATE TABLE repository (
   distro      TEXT NOT NULL,          -- identifiant SBOM : debian-12, rocky-9, alpine-3.20
   codename    TEXT,                   -- APT : bookworm
   components  TEXT NOT NULL DEFAULT '["main"]' CHECK (json_valid(components)),
-  sign_mode   TEXT NOT NULL DEFAULT 'resign' CHECK (sign_mode IN ('preserve','resign')),  -- toujours preserve pour apk (ADR-0017 ; CHECK ajouté en M5)
+  sign_mode   TEXT NOT NULL DEFAULT 'resign' CHECK (sign_mode IN ('preserve','resign')),  -- toujours preserve pour apk (ADR-0017 ; CHECK ajouté par 0005)
   signing_key_id TEXT REFERENCES signing_key(id),
   require_auth INTEGER NOT NULL DEFAULT 1 CHECK (require_auth IN (0,1)),   -- privé par défaut
   allowed_names TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(allowed_names)), -- motifs glob des noms que ce dépôt possède (SEC-02) ; [] = aucun upload accepté avant configuration
@@ -570,6 +570,59 @@ CREATE INDEX finding_pkg ON finding(package_id);
 CREATE INDEX finding_vuln ON finding(vuln_id);
 ```
 
+### 0005_repository_apk_sign_mode
+
+`repository` refuse un dépôt `apk` en mode `resign` (ADR-0017, décision 4).
+
+```sql
+-- lockmaster:foreign_keys=off
+-- Un dépôt apk est toujours en mode `preserve` : ses paquets sont publiés sans re-signature (ADR-0017,
+-- décision 4). SQLite n'ajoute pas de contrainte à une table existante : elle est reconstruite à
+-- l'identique, avec le CHECK. Un dépôt apk en `resign` passe en `preserve`, seul mode qui ait un sens pour
+-- lui ; l'application n'en a jamais créé, seule une écriture directe en base a pu le faire : pas d'entrée
+-- d'audit. Clés étrangères désactivées : d'autres tables référencent repository.
+CREATE TABLE repository_new (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 64 AND name GLOB '[a-z0-9]*' AND name NOT GLOB '*[^a-z0-9.-]*' AND name NOT LIKE '%..%'),
+  format      TEXT NOT NULL CHECK (format IN ('deb','rpm','apk')),
+  distro      TEXT NOT NULL,
+  codename    TEXT,
+  components  TEXT NOT NULL DEFAULT '["main"]' CHECK (json_valid(components)),
+  sign_mode   TEXT NOT NULL DEFAULT 'resign' CHECK (sign_mode IN ('preserve','resign')),
+  signing_key_id TEXT REFERENCES signing_key(id),
+  require_auth INTEGER NOT NULL DEFAULT 1 CHECK (require_auth IN (0,1)),
+  allowed_names TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(allowed_names)),
+  origin_label TEXT NOT NULL,
+  policy_id   TEXT REFERENCES policy(id),
+  created_at  INTEGER NOT NULL,
+  CHECK (format <> 'apk' OR sign_mode = 'preserve')
+);
+INSERT INTO repository_new (id, name, format, distro, codename, components, sign_mode, signing_key_id,
+                            require_auth, allowed_names, origin_label, policy_id, created_at)
+  SELECT id, name, format, distro, codename, components,
+         CASE format WHEN 'apk' THEN 'preserve' ELSE sign_mode END,
+         signing_key_id, require_auth, allowed_names, origin_label, policy_id, created_at
+  FROM repository;
+DROP TABLE repository;
+ALTER TABLE repository_new RENAME TO repository;
+```
+
+### 0006_generation_files_sha256
+
+`generation` garde l'empreinte de ses fichiers signés, comparée à chaque relecture du staging. Le texte haché
+est le JSON des paires `[chemin, sha256]`, triées par chemin, sans espace (`stagedFilesDigest`).
+
+```sql
+-- Empreinte des fichiers signés d'une génération, telle que construite (ADR-0003) : SHA-256 de la liste triée
+-- des chemins et de leurs empreintes. Une ancienne génération du même canal, copiée à la place de la
+-- dernière en staging, a des signatures valides : seule cette empreinte la distingue. NULL = génération
+-- antérieure à cette migration, reconstruite au lieu d'être renvoyée.
+ALTER TABLE generation ADD COLUMN files_sha256 TEXT CHECK (
+  files_sha256 IS NULL
+  OR (typeof(files_sha256) = 'text' AND length(files_sha256) = 64 AND files_sha256 NOT GLOB '*[^0-9a-f]*')
+);
+```
+
 ## Export et vérification de l'audit
 
 `lockmaster audit export` et `GET /audit/export?format=jsonl` (`src/modules/audit/export.ts`) écrivent une ligne
@@ -700,6 +753,12 @@ CREATE TRIGGER master_key_check_no_delete BEFORE DELETE ON master_key_check BEGI
 - `download_stat` est alimenté par `src/modules/stats/` : journaux d'accès JSON envoyés par nginx en syslog
   UDP (ADR-0008), filtrés (sources autorisées, statut 200/206, chemins de paquets uniquement),
   agrégés en mémoire et écrits toutes les 60 s. Facultatif : vide si nginx n'envoie rien.
+- `generation.state = 'purged'` : génération ramassée, ou retirée pour sécurité parce qu'elle publiait un
+  paquet retiré (docs/04 §5, ADR-0003). Elle n'est plus envoyée, basculée, renvoyée ni réactivée, et un
+  `snapshot` qui l'épingle est purgé avec elle : l'état du snapshot se déduit de celui de sa génération,
+  sans colonne propre. Au ramassage, elle ne retient plus que les fichiers de ses paquets encore
+  `approved` (jamais celui d'un paquet retiré). L'option de retrait d'un dépôt (`on_rematch`) vit dans le
+  document de politique (`policy.document`, `overrides.repos.<dépôt>`), pas dans `repository`.
 - `repository.require_auth` et `repo_credential` pilotent ce que l'application publie dans
   `private/` sur les cibles (htpasswd, marqueur public) ; nginx applique (ADR-0008).
 - Les champs `*_enc` sont chiffrés par `src/infra/crypto/seal.ts` (AES-256-GCM, AAD = nom de table +

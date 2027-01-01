@@ -6,6 +6,7 @@
   "BlobStore": "describeBlobStoreContract",
   "BlobWriter": "describeBlobStoreContract",
   "ByteSource": "describeByteSourceContract",
+  "ChannelPublisher": "describeChannelPublisherContract",
   "CheckpointSigner": "describeCheckpointSignerContract",
   "CheckpointVerifier": "describeCheckpointVerifierContract",
   "CheckpointWriter": "describeAuditRecorderContract",

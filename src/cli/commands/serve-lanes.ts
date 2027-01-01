@@ -7,7 +7,8 @@ import type { JobLanes, JobLanesOptions } from './serve-lanes.types.js';
 // Exécuteurs de jobs de `serve`. Chaque exécuteur traite un job à la fois : l'analyse d'un paquet
 // (pipeline.run, jusqu'au délai de Grype ou de clamd) a le sien, pour qu'une publication, une vérification de
 // cible ou un rafraîchissement de flux n'attende pas derrière elle. Chaque exécuteur ne reprend au démarrage
-// que les jobs de ses propres types (requeueRunningJobs).
+// que les jobs de ses propres types (requeueRunningJobs). Tant que l'antivirus n'est pas prêt (sonde des limites,
+// canari SEC-14), l'exécuteur de pipeline.run ne prend aucun paquet : ils attendent en file, rien n'est conclu.
 
 /**
  * Re-matching CVE (docs/04 §5) : un passage réanalyse tout le catalogue publié. Son exécuteur ne traite que lui :
@@ -17,18 +18,25 @@ function rematchLane(options: JobLanesOptions): JobRunner {
   if (REMATCH_JOB_KIND in options.main) {
     throw new LockmasterError('JOB_LANE_INVALID', `${REMATCH_JOB_KIND} a son propre exécuteur`);
   }
-  const { db, clock, logger } = options;
-  return new JobRunner({ db, clock, logger, handlers: { [REMATCH_JOB_KIND]: options.rematch } });
+  const { db, clock, logger, rematch } = options;
+  if (rematch === undefined) return new JobRunner({ db, clock, logger, handlers: {} });
+  return new JobRunner({ db, clock, logger, handlers: { [REMATCH_JOB_KIND]: rematch } });
 }
 
 export function createJobLanes(options: JobLanesOptions): JobLanes {
-  const { db, clock, logger, main, pipeline } = options;
+  const { db, clock, logger, main, pipeline, pipelineReady, unlimitedRetryKinds } = options;
   if (PIPELINE_JOB_KIND in main) {
     throw new LockmasterError('JOB_LANE_INVALID', `${PIPELINE_JOB_KIND} a son propre exécuteur`);
   }
   return {
-    jobs: new JobRunner({ db, clock, logger, handlers: main }),
-    pipelineJobs: new JobRunner({ db, clock, logger, handlers: { [PIPELINE_JOB_KIND]: pipeline } }),
+    jobs: new JobRunner({ db, clock, logger, handlers: main, unlimitedRetryKinds: unlimitedRetryKinds ?? [] }),
+    pipelineJobs: new JobRunner({
+      db,
+      clock,
+      logger,
+      handlers: { [PIPELINE_JOB_KIND]: pipeline },
+      canClaim: pipelineReady,
+    }),
     rematchJobs: rematchLane(options),
   };
 }
