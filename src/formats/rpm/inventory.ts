@@ -12,7 +12,7 @@ import { TAG } from './tags.js';
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM : ${reason}`);
 
 /** Bits S_IFMT du mode (sys/stat.h), écrits par rpmbuild dans FILEMODES avec les droits. */
-const FILE_TYPE_MASK = 0o170000;
+export const FILE_TYPE_MASK = 0o170000;
 const FILE_TYPES: ReadonlyMap<number, InstalledEntryType> = new Map([
   [0o100000, 'file'],
   [0o040000, 'directory'],
@@ -26,7 +26,7 @@ const PERMISSION_MASK = 0o7777;
 const CAPABILITY_XATTR = 'security.capability';
 
 /** Tag par fichier : absent, ou un élément par fichier (sinon l'association fichier -> valeur est fausse). */
-function perFile<T>(values: readonly T[], count: number, label: string, optional: boolean): readonly T[] {
+export function perFile<T>(values: readonly T[], count: number, label: string, optional: boolean): readonly T[] {
   if (values.length === count) return values;
   if (optional && values.length === 0) return values;
   throw invalid(`${label} ne compte pas un élément par fichier`);

@@ -1,17 +1,17 @@
 // Métadonnées de l'en-tête principal d'un RPM binaire : identité (NAME, EPOCH, VERSION, RELEASE,
-// ARCH), paquet source (SOURCERPM), relations (noms, drapeaux RPMSENSE, versions : include/rpm/rpmds.h),
-// fichiers (DIRNAMES, BASENAMES, DIRINDEXES), scriptlets, compression du payload. Tout champ
+// ARCH), paquet source (SOURCERPM), relations (relations.ts), fichiers (DIRNAMES, BASENAMES, DIRINDEXES), scriptlets, compression du payload. Tout champ
 // republié plus tard (primary.xml) est validé ici.
 
-import type { Relation, VersionOperator } from '#domain/package.js';
+import type { Relation } from '#domain/package.js';
 import { atNumber } from '../common/bytes.js';
 import { asCompression, type Compression } from '../common/decompress.js';
 import { FormatError } from '../common/errors.js';
 import type { FormatLimits } from '../common/limits.js';
 import { hasForbiddenCharacter } from '../common/text.js';
 import type { RpmHeader } from './header.js';
+import { readRelations } from './relations.js';
 import { SCRIPTLETS, TAG } from './tags.js';
-import { formatRpmEvr, parseRpmEvr } from './version.js';
+import { formatRpmEvr } from './version.js';
 
 export interface RpmMetadata {
   readonly name: string;
@@ -30,18 +30,10 @@ export interface RpmMetadata {
   readonly compression: Compression | undefined;
 }
 
-const NAME = /^[A-Za-z0-9_][A-Za-z0-9._+-]*$/;
-const ARCH = /^[A-Za-z0-9_]+$/;
+/** Nom d'un paquet, comme l'écrit rpmbuild. */
+export const RPM_NAME = /^[A-Za-z0-9_][A-Za-z0-9._+-]*$/;
+export const RPM_ARCH = /^[A-Za-z0-9_]+$/;
 const SOURCE_RPM = /^([A-Za-z0-9_][A-Za-z0-9._+-]*)-([A-Za-z0-9._+~^]+)-([A-Za-z0-9._+~^]+)\.(?:no)?src\.rpm$/;
-/** RPMSENSE_LESS (2), GREATER (4), EQUAL (8) ; RPMSENSE_SENSEMASK = 15. */
-const SENSES: ReadonlyMap<number, VersionOperator> = new Map([
-  [2, 'lt'],
-  [10, 'le'],
-  [8, 'eq'],
-  [12, 'ge'],
-  [4, 'gt'],
-]);
-const SENSE_MASK = 15;
 /** Compresseurs écrits par rpmbuild (build/pack.c) ; rpm prend gzip quand le tag est absent (rpmte.c). */
 const COMPRESSORS: Readonly<Record<string, string>> = {
   gzip: 'gzip',
@@ -54,10 +46,10 @@ const COMPRESSORS: Readonly<Record<string, string>> = {
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM : ${reason}`);
 
 export function readRpmMetadata(header: RpmHeader, limits: FormatLimits): RpmMetadata {
-  const name = required(header, TAG.NAME, NAME);
+  const name = required(header, TAG.NAME, RPM_NAME);
   const version = required(header, TAG.VERSION, /^[A-Za-z0-9._+~^]+$/);
   const release = required(header, TAG.RELEASE, /^[A-Za-z0-9._+~^]+$/);
-  const arch = required(header, TAG.ARCH, ARCH);
+  const arch = required(header, TAG.ARCH, RPM_ARCH);
   const epochs = header.uint32(TAG.EPOCH);
   if (epochs.length > 1) throw invalid('EPOCH');
   const epoch = epochs[0];
@@ -69,12 +61,10 @@ export function readRpmMetadata(header: RpmHeader, limits: FormatLimits): RpmMet
     arch,
     sourceName: String(source[1]),
     sourceVersion: `${source[2]}-${source[3]}`,
-    depends: relations(header, TAG.REQUIRENAME, TAG.REQUIREFLAGS, TAG.REQUIREVERSION, limits).map((relation) => [
-      relation,
-    ]),
-    provides: relations(header, TAG.PROVIDENAME, TAG.PROVIDEFLAGS, TAG.PROVIDEVERSION, limits),
-    conflicts: relations(header, TAG.CONFLICTNAME, TAG.CONFLICTFLAGS, TAG.CONFLICTVERSION, limits),
-    replaces: relations(header, TAG.OBSOLETENAME, TAG.OBSOLETEFLAGS, TAG.OBSOLETEVERSION, limits),
+    depends: readRelations(header, 'requires', limits).map((entry) => [entry.relation]),
+    provides: readRelations(header, 'provides', limits).map((entry) => entry.relation),
+    conflicts: readRelations(header, 'conflicts', limits).map((entry) => entry.relation),
+    replaces: readRelations(header, 'obsoletes', limits).map((entry) => entry.relation),
     files: files(header, limits),
     maintainerScripts: SCRIPTLETS.filter(([, body, prog]) => header.has(body) || header.has(prog)).map(
       ([label]) => label,
@@ -88,33 +78,6 @@ function required(header: RpmHeader, tag: number, pattern: RegExp): string {
   const value = header.string(tag);
   if (value === undefined || !pattern.test(value)) throw invalid(`tag ${tag} absent ou invalide`);
   return value;
-}
-
-/** Noms, drapeaux et versions de même longueur ; opérateur et version présents ensemble. */
-function relations(
-  header: RpmHeader,
-  nameTag: number,
-  flagTag: number,
-  versionTag: number,
-  limits: FormatLimits,
-): Relation[] {
-  const names = header.strings(nameTag);
-  if (names.length === 0) return [];
-  const flags = header.uint32(flagTag);
-  const versions = header.strings(versionTag);
-  if (flags.length !== names.length || versions.length !== names.length) throw invalid('relations incohérentes');
-  return names.map((name, index) => {
-    if (name === '' || Buffer.byteLength(name) > limits.maxFieldBytes || hasForbiddenCharacter(name)) {
-      throw invalid('nom de relation');
-    }
-    const sense = atNumber(flags, index) & SENSE_MASK;
-    const version = String(versions[index]);
-    if (sense === 0 && version === '') return { name };
-    const operator = SENSES.get(sense);
-    if (operator === undefined || version === '') throw invalid('sens de comparaison');
-    parseRpmEvr(version);
-    return { name, operator, version };
-  });
 }
 
 function files(header: RpmHeader, limits: FormatLimits): string[] {

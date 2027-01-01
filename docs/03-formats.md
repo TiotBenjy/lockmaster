@@ -46,6 +46,7 @@ interface ParsedPackage {
   provides: Relation[]; conflicts: Relation[]; // conflicts = Conflicts + Breaks en Debian
   replaces: Relation[];  // Replaces (deb), Obsoletes (rpm), replaces (apk) : signal SEC-02
   files?: string[];      // RPM : liste des fichiers (filelists) ; deb/apk : non requis
+  index?: PackageIndex;  // RPM : données propres à l'index du dépôt (§3.3), src/domain/package-index.types.ts
   sourceName?: string; sourceVersion?: string; // pour le matching CVE (paquet source)
   maintainerScripts: string[]; // noms des scripts présents (preinst, %post, .pre-install...)
 }
@@ -301,9 +302,36 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
   `time file= build=`, `size package= installed= archive=`, `location href=`, `format` avec
   `rpm:license`, `rpm:vendor`, `rpm:group`, `rpm:buildhost`, `rpm:sourcerpm`, `rpm:header-range`,
   `rpm:provides/requires/conflicts/obsoletes` (entrées `name flags epoch ver rel pre`), et les
-  fichiers « primaires » (`/etc/*`, `*bin/*`, `/usr/lib/sendmail`) comme createrepo.
-- `filelists.xml` : tous les fichiers (`<file type="dir|ghost">`).
-- `other.xml` : changelogs (limiter aux N derniers, défaut 10).
+  fichiers « primaires ». Ceux-ci suivent `cr_is_primary` (createrepo_c, `src/misc.h`) : chemin qui
+  commence par `/etc/`, égal à `/usr/lib/sendmail`, ou qui contient `bin/` n'importe où (donc aussi
+  `/opt/x/bin/y` et `/usr/share/cabin/y`).
+- `filelists.xml` : tous les fichiers, dans l'ordre de l'en-tête (`<file type="dir|ghost">` ; un dossier
+  `%ghost` est un `dir`).
+- `other.xml` : les 10 changelogs les plus récents, du plus ancien au plus récent ; des entrées de même
+  date sont avancées d'une seconde, de proche en proche, comme createrepo_c.
+- Générateurs : `src/formats/rpm/repodata.ts`, purs, un morceau de texte par paquet (le document n'est
+  jamais entier en mémoire), paquets triés par (nom, version, architecture, sha256). Les données viennent de
+  `ParsedPackage.index`, lu à l'analyse et gardé dans `package_version.metadata` (`{ control, index }`,
+  relu par `src/infra/db/repos/package-metadata.ts`) ; dossiers et fantômes y sont des positions dans la
+  colonne `files`, qui garde seule les chemins. Un paquet enregistré sans `index` doit être réanalysé.
+- Un changelog est informatif : trop long, il est coupé à `maxFieldBytes` ; un caractère interdit en XML en
+  est retiré. Le paquet n'est pas refusé pour autant. Au plus `rpmMaxRelations` (100 000) entrées par liste
+  de relations (13 770 dans le plus gros paquet du corpus de §3.1).
+- Filtres de `requires` repris de createrepo_c (`src/parsehdr.c`) : `rpmlib(...)`, fichier primaire
+  du paquet lui-même, dépendance que le paquet fournit à l'identique, répétition.
+- Écarts voulus avec createrepo_c :
+  - `time file` vaut la date de construction : la date de modification du fichier n'a pas de sens pour un
+    blob et rendrait la sortie non déterministe ;
+  - toutes les entrées `libc.so.6(...)` sont gardées. createrepo_c ne garde que le symbole de version le plus
+    haut et perd ceux qui n'ont pas de numéro, comme `libc.so.6(GLIBC_ABI_DT_RELR)(64bit)` ;
+  - `pre="1"` suit createrepo_c 1.1 (Rocky 10), `%pretrans` et `%posttrans` compris ; la version 0.20
+    (Rocky 9) les ignore ;
+  - l'ordre des paquets et la mise en page.
+- Comparaison : `test/e2e/formats/rpm-repodata.test.ts` (paquets officiels et construits par rpmbuild,
+  contenu XML relu, puis `dnf repoquery` et `dnf install` sur nos fichiers). Le 2027-01-01, comparaison aussi
+  aux métadonnées officielles de BaseOS et AppStream, Rocky 9 et 10 (17 347 paquets, tous ceux que le
+  parseur accepte) : `filelists.xml` et `other.xml` identiques, `primary.xml` identique aux écarts
+  ci-dessus près. L'empreinte y était reprise de l'index officiel, le payload n'ayant pas été téléchargé.
 - `repomd.xml` : `<revision>` (timestamp), une `<data type="primary|filelists|other">` par fichier
   avec `checksum` (compressé), `open-checksum`, `location`, `timestamp`, `size`, `open-size`.
 - Échappement XML strict (attributs et texte), suppression des caractères de contrôle invalides

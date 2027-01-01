@@ -9,6 +9,7 @@ import { FormatError } from '../common/errors.js';
 import { decompressionBudget } from '../common/limits.js';
 import type { ByteSource } from '../common/source.js';
 import type { InnerStream, PackageFormat, ParseOptions } from '../package-format.js';
+import { readRpmIndex } from './index-data.js';
 import { rpmInventory } from './inventory.js';
 import { readRpmLayout } from './layout.js';
 import { readRpmMetadata } from './metadata.js';
@@ -29,6 +30,7 @@ export async function parseRpm(source: ByteSource, options: ParseOptions): Promi
     size: source.size,
     digests,
     headerRange: { start: layout.headerStart, end: layout.headerEnd },
+    index: readRpmIndex(layout, metadata.files, options.limits),
   };
 }
 

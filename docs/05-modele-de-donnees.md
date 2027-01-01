@@ -4,6 +4,10 @@ Conventions : voir ADR-0002. Identifiants `TEXT` = ULID (triables, générés pa
 Horodatages `INTEGER` ms UTC. Ce schéma est la cible de la migration `0001_init.sql` ;
 les jalons suivants ajoutent des migrations, ils ne modifient jamais `0001`.
 
+`package_version.metadata` contient les champs de contrôle du paquet (deb, apk), ou `{ control, index }`
+quand le format a des données d'index (rpm : relations, changelogs, tailles... `docs/03` §3.3). Écriture et
+relecture validée : `src/infra/db/repos/package-metadata.ts`.
+
 ## Vue d'ensemble
 
 ```mermaid

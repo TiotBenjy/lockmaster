@@ -39,7 +39,9 @@ Les conteneurs sont pilotés par `test/e2e/support/containers.ts` (ADR-0016) : `
 comparateurs de versions à dpkg, rpm et apk (vecteurs amont, paires aléatoires, validité) ;
 `test/e2e/formats/packages.test.ts` passe à nos parseurs de vrais paquets (officiels et construits par
 `dpkg-deb` et `rpmbuild` avec chaque compression) et compare le résultat à `dpkg-deb`, `rpm`,
-`rpm2cpio`, `createrepo_c` et `apk index`.
+`rpm2cpio`, `createrepo_c` et `apk index` ; `rpm-corpus.test.ts` garde un échantillon de paquets Rocky à
+risque (docs/03 §3.1) et `rpm-repodata.test.ts` compare primary, filelists et other à `createrepo_c`, puis
+les fait lire par `dnf`.
 
 ### Grype réel
 

@@ -4,6 +4,7 @@ import type { Db } from '../connection.js';
 import { all, first, qb, run } from '../query.js';
 import type { PackageVersionTable } from '../schema.js';
 import type { Tx } from '../tx.js';
+import { serializePackageMetadata } from './package-metadata.js';
 import type {
   NewPackage,
   PackageIdentity,
@@ -50,7 +51,7 @@ export function insertPackage(t: Tx, input: NewPackage): void {
     arch: parsed.arch,
     source_name: parsed.sourceName ?? null,
     source_version: parsed.sourceVersion ?? null,
-    metadata: JSON.stringify(parsed.control),
+    metadata: serializePackageMetadata(parsed),
     files,
     state: input.state,
     origin: 'upload' as const,
