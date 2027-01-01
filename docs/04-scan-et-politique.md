@@ -262,8 +262,10 @@ met en file le job `package.resign` dans la même transaction (clé de déduplic
   hors des motifs liés à la clé (`SIGNER_CHECK_NAME`). La réception (§2.2), puis l'admission après une approbation,
   arrêtent déjà ces paquets (`PKG_CLAIM_NOT_ALLOWED`, `PKG_NOT_SIGNABLE`) : le signataire est le dernier rempart, utile si les
   motifs du dépôt ont changé depuis.
-- **Analyse sans résultat** (`ANALYSIS_*` : délai dépassé, worker tué) : machine chargée ou paquet en cause, rien ne les
-  distingue au premier essai. Définitif au dixième échec de suite avec le même code, soit plus d'une heure.
+- **Analyse sans résultat** (`ANALYSIS_*` : délai dépassé, worker tué ; `CLAMAV_STREAM_TOO_LARGE`,
+  `CLAMAV_LIMITS_EXCEEDED` : limite de l'antivirus) : machine ou réglage, ou paquet en cause, rien ne les distingue au
+  premier essai. Définitif au dixième de ces échecs de suite, tous codes confondus, soit plus d'une heure. Une autre
+  panne entre-temps remet le compte à zéro.
 - **Analyseur mis à jour pendant l'attente** : si la nouvelle version lit le paquet autrement, ce qui a été approuvé n'est
   plus ce qui serait publié. Le paquet passe en `error` avec le code `RESIGN_METADATA_CHANGED` ; l'audit et le journal
   (`reason`) nomment les parties différentes et cette cause.

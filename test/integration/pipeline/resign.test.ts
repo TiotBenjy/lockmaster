@@ -43,7 +43,7 @@ function escalate(id: string, at = fx.package(id).updatedAt + 1): void {
   tx(fx.db, (t) => saveEscalation(t, { packageId: id, verdict: 'block', unaccepted, escalatedAt: at }));
 }
 
-function reapprove(id: string): void {
+function decide(id: string, verdict: 'allow' | 'block'): void {
   if (fx.db.prepare("SELECT 1 FROM account WHERE username = 'relecteur'").get() === undefined) {
     createLocalAccount(fx.db, {
       id: REVIEWER,
@@ -54,12 +54,14 @@ function reapprove(id: string): void {
   }
   decidePackage(fx.deps(), {
     packageId: id,
-    verdict: 'allow',
-    reason: 'relu et accepté malgré la vulnérabilité',
+    verdict,
+    reason: 'relu en connaissance de la vulnérabilité',
     author: { accountId: REVIEWER, actor: REVIEWER, ip: null },
     now: Date.now() + 10,
   });
 }
+
+const reapprove = (id: string) => decide(id, 'allow');
 
 const retire = (id: string) =>
   tx(fx.db, (t) =>
@@ -294,6 +296,38 @@ describe('analyse qui n aboutit pas', () => {
       ]);
     },
   );
+
+  it.each(['CLAMAV_STREAM_TOO_LARGE', 'CLAMAV_LIMITS_EXCEEDED'])(
+    '%s : définitive au dixième échec, sans signer sans fin',
+    async (code) => {
+      const { id } = await fx.approve();
+      const scan = async () => {
+        throw new LockmasterError(code, 'limite');
+      };
+      const malware = Object.assign(new FakeMalwareScanner(), { scan });
+      for (let attempt = 1; attempt < MAX_ANALYSIS_FAILURES; attempt++) {
+        expect(await fx.runJob(id, { malware })).toBe(code);
+      }
+      expect(await fx.runJob(id, { malware })).toBeNull();
+      expect(fx.package(id).state).toBe('error');
+      expect(fx.blobs.count()).toBe(1);
+      await fx.runJob(id, { malware });
+      expect(fx.signer.signatures).toBe(MAX_ANALYSIS_FAILURES);
+    },
+  );
+
+  it('des codes d analyse qui alternent comptent ensemble, chaque changement étant audité', async () => {
+    const { id } = await fx.approve();
+    const codes = ['ANALYSIS_TIMEOUT', 'ANALYSIS_CRASHED'] as const;
+    for (let attempt = 1; attempt < MAX_ANALYSIS_FAILURES; attempt++) {
+      const code = codes[attempt % 2] ?? codes[0];
+      expect(await fx.runJob(id, failing(code))).toBe(code);
+    }
+    expect(fx.package(id).state).toBe('approved');
+    expect(await fx.runJob(id, failing(codes[0]))).toBeNull();
+    expect(fx.package(id).state).toBe('error');
+    expect(fx.audits('pkg.resign.failed')).toHaveLength(MAX_ANALYSIS_FAILURES);
+  });
 
   it('une autre panne entre-temps remet le compte à zéro', async () => {
     const { id } = await fx.approve();

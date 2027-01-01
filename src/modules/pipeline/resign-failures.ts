@@ -1,3 +1,4 @@
+import type { ResignatureRecord } from '#db/repos/resignature.types.js';
 import { LockmasterError } from '#domain/errors.js';
 import { FormatError } from '#formats/common/errors.js';
 
@@ -17,14 +18,17 @@ const PACKAGE_FAULTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Le worker n'a pas rendu de résultat : machine chargée, ou paquet qui l'épuise à chaque fois. Définitif seulement
- * après dix échecs identiques de suite, que le délai croissant de la file étale sur plus d'une heure.
+ * Le worker ou l'antivirus n'a pas pu analyser le contenu : machine chargée ou limite mal réglée, ou paquet en cause à
+ * chaque fois. Définitif seulement après dix de ces échecs de suite, quel que soit leur code, que le délai croissant
+ * de la file étale sur plus d'une heure.
  */
 const ANALYSIS_FAULTS: ReadonlySet<string> = new Set([
   'ANALYSIS_TIMEOUT',
   'ANALYSIS_CRASHED',
   'ANALYSIS_FAILED',
   'ANALYSIS_PROTOCOL',
+  'CLAMAV_STREAM_TOO_LARGE',
+  'CLAMAV_LIMITS_EXCEEDED',
 ]);
 export const MAX_ANALYSIS_FAILURES = 10;
 
@@ -35,7 +39,15 @@ export function resignErrorCode(error: unknown): string {
   return 'RESIGN_FAILED';
 }
 
-/** `failures` : échecs de suite avec ce code, celui-ci compris. */
+/** Échecs de suite de même nature, celui-ci compris : même code, ou deux échecs d'analyse. */
+export function countFailures(previous: Pick<ResignatureRecord, 'lastError' | 'failures'>, code: string): number {
+  const { lastError, failures } = previous;
+  if (lastError === null) return 1;
+  const isSameKind = lastError === code || (ANALYSIS_FAULTS.has(lastError) && ANALYSIS_FAULTS.has(code));
+  return isSameKind ? failures + 1 : 1;
+}
+
+/** `failures` : résultat de `countFailures`. */
 export function isFinalResignFailure(error: unknown, failures: number): boolean {
   if (error instanceof FormatError) return error.code !== 'FORMAT_ABORTED';
   if (!(error instanceof LockmasterError)) return false;

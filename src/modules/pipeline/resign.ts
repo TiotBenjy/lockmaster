@@ -19,7 +19,7 @@ import type { JobHandler } from '#jobs/types.js';
 import { enterEntryChannel } from './admission.js';
 import type { RepositoryKey, ResignDeps, ResignedArtifact, ResignTask } from './resign.types.js';
 import { buildResignedArtifact, requireUnexpiredKey } from './resign-artifact.js';
-import { isFinalResignFailure, resignErrorCode } from './resign-failures.js';
+import { countFailures, isFinalResignFailure, resignErrorCode } from './resign-failures.js';
 import { canTransition } from './state.js';
 import { transitionPackage } from './transition.js';
 
@@ -218,12 +218,15 @@ class PackageResign {
   /** Rend vrai si l'échec est définitif. Un paquet qui n'attend plus (retiré entre-temps) n'est pas jugé. */
   #recordFailure(t: Tx, error: unknown, cause: { code: string; reason?: string }): boolean {
     const packageId = this.#packageId;
-    if (pendingResignature(t, packageId) === undefined) return false;
+    const pending = pendingResignature(t, packageId);
+    if (pending === undefined) return false;
     const now = this.#now();
-    const failures = setResignatureError(t, packageId, cause.code);
+    const failures = countFailures(pending.resignature, cause.code);
+    setResignatureError(t, packageId, cause.code, failures);
     const isFinal = isFinalResignFailure(error, failures);
+    const isNewCode = pending.resignature.lastError !== cause.code;
     // Sans plafond d'essais, une panne n'est auditée qu'à son début ; le journal, lui, a chaque essai.
-    if (failures === 1 || isFinal) this.#audit(t, 'pkg.resign.failed', { ...cause, final: isFinal }, now);
+    if (isNewCode || isFinal) this.#audit(t, 'pkg.resign.failed', { ...cause, final: isFinal }, now);
     if (!isFinal) return false;
     const details = { code: cause.code };
     transitionPackage(t, this.#deps, { packageId, event: 'resign_failed', actor: ACTOR, now, details });

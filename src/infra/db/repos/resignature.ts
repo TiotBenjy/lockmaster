@@ -70,14 +70,9 @@ export function setResignatureCandidate(t: Tx, packageId: string, sha256: string
   run(t, qb.updateTable('package_resignature').set({ candidate: sha256 }).where('package_id', '=', packageId));
 }
 
-/** Enregistre le code du dernier échec ; rend le nombre d'échecs de suite avec ce code. */
-export function setResignatureError(t: Tx, packageId: string, code: string): number {
-  const previous = findResignature(t, packageId);
-  if (previous === undefined) throw notRequested();
-  const failures = previous.lastError === code ? previous.failures + 1 : 1;
+export function setResignatureError(t: Tx, packageId: string, code: string, failures: number): void {
   const failure = { last_error: code, failures };
   run(t, qb.updateTable('package_resignature').set(failure).where('package_id', '=', packageId));
-  return failures;
 }
 
 /** Données d'index approuvées, sauf celles que fixe le nouvel en-tête de signature. */

@@ -18,7 +18,7 @@ export interface ResignatureRecord {
   completedAt: number | null;
   /** Code du dernier échec, tant que la re-signature n'est pas achevée. */
   lastError: string | null;
-  /** Échecs de suite avec ce code. */
+  /** Échecs de suite de même nature que le dernier. */
   failures: number;
 }
 
