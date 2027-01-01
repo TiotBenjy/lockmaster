@@ -286,21 +286,12 @@ print(json.dumps([{"id": r.id, "baseurl": list(r.baseurl), "gpgcheck": r.gpgchec
     return run(container, command);
   }
 
-  it.runIf(image === 'ROCKY_10')('rpm importe la clé', async () => {
+  it('rpm importe la clé', async () => {
     expect(await importKey()).toEqual({ code: 0, output: '' });
     // Version d'un paquet gpg-pubkey : fin de l'empreinte de la clé importée (l'image a déjà celle de Rocky).
     const imported = await run(container, 'rpm -q gpg-pubkey --qf "%{version}\\n"');
     const suffixes = imported.output.trim().split('\n');
     expect(suffixes.some((suffix) => key.source.fingerprint.endsWith(suffix))).toBe(true);
-  });
-
-  // Écart connu (docs/03 §3.5) : rpm 4.16 refuse les clés du signataire à cause de leur sous-clé de signature.
-  // Ce test deviendra rouge quand la forme de la clé sera corrigée : le supprimer alors, et faire passer le
-  // test d'import réussi ci-dessus sur les deux versions (retirer son runIf).
-  it.runIf(image === 'ROCKY_9')('écart connu : rpm 4.16 refuse la clé générée', async () => {
-    const result = await importKey();
-    expect(result.code).toBe(1);
-    expect(result.output).toContain('key 1 import failed');
   });
 
   // gnupg2 n'est pas dans l'image Rocky 10 : la commande est vérifiée sur Rocky 9.

@@ -360,11 +360,6 @@ Ne jamais mettre une URL `https://` dans `gpgkey=` : dnf importe la clé indiqu�
 rencontre un paquet signé par une clé inconnue (confirmation demandée, sautée avec `-y`), ce qui
 permettrait à un serveur de dépôt compromis d'imposer sa clé.
 
-**Écart connu, à corriger avant la publication RPM** : rpm 4.16 (Rocky 9) refuse d'importer une clé du
-signataire (`key 1 import failed`), en RSA 4096 comme en Ed25519 ; rpm 4.19 (Rocky 10) l'accepte. Le refus
-vient de la sous-clé de signature créée par OpenPGP.js : la même clé sans sous-clé est acceptée, une clé de
-GnuPG avec une sous-clé de signature aussi. L'e2e `test/e2e/client-setup/` garde la trace de cet écart.
-
 ---
 
 ## 4. Alpine / APK (format v2)
