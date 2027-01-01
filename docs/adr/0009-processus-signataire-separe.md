@@ -259,6 +259,11 @@ armure. Le nom, la version et l'architecture journalisés sont lus dans l'en-tê
   5097, 5121 à 5124), sur le payload stocké ou décompressé (`src/formats/rpm/payload-digests.ts`) ; celles du
   payload décompressé le sont à la fin de la lecture faite pour l'antivirus. Le **signataire**, qui ne voit pas
   le payload, exige au plus une valeur bien formée par tag et journalise toutes les empreintes présentes.
+- rpm compare les empreintes ALT au payload **stocké**, la réception au payload **décompressé**. Les deux règles se
+  rejoindraient si le payload décompressé était lui-même compressé (`zstd(zstd(cpio))`) : le même en-tête signé
+  vaudrait aussi pour le paquet qui stocke `zstd(cpio)`, et l'antivirus recevrait un bloc compressé. La réception
+  exige donc que le payload décompressé commence par une magie cpio lue par rpm (`070701`, `070702`, `07070X`), y
+  compris pour un payload stocké sans compression ou un paquet sans fichier, dont l'archive n'a que sa fin.
 - `NAME` et chaque nom visé par `Obsoletes`, versionné ou non, sont conformes aux motifs liés à la clé
   (`SIGNER_CHECK_NAME`). Un nom visé par `Obsoletes` a la forme d'un nom de paquet (ni dépendance riche, ni
   chemin), et il y en a au plus 1 000 (`SIGNER_CHECK_FORMAT`) : le maximum constaté dans les dépôts de Rocky 9 et

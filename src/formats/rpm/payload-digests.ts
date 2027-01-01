@@ -76,15 +76,43 @@ export class PayloadDigestCheck {
 }
 
 /**
+ * Magies cpio lues par rpm : newc, newc avec somme, et l'en-tête réduit des fichiers de plus de 4 Gio et du format
+ * 6 (format_v4.md et format_v6.md, documentation de rpm). rpm2archive de rpm 4.16 et 4.19 lit les deux premières
+ * et ne lit pas 070703 ni 070707.
+ */
+const CPIO_MAGICS: ReadonlySet<string> = new Set(['070701', '070702', '07070X']);
+const CPIO_MAGIC_BYTES = 6;
+
+/** Ne rend aucun octet avant d'avoir reconnu une archive cpio ; un paquet sans fichier en a une aussi. */
+async function* requireCpio(payload: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  let start = Buffer.alloc(0);
+  let isCpio = false;
+  for await (const chunk of payload) {
+    if (isCpio) {
+      yield chunk;
+      continue;
+    }
+    start = Buffer.concat([start, chunk]);
+    if (start.length < CPIO_MAGIC_BYTES) continue;
+    if (!CPIO_MAGICS.has(start.toString('latin1', 0, CPIO_MAGIC_BYTES))) break;
+    isCpio = true;
+    yield start;
+  }
+  if (!isCpio) throw invalid('payload décompressé autre que cpio');
+}
+
+/**
  * Laisse passer le payload décompressé et compare ses empreintes à la fin : comme pour toute erreur de flux,
- * le paquet n'est admis que si le flux est lu en entier.
+ * le paquet n'est admis que si le flux est lu en entier. L'archive cpio est exigée parce que rpm compare les
+ * empreintes ALT au payload stocké : celle d'un payload compressé deux fois vaudrait pour un second paquet, dont
+ * le payload stocké serait notre payload décompressé.
  */
 export async function* checkedPayload(
   payload: AsyncIterable<Uint8Array>,
   digests: PayloadDigests,
 ): AsyncGenerator<Uint8Array> {
   const check = new PayloadDigestCheck(digests, 'decompressed');
-  for await (const chunk of payload) {
+  for await (const chunk of requireCpio(payload)) {
     check.update(chunk);
     yield chunk;
   }

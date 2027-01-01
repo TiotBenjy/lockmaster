@@ -237,6 +237,9 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
    présents, comme les autres empreintes du payload : `PAYLOADDIGESTALT` (5097), SHA-512 et SHA3-256 de rpm 6
    (5121 à 5124). Celles du payload décompressé (ALT) ne sont comparées qu'à la fin du flux `payload.cpio` :
    en mode `resign`, la signature ne doit être demandée qu'après la lecture complète de ses flux (ADR-0009).
+   Le payload décompressé doit commencer par une magie cpio lue par rpm (`070701`, `070702`, `07070X`) : rpm
+   compare les empreintes ALT au payload stocké, donc un payload compressé deux fois donnerait un second paquet
+   valable pour le même en-tête signé, et l'antivirus recevrait un bloc compressé (ADR-0009).
    Compresseur absent = gzip (comme `rpmte.c`) ; `lzma` refusé (ADR-0015) ; payload autre que cpio refusé ;
    paquet source (lead de type 1) refusé.
 5. Calculer `headerStart`/`headerEnd` (octets) : requis par `<rpm:header-range>` dans `primary.xml`

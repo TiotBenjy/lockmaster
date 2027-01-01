@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { rpmFormat } from '#formats/rpm/format.js';
-import { buildRpm, type RpmSpec, type RpmTag, rpmPayload, TYPE } from '#test/fixtures/builders/rpm.js';
+import { checkedPayload } from '#formats/rpm/payload-digests.js';
+import { compress } from '#test/fixtures/builders/compress.js';
+import { buildCpio, buildRpm, type RpmSpec, type RpmTag, rpmPayload, TYPE } from '#test/fixtures/builders/rpm.js';
 
 // Empreintes du payload dans l'en-tête. rpm 4.16, 4.19 et 6.0 acceptent un paquet dont PAYLOADDIGEST est
 // faux si PAYLOADDIGESTALT est l'empreinte du fichier stocké : un en-tête signé vaudrait alors pour deux
@@ -65,5 +67,66 @@ describe('empreintes du payload RPM', () => {
 
   it('refuse PAYLOADDIGESTALT sans algorithme déclaré', async () => {
     expect(await receive({ omit: [5092, 5093], tags: [array(5097, digest('sha256', plain))] })).toBe('FORMAT_INVALID');
+  });
+});
+
+// PAYLOADDIGESTALT est comparé au payload décompressé ici, au payload stocké par rpm : si le payload décompressé
+// était lui-même compressé, il serait un second payload valable pour le même en-tête signé.
+describe('payload RPM décompressé : une archive cpio', () => {
+  it.each(['gzip', 'zstd'] as const)(
+    'refuse un payload compressé deux fois (%s), empreintes justes',
+    async (compression) => {
+      const payload = compress(plain, compression);
+      const tags = [array(5097, digest('sha256', payload))];
+      expect(await receive({ compression, payload, tags })).toBe('FORMAT_INVALID');
+    },
+  );
+
+  it.each<[string, Uint8Array]>([
+    ['vide', new Uint8Array(0)],
+    ['plus court que la magie', Buffer.from('07070')],
+    ['d une magie cpio que rpm ne lit pas (odc)', Buffer.from('070707'.padEnd(200, '0'))],
+    ['qui ne commence pas par la magie', Buffer.concat([Buffer.from(' '), plain])],
+  ])('refuse un payload %s', async (_label, payload) => {
+    expect(await receive({ payload })).toBe('FORMAT_INVALID');
+    // Sans compression, un payload vide est un fichier qui s'arrête après l'en-tête : refusé dès sa lecture.
+    const uncompressed = payload.length === 0 ? 'FORMAT_TRUNCATED' : 'FORMAT_INVALID';
+    expect(await receive({ payload, compression: 'none' })).toBe(uncompressed);
+  });
+
+  it.each(['070701', '070702', '07070X'])('accepte la magie %s', async (magic) => {
+    const payload = Buffer.concat([Buffer.from(magic), plain.subarray(6)]);
+    expect(await receive({ payload })).toBe('accepté');
+  });
+
+  it('accepte un paquet sans fichier : son archive ne contient que la fin', async () => {
+    expect(await receive({ payload: buildCpio([]) })).toBe('accepté');
+    expect(await receive({ payload: buildCpio([]), compression: 'none' })).toBe('accepté');
+  });
+
+  it('reconnaît la magie reçue en plusieurs morceaux, sans rien perdre ni rendre avant de l avoir lue', async () => {
+    async function* pieces(data: Uint8Array): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array(0);
+      for (const [start, end] of [
+        [0, 1],
+        [1, 5],
+        [5, 9],
+        [9, data.length],
+      ])
+        yield data.subarray(start, end);
+    }
+    const read = async (data: Uint8Array): Promise<Buffer[]> => {
+      const chunks: Buffer[] = [];
+      try {
+        for await (const chunk of checkedPayload(pieces(data), {})) chunks.push(Buffer.from(chunk));
+      } catch (error) {
+        expect(error).toMatchObject({ code: 'FORMAT_INVALID' });
+        expect(chunks).toEqual([]);
+        throw error;
+      }
+      return chunks;
+    };
+    expect(Buffer.concat(await read(plain)).equals(plain)).toBe(true);
+    await expect(read(compress(plain, 'zstd'))).rejects.toThrow('cpio');
   });
 });

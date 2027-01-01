@@ -124,6 +124,8 @@ export interface RpmSpec {
   /** Tags par défaut retirés. */
   readonly omit?: readonly number[];
   readonly files?: readonly CpioFile[];
+  /** Payload avant compression, à la place de l'archive cpio de `files`. */
+  readonly payload?: Uint8Array;
   readonly compression?: FixtureCompression;
   /** Nom écrit dans PAYLOADCOMPRESSOR (défaut : celui de la compression ; null pour ne rien écrire). */
   readonly compressorName?: string | null;
@@ -218,7 +220,7 @@ function mainHeaderAndPayload(spec: RpmSpec): { header: Uint8Array; payload: Uin
 
 /** Payload d'un paquet de test, décompressé et tel que stocké : base des empreintes de ses tags. */
 export function rpmPayload(spec: RpmSpec = {}): { plain: Uint8Array; stored: Uint8Array } {
-  const plain = buildCpio(spec.files ?? DEFAULT_FILES);
+  const plain = spec.payload ?? buildCpio(spec.files ?? DEFAULT_FILES);
   return { plain, stored: compress(plain, spec.compression ?? 'gzip') };
 }
 
