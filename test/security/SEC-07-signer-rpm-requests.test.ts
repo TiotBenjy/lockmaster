@@ -8,7 +8,15 @@ import { writeCanonicalTar } from '#formats/common/tar-canonical.js';
 import { writeRepomd } from '#formats/rpm/repomd.js';
 import type { RepomdFile } from '#formats/rpm/repomd.types.js';
 import { signerRequest } from '#signer-client/client.js';
-import { buildMainHeader, buildRpm, type RpmSpec, type RpmTag, TYPE } from '#test/fixtures/builders/rpm.js';
+import {
+  buildHeader,
+  buildMainHeader,
+  buildRpm,
+  defaultTags,
+  type RpmSpec,
+  type RpmTag,
+  TYPE,
+} from '#test/fixtures/builders/rpm.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
 // SEC-07 (docs/11, ADR-0009) : demandes de signature RPM par le vrai socket. Chaque demande non conforme
@@ -187,8 +195,30 @@ describe('SEC-07 : rpm-header', () => {
     ['nom hors motifs', { name: 'openssl' }],
     ['nom trop long pour le journal', { name: `hello${'x'.repeat(124)}` }],
     ['Obsoletes hors motifs', { tags: obsoletes(['openssh-server']) }],
+    ['Obsoletes hors motifs sans version', { tags: obsoletes(['openssh-server'], '') }],
+    ['plusieurs Obsoletes, un seul hors motifs', { tags: obsoletes(['acme-a', 'openssh-server', 'hello-old']) }],
   ])('%s : refusé et journalisé', async (_label, spec) => {
     await expectRefused(headerRequest(buildMainHeader(spec)), 'SIGNER_CHECK_NAME');
+  });
+
+  it('Obsoletes en dépendance riche, même entre noms admis : refusé et journalisé', async () => {
+    const content = buildMainHeader({ tags: obsoletes(['hello*'], '') });
+    await expectRefused(headerRequest(content), 'SIGNER_CHECK_FORMAT');
+    const rich = buildMainHeader({ tags: obsoletes(['(hello or acme-a)'], '') });
+    await expectRefused(headerRequest(rich), 'SIGNER_CHECK_FORMAT');
+  });
+
+  it('tag Obsoletes (1090) répété avec une autre valeur : refusé et journalisé', async () => {
+    const digests = [
+      { tag: 5092, type: TYPE.STRING_ARRAY, value: ['d'.repeat(64)] },
+      { tag: 5093, type: TYPE.INT32, value: 8 },
+    ];
+    const tags = [...defaultTags({}, [{ name: './usr/bin/hello' }]), ...digests];
+    const repeated = [...tags, { tag: 1090, type: TYPE.STRING_ARRAY, value: ['openssh-server'] }];
+    await expectRefused(headerRequest(buildHeader(repeated, 63)), 'SIGNER_CHECK_FORMAT');
+    // Témoin : sans la répétition, le même en-tête est signé.
+    const signature = await signer.client.signRpmHeader(rpmKey.id, buildHeader(tags, 63), HEADER_CONTEXT);
+    expect(signature.length).toBeGreaterThan(0);
   });
 
   it('dépôt étranger à la clé : refusé et journalisé', async () => {

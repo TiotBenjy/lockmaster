@@ -7,7 +7,7 @@ import type { Relation } from '#domain/package.js';
 import { FormatError, throwIfAborted } from '../common/errors.js';
 import type { ParseOptions } from '../package-format.js';
 import { parseRpmHeader, type RpmHeader } from './header.js';
-import { readRpmMetadata } from './metadata.js';
+import { RPM_NAME, readRpmMetadata } from './metadata.js';
 import { readPayloadDigests } from './payload-digests.js';
 import type { PayloadDigests } from './payload-digests.types.js';
 import type { RpmHeaderClaims } from './signing-input.types.js';
@@ -33,10 +33,12 @@ function requiredPayloadDigests(header: RpmHeader): PayloadDigests {
   return digests;
 }
 
-/** Noms visés par Obsoletes, bornés en nombre. */
+/** Noms visés par Obsoletes : bornés en nombre et de la forme d'un nom de paquet (ni dépendance riche, ni chemin). */
 function obsoletedNames(replaces: readonly Relation[]): string[] {
   if (replaces.length > MAX_OBSOLETES) throw new FormatError('FORMAT_LIMIT_EXCEEDED', "en-tête RPM : trop d'Obsoletes");
-  return replaces.map((relation) => relation.name);
+  const names = replaces.map((relation) => relation.name);
+  if (!names.every((name) => RPM_NAME.test(name))) throw invalid("nom visé par Obsoletes autre qu'un nom de paquet");
+  return names;
 }
 
 /**

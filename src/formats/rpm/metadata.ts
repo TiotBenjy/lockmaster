@@ -30,7 +30,8 @@ export interface RpmMetadata {
   readonly compression: Compression | undefined;
 }
 
-const NAME = /^[A-Za-z0-9_][A-Za-z0-9._+-]*$/;
+/** Nom d'un paquet, seule forme admise pour NAME. */
+export const RPM_NAME = /^[A-Za-z0-9_][A-Za-z0-9._+-]*$/;
 const ARCH = /^[A-Za-z0-9_]+$/;
 const SOURCE_RPM = /^([A-Za-z0-9_][A-Za-z0-9._+-]*)-([A-Za-z0-9._+~^]+)-([A-Za-z0-9._+~^]+)\.(?:no)?src\.rpm$/;
 /** RPMSENSE_LESS (2), GREATER (4), EQUAL (8) ; RPMSENSE_SENSEMASK = 15. */
@@ -54,7 +55,7 @@ const COMPRESSORS: Readonly<Record<string, string>> = {
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM : ${reason}`);
 
 export function readRpmMetadata(header: RpmHeader, limits: FormatLimits): RpmMetadata {
-  const name = required(header, TAG.NAME, NAME);
+  const name = required(header, TAG.NAME, RPM_NAME);
   const version = required(header, TAG.VERSION, /^[A-Za-z0-9._+~^]+$/);
   const release = required(header, TAG.RELEASE, /^[A-Za-z0-9._+~^]+$/);
   const arch = required(header, TAG.ARCH, ARCH);

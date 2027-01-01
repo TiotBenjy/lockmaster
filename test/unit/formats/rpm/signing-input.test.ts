@@ -73,6 +73,8 @@ describe('en-tête RPM présenté au signataire', () => {
       { tags: [{ tag: 5097, type: TYPE.STRING_ARRAY, value: ['a'.repeat(64), 'b'.repeat(64)] }] },
     ],
     ['PAYLOADDIGESTALT mal formé', { tags: [{ tag: 5097, type: TYPE.STRING_ARRAY, value: ['abc'] }] }],
+    ['Obsoletes en dépendance riche', { tags: [{ tag: 1090, type: TYPE.STRING_ARRAY, value: ['(hello or acme)'] }] }],
+    ['Obsoletes d un chemin', { tags: [{ tag: 1090, type: TYPE.STRING_ARRAY, value: ['/usr/bin/hello'] }] }],
   ])('refuse : %s', (_label, spec) => {
     expect(codeOf(() => claims(buildMainHeader(spec)))).toBe('FORMAT_INVALID');
   });
