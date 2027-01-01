@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { apkKeyFingerprint, generateApkRsaKey, signApk } from '#crypto/apk-rsa.js';
-import { clearsign, generateOpenPgpKey } from '#crypto/openpgp.js';
+import { clearsign, detachSign, generateOpenPgpKey } from '#crypto/openpgp.js';
 import { buildClientSetup } from '#domain/client-setup.js';
 import type { ClientSetup, SetupKeySource } from '#domain/client-setup.types.js';
 import type { RepositoryDefinition } from '#domain/repository.js';
@@ -44,6 +44,19 @@ interface AptIndex {
   readonly label: string;
   /** Version de chaque paquet. */
   readonly packages: Readonly<Record<string, string>>;
+}
+
+/** Paquet d'un dépôt rpm de test : métadonnées seules, dnf n'a rien à télécharger pour lister. */
+function rpmPackageXml(name: string): string {
+  const pkgid = createHash('sha256').update(name).digest('hex');
+  return [
+    `<package type="rpm"><name>${name}</name><arch>x86_64</arch>`,
+    '<version epoch="0" ver="3.99" rel="99"/>',
+    `<checksum type="sha256" pkgid="YES">${pkgid}</checksum>`,
+    '<summary>test</summary><description>test</description><packager/><url/>',
+    '<time file="1" build="1"/><size package="1" installed="1" archive="1"/>',
+    `<location href="${name}.rpm"/><format><rpm:license>MIT</rpm:license></format></package>`,
+  ].join('');
 }
 
 /** Écrit les fichiers comme le demandent les instructions ; `localRoot` remplace l'URL publique dans la source. */
@@ -197,7 +210,8 @@ describe.each(['ROCKY_9', 'ROCKY_10'])('dnf (%s)', (image) => {
 base = dnf.Base()
 base.read_all_repos()
 print(json.dumps([{"id": r.id, "baseurl": list(r.baseurl), "gpgcheck": r.gpgcheck, "repo_gpgcheck": r.repo_gpgcheck,
-  "gpgkey": list(r.gpgkey), "includepkgs": list(r.includepkgs), "username": r.username} for r in base.repos.iter_enabled()]))
+  "gpgkey": list(r.gpgkey), "includepkgs": list(r.includepkgs),
+  "excludepkgs": list(r.excludepkgs), "username": r.username} for r in base.repos.iter_enabled()]))
 `;
 
   it('lit le fichier .repo et comprend chaque option', async () => {
@@ -215,9 +229,53 @@ print(json.dumps([{"id": r.id, "baseurl": list(r.baseurl), "gpgcheck": r.gpgchec
         repo_gpgcheck: true,
         gpgkey: [`file://${setup.key.path}`],
         includepkgs: ['acme-*', 'libacme1'],
+        excludepkgs: ['acme'],
         username: 'REMPLACER_IDENTIFIANT',
       },
     ]);
+  });
+
+  /** Dépôt local au repomd signé : `repo_gpgcheck=1` reste actif. */
+  async function writeSignedRepodata(directory: string, names: readonly string[]): Promise<void> {
+    const primary = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm"',
+      ` packages="${names.length}">${names.map(rpmPackageXml).join('')}</metadata>`,
+    ].join('');
+    const checksum = createHash('sha256').update(primary).digest('hex');
+    const repomd = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      `<repomd xmlns="http://linux.duke.edu/metadata/repo"><revision>1</revision><data type="primary">`,
+      `<checksum type="sha256">${checksum}</checksum><location href="repodata/primary.xml"/>`,
+      '<timestamp>1</timestamp></data></repomd>',
+    ].join('');
+    const signature = await detachSign(key.privateKey, Buffer.from(repomd), new Date());
+    await container.sh(`mkdir -p '${directory}/repodata'`);
+    await container.sh(`cat > '${directory}/repodata/primary.xml'`, primary);
+    await container.sh(`cat > '${directory}/repodata/repomd.xml'`, repomd);
+    await container.sh(`cat > '${directory}/repodata/repomd.xml.asc'`, signature);
+  }
+
+  // dnf compare includepkgs à nom-version-release.arch si aucun nom ne convient : le cas le plus exposé est un
+  // dépôt sans aucun paquet du motif. Tous les paquets sont en version 3.99-99, x86_64.
+  const OUTSIDERS = ['acme', 'openssl', 'python3', 'autre-outil'];
+  it.each([
+    ['acme-*', ['acme-outil']],
+    ['openssl-3*', ['openssl-3x']],
+    ['acme-3.99-99', []],
+    ['openssl.x*', []],
+  ])('ne montre aucun paquet hors du motif %s', async (pattern, insiders) => {
+    const pinned = { ...repository, allowedNames: [pattern] };
+    const directory = `${LOCAL_ROOT}/rpm/${repository.name}/stable/x86_64`;
+    await applyFiles(container, setupFor(pinned, key.source), `file://${LOCAL_ROOT}`);
+    for (const present of [[], insiders]) {
+      await writeSignedRepodata(directory, [...OUTSIDERS, ...present]);
+      const listed = await container.sh("dnf -q -y --refresh repoquery --available --qf '%{name}\\n'");
+      expect(listed.split(/\s+/).filter((name) => name !== '')).toEqual(present);
+      // Contre-épreuve : sans les filtres, le même dépôt montre tout.
+      const all = await container.sh("dnf -q -y --disableexcludes=all repoquery --available --qf '%{name}\\n'");
+      expect(new Set(all.split(/\s+/).filter((name) => name !== ''))).toEqual(new Set([...OUTSIDERS, ...present]));
+    }
   });
 
   /** Commande `rpm --import` des instructions, après dépôt des fichiers. */

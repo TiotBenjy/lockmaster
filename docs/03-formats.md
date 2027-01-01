@@ -217,12 +217,14 @@ Détails vérifiés sur apt 2.6 (Debian 12) et 3.0 (Debian 13) :
   serveur sert le `Release` signé d'un autre canal, les priorités restent 100 et 500. L'Origin d'une
   distribution connue est en outre refusée à la création du dépôt (`REPO_ORIGIN_RESERVED`).
 - La clé est rendue en armure (`.asc`) : c'est du texte, que `Signed-By` accepte d'après l'extension.
-- Les motifs de `allowed_names` n'ont que `*` de spécial pour apt comme pour dnf : les autres caractères
-  spéciaux (`?`, `[`, `/regex/`, la virgule) sont refusés à la création du dépôt.
+- Les motifs de `allowed_names` n'ont que `*` de spécial : les autres caractères spéciaux d'apt et de dnf
+  (`?`, `[`, `/regex/`, la virgule) sont refusés à la création du dépôt. apt ne compare un motif qu'au nom
+  du paquet ; dnf le compare aussi à la version et à l'architecture (§3.5).
 
-**Motifs absents, ou qui couvrent tout (`*`)** : aucune configuration apt ou dnf n'est rendue (erreur
-`CLIENT_SETUP_NOT_PINNED`). Un `includepkgs=` vide signifie « tous les paquets » pour dnf, et un champ
-`Package` vide fait échouer la lecture des préférences apt. Un dépôt apk reste épinglé par son étiquette.
+**Motifs absents, qui couvrent tout (`*`), ou que dnf lirait trop largement (§3.5)** : aucune configuration
+apt ou dnf n'est rendue (erreur `CLIENT_SETUP_NOT_PINNED`). Un `includepkgs=` vide signifie « tous les
+paquets » pour dnf, et un champ `Package` vide fait échouer la lecture des préférences apt. Un dépôt apk
+reste épinglé par son étiquette.
 
 Avec authentification de dépôt (nginx `auth_basic`, ADR-0008) : `/etc/apt/auth.conf.d/lockmaster-<repo>.conf`
 (`machine https://repo.example.com/apt/<repo>/`, `login ...`, `password ...`, mode 0600). Le protocole est
@@ -325,8 +327,22 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-lockmaster-rocky-9     # déposé hors bande (SEC-03) ; importé par rpm --import
 includepkgs=<motifs repository.allowed_names>                # épinglage : ce dépôt ne fournit que ses paquets (SEC-02)
+excludepkgs=<noms raccourcis, voir ci-dessous>
 # username= / password= si le dépôt exige une authentification
 ```
+
+**Motifs et dnf** (`src/domain/name-pinning.ts`, vérifié sur dnf 4.14 et 4.20) : dnf compare `includepkgs` au
+nom, mais aussi à `nom.arch` et `nom-version-release.arch`. `*.*` ou `*.x86_64` montrent donc tous les
+paquets, `openssl.x86_64` montre openssl, et `acme-*` montre le paquet `acme` si le dépôt n'a aucun
+`acme-...`. Deux règles ferment ces lectures :
+- un motif est un nom exact ou un début de nom suivi d'une seule étoile finale, sans `.<arch>`. `acme-*-dev`
+  est refusé (`CLIENT_SETUP_NOT_PINNED`) ;
+- `excludepkgs` retire du dépôt les noms plus courts que dnf accepterait : `acme` pour `acme-*`, `openssl`
+  pour `openssl-3*`, sauf s'ils sont eux-mêmes admis. Il l'emporte sur `includepkgs` et ne vaut que pour ce
+  dépôt. Une exclusion peut, à tort, cacher une version d'un paquet admis si un motif reprend son nom suivi
+  d'une version (`acme` et `acme-1-*`) : l'écart est du côté sûr.
+
+L'e2e vérifie qu'aucun nom hors motifs n'est visible. dnf 5 n'est pas vérifié.
 
 Ne jamais mettre une URL `https://` dans `gpgkey=` : dnf importe la clé indiquée là lorsqu'il
 rencontre un paquet signé par une clé inconnue (confirmation demandée, sautée avec `-y`), ce qui

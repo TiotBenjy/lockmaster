@@ -9,7 +9,8 @@ import type {
   SetupWarning,
 } from './client-setup.types.js';
 import { LockmasterError } from './errors.js';
-import { type RepositoryDefinition, validateRepositoryDefinition } from './repository.js';
+import { aptPinnedNames, dnfPinning } from './name-pinning.js';
+import { validateRepositoryDefinition } from './repository.js';
 import { apkKeyFile, aptKeyringFiles, rpmKeyFile } from './repository-keys.js';
 import type { RepoFormat } from './signing-key.js';
 
@@ -31,8 +32,6 @@ const CLIENT_OF_FORMAT: Readonly<Record<RepoFormat, SetupClient>> = { deb: 'apt'
 const PUBLIC_HOST = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:[0-9]{1,5})?$/;
 /** Chemin sans `%` ni `$` : rien à décoder ni à substituer côté client. */
 const PUBLIC_PATH = /^[A-Za-z0-9._~/-]*$/;
-/** Motif fait seulement d'étoiles : il couvre tous les noms, donc n'épingle rien. */
-const MATCH_ALL = /^\*+$/;
 const OPENPGP_FINGERPRINT = /^[0-9a-f]{40}$/;
 const SHA256_FINGERPRINT = /^[0-9a-f]{64}$/;
 const OPENPGP_PUBLIC_KEY =
@@ -72,22 +71,6 @@ function publicKeyContent(key: SetupKeySource, format: RepoFormat): string {
     throw new LockmasterError('CLIENT_SETUP_KEY_UNAVAILABLE', 'clé publique du dépôt illisible ou inattendue');
   }
   return content;
-}
-
-/**
- * Motifs des noms possédés, pour apt et dnf. Sans motif, `includepkgs=` vide laisserait passer tous les
- * paquets (dnf 4, constaté) et apt ignorerait un champ Package vide : refus plutôt qu'une configuration
- * non épinglée. Les caractères permis (NAME_PATTERN de signing-key.ts) n'ont que `*` de spécial pour les deux clients.
- */
-function pinnedNames(repository: RepositoryDefinition): string {
-  const { allowedNames } = repository;
-  if (allowedNames.length === 0 || allowedNames.some((pattern) => MATCH_ALL.test(pattern))) {
-    throw new LockmasterError(
-      'CLIENT_SETUP_NOT_PINNED',
-      `dépôt ${repository.name} : motifs de noms absents ou qui couvrent tout, configuration client non épinglée (SEC-02)`,
-    );
-  }
-  return allowedNames.join(' ');
 }
 
 /** Empreinte v4 présentée comme `gpg --with-fingerprint` : dix groupes de quatre, deux espaces au milieu. */
@@ -135,7 +118,7 @@ function aptInstructions(context: SetupContext): FormatInstructions {
         pin,
         'Pin-Priority: 100',
         '',
-        `Package: ${pinnedNames(repository)}`,
+        `Package: ${aptPinnedNames(repository.allowedNames).join(' ')}`,
         pin,
         'Pin-Priority: 500',
       ),
@@ -168,6 +151,7 @@ function dnfInstructions(context: SetupContext): FormatInstructions {
   const { name } = repository;
   const keyPath = `/etc/pki/rpm-gpg/${rpmKeyFile(name)}`;
   const repoId = `lockmaster-${name}-${channel}`;
+  const { include, exclude } = dnfPinning(repository.allowedNames);
   const repoLines = [
     `[${repoId}]`,
     `name=lockmaster ${name} ${channel}`,
@@ -176,8 +160,9 @@ function dnfInstructions(context: SetupContext): FormatInstructions {
     'gpgcheck=1',
     'repo_gpgcheck=1',
     `gpgkey=file://${keyPath}`,
-    `includepkgs=${pinnedNames(repository)}`,
+    `includepkgs=${include.join(' ')}`,
   ];
+  if (exclude.length > 0) repoLines.push(`excludepkgs=${exclude.join(' ')}`);
   if (!repository.public) repoLines.push(`username=${LOGIN_MARKER}`, `password=${SECRET_MARKER}`);
   return {
     key: openPgpClientKey(keyPath, context.key.fingerprint),

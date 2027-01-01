@@ -153,7 +153,7 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   4. **Côté clients** : la page « configuration client » fournit l'épinglage, apt : préférences
      `Pin: release o=<Origin du dépôt>,l=<Origin du dépôt> *` priorité 100 par défaut, 500 seulement pour les
      noms du dépôt, Origin d'une distribution refusée à la création du dépôt ;
-     dnf : `includepkgs=` (noms du dépôt) ; apk : dépôt étiqueté `@<repo>`.
+     dnf : `includepkgs=` (noms du dépôt) et `excludepkgs=` (noms que dnf y ajouterait, `docs/03` §3.5) ; apk : dépôt étiqueté `@<repo>`.
   5. **Script APK caché** : apk relit le membre contrôle d'un `.apk` à travers le membre de signature, non
      couvert par `C:` ; un serveur de dépôt compromis peut décaler cette lecture vers un en-tête caché dans
      un script revu et approuvé. Tout `.apk` reçu dont le membre contrôle serait relisible autrement est

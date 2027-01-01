@@ -123,7 +123,8 @@ describe.each(CASES)('SEC-03 configuration client %s (%s, public : %s)', (format
       // apt ignore sans erreur un fichier de préférences d'une autre extension.
       expect(setup.files.find((file) => file.purpose === 'pinning')?.path).toMatch(/\.pref$/);
     }
-    if (client === 'dnf') expect(contentOf(setup, 'repository')).toContain('\nincludepkgs=acme-* libacme1\n');
+    if (client === 'dnf')
+      expect(contentOf(setup, 'repository')).toContain('\nincludepkgs=acme-* libacme1\nexcludepkgs=acme\n');
     if (client === 'apk')
       expect(contentOf(setup, 'repository')).toMatch(new RegExp(`^@${setup.repo} https://\\S+\\n$`));
   });

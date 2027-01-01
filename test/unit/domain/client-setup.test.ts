@@ -128,6 +128,7 @@ describe('dnf', () => {
     'repo_gpgcheck=1',
     'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-lockmaster-rocky-9',
     'includepkgs=acme-* libacme1',
+    'excludepkgs=acme',
   ];
 
   it('fichier .repo vérifié et épinglé', () => {
