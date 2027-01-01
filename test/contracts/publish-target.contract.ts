@@ -182,3 +182,41 @@ export function describePublishTargetContract(make: () => Promise<PublishTarget>
     });
   });
 }
+
+/** Cible sur laquelle un tiers a écrit, hors de l'application. */
+export interface TamperedTarget {
+  target: PublishTarget;
+  /** Remplace `.lockmaster-target.json` par un lien. */
+  linkState(): void;
+  /** Pose un lien dans private/. */
+  linkInPrivate(): void;
+}
+
+/**
+ * Dérive lisible : un lien à la place du fichier d'état ou dans private/ lève TARGET_DRIFT (la vérification
+ * le signale et poursuit, au lieu de déclarer la cible illisible), et l'écriture suivante le remplace.
+ */
+export function describePublishTargetDriftContract(make: () => TamperedTarget): void {
+  describe('contrat PublishTarget : dérive', () => {
+    it("signale un état devenu un lien (TARGET_DRIFT) et le remplace à l'écriture", async () => {
+      const { target, linkState } = make();
+      await target.prepare();
+      await target.writeState(enc('{"v":1}'));
+      linkState();
+      expect(await codeOf(() => target.readState())).toBe('TARGET_DRIFT');
+      await target.writeState(enc('{"v":2}'));
+      expect(dec(await target.readState())).toBe('{"v":2}');
+    });
+
+    it("signale un lien posé dans private/ (TARGET_DRIFT) et le retire à l'écriture", async () => {
+      const { target, linkInPrivate } = make();
+      await target.prepare();
+      const files = new Map([['public-repos/debian', enc('')]]);
+      await target.writePrivate(files);
+      linkInPrivate();
+      expect(await codeOf(() => target.readPrivate())).toBe('TARGET_DRIFT');
+      await target.writePrivate(files);
+      expect([...(await target.readPrivate()).keys()]).toEqual(['public-repos/debian']);
+    });
+  });
+}

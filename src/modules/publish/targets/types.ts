@@ -75,11 +75,12 @@ export interface PublishTarget {
    */
   writePrivate(files: ReadonlyMap<string, Uint8Array>, signal?: AbortSignal): Promise<void>;
 
-  /** Fichiers de la zone privée et leur contenu (détection de dérive, A16). */
+  /** Fichiers de la zone privée et leur contenu (A16) ; TARGET_DRIFT si un lien ou un fichier spécial y est posé. */
   readPrivate(): Promise<Map<string, Uint8Array>>;
 
   /** Écrit `.lockmaster-target.json` (identité de la cible et générations actives) de façon atomique. */
   writeState(state: Uint8Array): Promise<void>;
+  /** État écrit par `writeState`, ou null s'il n'existe pas ; TARGET_DRIFT si ce n'est pas un vrai fichier. */
   readState(): Promise<Uint8Array | null>;
 
   /** Supprime des fichiers ou dossiers de public/ (ramassage, retrait) ; un chemin absent est ignoré. */

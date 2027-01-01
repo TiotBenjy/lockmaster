@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalTarget } from '#publish/targets/local.js';
-import { describePublishTargetContract } from '#test/contracts/publish-target.contract.js';
+import {
+  describePublishTargetContract,
+  describePublishTargetDriftContract,
+} from '#test/contracts/publish-target.contract.js';
 
 // Cible locale (ADR-0003) : contrat commun, plus les protections propres au système de fichiers : aucun
 // lien planté sur la cible ne fait écrire, lire ni supprimer hors de la racine ; droits 0640/0750 ;
@@ -22,6 +25,17 @@ function newRoot(): string {
 }
 
 describePublishTargetContract(() => new LocalTarget({ name: 'local', root: newRoot() }));
+describePublishTargetDriftContract(() => {
+  const root = newRoot();
+  return {
+    target: new LocalTarget({ name: 'local', root }),
+    linkState: () => {
+      rmSync(join(root, '.lockmaster-target.json'));
+      symlinkSync('/etc/hostname', join(root, '.lockmaster-target.json'));
+    },
+    linkInPrivate: () => symlinkSync('/etc/hostname', join(root, 'private/fuite')),
+  };
+});
 
 const enc = (text: string) => new TextEncoder().encode(text);
 const file = (path: string, content: string) => {
@@ -102,7 +116,7 @@ describe('cible locale : système de fichiers', () => {
     symlinkSync('/etc/hostname', join(root, 'private/evil'));
     expect(await codeOf(() => target.readPrivate())).toBe('TARGET_DRIFT');
     symlinkSync('/etc/hostname', join(root, '.lockmaster-target.json'));
-    expect(await codeOf(() => target.readState())).toBe('ELOOP');
+    expect(await codeOf(() => target.readState())).toBe('TARGET_DRIFT');
   });
 
   it('prépare une racine existante et refuse une racine absente', async () => {

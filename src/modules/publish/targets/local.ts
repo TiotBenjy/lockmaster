@@ -355,13 +355,10 @@ export class LocalTarget implements PublishTarget {
   }
 
   async readState(): Promise<Uint8Array | null> {
+    const path = join(this.#root, STATE_FILE);
     try {
-      const handle = await open(join(this.#root, STATE_FILE), constants.O_RDONLY | constants.O_NOFOLLOW);
-      try {
-        return new Uint8Array(await handle.readFile());
-      } finally {
-        await handle.close();
-      }
+      if (!(await lstat(path)).isFile()) throw drift(`${STATE_FILE} n'est pas un fichier`);
+      return await readNoFollow(path);
     } catch (error) {
       if (errno(error) === 'ENOENT') return null;
       throw error;

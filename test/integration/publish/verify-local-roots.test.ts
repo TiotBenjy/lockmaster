@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
-import { publishChannel } from '#publish/service.js';
+import { publishChannel, resyncTarget } from '#publish/service.js';
 import { LocalTarget } from '#publish/targets/local.js';
 import { verifyTarget } from '#publish/verify.js';
 import type { TargetProblem } from '#publish/verify.types.js';
@@ -107,5 +107,50 @@ describe('racine servie remplacée', () => {
       { kind: 'unexpected-entry', path: suite },
       { kind: 'private', path: null },
     ]);
+  });
+});
+
+describe('fichier d état et zone privée remplacés', () => {
+  const STATE = '.lockmaster-target.json';
+  const stateProblem = { kind: 'state', path: STATE };
+  const privateProblem = { kind: 'private', path: null };
+  const leak = { kind: 'unexpected-entry', path: 'rpm/fuite' };
+
+  /** Autre écart, qui doit rester signalé. */
+  function plantLeak(): void {
+    mkdirSync(publicPath('rpm'));
+    symlinkSync('../../private/x', publicPath('rpm/fuite'));
+  }
+
+  it('signale un lien à la place du fichier d état, et les autres écarts', async () => {
+    plantLeak();
+    // Même contenu qu'attendu : c'est bien le lien qui est signalé.
+    renameSync(join(root, STATE), join(root, 'copie.json'));
+    symlinkSync('copie.json', join(root, STATE));
+    writeFileSync(join(root, 'private/intrus'), 'x');
+    expect(await problems()).toEqual([stateProblem, leak, privateProblem]);
+  });
+
+  it('signale un dossier à la place du fichier d état, et les autres écarts', async () => {
+    plantLeak();
+    rmSync(join(root, STATE));
+    mkdirSync(join(root, STATE));
+    expect(await problems()).toEqual([stateProblem, leak]);
+  });
+
+  it('signale un lien posé dans private/, et les autres écarts', async () => {
+    plantLeak();
+    writeFileSync(join(root, STATE), '{}');
+    symlinkSync('/etc/hostname', join(root, 'private/fuite'));
+    expect(await problems()).toEqual([stateProblem, leak, privateProblem]);
+  });
+
+  it('est réparé par une resynchronisation', async () => {
+    rmSync(join(root, STATE));
+    symlinkSync('/etc/hostname', join(root, STATE));
+    symlinkSync('/etc/hostname', join(root, 'private/fuite'));
+    expect(await problems()).toEqual([stateProblem, privateProblem]);
+    await resyncTarget(fx.deps([], { targets: [target] }), 'local', fx.repoName, 'stable');
+    expect(await problems()).toEqual([]);
   });
 });
