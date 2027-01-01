@@ -119,6 +119,40 @@ describe('rpmPrimaryXml', () => {
     ]);
   });
 
+  it('écrit chacune des huit listes sous son nom, avec son contenu', () => {
+    const kinds = ['provides', 'requires', 'conflicts', 'obsoletes'] as const;
+    const weakKinds = ['suggests', 'enhances', 'recommends', 'supplements'] as const;
+    const named = (name: string): RpmIndexRelation[] => [{ name }];
+    const relations = {
+      provides: named('p'),
+      requires: named('r'),
+      conflicts: named('c'),
+      obsoletes: named('o'),
+      suggests: named('s'),
+      enhances: named('e'),
+      recommends: named('rec'),
+      supplements: named('sup'),
+    };
+    const xml = text(rpmPrimaryXml([entry({ index: withRelations(relations) })]));
+    const lists = [...xml.matchAll(/<rpm:(\w+)>\n<rpm:entry name="(\w+)"\/>\n<\/rpm:\1>/g)];
+    expect(lists.map(([, kind, name]) => [kind, name])).toEqual(
+      [...kinds, ...weakKinds].map((kind) => [kind, relations[kind][0]?.name]),
+    );
+  });
+
+  it.each([
+    ['lt', 'LT'],
+    ['le', 'LE'],
+    ['eq', 'EQ'],
+    ['ge', 'GE'],
+    ['gt', 'GT'],
+  ] as const)("écrit l'opérateur %s", (operator, flags) => {
+    const index = withRelations({ conflicts: [{ name: 'a', operator, epoch: 3, version: '1', release: '2' }] });
+    expect(text(rpmPrimaryXml([entry({ index })]))).toContain(
+      `<rpm:entry name="a" flags="${flags}" epoch="3" ver="1" rel="2"/>`,
+    );
+  });
+
   it("n'écrit pas une liste de relations vidée par les filtres", () => {
     const index = withRelations({ requires: [{ name: 'rpmlib(X)' }] });
     expect(text(rpmPrimaryXml([entry({ index })]))).not.toContain('rpm:requires');
@@ -211,6 +245,14 @@ describe('déterminisme (propriété)', () => {
   );
   const generateAll = (list: readonly RpmRepodataEntry[]): string[] =>
     [rpmPrimaryXml, rpmFilelistsXml, rpmOtherXml].map((generate) => text(generate(list)));
+
+  it('deux paquets de même version et de contenus différents sont rangés par empreinte', () => {
+    const [first, second] = ['a', 'b'].map((digit) => entry({ digests: { sha256: digit.repeat(64) } }));
+    if (first === undefined || second === undefined) throw new Error('paquets absents');
+    const reference = generateAll([first, second]);
+    expect([...(reference[1] ?? '').matchAll(/pkgid="(.)/g)].map((match) => match[1])).toEqual(['a', 'b']);
+    expect(generateAll([second, first])).toEqual(reference);
+  });
 
   it("l'ordre d'entrée ne change pas un octet, et les versions suivent rpmvercmp", async () => {
     const reference = generateAll(entries);
