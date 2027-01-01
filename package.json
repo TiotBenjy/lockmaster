@@ -62,6 +62,7 @@
   },
   "dependencies": {
     "@fastify/helmet": "13.2.1",
+    "@fastify/rate-limit": "11.3.1",
     "better-sqlite3": "13.2.0",
     "fastify": "5.12.10",
     "kysely": "0.29.10",
