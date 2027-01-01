@@ -91,6 +91,13 @@ export interface ChannelPublisher {
   /** Préfixe (terminé par `/`) des fichiers de paquets du dépôt, tous canaux : rien d'autre n'est ramassé. */
   packagePrefix(repoName: string): string;
 
+  /**
+   * Rend `path` s'il désigne un fichier de paquet de ce dépôt (jamais un dossier, un index ni un chemin sous
+   * `_gen/`), sinon lève PUBLISHED_PATH_INVALID : revalide un chemin lu en base avant une suppression sur les
+   * cibles (retrait, invariant 4). Sans I/O.
+   */
+  assertPackagePath(repoName: string, path: string): string;
+
   /** Index et liste des fichiers de paquets, sans signature ni I/O. */
   buildContent(request: ContentRequest): Promise<GenerationContent>;
 
@@ -106,6 +113,11 @@ export interface ChannelPublisher {
    * Si le format signe le nom du canal, lève aussi quand ce n'est pas celui de `generation` : la clé est
    * commune aux canaux du dépôt, donc une signature valide ne prouve pas le canal. Appelée après la signature,
    * puis avant tout renvoi d'une génération relue en staging.
+   *
+   * Le code distingue, sur un staging intact, une signature refusée (`OPENPGP_*`, `PUBLISH_SIGNATURE_INVALID`,
+   * `APK_KEY_INVALID` : le job est rejoué) de tout autre refus (la génération est reconstruite). La signature se
+   * vérifie donc avant toute autre règle : sinon, avec une horloge fausse, un autre refus ferait reconstruire et
+   * envoyer à toutes les cibles une génération signée à une date fausse.
    */
   verifySignatures(
     files: ReadonlyMap<string, Uint8Array>,

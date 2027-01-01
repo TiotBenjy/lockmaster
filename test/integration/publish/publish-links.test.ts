@@ -253,20 +253,21 @@ describe('bascule partielle', () => {
 });
 
 describe('retour à une génération plus ancienne', () => {
-  it('ne ramasse pas la génération qui vient de basculer, même si de plus récentes sont sur la cible', async () => {
+  it('une resynchronisation ne revient jamais à une génération antérieure à la dernière construite', async () => {
     const kept = deps({ generationsKept: 2 });
     const purge = (number: number) => tx(fx.db, (t) => setGenerationState(t, fx.channel().id, number, 'purged'));
     await fx.addPackage('acme-outil', '1.0-1');
     await publishChannel(kept, fx.repoName, 'stable');
     await publishChannel(kept, fx.repoName, 'stable');
-    // Un retrait de sécurité purge la génération 2, puis la 3 : la 1 redevient la dernière utilisable.
+    // Un retrait de sécurité purge la génération 2, puis la 3 : la 1 est la dernière non purgée, mais la
+    // renvoyer serait un rollback silencieux (SEC-18) ; la resynchronisation demande une reconstruction.
     purge(2);
     await publishChannel(kept, fx.repoName, 'stable');
     purge(3);
-    const outcome = await resyncTarget(kept, 'local', fx.repoName, 'stable');
-    expect(outcome).toEqual({ target: 'local', status: 'active', number: 1 });
-    expect(await servedNumbers()).toEqual([1, 1]);
-    assertAllServed();
+    await expect(resyncTarget(kept, 'local', fx.repoName, 'stable')).rejects.toMatchObject({
+      code: 'PUBLISH_GENERATION_STALE',
+    });
+    expect(await servedNumbers()).toEqual([3, 3]);
   });
 });
 

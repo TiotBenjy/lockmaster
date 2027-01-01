@@ -14,6 +14,8 @@ export type IntegrityRuleId = (typeof INTEGRITY_RULE_IDS)[number];
 export type PolicyDocument = z.infer<typeof policyDocumentSchema>;
 export type PolicyRule = PolicyDocument['rules'][number];
 export type PolicyConditions = PolicyRule['when'];
+/** Conduite d'un dépôt quand le re-matching CVE aggrave le verdict d'un paquet publié (docs/04 §5). */
+export type RematchAction = NonNullable<PolicyDocument['overrides']['repos'][string]['on_rematch']>;
 /** Politique d'un dépôt donné, une fois ses particularités fusionnées sur la politique globale. */
 export interface RepositoryPolicy extends Pick<PolicyDocument, 'defaults' | 'rules' | 'waivers_apply_to' | 'sla'> {
   readonly integrityExceptions: IntegrityExceptions;

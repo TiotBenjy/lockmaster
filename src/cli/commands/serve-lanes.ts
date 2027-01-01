@@ -10,12 +10,12 @@ import type { JobLanes, JobLanesOptions } from './serve-lanes.types.js';
 // canari SEC-14), l'exécuteur de pipeline.run ne prend aucun paquet : ils attendent en file, rien n'est conclu.
 
 export function createJobLanes(options: JobLanesOptions): JobLanes {
-  const { db, clock, logger, main, pipeline, pipelineReady } = options;
+  const { db, clock, logger, main, pipeline, pipelineReady, unlimitedRetryKinds } = options;
   if (PIPELINE_JOB_KIND in main) {
     throw new LockmasterError('JOB_LANE_INVALID', `${PIPELINE_JOB_KIND} a son propre exécuteur`);
   }
   return {
-    jobs: new JobRunner({ db, clock, logger, handlers: main }),
+    jobs: new JobRunner({ db, clock, logger, handlers: main, unlimitedRetryKinds: unlimitedRetryKinds ?? [] }),
     pipelineJobs: new JobRunner({
       db,
       clock,

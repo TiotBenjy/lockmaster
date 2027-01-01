@@ -249,6 +249,7 @@ overrides:                    # politiques par dépôt (fusionnées sur la globa
   #   interne:
   #     allow_maintainer_scripts: true   # écarte maintainer-scripts pour ce seul dépôt (4 yeux, SEC-18)
   #     disabled_rules: [high]           # règles du document global seulement
+  #     on_rematch: retire               # re-matching plus sévère : retrait (§5) ; défaut notify
 ```
 
 Opérateurs `when` (ET logique entre clés, OU dans une liste) : `severity`, `cvss_gte`,
@@ -339,12 +340,60 @@ Job `cve.rematch` (après la mise à jour des bases) : pour chaque paquet `appro
 SBOM stocké (rapide, aucun binaire relu), mise à jour des findings, réévaluation de la politique.
 Si le verdict devient plus sévère :
 - `notify` (défaut) : notification + bannière, le paquet reste publié ;
-- `retire` (option par dépôt) : retrait du canal (nouvelle génération), **suppression immédiate du
+- `retire` (option par dépôt, `overrides.repos.<dépôt>.on_rematch` de la politique, lue par
+  `rematchActionForRepository`) : retrait du canal (nouvelle génération), **suppression immédiate du
   fichier sur toutes les cibles** de publication, générations et snapshots qui le contenaient marqués
   `purged` (ADR-0003), puis `pending_review`.
 Un malware détecté après coup (nouvelle signature ClamAV) mène toujours au retrait et à l'état `rejected`
 (cause `malware`), jamais à `pending_review` : ce rejet ne se lève pas.
 Un rapport « nouveaux CVE dans le catalogue publié » est disponible dans l'UI et par e-mail.
+
+L'option est portée par la politique plutôt que par une colonne du dépôt : elle est validée par zod avec le
+document, versionnée et auditée avec lui, et revenir de `retire` à `notify` est une modification de la
+politique (4 yeux, SEC-18). Elle ne se donne que dépôt par dépôt ; une clé `on_rematch` au niveau global
+est refusée.
+
+Retrait (`src/modules/publish/retire.ts`, `retirePackage`), appelé dans la transaction de l'appelant
+(`cve.rematch` avec la décision de politique aggravée, ou l'analyse qui trouve un malware) :
+- l'état change d'abord, par la transition `rematch_retire` (décision de politique `review` ou `block`
+  obligatoire) ou `malware_found` (aussi depuis `pending_review`, §1). Le paquet n'étant plus
+  `approved`, aucune génération nouvelle ne le contient ;
+- dans la même transaction : retrait de tous les canaux (`channel_entry`), générations de ses canaux qui
+  publiaient son contenu marquées `purged` (un snapshot qui en épingle une est purgé avec elle), publication
+  de chaque canal touché mise en file (job `publish`, un seul écrivain par canal), job `publish.retire` mis
+  en file, et audit `pkg.retire` (cause, états, canaux, générations purgées) après le `pkg.state` de la
+  transition ;
+- un paquet déjà retiré pour la même cause (état d'arrivée, hors de tout canal, publié auparavant) rend
+  `already_retired` sans rien écrire, sinon une transition interdite lève `PKG_STATE_CONFLICT` : un paquet
+  qui n'a jamais été `approved` n'est pas « retiré ».
+
+Le job `publish.retire` (`retire-job.ts`, dédoublonné par paquet, mis en file à chaque retrait) attend la
+fin de toute publication en cours des canaux du dépôt (verrou de canal). Il relit alors les générations qui
+publient le contenu, purge avec audit (`publish.generation.purge`, raison `retire`) celles qu'une
+publication en vol aurait enregistrées et republie leur canal, supprime le staging des générations purgées
+qu'aucune cible n'active plus (la vérification relit celui d'une génération active ; il part à une
+publication suivante du canal), puis, cible par cible sous son verrou, supprime les fichiers publiés du
+paquet et les oublie (`target_file`), avec l'audit `publish.target.retire`. Seuls sont supprimés des chemins
+que `generation_entry` associe au contenu dans les canaux du dépôt du paquet (plusieurs par contenu selon le
+format : un par canal et par architecture), revalidés par `assertPackagePath` du publieur du format
+(APT : `apt/<dépôt>/pool/.../*.deb`). Sur chaque cible, `target_file` fait foi : un chemin que la cible a
+reçu depuis pour un autre contenu (job rejoué après une republication au même chemin) est laissé ; un
+chemin qu'elle ne connaît pas est supprimé quand même (fail closed).
+Il n'attend pas la nouvelle génération : la précédente, encore servie, n'a plus de fichier à livrer. Une
+cible en échec n'arrête pas les autres ; l'échec est audité (`publish.retire.failed`), journalisé (`event`
+`publish.retire.target_failed`) et lève `RETIRE_TARGET_FAILED`, et la file rejoue le job sans jamais
+l'abandonner (`unlimitedRetryKinds`). Un paquet redevenu `approved` entre-temps n'est plus touché.
+
+Le retrait ne prend aucun verrou de publication : une publication en vol relit donc la base
+(`retire-guards.ts`). L'enregistrement d'une génération est refusé si l'un de ses paquets n'est plus
+`approved` dans le canal (`PUBLISH_CONTENT_CHANGED`, qui termine le job de publication sans rejeu, avec
+l'`event` `publish.content_changed` : le retrait a déjà mis en file la publication du canal) ; l'envoi et chaque bascule sont refusés vers une
+génération purgée (`PUBLISH_GENERATION_PURGED`) ; une resynchronisation ne renvoie que la dernière génération
+construite du canal, sinon `PUBLISH_GENERATION_STALE` et une nouvelle publication est mise en file (jamais
+de retour silencieux à une génération plus ancienne). Un retrait entre deux bascules de la même génération
+est couvert par le job `publish.retire` et par la publication mise en file. Au ramassage, une génération
+purgée ne retient plus que les fichiers de ses paquets encore `approved` : le fichier du paquet retiré est
+libéré, ceux des paquets sains restent, et un snapshot garde les siens.
 
 ## 6. Mises à jour des bases
 

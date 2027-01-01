@@ -41,6 +41,22 @@ export function assertPublishedPath(path: string): string {
   return path;
 }
 
+/**
+ * Valide le chemin d'un fichier de paquet du pool APT du dépôt `repoName` : `apt/<dépôt>/pool/.../*.deb`,
+ * jamais un dossier ni un fichier d'un autre dépôt (une suppression sur une cible est récursive). RPM et
+ * APK n'ont pas de dossier pool/ : leurs formes seront ajoutées avec leur publication (M5).
+ */
+export function assertPoolPackagePath(repoName: string, path: string): string {
+  assertPublishedPath(path);
+  const segments = path.split('/');
+  // apt, dépôt, pool, composant, préfixe, source, fichier (docs/03 §2.2) : au moins un dossier sous pool/.
+  const isUnderPool =
+    segments.length >= 5 && segments[0] === 'apt' && segments[1] === repoName && segments[2] === 'pool';
+  if (!isUnderPool) throw invalidPath(`hors du pool APT du dépôt ${repoName}`);
+  if (!path.endsWith('.deb')) throw invalidPath("n'est pas un fichier de paquet");
+  return path;
+}
+
 export interface DebPoolEntry {
   component: string;
   source: string;

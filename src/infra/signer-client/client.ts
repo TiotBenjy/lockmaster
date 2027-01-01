@@ -10,9 +10,12 @@ import {
   type GenerateKeyRequest,
   generatedKeySchema,
   logSchema,
+  MAX_SIGNED_CONTENT_BYTES,
   type PublicSigningKey,
   parseResponse,
   publicKeySchema,
+  rpmHeaderSignatureSchema,
+  rpmRepomdSignatureSchema,
   type SignerResponse,
   type SignRequest,
   statusSchema,
@@ -40,6 +43,8 @@ export type CheckpointSignature = z.infer<typeof checkpointSignatureSchema>;
 type AptReleaseContext = Extract<SignRequest, { kind: 'apt-release' }>['context'];
 type Checkpoint = Extract<SignRequest, { kind: 'audit-checkpoint' }>['checkpoint'];
 type ApkIndexContext = Extract<SignRequest, { kind: 'apk-index' }>['context'];
+type RpmRepomdContext = Extract<SignRequest, { kind: 'rpm-repomd' }>['context'];
+type RpmHeaderContext = Extract<SignRequest, { kind: 'rpm-header' }>['context'];
 
 export interface SignerClient {
   /** Signe un Release (InRelease et Release.gpg) ; le signataire en contrôle le contenu (ADR-0009). */
@@ -47,6 +52,13 @@ export interface SignerClient {
   signAuditCheckpoint(keyId: string, checkpoint: Checkpoint): Promise<CheckpointSignature>;
   /** Signature RSA du flux gzip n°2 d'APKINDEX.tar.gz (contenu de `.SIGN.RSA256.<clé>`). */
   signApkIndex(keyId: string, member: Uint8Array, context: ApkIndexContext): Promise<Buffer>;
+  /** Signature détachée en armure de repomd.xml (contenu de `repomd.xml.asc`). */
+  signRpmRepomd(keyId: string, content: string, context: RpmRepomdContext): Promise<string>;
+  /**
+   * Signature OpenPGP binaire d'un en-tête principal de RPM, magie comprise (valeur de `RSAHEADER`).
+   * Au-delà de MAX_SIGNED_CONTENT_BYTES : SIGNER_CONTENT_TOO_LARGE, sans demande envoyée.
+   */
+  signRpmHeader(keyId: string, header: Uint8Array, context: RpmHeaderContext): Promise<Buffer>;
   ping(): Promise<boolean>;
   status(): Promise<SignerStatus>;
   listKeys(): Promise<PublicSigningKey[]>;
@@ -141,6 +153,18 @@ export function createSignerClient(options: SignerClientOptions): SignerClient {
         apkSignatureSchema,
       );
       return Buffer.from(result.signature, 'base64');
+    },
+    signRpmRepomd: async (keyId, content, context) => {
+      const request = { op: 'sign', keyId, kind: 'rpm-repomd', content, context };
+      return (await call(options, request, rpmRepomdSignatureSchema)).signature;
+    },
+    signRpmHeader: async (keyId, header, context) => {
+      if (header.length > MAX_SIGNED_CONTENT_BYTES) {
+        throw new LockmasterError('SIGNER_CONTENT_TOO_LARGE', 'en-tête RPM trop grand pour être signé (11,25 Mio)');
+      }
+      const content = Buffer.from(header).toString('base64');
+      const request = { op: 'sign', keyId, kind: 'rpm-header', content, context };
+      return Buffer.from((await call(options, request, rpmHeaderSignatureSchema)).signature, 'base64');
     },
   };
 }

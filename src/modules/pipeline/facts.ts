@@ -10,6 +10,7 @@ import {
 import { getSetting } from '#db/repos/settings.js';
 import { controlValue, declaresEssential } from '#domain/control-fields.js';
 import { LockmasterError } from '#domain/errors.js';
+import { compileNamePatterns } from '#domain/name-patterns.js';
 import type { ParsedPackage } from '#domain/package.js';
 import type { PackageFacts } from '#domain/policy.types.js';
 import { nameAllowed } from '#domain/signing-key.js';
@@ -60,8 +61,9 @@ function shadowedNames(db: Db, subject: FactsSubject): string[] {
   const targets = targetedNames(subject.parsed);
   const ownership = otherRepositoriesOwnership(db, subject.repo.id);
   const protectedNames = upstreamNamesAmong(db, subject.repo.distro, targets);
+  const matchesOwnedPattern = compileNamePatterns(ownership.patterns);
   const isShadowed = (name: string) =>
-    protectedNames.has(name) || ownership.names.has(name) || nameAllowed(name, ownership.patterns);
+    protectedNames.has(name) || ownership.names.has(name) || matchesOwnedPattern(name);
   return targets.filter(isShadowed);
 }
 

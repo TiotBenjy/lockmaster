@@ -176,7 +176,7 @@ async function readVerificationKeys(armoredKeys: string): Promise<openpgp.Key[]>
   }
 }
 
-async function signWith(sign: () => Promise<string>): Promise<string> {
+async function signWith<T>(sign: () => Promise<T>): Promise<T> {
   try {
     return await sign();
   } catch {
@@ -196,6 +196,16 @@ export async function detachSign(privateKey: string, data: Uint8Array, date: Dat
   const signingKeys = await readSigningKey(privateKey);
   const message = await openpgp.createMessage({ binary: data });
   return signWith(() => openpgp.sign({ message, signingKeys, date, detached: true, format: 'armored' }));
+}
+
+/**
+ * Signature détachée binaire, sans armure : un seul paquet de signature v4, la forme attendue dans l'en-tête
+ * de signature d'un RPM (RSAHEADER, docs/03 §3.4).
+ */
+export async function detachSignBinary(privateKey: string, data: Uint8Array, date: Date): Promise<Uint8Array> {
+  const signingKeys = await readSigningKey(privateKey);
+  const message = await openpgp.createMessage({ binary: data });
+  return signWith(() => openpgp.sign({ message, signingKeys, date, detached: true, format: 'binary' }));
 }
 
 type Verification = Awaited<ReturnType<typeof openpgp.verify>>;

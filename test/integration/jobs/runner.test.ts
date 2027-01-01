@@ -79,6 +79,30 @@ describe('file de jobs', () => {
     expect(job).toMatchObject({ state: 'failed', attempts: 3, error: 'JOB_FAILED' });
   });
 
+  it("n'abandonne jamais un type déclaré sans plafond : il reste en file au-delà du maximum", async () => {
+    enqueue('a', 'publish.retire');
+    const handlers = {
+      'publish.retire': async () => {
+        throw new LockmasterError('RETIRE_TARGET_FAILED', 'cible injoignable');
+      },
+    };
+    const failing = new JobRunner({
+      db,
+      clock,
+      logger,
+      handlers,
+      maxAttempts: 2,
+      unlimitedRetryKinds: ['publish.retire'],
+    });
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      await failing.drain();
+      now += 60 * 60_000;
+    }
+    const job = listJobs(db, 'publish.retire')[0];
+    expect(job).toMatchObject({ state: 'queued', attempts: 4, error: 'RETIRE_TARGET_FAILED' });
+    expect(job?.runAfter).toBe(now - 60 * 60_000 + retryDelay(4));
+  });
+
   it("garde le code d'une LockmasterError et refuse un type de job sans gestionnaire", async () => {
     enqueue('a');
     await runner({

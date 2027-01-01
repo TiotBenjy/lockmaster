@@ -4,7 +4,7 @@ L'application et le service de signature tournent sous **deux comptes Linux dist
 son Podman rootless. Ils ne partagent qu'un dossier hôte contenant le socket de signature.
 
 ```
-compte lockmaster          : lockmaster.container, clamav.container, repo.container, lockmaster.network, *.volume
+compte lockmaster          : lockmaster.container, clamav.container, clamav-update.container, repo.container, lockmaster.network, clamav-update.network, *.volume
 compte lockmaster-signer   : lockmaster-signer.container, lockmaster-signer-keys.volume
 partagé               : /run/lockmaster-sign/sign.sock (groupe hôte lockmaster-sign)
 ```
@@ -41,7 +41,7 @@ sudo -u lockmaster-signer sh -c 'podman run --rm --network none ghcr.io/tiotbenj
 # Application
 sudo -u lockmaster mkdir -p ~lockmaster/.config/containers/systemd
 sudo install -o lockmaster -m 0644 lockmaster/* ~lockmaster/.config/containers/systemd/
-sudo install -o lockmaster -m 0644 ../clamav/clamd.conf ~lockmaster/.config/containers/systemd/clamd.conf
+sudo install -o lockmaster -m 0644 ../clamav/clamd.conf ../clamav/freshclam.conf ~lockmaster/.config/containers/systemd/
 sudo -u lockmaster sh -c 'podman run --rm --network none ghcr.io/tiotbenjy/lockmaster:1 keys gen-master | podman secret create lockmaster-master-key -'
 
 # Initialisation (signataire d'abord), puis démarrage
@@ -64,7 +64,7 @@ sudo -u lockmaster podman run --rm --network none --userns keep-id:uid=10001,gid
   -e LOCKMASTER__SECURITY__MASTER_KEY_FILE=/run/secrets/master_key \
   ghcr.io/tiotbenjy/lockmaster:1 init --non-interactive --admin-password-file /run/secrets/admin_password
 sudo -u lockmaster podman secret rm lockmaster-admin-password
-sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --user start lockmaster clamav repo
+sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --user start lockmaster clamav repo   # clamav lance clamav-update avant lui
 ```
 
 ## Ce que chaque compte peut faire
@@ -74,7 +74,15 @@ sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --use
 | Réseau | oui (admin, amont, cibles) | **aucun** (`Network=none`) |
 | Clés de signature privées | **non** | oui (volume + secret propres) |
 | Socket `/run/lockmaster-sign/sign.sock` | se connecte (groupe `lockmaster-sign`) | l'écoute |
-| Évasion de son conteneur | donne le compte hôte `lockmaster`, qui ne peut pas lire les fichiers ni le stockage Podman de `lockmaster-signer` | - |
+| Évasion de son conteneur | donne le compte hôte `lockmaster` (application seulement : clamd, freshclam et nginx tournent sous des subuid), qui ne peut pas lire les fichiers ni le stockage Podman de `lockmaster-signer` | - |
+
+Certificat du serveur de dépôt : `%h/nginx/tls/repo.key` est lu par nginx, qui n'est pas le compte hôte (subuid).
+De préférence, la donner au seul UID de nginx, en **0400** :
+`sudo -u lockmaster podman unshare chown 102 ~lockmaster/nginx/tls/repo.key && sudo -u lockmaster chmod 0400 ~lockmaster/nginx/tls/repo.key`
+(UID 101 du conteneur). À défaut, 0640 au groupe `lockmaster` (nginx la lit par le groupe projeté) :
+`chgrp lockmaster ~lockmaster/nginx/tls/repo.key && chmod 0640 ~lockmaster/nginx/tls/repo.key` ; ce groupe est aussi
+projeté à clamd, qui pourrait donc la lire après une évasion. Jamais `chmod 0644` : la clé serait lisible par tous les
+comptes de l'hôte.
 
 Le port 443 n'est pas accessible à un compte non privilégié : `repo.container` publie 8443/8081
 (8080 est pris par l'application sur 127.0.0.1) ;

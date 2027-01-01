@@ -182,3 +182,70 @@ export function describePublishTargetContract(make: () => Promise<PublishTarget>
     });
   });
 }
+
+/** Cible sur laquelle un tiers a écrit, hors de l'application. */
+export interface TamperedTarget {
+  target: PublishTarget;
+  /** Remplace `.lockmaster-target.json` par un lien. */
+  linkState(): void;
+  /** Pose un lien dans private/. */
+  linkInPrivate(): void;
+  /**
+   * Remplace private/<name> par un lien vers un dossier d'un tiers, hors de la cible, qui contient le marqueur
+   * `prive` et le htpasswd `prive.htpasswd`.
+   */
+  linkPrivateDirectory(name: 'public-repos' | 'htpasswd'): void;
+  /** Fichiers du dossier du tiers et leur contenu. */
+  outsideFiles(): Record<string, string>;
+}
+
+/**
+ * Dérive lisible : un lien à la place du fichier d'état ou dans private/ lève TARGET_DRIFT (la vérification
+ * le signale et poursuit, au lieu de déclarer la cible illisible), et l'écriture suivante le remplace.
+ */
+export function describePublishTargetDriftContract(make: () => TamperedTarget): void {
+  describe('contrat PublishTarget : dérive', () => {
+    it("signale un état devenu un lien (TARGET_DRIFT) et le remplace à l'écriture", async () => {
+      const { target, linkState } = make();
+      await target.prepare();
+      await target.writeState(enc('{"v":1}'));
+      linkState();
+      expect(await codeOf(() => target.readState())).toBe('TARGET_DRIFT');
+      await target.writeState(enc('{"v":2}'));
+      expect(dec(await target.readState())).toBe('{"v":2}');
+    });
+
+    it("signale un lien posé dans private/ (TARGET_DRIFT) et le retire à l'écriture", async () => {
+      const { target, linkInPrivate } = make();
+      await target.prepare();
+      const files = new Map([['public-repos/debian', enc('')]]);
+      await target.writePrivate(files);
+      linkInPrivate();
+      expect(await codeOf(() => target.readPrivate())).toBe('TARGET_DRIFT');
+      await target.writePrivate(files);
+      expect([...(await target.readPrivate()).keys()]).toEqual(['public-repos/debian']);
+    });
+
+    // Un lien à la place de public-repos/ ouvre un dépôt privé si son dossier contient le marqueur : le lien
+    // disparaît avant toute écriture, et rien n'est écrit ni supprimé à travers lui.
+    it.each(['public-repos', 'htpasswd'] as const)(
+      'remplace private/%s devenu un lien, sans le suivre',
+      async (name) => {
+        const { target, linkPrivateDirectory, outsideFiles } = make();
+        await target.prepare();
+        const files = new Map([
+          ['public-repos/debian', enc('')],
+          ['htpasswd/prive.htpasswd', enc('ci:$6$attendu\n')],
+        ]);
+        await target.writePrivate(files);
+        linkPrivateDirectory(name);
+        const before = outsideFiles();
+        expect(Object.keys(before).sort()).toEqual(['prive', 'prive.htpasswd']);
+        expect(await codeOf(() => target.readPrivate())).toBe('TARGET_DRIFT');
+        await target.writePrivate(files);
+        expect(await target.readPrivate()).toEqual(files);
+        expect(outsideFiles()).toEqual(before);
+      },
+    );
+  });
+}

@@ -52,6 +52,28 @@ describe('exécuteurs de serve', () => {
     await Promise.all([lanes.jobs.stop(), lanes.pipelineJobs.stop()]);
   });
 
+  it('l exécuteur principal rejoue sans plafond les types déclarés comme tels', async () => {
+    const lanes = createJobLanes({
+      db,
+      clock,
+      logger,
+      main: {
+        'publish.retire': async () => {
+          throw new Error('cible injoignable');
+        },
+      },
+      pipeline: async () => {},
+      pipelineReady: () => true,
+      unlimitedRetryKinds: ['publish.retire'],
+    });
+    enqueue('retrait', 'publish.retire');
+    tx(db, (t) => t.prepare("UPDATE job SET attempts = 99 WHERE id = 'retrait'").run());
+
+    await lanes.jobs.drain();
+
+    expect(listJobs(db, 'publish.retire')[0]).toMatchObject({ state: 'queued', attempts: 100 });
+  });
+
   it('l exécuteur de pipeline.run ne prend aucun paquet tant que l antivirus n est pas prêt (SEC-14)', async () => {
     let ready = false;
     const analysed: string[] = [];
