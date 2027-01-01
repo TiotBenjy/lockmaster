@@ -249,6 +249,34 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
    seul interpréteur (`%post -p`) : `%pretrans`, `%pre`, `%post`, `%preun`, `%postun`, `%posttrans`,
    `%preuntrans`, `%postuntrans`, `%verifyscript`, déclencheurs (`%triggers`, `%filetriggers`,
    `%transfiletriggers`).
+7. Corpus réel, relevé le 2027-01-01 : en-têtes (lead, signature et en-tête principal, lus par plage
+   d'octets grâce au `header-range` de `primary.xml`) de **tous** les paquets x86_64, i686 et noarch de
+   BaseOS, AppStream, CRB et extras, plus 4000 paquets tirés au hasard dans EPEL pour chaque version. Le
+   payload n'a pas été téléchargé : son empreinte et sa décompression ne sont pas couvertes par ce relevé.
+
+   | Dépôt | Paquets | UTF-8 invalide | Table de traductions | Nom de fichier | Trop grand |
+   |---|---|---|---|---|---|
+   | Rocky 9 | 12 542 | 0 | 42 | 1 | 1 |
+   | Rocky 10 | 8 924 | 0 | 34 | 1 | 0 |
+   | EPEL 9 (échantillon) | 4 000 | 0 | 6 | 0 | 0 |
+   | EPEL 10 (échantillon) | 4 000 | 0 | 6 | 0 | 0 |
+
+   L'UTF-8 strict ne refuse aucun paquet, tous tags chaîne confondus (changelogs compris) : il reste tel
+   quel. Les autres refus :
+   - **table de traductions** (`HEADERI18NTABLE` à plusieurs locales, `FORMAT_INVALID`) : refus à tort.
+     `ant*`, `autofs`, `ibus-table-chinese*`, `php-pecl-zip`, `usb_modeswitch*`, `libEMF*`... portent une
+     traduction de `SUMMARY` (1004) ou de `DESCRIPTION` (1005) ; `GROUP` (1016) n'en a jamais. La première
+     locale est `C` dans les 88 cas. Proposition, non appliquée : admettre plusieurs locales si la première
+     est `C` et si seuls ces trois tags ont plusieurs éléments (au plus un par locale), et ne lire que le
+     premier, celui que lit createrepo_c sous la locale `C`. L'identité, les relations et les scriptlets
+     restent au type exact, donc identiques quelle que soit la locale du client ;
+   - **nom de fichier vide** (`FORMAT_INVALID`) : refus à tort de `filesystem`, qui possède `/` (dossier
+     `/`, nom de base vide). Proposition, non appliquée : admettre un nom vide pour le seul dossier `/` ;
+   - **paquet de plus de 2 Gio** (`FORMAT_LIMIT_EXCEEDED`) : `dotnet-sdk-6.0-source-built-artifacts`,
+     refus voulu (`maxPackageBytes`, réglable par `http.max_upload_bytes`).
+
+   `test/e2e/formats/rpm-corpus.test.ts` garde un échantillon stable d'une trentaine de paquets à risque
+   par version, refus connus compris.
 
 ### 3.2 Arborescence publiée
 
