@@ -1,5 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { declaresEssential } from '#domain/control-fields.js';
 import { LockmasterError } from '#domain/errors.js';
 import { evaluate } from '#domain/policy.js';
 import type { PackageFacts, PolicyDocument, PolicyRule, PolicyVerdict, PolicyWaiver } from '#domain/policy.types.js';
@@ -123,6 +124,16 @@ describe('SEC-02 : règles d intégrité de la flotte non désactivables', () =>
       }),
       RUNS,
     );
+  });
+
+  it('Essential et Protected sont lus sans casse, comme dpkg, et mènent au moins en revue', () => {
+    const variants = [{ Essential: 'yes' }, { ESSENTIAL: 'yes' }, { essential: 'Yes' }, { protected: 'yes' }];
+    for (const control of variants) {
+      expect(declaresEssential(control)).toBe(true);
+      const pkg = facts({ essential: declaresEssential(control) });
+      expect(rank(evaluate(DEFAULT_POLICY, [], pkg, [], NOW).verdict)).toBeGreaterThanOrEqual(rank('review'));
+    }
+    expect(declaresEssential({ Essential: 'no', Protected: 'no' })).toBe(false);
   });
 
   it('un paquet d une distribution en fin de vie (ou inconnue) va au moins en revue, quelle que soit l origine', () => {

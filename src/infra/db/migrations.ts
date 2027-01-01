@@ -3,6 +3,8 @@ import type { Db } from './connection.js';
 import init from './migrations/0001_init.sql';
 import auditChain from './migrations/0002_audit_chain.sql';
 import packageState from './migrations/0003_package_state.sql';
+import findingKevUnknown from './migrations/0004_finding_kev_unknown.sql';
+import repositoryApkSignMode from './migrations/0005_repository_apk_sign_mode.sql';
 
 // Migrations de la base de l'application, embarquées dans le bundle (ADR-0002). Une migration
 // fusionnée n'est jamais modifiée : son empreinte est vérifiée à chaque ouverture.
@@ -11,6 +13,8 @@ export const APP_MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'init', sql: init },
   { version: 2, name: 'audit_chain', sql: auditChain },
   { version: 3, name: 'package_state', sql: packageState },
+  { version: 4, name: 'finding_kev_unknown', sql: findingKevUnknown },
+  { version: 5, name: 'repository_apk_sign_mode', sql: repositoryApkSignMode },
 ];
 
 /** Applique les migrations en attente ; rend leurs noms. */

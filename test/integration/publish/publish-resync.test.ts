@@ -140,6 +140,31 @@ describe('génération relue en staging (G3)', () => {
   });
 });
 
+describe('staging corrompu à la resynchronisation', () => {
+  it.each(['InRelease', 'Release.gpg', 'main/binary-amd64/Packages', 'main/binary-amd64/Packages.gz'])(
+    'met en file une nouvelle publication au lieu d échouer sans fin (%s)',
+    async (file) => {
+      await fx.addPackage('acme-outil', '1.0-1');
+      const broken = new MemoryTarget('panne');
+      broken.failNext = 'prepare';
+      const deps = fx.deps([broken]);
+      await publishChannel(deps, fx.repoName, 'stable');
+      writeFileSync(join(fx.stagingDir, `apt/${fx.repoName}/_gen/stable/000001/${file}`), 'corrompu');
+
+      const payload = { target: 'panne', repo: fx.repoName, channel: 'stable' };
+      await resyncJobHandler(deps, ids)(job(RESYNC_JOB_KIND, payload), new AbortController().signal);
+      expect(broken.public.has(inRelease(1))).toBe(false);
+      expect(listJobs(fx.db, 'publish').map((queued) => queued.payload)).toEqual([
+        { repo: fx.repoName, channel: 'stable' },
+      ]);
+
+      // La publication mise en file construit une génération neuve, sans relire celle qui est corrompue.
+      const rebuilt = await publishChannel(deps, fx.repoName, 'stable');
+      expect(rebuilt.targets).toEqual([{ target: 'panne', status: 'active', number: 2 }]);
+    },
+  );
+});
+
 describe('clé du dépôt à la resynchronisation', () => {
   it("ne renvoie pas une génération signée par une clé qui n'est plus active : met en file une publication", async () => {
     await fx.addPackage('acme-outil', '1.0-1');

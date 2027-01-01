@@ -18,7 +18,7 @@ Network=lockmaster-egress.network
 PublishPort=127.0.0.1:8080:8080
 Volume=lockmaster-data.volume:/var/lib/lockmaster
 Volume=repo-public.volume:/srv/lockmaster-repo
-Volume=clamav-sock.volume:/run/clamav
+Volume=clamav-sock.volume:/run/clamav:z
 Volume=/run/lockmaster-sign:/run/lockmaster-sign
 # z : label SELinux partagé, sans quoi le conteneur ne lit pas un fichier du home (RHEL/Fedora).
 Volume=%h/lockmaster.toml:/etc/lockmaster/lockmaster.toml:ro,z
