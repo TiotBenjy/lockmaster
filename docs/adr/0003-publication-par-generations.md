@@ -116,6 +116,10 @@ l'état de la génération servie : elle est journalisée et le ramassage repren
 - **Retrait de sécurité** (malware découvert après coup, CVE avec option `retire`) : nouvelle
   génération sans le paquet, **suppression immédiate du fichier** sur toutes les cibles, et les
   générations/snapshots qui le référençaient sont marqués `purged` (plus de rollback vers elles).
+  Précision du 2027-01-01 : l'état change et les générations sont purgées dans une transaction, puis la
+  nouvelle génération (job `publish`) et la suppression sur les cibles (job `publish.retire`, rejoué tant
+  qu'une cible échoue) suivent par la file ; la suppression n'attend pas la nouvelle génération. Détail :
+  `docs/04` §5.
 
 ## Conséquences
 

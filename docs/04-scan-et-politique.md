@@ -296,6 +296,35 @@ Un malware détecté après coup (nouvelle signature ClamAV) mène toujours au r
 (cause `malware`), jamais à `pending_review` : ce rejet ne se lève pas.
 Un rapport « nouveaux CVE dans le catalogue publié » est disponible dans l'UI et par e-mail.
 
+L'option est portée par la politique plutôt que par une colonne du dépôt : elle est validée par zod avec le
+document, versionnée et auditée avec lui, et revenir de `retire` à `notify` est une modification de la
+politique (4 yeux, SEC-18). Elle ne se donne que dépôt par dépôt ; une clé `on_rematch` au niveau global
+est refusée.
+
+Retrait (`src/modules/publish/retire.ts`, `retirePackage`), appelé dans la transaction de l'appelant
+(`cve.rematch` avec la décision de politique aggravée, ou l'analyse qui trouve un malware) :
+- l'état change d'abord, par la transition `rematch_retire` (décision de politique `review` ou `block`
+  obligatoire) ou `malware_found` (aussi depuis `pending_review`, §1). Le paquet n'étant plus
+  `approved`, aucune génération nouvelle ne le contient ;
+- dans la même transaction : retrait de tous les canaux (`channel_entry`), générations de ses canaux qui
+  publiaient son contenu marquées `purged` (un snapshot qui en épingle une est purgé avec elle), publication
+  de chaque canal touché mise en file (job `publish`, un seul écrivain par canal), job `publish.retire` mis
+  en file, et audit `pkg.retire` (cause, états, canaux, générations purgées) après le `pkg.state` de la
+  transition ;
+- un paquet déjà retiré pour la même cause (état d'arrivée, hors de tout canal, publié auparavant) rend
+  `already_retired` sans rien écrire, sinon une transition interdite lève `PKG_STATE_CONFLICT` : un paquet
+  qui n'a jamais été `approved` n'est pas « retiré ».
+
+Le job `publish.retire` (`retire-job.ts`, dédoublonné par paquet) attend la fin de toute publication en
+cours des canaux concernés (verrou du canal), puis, cible par cible sous son verrou, supprime les fichiers
+publiés du paquet (chemins revalidés par `src/infra/storage/paths.ts`, fichiers de paquet seulement :
+`RETIRE_PATH_REFUSED` sinon) et les oublie (`target_file`), avec l'audit `publish.target.retire`. Il
+n'attend pas la nouvelle génération : la précédente, encore servie, n'a plus de fichier à livrer. Une cible
+en échec n'arrête pas les autres ; l'échec est audité (`publish.retire.failed`), journalisé (`event`
+`publish.retire.target_failed`) et lève `RETIRE_TARGET_FAILED`, et la file rejoue le job (suppression
+idempotente). Un paquet redevenu `approved` entre-temps (décision humaine) n'est plus touché. En secours,
+le ramassage ordinaire supprime aussi tout fichier qu'aucune génération non purgée ne référence.
+
 ## 6. Mises à jour des bases
 
 Job `feeds.refresh` planifié chaque jour à `[feeds] refresh_at` (défaut 03:00, heure locale), et mis en
