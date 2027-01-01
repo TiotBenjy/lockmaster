@@ -247,7 +247,8 @@ met en file le job `package.resign` dans la même transaction (clé de déduplic
    principal.
 4. Une seule transaction enregistre l'artefact (`artifact.derived_from` = original), en fait le contenu du paquet,
    l'ajoute au canal et met la publication en file (audit `pkg.resign`). Elle relit l'état du paquet, la clé du dépôt
-   et les aggravations : rien de changé entre-temps n'est ignoré.
+   et les aggravations : rien de changé entre-temps n'est ignoré. Elle contrôle aussi les budgets du canal (§3.1) : s'il est
+   plein, le paquet retourne en revue (audit `resign: channel_full`, journal `resign.channel_full`).
 
 - **Exécuteur** : celui de `pipeline.run`, dont le job partage les workers et l'antivirus. Il ne prend aucun job tant que
   l'antivirus n'est pas prêt, et traite un job à la fois : une longue analyse retarde une re-signature, et
@@ -459,16 +460,21 @@ Un coût non enregistré, un coût ou un total qui n'est pas un entier sûr, pos
 (`INDEX_COST_UNKNOWN`), jamais un coût nul. Un paquet de coût nul passe même
 dans un canal déjà plein : il n'aggrave rien.
 
-Le calcul et le contrôle existent ; leur appel à l'admission attend la table qui enregistre ces coûts. Comportement
-prévu : le paquet qui ferait déborder un budget n'est ni rejeté ni perdu. Une décision `allow` ou `warn` devient une
-mise en revue, et une approbation humaine est refusée par `CHANNEL_BUDGET_EXCEEDED`, qui nomme le canal,
-l'architecture, le total et la limite : le paquet reste `pending_review`. L'opérateur retire d'autres paquets du canal,
-puis approuve de nouveau, sans renvoyer le fichier.
+Le paquet qui ferait déborder un budget n'est ni rejeté ni perdu (`channel-budget.ts`). Une décision `allow` ou `warn`
+devient une mise en revue, sous l'identifiant de règle réservé `channel-budget` ; une approbation humaine est refusée
+par `CHANNEL_BUDGET_EXCEEDED`. Le motif nomme le canal, l'architecture, le total et la limite, et le paquet reste
+`pending_review`. L'opérateur retire d'autres paquets du canal, puis approuve de nouveau, sans renvoyer le fichier.
 
-Règles que cet appel doit tenir :
+Les coûts d'un paquet s'enregistrent avec la décision du pipeline (`package_index_cost`, `docs/05`). L'admission et le
+retrait suivent les règles ci-dessous. La promotion, le retour arrière et l'ajout d'une architecture devront les tenir
+quand ils existeront :
 
 - **Une seule transaction.** Le total du canal est lu dans la transaction qui y fait entrer le paquet. Lu avant, deux
   entrées simultanées tiendraient chacune dans le budget et le dépasseraient ensemble.
+- **RPM à re-signer.** Il n'entre au canal qu'à la fin de sa re-signature (§2.5), donc deux contrôles. À l'approbation,
+  le total compte aussi les paquets approuvés qui attendent leur re-signature. À l'entrée, il ne compte que les paquets
+  du canal : un paquet qui n'y tient plus retourne en revue. Le coût compté reste celui du fichier reçu : la
+  re-signature ne change dans l'index que des nombres (taille, place de l'en-tête), soit quelques octets.
 - **Promotion.** Même contrôle qu'à l'admission, sur le canal d'arrivée : il a ses propres voisins. Un refus laisse le
   paquet dans son canal de départ. Une promotion par lot se juge sur l'ensemble du lot, et entre en entier ou pas du
   tout.
@@ -480,13 +486,17 @@ Règles que cet appel doit tenir :
 - **Retrait.** Ni un retrait ni la publication qui le suit ne lisent un budget ou un coût : un canal trop plein, ou un
   coût inconnu, ne garde jamais en service un paquet dangereux.
 - **Nom déjà compté.** Pour un budget en noms distincts, une nouvelle version d'un nom déjà compté dans l'index n'ajoute
-  rien et passe, même si le canal dépasse déjà la limite : ce peut être un correctif. `findBudgetOverrun` la refuse
-  encore dans ce dernier cas, car `usage` exclut le nom du total sans dire s'il y était ; à corriger avec la requête.
-  Pour un budget en somme, chaque version listée compte : elle aggrave, et se contrôle comme un autre paquet.
-- **Paquets déjà en base.** Leurs coûts sont à recalculer avant d'activer le contrôle. Pour rpm, les métadonnées
-  enregistrées suffisent. Pour apk, il faut relire l'archive, dans le bac à sable d'analyse : la présence d'une ligne
-  `F:` dépend des chemins bruts, qui ne sont pas enregistrés. Tant qu'un paquet du canal n'a pas son coût, une entrée
-  qui dépend de ce total est mise en revue (`INDEX_COST_UNKNOWN`) ; publications et retraits continuent.
+  rien et passe, même si le canal dépasse déjà la limite : ce peut être un correctif. Pour un budget en somme, chaque
+  version listée compte : elle aggrave, et se contrôle comme un autre paquet.
+- **Re-matching.** Il n'évalue aucun budget : le paquet est déjà dans l'index.
+- **Coût manquant.** Les paquets reçus avant la table n'ont pas de coût. Le pipeline et la re-signature recalculent
+  ceux de leur dépôt avant de juger un paquet (`index-cost-job.ts`) : d'après les métadonnées en base pour rpm, en
+  relisant l'archive dans un worker d'analyse pour apk, car la ligne `F:` dépend des chemins bruts, qui ne sont pas
+  enregistrés. Une approbation humaine ne peut pas attendre cette lecture : elle est refusée (`INDEX_COST_UNKNOWN`) et
+  met en file le job `repository.index-cost`, après lequel elle passe. Un RPM à re-signer est approuvé quand même,
+  puisque sa re-signature fait le calcul et le contrôle. Un paquet illisible est journalisé (`index_cost.failed`) et
+  n'arrête pas les autres ; tant que son coût manque, le pipeline met en revue les entrées de ce canal et une
+  re-signature attend. Publications et retraits continuent.
 
 ## 4. File de revue
 

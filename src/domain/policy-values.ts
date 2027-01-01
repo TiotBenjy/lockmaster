@@ -23,3 +23,6 @@ export const INTEGRITY_RULE_IDS = [
 
 /** Identifiant sous lequel `defaults.verdict` figure parmi les règles déclenchées. */
 export const DEFAULT_RULE_ID = 'default';
+
+/** Identifiant sous lequel figure la mise en revue d'un paquet accepté que son canal ne peut plus lister. */
+export const CHANNEL_BUDGET_RULE_ID = 'channel-budget';

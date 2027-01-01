@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { insertFindings } from '#db/repos/findings.js';
+import { recordIndexCosts } from '#db/repos/index-costs.js';
 import { enqueueJob } from '#db/repos/jobs.js';
 import { artifactSize, findPackageById } from '#db/repos/packages.js';
 import type { PackageRecord } from '#db/repos/packages.types.js';
@@ -10,16 +11,20 @@ import type { NewScanRun, ScannerName } from '#db/repos/scans.types.js';
 import { listActiveWaivers } from '#db/repos/waivers.js';
 import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
+import type { IndexCosts } from '#domain/index-budget.types.js';
 import type { ParsedPackage } from '#domain/package.js';
 import { evaluateRules, evaluationOf } from '#domain/policy.js';
 import type { PolicyEvaluation, PolicyVerdict } from '#domain/policy.types.js';
 import { policyCouples } from '#domain/policy-couples.js';
 import type { PolicyCouple } from '#domain/policy-couples.types.js';
+import { CHANNEL_BUDGET_RULE_ID } from '#domain/policy-values.js';
 import { FormatError } from '#formats/common/errors.js';
 import type { JobHandler } from '#jobs/types.js';
 import { admitToEntryChannel } from './admission.js';
+import { approvalReview } from './channel-budget.js';
 import { packageFacts } from './facts.js';
 import { FORMAT_RULES } from './format-rules/registry.js';
+import { completeIndexCosts, computeIndexCosts } from './index-cost-job.js';
 import { decisionOf, findingRows } from './policy-decision.js';
 import { currentPolicy } from './policy-store.js';
 import { policySummary } from './policy-summary.js';
@@ -29,7 +34,7 @@ import { clamavStep, grypeStep } from './scan-steps.js';
 import type { ClamavOutcome, GrypeOutcome } from './scan-steps.types.js';
 import type { PipelineEvent } from './state.types.js';
 import { transitionPackage } from './transition.js';
-import type { DecisionInput } from './transition.types.js';
+import type { TransitionInput } from './transition.types.js';
 
 // Orchestration du pipeline de sécurité (docs/04 §1 et §2) : un job persistant par paquet, reprenable après
 // un redémarrage. validation -> antivirus de chaque flux (SEC-01) -> analyse CVE -> politique -> décision.
@@ -51,6 +56,9 @@ const POLICY_EVENTS: Readonly<Record<PolicyVerdict, PipelineEvent>> = {
   review: 'policy_review',
   block: 'policy_block',
 };
+
+/** Montrée au relecteur avec les règles de la politique. */
+const BUDGET_RULE = { ruleId: CHANNEL_BUDGET_RULE_ID, vulnIds: [] };
 
 export interface PipelineRequest {
   readonly id: string;
@@ -110,6 +118,9 @@ export function isPermanentFailure(error: unknown): boolean {
   return error instanceof LockmasterError && PERMANENT_CODES.has(error.code);
 }
 
+/** Issue d'une étape, décidée dans la transaction qui l'écrit. */
+type PipelineSettlement = Pick<TransitionInput, 'event' | 'decision'>;
+
 /** Un passage d'un paquet : ses analyses en cours et ce qu'il faut écrire à la transition qui le conclut. */
 class PipelineRun {
   readonly #deps: PipelineDeps;
@@ -153,19 +164,22 @@ class PipelineRun {
     this.#runs.push(run);
   }
 
-  /** Écrit les analyses gardées, `extra`, puis la transition, dans une seule transaction. */
-  conclude(
-    event: PipelineEvent,
-    extra: readonly NewScanRun[],
-    write?: (t: Tx) => void,
-    decision?: DecisionInput,
-  ): void {
+  conclude(event: PipelineEvent, runs: readonly NewScanRun[]): void {
+    this.settle((t) => {
+      for (const run of runs) insertScanRun(t, run);
+      return { event };
+    });
+  }
+
+  /** Écrit les analyses gardées, ce qu'écrit `decide`, puis la transition, dans une seule transaction. */
+  settle(decide: (t: Tx) => PipelineSettlement): void {
     const { db, recorder, newId } = this.#deps;
+    const kept = this.#runs.splice(0);
     tx(db, (t) => {
-      for (const run of [...this.#runs.splice(0), ...extra]) insertScanRun(t, run);
-      write?.(t);
-      const input = { packageId: this.#packageId, event, actor: ACTOR, now: this.now(), details: this.#details };
-      transitionPackage(t, { recorder, newId }, decision === undefined ? input : { ...input, decision });
+      for (const run of kept) insertScanRun(t, run);
+      const settlement = decide(t);
+      const context = { packageId: this.#packageId, actor: ACTOR, now: this.now(), details: this.#details };
+      transitionPackage(t, { recorder, newId }, { ...context, ...settlement });
     });
   }
 
@@ -300,9 +314,12 @@ export async function runPipeline(
   const policyStarted = run.now();
   let evaluation: PolicyEvaluation;
   let couples: PolicyCouple[];
+  let costs: IndexCosts;
   try {
     // L'admission le revérifie, mais trop tard pour conclure : le paquet resterait en `scanning`.
     FORMAT_RULES[repo.format].assertSignable?.(repo, parsed);
+    costs = await computeIndexCosts(repo, parsed, clamav.inventory, signal);
+    await completeIndexCosts(deps, repo, signal);
     const distroEndOfLife = grype.report.distroEndOfLife;
     const facts = packageFacts(deps.db, { id: packageId, repo, parsed, inventory: clamav.inventory, distroEndOfLife });
     const findings = grype.findings.map((finding) => finding.policy);
@@ -314,7 +331,7 @@ export async function runPipeline(
   } catch (error) {
     return run.fail('policy', policyStarted, error);
   }
-  const conclusion = { packageId, repo, evaluation, couples, grype, grypeRunId: grype.runId, policyStarted };
+  const conclusion = { packageId, repo, evaluation, couples, costs, grype, grypeRunId: grype.runId, policyStarted };
   return concludePolicy(deps, run, conclusion);
 }
 
@@ -323,42 +340,42 @@ interface PolicyConclusion {
   readonly repo: RepositoryRecord;
   readonly evaluation: PolicyEvaluation;
   readonly couples: readonly PolicyCouple[];
+  readonly costs: IndexCosts;
   readonly grype: GrypeOutcome;
   readonly grypeRunId: string;
   readonly policyStarted: number;
 }
 
 function concludePolicy(deps: PipelineDeps, run: PipelineRun, conclusion: PolicyConclusion): PipelineOutcome {
-  const { evaluation, grype, packageId } = conclusion;
-  const decision = decisionOf(evaluation);
-  const event = POLICY_EVENTS[evaluation.verdict];
-  const policyRun = run.scanRun('policy', conclusion.policyStarted, {
-    summary: policySummary(evaluation),
-  });
+  const { repo, grype, packageId } = conclusion;
   const now = run.now();
+  const admission = { packageId, repoId: repo.id, repoName: repo.name, by: null, now };
   let channel: string | null = null;
-  run.conclude(
-    event,
-    [policyRun],
-    (t) => {
-      insertFindings(
-        t,
-        findingRows(grype.findings, { scanRunId: conclusion.grypeRunId, packageId, firstSeen: () => now }),
-      );
-      insertPolicyMatches(t, policyRun.id, conclusion.couples);
-      if (event === 'policy_allow') {
-        const { repo } = conclusion;
-        const admission = { packageId, repoId: repo.id, repoName: repo.name, by: null, now };
-        channel = admitToEntryChannel(t, deps.newId, admission);
-      }
-    },
-    decision,
-  );
-  deps.logger.info({ event: 'pipeline.decided', packageId, verdict: evaluation.verdict, rule: decision.ruleId });
+  let verdict = conclusion.evaluation.verdict;
+  let decision = decisionOf(conclusion.evaluation);
+  run.settle((t) => {
+    recordIndexCosts(t, packageId, conclusion.costs);
+    let { evaluation } = conclusion;
+    const budgetReview = POLICY_EVENTS[evaluation.verdict] === 'policy_allow' ? approvalReview(t, admission) : null;
+    if (budgetReview !== null) {
+      evaluation = { verdict: 'review', triggered: [BUDGET_RULE, ...evaluation.triggered] };
+      decision = budgetReview;
+    }
+    verdict = evaluation.verdict;
+    const policyRun = run.scanRun('policy', conclusion.policyStarted, { summary: policySummary(evaluation) });
+    insertScanRun(t, policyRun);
+    const context = { scanRunId: conclusion.grypeRunId, packageId, firstSeen: () => now };
+    insertFindings(t, findingRows(grype.findings, context));
+    insertPolicyMatches(t, policyRun.id, conclusion.couples);
+    const event = POLICY_EVENTS[verdict];
+    if (event === 'policy_allow') channel = admitToEntryChannel(t, deps.newId, admission);
+    return { event, decision };
+  });
+  deps.logger.info({ event: 'pipeline.decided', packageId, verdict, rule: decision.ruleId });
   if (channel !== null) {
     deps.notifyJobs();
     return { status: 'approved', channel };
   }
-  if (event === 'policy_review') return { status: 'pending_review' };
+  if (verdict === 'review') return { status: 'pending_review' };
   return { status: 'rejected', cause: 'policy' };
 }

@@ -66,7 +66,8 @@ Revue et waivers (M4) :
 - `POST /packages/:id/decisions` `{verdict: allow|block, reason, waiver?: {vulnId, expiresAt,
   allPackages?}}` -> 200 `{state, channel, waiverId}`. Erreurs : 403 `REVIEW_FOUR_EYES`
   (déposant qui approuve ou joint un waiver) ou `ACCESS_DENIED` (waiver joint sans `waiver:manage`), 409
-  `REVIEW_NOT_DECIDABLE`, 422 `REVIEW_REASON_REQUIRED` ou `WAIVER_INVALID` (waiver invalide ou joint à un
+  `REVIEW_NOT_DECIDABLE`, `CHANNEL_BUDGET_EXCEEDED` (canal plein) ou `INDEX_COST_UNKNOWN` (coût en cours de recalcul,
+  réessayer ensuite ; `docs/04` §3.1), 422 `REVIEW_REASON_REQUIRED` ou `WAIVER_INVALID` (waiver invalide ou joint à un
   verdict autre que `allow`). Un paquet inconnu donne 403, comme un dépôt hors portée.
 - `GET /rematch/escalations?repo=&limit=` -> `{items, truncated}` : paquets encore approuvés des dépôts
   lisibles (`repo:read`) dont la dernière évaluation du re-matching compte des couples règle-vulnérabilité de

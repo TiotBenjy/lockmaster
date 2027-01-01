@@ -10,7 +10,7 @@ import { assertPublishedPath } from '#storage/paths.js';
 import { isTooLongForPackage } from './cited-name.js';
 import { assertSignedNames } from './signed-names.js';
 import { relationNames, TargetCollector } from './target-collector.js';
-import type { FormatRules, RelationTargets } from './types.js';
+import type { FormatRules, IndexedPackage, RelationTargets } from './types.js';
 
 // Règles APK (docs/03 §4).
 
@@ -67,15 +67,15 @@ const INDEX_BUDGETS: readonly IndexBudget[] = [
 ];
 
 /** apk n'écrit aucune ligne `F:` : aucun dossier qu'il retienne, ou `size` nul ou absent, et il n'extrait rien. */
-function isDirectoryless(parsed: ParsedPackage, inventory: ContentInventory): boolean {
-  if (inventory.writesDirectoryLine === undefined) {
+function isDirectoryless(parsed: IndexedPackage, inventory: ContentInventory | undefined): boolean {
+  if (inventory?.writesDirectoryLine === undefined) {
     throw new LockmasterError('INDEX_COST_UNKNOWN', 'inventaire apk sans relevé des dossiers');
   }
   const extractsNothing = Number(parsed.control['size'] ?? '0') === 0;
   return extractsNothing || !inventory.writesDirectoryLine;
 }
 
-async function indexCosts(parsed: ParsedPackage, inventory: ContentInventory): Promise<IndexCosts> {
+async function indexCosts(parsed: IndexedPackage, inventory: ContentInventory | undefined): Promise<IndexCosts> {
   const { name, version, arch, size, control, indexChecksum = '' } = parsed;
   const { resolutionCost } = buildApkIndexBlock({ name, version, arch, size, control, indexChecksum });
   return { 'apk-resolution': resolutionCost, 'apk-directoryless': isDirectoryless(parsed, inventory) ? 1 : 0 };
@@ -94,6 +94,7 @@ export const apkRules: FormatRules = {
   isIndexable: ({ indexChecksum }) => indexChecksum !== undefined && APK_INDEX_CHECKSUM.test(indexChecksum),
   indexBudgets: INDEX_BUDGETS,
   indexCosts,
+  indexCostsNeedInventory: true,
   // Le paquet n'est pas signé (ADR-0017), mais le signataire contrôle chaque nom revendiqué dans l'APKINDEX :
   // un seul hors des motifs fait refuser l'index entier. `replaces` n'y est pas écrit : il relève de la revue.
   assertSignable(repo, { name, control }) {

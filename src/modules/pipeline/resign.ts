@@ -17,6 +17,8 @@ import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { JobHandler } from '#jobs/types.js';
 import { enterEntryChannel } from './admission.js';
+import { overrunReview } from './channel-budget.js';
+import { completeIndexCosts } from './index-cost-job.js';
 import type { RepositoryKey, ResignDeps, ResignedArtifact, ResignTask } from './resign.types.js';
 import { buildResignedArtifact, requireUnexpiredKey } from './resign-artifact.js';
 import { countFailures, isFinalResignFailure, resignErrorCode } from './resign-failures.js';
@@ -86,6 +88,7 @@ class PackageResign {
         (blob) => this.#keepTrack(blob.sha256),
         this.#signal,
       );
+      await completeIndexCosts(this.#deps, task.repo, this.#signal);
       this.#conclude(task, artifact);
     } catch (error) {
       // Arrêt du processus : rien n'est conclu, le job est repris au démarrage suivant.
@@ -129,6 +132,21 @@ class PackageResign {
     return true;
   }
 
+  /**
+   * Budget du canal, déjà contrôlé à l'approbation : il a pu se remplir depuis. Seuls les paquets entrés comptent ici,
+   * sinon deux paquets en attente pourraient se renvoyer en revue l'un l'autre. Vrai si le paquet part en revue.
+   */
+  #sendBackIfFull(t: Tx, repoId: string): boolean {
+    const packageId = this.#packageId;
+    const decision = overrunReview(t, { packageId, repoId }, 'listed');
+    if (decision === null) return false;
+    const details = { resign: 'channel_full' };
+    const now = this.#now();
+    transitionPackage(t, this.#deps, { packageId, event: 'rematch_retire', actor: ACTOR, now, decision, details });
+    this.#deps.logger.warn({ event: 'resign.channel_full', packageId });
+    return true;
+  }
+
   #conclude(task: ResignTask, artifact: ResignedArtifact): void {
     const isPublished = tx(this.#deps.db, (t) => {
       const { clamav, index } = artifact;
@@ -144,6 +162,7 @@ class PackageResign {
       if (activeKey(t, task.repo.id).fingerprint !== task.key.fingerprint) {
         throw new LockmasterError('RESIGN_KEY_CHANGED', 'clé du dépôt remplacée pendant la re-signature');
       }
+      if (this.#sendBackIfFull(t, task.repo.id)) return false;
       this.#retain(t, task, { blob: artifact.blob, index }, pending.resignature.requestedBy);
       return true;
     });

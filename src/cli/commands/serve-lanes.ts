@@ -1,6 +1,7 @@
 import { LockmasterError } from '#domain/errors.js';
 import { JobRunner } from '#jobs/runner.js';
-import type { JobRunnerOptions } from '#jobs/types.js';
+import type { JobHandler, JobRunnerOptions } from '#jobs/types.js';
+import { INDEX_COST_JOB_KIND } from '#pipeline/index-cost-job.js';
 import { REMATCH_JOB_KIND } from '#pipeline/rematch.js';
 import { RESIGN_JOB_KIND } from '#pipeline/resign-request.js';
 import { PIPELINE_JOB_KIND } from '#pipeline/run.js';
@@ -25,17 +26,22 @@ function rematchLane(options: JobLanesOptions): JobRunner {
   return new JobRunner({ db, clock, logger, handlers: { [REMATCH_JOB_KIND]: rematch } });
 }
 
-/** Analyse d'un paquet et re-signature d'un RPM approuvé (docs/04 §2.5) : mêmes workers, même antivirus. */
-function pipelineHandlers({ pipeline, resign }: JobLanesOptions): JobRunnerOptions['handlers'] {
-  if (resign === undefined) return { [PIPELINE_JOB_KIND]: pipeline };
-  return { [PIPELINE_JOB_KIND]: pipeline, [RESIGN_JOB_KIND]: resign };
+/**
+ * Analyse d'un paquet, re-signature d'un RPM approuvé (docs/04 §2.5) et recalcul des coûts d'index (§3.1) : mêmes
+ * workers, même antivirus.
+ */
+function pipelineHandlers({ pipeline, resign, indexCosts }: JobLanesOptions): JobRunnerOptions['handlers'] {
+  const handlers: Record<string, JobHandler> = { [PIPELINE_JOB_KIND]: pipeline };
+  if (resign !== undefined) handlers[RESIGN_JOB_KIND] = resign;
+  if (indexCosts !== undefined) handlers[INDEX_COST_JOB_KIND] = indexCosts;
+  return handlers;
 }
 
 export function createJobLanes(options: JobLanesOptions): JobLanes {
   const { db, clock, logger, main, pipelineAbandoned, pipelineReady } = options;
   const { unlimitedRetryKinds = [], priorityKinds = [], promptResumeKinds = [] } = options;
   const mainRetries = { unlimitedRetryKinds, priorityKinds, promptResumeKinds };
-  for (const kind of [PIPELINE_JOB_KIND, RESIGN_JOB_KIND]) {
+  for (const kind of [PIPELINE_JOB_KIND, RESIGN_JOB_KIND, INDEX_COST_JOB_KIND]) {
     if (kind in main) throw new LockmasterError('JOB_LANE_INVALID', `${kind} a son propre exécuteur`);
   }
   return {

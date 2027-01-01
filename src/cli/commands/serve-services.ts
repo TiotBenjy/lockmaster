@@ -12,6 +12,7 @@ import { parseDailyTime } from '#jobs/daily.js';
 import { JobRunner } from '#jobs/runner.js';
 import { createOutboundHttp } from '#net/client.js';
 import { failAbandonedRun } from '#pipeline/abandoned-run.js';
+import { indexCostJobHandler } from '#pipeline/index-cost-job.js';
 import type { IngestDeps } from '#pipeline/ingest.types.js';
 import { BlobClaims, UploadQuota } from '#pipeline/limits.js';
 import { createRematchSchedule, rematchJobHandler } from '#pipeline/rematch.js';
@@ -256,6 +257,7 @@ export function createServeServices(
     pipeline,
     pipelineAbandoned: failAbandonedRun({ recorder, newId }),
     resign,
+    indexCosts: indexCostJobHandler(analysisDeps),
     pipelineReady,
     rematch,
     unlimitedRetryKinds,

@@ -14,7 +14,7 @@ import { assertPublishedPath } from '#storage/paths.js';
 import { isTooLongForPackage } from './cited-name.js';
 import { assertSignedNames } from './signed-names.js';
 import { TargetCollector } from './target-collector.js';
-import type { FormatRules, RelationTargets, SignableCheck } from './types.js';
+import type { FormatRules, IndexedPackage, RelationTargets, SignableCheck } from './types.js';
 
 // Règles RPM (docs/03 §3).
 
@@ -126,8 +126,8 @@ const assertSignable: SignableCheck = (repo, { name, version, arch, index }) => 
 const INDEX_BUDGETS: readonly IndexBudget[] = [{ kind: 'rpm-index-bytes', limit: 512 * 1024 * 1024, counting: 'sum' }];
 
 async function indexCosts(
-  { name, version, arch, control, index, files, digests, size }: ParsedPackage,
-  _inventory: ContentInventory,
+  { name, version, arch, control, index, files, digests, size }: IndexedPackage,
+  _inventory: ContentInventory | undefined,
   signal?: AbortSignal,
 ): Promise<IndexCosts> {
   if (files === undefined) throw new LockmasterError('INDEX_COST_UNKNOWN', 'paquet RPM sans sa liste de fichiers');
@@ -154,5 +154,6 @@ export const rpmRules: FormatRules = {
   isIndexable: ({ index }) => index?.format === 'rpm',
   indexBudgets: INDEX_BUDGETS,
   indexCosts,
+  indexCostsNeedInventory: false,
   assertSignable,
 };

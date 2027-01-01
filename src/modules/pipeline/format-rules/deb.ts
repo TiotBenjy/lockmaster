@@ -48,6 +48,7 @@ export const debRules: FormatRules = {
   isIndexable: () => true,
   indexBudgets: [],
   indexCosts: async () => ({}),
+  indexCostsNeedInventory: false,
   // Seul le fichier Release est signé : le signataire n'y voit aucun nom de paquet.
   assertSignable: null,
 };

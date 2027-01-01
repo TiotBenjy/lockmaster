@@ -1,5 +1,5 @@
 import { LockmasterError } from '#domain/errors.js';
-import type { IndexBudget, IndexCostKind } from '#domain/index-budget.types.js';
+import type { IndexBudget, IndexCostKind, IndexCosts } from '#domain/index-budget.types.js';
 import { FORMAT_RULES } from './format-rules/registry.js';
 import type { ChannelIndexUsage, IndexBudgetOverrun, IndexCandidate, TargetChannel } from './index-budget.types.js';
 
@@ -20,6 +20,11 @@ function assertCount(value: number | undefined, subject: string): number {
 
 function costOf(candidate: IndexCandidate, budget: IndexBudget): number {
   return assertCount(candidate.costs[budget.kind], `coût ${budget.kind} du paquet ${candidate.packageId}`);
+}
+
+/** Lève INDEX_COST_UNKNOWN s'il manque un coût à l'un des budgets, ou s'il n'est pas un entier sûr positif ou nul. */
+export function assertKnownCosts(costs: IndexCosts, budgets: readonly IndexBudget[], packageLabel: string): void {
+  for (const { kind } of budgets) assertCount(costs[kind], `coût ${kind} du paquet ${packageLabel}`);
 }
 
 /** Index du dépôt qui listeraient le candidat : le sien, ou tous pour un paquet sans architecture. */

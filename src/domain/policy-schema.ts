@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { LockmasterError } from './errors.js';
-import { DEFAULT_RULE_ID, INTEGRITY_RULE_IDS, PACKAGE_ORIGINS, POLICY_VERDICTS, SEVERITIES } from './policy-values.js';
+import {
+  CHANNEL_BUDGET_RULE_ID,
+  DEFAULT_RULE_ID,
+  INTEGRITY_RULE_IDS,
+  PACKAGE_ORIGINS,
+  POLICY_VERDICTS,
+  SEVERITIES,
+} from './policy-values.js';
 import { isRepositoryName } from './repository.js';
 import { NAME_PATTERN } from './signing-key.js';
 
@@ -16,7 +23,11 @@ const MAX_REVIEW_HOURS = 8760;
 const MAX_REPORTED_ISSUES = 10;
 const MAX_REPORTED_PATH = 200;
 
-const RESERVED_RULE_IDS: ReadonlySet<string> = new Set([...INTEGRITY_RULE_IDS, DEFAULT_RULE_ID]);
+const RESERVED_RULE_IDS: ReadonlySet<string> = new Set([
+  ...INTEGRITY_RULE_IDS,
+  DEFAULT_RULE_ID,
+  CHANNEL_BUDGET_RULE_ID,
+]);
 
 const verdict = z.enum(POLICY_VERDICTS);
 const probability = z.number().min(0).max(1);

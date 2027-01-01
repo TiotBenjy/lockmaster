@@ -13,6 +13,9 @@ export interface PublishedIdentity extends Pick<ParsedPackage, 'name' | 'version
   readonly source: string;
 }
 
+/** Ce que l'index d'un dépôt écrit d'un paquet, relu en base ou dans l'archive. */
+export type IndexedPackage = PackageDescription & Pick<ParsedPackage, 'size' | 'digests'>;
+
 /** Ce que les relations d'un paquet visent hors de lui-même (règle `shadowing`, SEC-02). */
 export interface RelationTargets {
   /** Noms de paquets, à comparer aux noms protégés ou possédés par un autre dépôt. */
@@ -94,7 +97,14 @@ export interface FormatRules {
    * Ce que le paquet ajoute à l'index de chaque architecture qui le liste. Lève INDEX_COST_UNKNOWN si le
    * paquet lu ou son inventaire ne permet pas de le dire.
    */
-  indexCosts(parsed: ParsedPackage, inventory: ContentInventory, signal?: AbortSignal): Promise<IndexCosts>;
+  indexCosts(
+    parsed: IndexedPackage,
+    inventory: ContentInventory | undefined,
+    signal?: AbortSignal,
+  ): Promise<IndexCosts>;
+
+  /** Vrai si ces coûts dépendent du contenu de l'archive : les recalculer demande de la relire. */
+  readonly indexCostsNeedInventory: boolean;
 
   /** `null` si le signataire ne voit rien du paquet : ses métadonnées n'ont alors pas à être relues. */
   readonly assertSignable: SignableCheck | null;

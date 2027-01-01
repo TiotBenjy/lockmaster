@@ -147,6 +147,14 @@ export function artifactExists(db: Db, sha256: string): boolean {
   return first(db, qb.selectFrom('artifact').select('sha256').where('sha256', '=', sha256)) !== undefined;
 }
 
+/** Taille et empreintes d'un contenu, ou undefined s'il n'est pas enregistré. */
+export function findArtifact(db: Db, sha256: string): Pick<ParsedPackage, 'size' | 'digests'> | undefined {
+  const row = first(db, qb.selectFrom('artifact').selectAll().where('sha256', '=', sha256));
+  if (row === undefined) return undefined;
+  const { sha512, sha1, md5, size } = row;
+  return { size, digests: { sha256, sha512, sha1, md5 } };
+}
+
 /** Taille enregistrée d'un contenu, ou undefined s'il n'est pas enregistré. */
 export function artifactSize(db: Db, sha256: string): number | undefined {
   return first(db, qb.selectFrom('artifact').select('size').where('sha256', '=', sha256))?.size;
