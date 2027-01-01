@@ -210,6 +210,7 @@ describe('migration 0003 sur une base au schéma 2 remplie', () => {
         '0003_package_state',
         '0004_finding_kev_unknown',
         '0005_repository_apk_sign_mode',
+        '0006_generation_files_sha256',
       ]);
       expect(old.pragma('integrity_check', { simple: true })).toBe('ok');
       expect(old.pragma('foreign_key_check')).toEqual([]);
