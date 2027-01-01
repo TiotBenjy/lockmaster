@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { Deps } from '#app';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { createApiAccess } from '#auth/api-access.js';
+import { SESSIONS_PURGE_JOB_KIND } from '#auth/session-purge.js';
 import type { Config } from '#config/schema.js';
 import type { Db } from '#db/connection.js';
 import { tx } from '#db/tx.js';
@@ -51,6 +52,7 @@ import { createJobLanes } from './serve-lanes.js';
 import { rematchRetirement } from './serve-rematch.js';
 import { createServeScanners } from './serve-scanners.js';
 import type { ServeServiceOptions, ServeServices } from './serve-services.types.js';
+import { createServeWeb } from './serve-web.js';
 
 // Assemblage des services de `serve` (docs/01 §6, D) : blobs, contrôle d'accès de l'API, réception des
 // paquets, publication, vérification des cibles, flux KEV et EPSS, et file de jobs. Un seul jeu de verrous de publication
@@ -221,12 +223,14 @@ export function createServeServices(
     claims: new BlobClaims(),
   };
   const resign = resignJobHandler({ ...analysisDeps, ...storageDeps, signer, inspector: analyzer });
+  const web = createServeWeb({ deps, db, recorder, newId, notifyJobs: () => jobs.notify() });
   const main = {
     [FEEDS_REFRESH_JOB_KIND]: feeds.handler,
     [PUBLISH_JOB_KIND]: publishJobHandler(publishDeps, newId),
     [RESYNC_JOB_KIND]: resyncJobHandler(publishDeps, newId),
     [VERIFY_JOB_KIND]: verifyJobHandler({ publish: publishDeps, verify: verifyDeps, endpoints, newId }),
     [RETIRE_JOB_KIND]: retireJobHandler(publishDeps, newId),
+    [SESSIONS_PURGE_JOB_KIND]: web.sessionPurge.handler,
   };
   const unlimitedRetryKinds = [RETIRE_JOB_KIND];
   const priorityKinds = [RETIRE_JOB_KIND];
@@ -338,6 +342,7 @@ export function createServeServices(
       clearInterval(reviewSlaTimer);
     },
     closeAnalyzer: () => analyzer.close(),
+    web,
     scanners,
   };
 }

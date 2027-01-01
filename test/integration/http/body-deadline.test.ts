@@ -13,6 +13,9 @@ import { connectRaw, listenOnLoopback, postHeaders, type RawClient } from '#test
 const SHORT_DELAY_MS = 15_000;
 const BODY = '{"a":"bcdef"}';
 const TOKEN = 'Authorization: Bearer valide';
+/** Toute écriture hors /api/v1 porte un jeton CSRF, ici celui d'avant la connexion (src/http/csrf.ts). */
+const CSRF_TOKEN = 'a'.repeat(43);
+const CSRF = [`Cookie: __Host-lockmaster_login=${CSRF_TOKEN}`, `X-CSRF-Token: ${CSRF_TOKEN}`];
 
 const access: ApiAccess = {
   authenticate: (authorization) =>
@@ -79,7 +82,7 @@ describe('requête ordinaire', () => {
   });
 
   it('laisse finir un corps reçu avant le délai', async () => {
-    const started = await startRequest(postHeaders('/login', BODY.length), registerLogin);
+    const started = await startRequest(postHeaders('/login', BODY.length, CSRF), registerLogin);
     vi.advanceTimersByTime(SHORT_DELAY_MS - 1);
     started.client.send(BODY);
     expect(await started.client.receive('ok')).toMatch(/^HTTP\/1\.1 200 /);
@@ -88,7 +91,7 @@ describe('requête ordinaire', () => {
   it('ne borne pas le traitement une fois le corps reçu', async () => {
     const { promise: release, resolve } = Promise.withResolvers<void>();
     const { promise: handling, resolve: entered } = Promise.withResolvers<void>();
-    const started = await startRequest(postHeaders('/login', BODY.length) + BODY, (instance) => {
+    const started = await startRequest(postHeaders('/login', BODY.length, CSRF) + BODY, (instance) => {
       instance.post('/login', { config: { public: true } }, async () => {
         entered();
         await release;

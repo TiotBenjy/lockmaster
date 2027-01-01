@@ -11,6 +11,7 @@ import { migrateDatabase } from '#db/migrations.js';
 import { activeAuditKey } from '#db/repos/signing-keys.js';
 import { LockmasterError } from '#domain/errors.js';
 import { registerApiRoutes } from '#http/api/routes.js';
+import { registerAuthRoutes } from '#http/auth/routes.js';
 import { buildServer } from '#http/server.js';
 import type { Logger } from '#log';
 import { EventLoopMonitor } from '#process/event-loop.js';
@@ -101,7 +102,11 @@ export async function startServer(config: Config, options: ServeServiceOptions =
     const app = await buildServer(deps, {
       readinessChecks: [() => monitor.healthy(), () => ping(db), () => services.scanners.clamavReady()],
       access: services.access,
-      register: (instance) => registerApiRoutes(instance, services.api),
+      webAccess: services.web.access,
+      register: async (instance) => {
+        await registerApiRoutes(instance, services.api);
+        await registerAuthRoutes(instance, services.web.auth);
+      },
     });
     await listen(app, config.http.listen);
     deps.logger.info({ event: 'server.listening', ...config.http.listen }, 'lockmaster listening');
@@ -114,6 +119,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
     services.startTargetChecks();
     services.startFeedsRefresh();
     services.startReviewSlaChecks();
+    services.web.sessionPurge.start();
     // Premier passage tout de suite : il signe le premier point (après init) ou un point dû.
     void checkpoints.tick();
     return {
@@ -127,6 +133,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
         services.stopTargetChecks();
         services.stopFeedsRefresh();
         services.stopReviewSlaChecks();
+        services.web.sessionPurge.stop();
         await services.scanners.stop();
         await services.jobs.stop();
         await services.pipelineJobs.stop();
