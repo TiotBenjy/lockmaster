@@ -6,7 +6,7 @@ import { verifyClearsigned } from '#crypto/openpgp.js';
 import { removeChannelEntry } from '#db/repos/packages.js';
 import { findRepository } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
-import { keyringPaths } from '#publish/push.js';
+import { keyringPaths } from '#publish/apt/apt-publisher.js';
 import { publishChannel } from '#publish/service.js';
 import type { PublishDeps } from '#publish/types.js';
 import { MemoryTarget } from '#test/fakes/memory-target.js';

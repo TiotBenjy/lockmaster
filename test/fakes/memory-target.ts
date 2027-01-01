@@ -15,6 +15,8 @@ export class MemoryTarget implements PublishTarget {
   state: Uint8Array | null = null;
   /** Nom de l'opération qui échouera à son prochain appel (TARGET_UNAVAILABLE). */
   failNext: keyof PublishTarget | null = null;
+  /** Lien dont la bascule échoue tant qu'il est posé ici : bascule partielle d'une génération. */
+  brokenLink: string | null = null;
   readonly calls: string[] = [];
   /** Attendu avant chaque suppression : permet d'entrelacer deux publications (tests de concurrence). */
   beforeRemove: ((paths: readonly string[]) => Promise<void>) | null = null;
@@ -114,6 +116,9 @@ export class MemoryTarget implements PublishTarget {
   async switchLink(link: string, target: string): Promise<void> {
     const resolved = resolvePublishedLink(link, target);
     this.#enter('switchLink');
+    if (this.brokenLink === link) {
+      throw new LockmasterError('TARGET_UNAVAILABLE', `cible ${this.name} : panne simulée (${link})`);
+    }
     const pointed = this.public.get(resolved);
     if (pointed === undefined) throw new LockmasterError('TARGET_LINK_TARGET_MISSING', `cible absente : ${resolved}`);
     if (pointed.kind === 'link') throw new LockmasterError('TARGET_DRIFT', `${resolved} est un lien`);

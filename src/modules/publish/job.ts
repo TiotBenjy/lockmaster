@@ -109,15 +109,18 @@ export function verifyJobHandler(options: VerifyJobOptions): JobHandler {
   };
 }
 
+/** Aucun rejeu ne réparerait ces erreurs : le même staging serait relu. */
+const REBUILD_CODES = new Set(['PUBLISH_GENERATION_STALE', 'PUBLISH_STAGING_MISSING', 'PUBLISH_STAGING_INVALID']);
+
 /** Vrai si la génération relue en staging ne doit plus être renvoyée (expirée, absente, invalide). */
 function needsRebuild(error: unknown): boolean {
   if (!(error instanceof LockmasterError)) return false;
-  return ['PUBLISH_GENERATION_STALE', 'PUBLISH_STAGING_MISSING'].includes(error.code);
+  return REBUILD_CODES.has(error.code);
 }
 
 /**
  * Resynchronise une cible ; échoue (et sera rejoué) tant que la cible reste en panne. Une génération
- * périmée ou absente du staging fait mettre en file une nouvelle publication du canal à la place.
+ * périmée, absente du staging ou corrompue fait mettre en file une nouvelle publication du canal à la place.
  */
 export function resyncJobHandler(deps: PublishDeps, newId: () => string): JobHandler {
   return async (job) => {
