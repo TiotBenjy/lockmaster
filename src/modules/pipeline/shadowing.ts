@@ -18,7 +18,7 @@ function foreignNameMatcher(db: Db, subject: FactsSubject, names: readonly strin
 export function shadowedNames(db: Db, subject: FactsSubject): string[] {
   const { repo, parsed } = subject;
   const targets = FORMAT_RULES[repo.format].relationTargets(parsed);
-  const { packages, mustBeOwned, claimed, unattributed } = targets;
+  const { packages, mustBeOwned, patternBound, unattributed } = targets;
   const { cited, anchors } = targets.jointConditions;
   const isForeign = foreignNameMatcher(db, subject, [...packages, ...anchors]);
   const isOwnName = compileNamePatterns(repo.allowedNames);
@@ -27,8 +27,9 @@ export function shadowedNames(db: Db, subject: FactsSubject): string[] {
   const isOwned = (name: string) => approved.has(name) && isOwnName(name) && !isForeign(name);
 
   const notOwned = mustBeOwned.filter((name) => !isOwned(name));
-  const usurped = claimed.filter((name) => !isOwnName(name));
-  const suspicious = new Set([...notOwned, ...usurped]);
+  // Ici les motifs suffisent : un paquet maison remplace souvent un ancien nom que le dépôt n'a jamais reçu.
+  const outsidePatterns = patternBound.filter((name) => !isOwnName(name));
+  const suspicious = new Set([...notOwned, ...outsidePatterns]);
   const shadowed = packages.filter((name) => suspicious.has(name) || isForeign(name));
   const conditions = anchors.some(isOwned) ? [] : cited;
 

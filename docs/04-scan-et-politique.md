@@ -260,7 +260,8 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #                    install_if visant un nom protégé ou appartenant à un autre dépôt,
   #                    installation automatique possible sans aucun paquet du dépôt,
   #                    conflit ou installation automatique lié à une capacité,
-  #                    nom hors des motifs dans un provides apk          -> review
+  #                    nom hors des motifs remplacé, cassé ou exclu, ou dans
+  #                    un provides apk                                      -> review
   #   essential        Essential: yes / Protected: yes (deb seulement)         -> review
   #   sensitive-content setuid/setgid, périphérique, cron, apt.conf.d, sudoers.d,
   #                    ld.so.preload, règles udev, unités systemd, profile.d,
@@ -310,6 +311,17 @@ Noms visés (`shadows`) selon le format :
   de `replaces` (apk), l'est sauf s'il nomme un paquet **déjà approuvé** dans le dépôt, qu'un index amont le
   connaisse ou non : `glibc` ferait installer le paquet sur toute la flotte, et `busybox` laisserait écraser ses
   fichiers. Un motif large (`lib*`) ne suffit pas, il couvre aussi `libgcc`.
+- Un paquet qui remplace, casse ou exclut un nom **hors des motifs** de son dépôt est signalé, même si aucun index
+  amont ne connaît ce nom : `Replaces`, `Conflicts` et `Breaks` (deb), `Conflicts` et `Obsoletes` (rpm), conflits
+  `!nom` (apk). Un `.deb` connu qui gagne `Replaces: openssl` part donc en revue. Le nom du paquet lui-même ne l'est
+  jamais. Un nom virtuel l'est (`Provides`, `Conflicts` et `Replaces: mail-transport-agent`) : il évince un paquet
+  que le dépôt ne possède pas. Un dépôt `resign` refuse déjà à la réception un `Obsoletes` hors des motifs ; en mode
+  `preserve`, seule cette règle l'arrête.
+- Un tel nom couvert par les motifs n'est pas signalé, même si le dépôt ne l'a jamais approuvé : `acme-app` qui
+  remplace `acme-old`, un ancien nom antérieur au dépôt, est courant. Il l'est s'il est protégé ou possédé par un autre
+  dépôt. Limite : sans index amont, un motif large (`lib*`, `*`) laisse passer `Replaces: libssl3`.
+- La règle s'évalue une fois, à l'analyse du paquet. Le re-matching (§5) rejoue les règles déclenchées ce jour-là
+  sans relire les relations : un paquet approuvé avant cette règle, ou approuvé en revue malgré elle, reste publié.
 - Un nom de paquet dans `provides` (apk) l'est aussi dès qu'il est hors des motifs : avec `provider_priority`, apk
   installe le paquet à la place du vrai `busybox` (ADR-0009). Un tel nom avec une version est déjà refusé à la
   réception (`PKG_CLAIM_NOT_ALLOWED`).
@@ -342,11 +354,12 @@ Noms visés (`shadows`) selon le format :
 - Limite des `Provides` rpm et deb : un nom hors des motifs n'est signalé que s'il est protégé ou possédé par un
   autre dépôt. Sans index amont, `Provides: openssl` passe donc sans revue à ce titre. Le signaler mettrait en revue
   un paquet sur quatre : 3 160 sur 12 480 dans Rocky 9, 2 857 sur 8 898 dans Rocky 10 (anciens noms, `python-x` et
-  `python3.9-x`, `tex-x`, virtuels comme `MTA` ; BaseOS, AppStream et CRB). Indexer la distribution en amont lève
-  cette limite.
-- Autres limites : ne sont pas signalés un `provides` apk sur une étiquette, un conflit sur un nom de paquet qu'aucun index
-  amont ne connaît, ni, dans un dépôt rpm en mode `preserve`, un `Obsoletes` sur un tel nom : le signataire ne voit
-  pas ces paquets, et seul un index amont ou un autre dépôt permet de reconnaître le nom.
+  `python3.9-x`, `tex-x`, virtuels comme `MTA` ; BaseOS, AppStream et CRB), et 9 410 sur 63 440 (14,8 %) dans
+  Debian 12 main. Indexer la distribution en amont lève cette limite.
+- Mesure des noms remplacés, cassés ou exclus qui sont étrangers au paquet source (mêmes index) : 10,4 % de Debian 12
+  main (`Replaces` 6,4 %, `Breaks` 5,6 %, `Conflicts` 4,6 %), `Conflicts` 4,6 % de Rocky 9, conflits 0,2 % d'Alpine
+  3.22. Un paquet maison en a rarement ; un import amont de tels paquets passe en revue.
+- Autre limite : un `provides` apk sur une étiquette n'est pas signalé.
 
 Waivers et 4 yeux : un waiver créé par le compte qui a déposé le paquet évalué (fait `uploaded_by`) ne
 neutralise rien pour ce paquet, sinon un maintainer qui cumule `pkg:upload` et `waiver:manage` approuverait

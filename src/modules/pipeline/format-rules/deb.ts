@@ -17,14 +17,17 @@ function rawRelationNames(field: string | undefined): string[] {
     .filter((name) => name !== '');
 }
 
-/** Relations qui peuvent remplacer ou évincer un autre paquet (Breaks n'est lu que brut). */
+/**
+ * Relations qui peuvent remplacer ou évincer un autre paquet. Breaks est relu brut. Un nom fourni n'est pas soumis
+ * aux motifs : 14,8 % des paquets de Debian 12 en fournissent un étranger à leur source (docs/04 §3).
+ */
 function relationTargets(parsed: ParsedPackage): RelationTargets {
   const collector = new TargetCollector();
-  for (const relations of [parsed.provides, parsed.conflicts, parsed.replaces]) {
-    for (const name of collector.read(relationNames(relations))) collector.addPackage(name);
-  }
+  for (const name of collector.read(relationNames(parsed.provides))) collector.addPackage(name);
   const broken = rawRelationNames(controlValue(parsed.control, 'Breaks'));
-  for (const name of collector.read(broken)) collector.addPackage(name);
+  for (const evicted of [relationNames(parsed.conflicts), relationNames(parsed.replaces), broken]) {
+    for (const name of collector.read(evicted)) collector.addPatternBoundPackage(name);
+  }
   return collector.targets();
 }
 

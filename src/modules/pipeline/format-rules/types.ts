@@ -24,10 +24,10 @@ export interface RelationTargets {
    */
   readonly mustBeOwned: readonly string[];
   /**
-   * Ceux de `packages` sous lesquels le paquet se présente (`provides` d'apk) : signalés hors des motifs du dépôt,
-   * même si aucun index amont ne les connaît.
+   * Ceux de `packages` que le paquet remplace, casse ou exclut, ou sous lesquels il se présente (`provides` d'apk) :
+   * signalés hors des motifs du dépôt, même si aucun index amont ne les connaît.
    */
-  readonly claimed: readonly string[];
+  readonly patternBound: readonly string[];
   /**
    * Ce que rien ne rattache à un paquet (`so:libc.musl-x86_64.so.1`, `config(openssl)`, `/bin/sh`), visé par une
    * relation qui fait installer, évince ou remplace : toujours signalé, car il peut s'agir d'un composant présent

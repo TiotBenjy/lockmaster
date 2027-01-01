@@ -84,7 +84,7 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
     for (const cited of collector.read(citedNames(evicting))) {
       const name = packageNameOf(cited);
       if (name === undefined) collector.addUnattributed(cited);
-      else collector.addPackage(name);
+      else collector.addPatternBoundPackage(name);
     }
   }
   for (const cited of collector.read(citedNames(relations.enhances))) {

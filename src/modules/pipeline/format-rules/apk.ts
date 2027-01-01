@@ -42,11 +42,11 @@ function collectInstallConditions(parsed: ParsedPackage, collector: TargetCollec
 function relationTargets(parsed: ParsedPackage): RelationTargets {
   const collector = new TargetCollector();
   for (const name of collector.read(relationNames(parsed.provides))) {
-    if (isPackageName(name)) collector.addClaimedPackage(name);
+    if (isPackageName(name)) collector.addPatternBoundPackage(name);
     else if (name.startsWith('/')) collector.addUnattributed(name);
   }
   for (const name of collector.read(relationNames(parsed.conflicts))) {
-    if (isPackageName(name)) collector.addPackage(name);
+    if (isPackageName(name)) collector.addPatternBoundPackage(name);
     else collector.addUnattributed(name);
   }
   for (const name of collector.read(relationNames(parsed.replaces))) {
