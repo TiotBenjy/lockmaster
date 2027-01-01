@@ -10,7 +10,7 @@ import type { ByteSource } from '../common/source.js';
 import type { ParseOptions } from '../package-format.js';
 import { parseRpm, rpmInnerStreams } from './format.js';
 import { readRpmLayout } from './layout.js';
-import type { InspectedRpm, ResignedRpm } from './resign.types.js';
+import type { InspectedRpm, ResignedRpm, ResignedRpmProof } from './resign.types.js';
 import { writeLead, writeSignatureHeader } from './signature-header.js';
 import type { SignatureHeaderFacts } from './signature-header.types.js';
 import { TAG } from './tags.js';
@@ -77,13 +77,12 @@ export function replaceRpmSignature(inspected: InspectedRpm, signature: Uint8Arr
 
 /**
  * Prouve que `resigned` ne diffère de l'original inspecté que par sa signature (SEC-25) : le début est exactement
- * celui de `replaceRpmSignature`, l'en-tête principal et le payload sont ceux de l'original. Les deux fichiers sont
- * relus en entier ; rend les empreintes du paquet re-signé.
+ * celui de `replaceRpmSignature`, l'en-tête principal et le payload sont ceux de l'original, et la signature est
+ * celle du dépôt sur cet en-tête. Les deux fichiers sont relus en entier ; rend les empreintes du paquet re-signé.
  */
 export async function verifyResignedRpm(
   files: { readonly original: ByteSource; readonly resigned: ByteSource },
-  inspected: InspectedRpm,
-  signature: Uint8Array,
+  { inspected, signature, verifySignature }: ResignedRpmProof,
   options: ParseOptions,
 ): Promise<PackageDigests> {
   const { original, resigned } = files;
@@ -95,6 +94,9 @@ export async function verifyResignedRpm(
   if (before.digests.sha256 !== factsOf(inspected).sha256) throw altered("original modifié depuis l'inspection");
   const after = await computeDigestsWithTail(resigned, expected.head.length, options.signal);
   if (after.tailSha256 !== before.tailSha256) throw altered('en-tête principal ou payload modifié');
+  // rpm vérifiera la signature sur l'en-tête de ce fichier : c'est lui qui est présenté, pas celui de l'inspection.
+  const header = await resigned.read(expected.head.length, inspected.header.length, options.signal);
+  if ((await verifySignature(header, signature)) !== true) throw altered("signature d'en-tête invalide");
   return after.digests;
 }
 

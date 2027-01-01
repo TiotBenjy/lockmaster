@@ -2,13 +2,16 @@
 // compression et vrais paquets de la distribution, re-signés par le signataire de test avec une clé RSA 4096 de
 // production. Dépôt lu en file://, métadonnées de createrepo_c signées par `rpm-repomd`.
 
+import * as openpgp from 'openpgp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { verifyDetached } from '#crypto/openpgp.js';
 import type { PublicSigningKey } from '#domain/signer-protocol.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { readRpmLayout } from '#formats/rpm/layout.js';
 import { readRepomd, writeRepomd } from '#formats/rpm/repomd.js';
 import { inspectRpm, replaceRpmSignature, verifyResignedRpm } from '#formats/rpm/resign.js';
+import type { RpmSignatureVerifier } from '#formats/rpm/resign.types.js';
 import { productionGenerators } from '#signer/operations.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 import { pinnedImage, startContainer } from '../support/containers.js';
@@ -62,6 +65,12 @@ describe.each(['ROCKY_9', 'ROCKY_10'])('RPM re-signés (%s)', (image) => {
   let signer: TestSigner;
   let key: PublicSigningKey;
 
+  const verifySignature: RpmSignatureVerifier = async (header, signature) => {
+    const armored = (await openpgp.readSignature({ binarySignature: signature })).armor();
+    await verifyDetached(key.publicKey, header, armored, new Date());
+    return true;
+  };
+
   /** Suit l'ordre de production : inspection, signature, écriture, vérification. */
   async function resign(name: string): Promise<Uint8Array> {
     const bytes = await container.read(`/work/original/${name}.rpm`);
@@ -70,7 +79,8 @@ describe.each(['ROCKY_9', 'ROCKY_10'])('RPM re-signés (%s)', (image) => {
     const signature = await signer.client.signRpmHeader(key.id, inspected.header, { repo: 'rocky' });
     const { head, copyFrom } = replaceRpmSignature(inspected, signature);
     const resigned = Buffer.concat([head, bytes.subarray(copyFrom)]);
-    await verifyResignedRpm({ original, resigned: new BufferSource(resigned) }, inspected, signature, options);
+    const files = { original, resigned: new BufferSource(resigned) };
+    await verifyResignedRpm(files, { inspected, signature, verifySignature }, options);
     return resigned;
   }
 

@@ -15,6 +15,19 @@ export interface InspectedRpm {
   readonly header: Uint8Array;
 }
 
+/**
+ * Vrai si `signature` (paquet OpenPGP binaire) est valide sur `header` pour la clé du dépôt ; faux ou une erreur
+ * sinon. Construit par l'appelant avec la clé publique du dépôt : formats/ ne dépend pas de crypto/.
+ */
+export type RpmSignatureVerifier = (header: Uint8Array, signature: Uint8Array) => Promise<boolean>;
+
+/** Ce que le paquet re-signé doit contenir, à prouver sur le fichier écrit. */
+export interface ResignedRpmProof {
+  readonly inspected: InspectedRpm;
+  readonly signature: Uint8Array;
+  readonly verifySignature: RpmSignatureVerifier;
+}
+
 /** Paquet re-signé : `head`, puis les octets du paquet d'origine de `copyFrom` à sa fin. */
 export interface ResignedRpm {
   /** Lead et en-tête de signature neufs. */

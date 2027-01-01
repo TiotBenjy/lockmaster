@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
+import * as openpgp from 'openpgp';
 import { describe, expect, it } from 'vitest';
+import { detachSignBinary, verifyDetached } from '#crypto/openpgp.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { rpmFormat } from '#formats/rpm/format.js';
 import { readRpmLayout } from '#formats/rpm/layout.js';
 import { inspectRpm, replaceRpmSignature, verifyResignedRpm } from '#formats/rpm/resign.js';
-import type { InspectedRpm } from '#formats/rpm/resign.types.js';
+import type { InspectedRpm, RpmSignatureVerifier } from '#formats/rpm/resign.types.js';
 import { writeSignatureHeader } from '#formats/rpm/signature-header.js';
 import { buildRpm, type RpmSpec, rpmPayload, TYPE } from '#test/fixtures/builders/rpm.js';
 
@@ -42,11 +44,13 @@ async function resign(spec: RpmSpec = { signatureTags: OLD_SIGNATURES }) {
   return { original, inspected, signature, resigned, size };
 }
 
-const verify = ({ original, resigned, inspected, signature }: Awaited<ReturnType<typeof resign>>) =>
+type Resigned = Awaited<ReturnType<typeof resign>>;
+const acceptAll: RpmSignatureVerifier = async () => true;
+
+const verify = ({ original, resigned, inspected, signature }: Resigned, verifySignature = acceptAll) =>
   verifyResignedRpm(
     { original: new BufferSource(original), resigned: new BufferSource(resigned) },
-    inspected,
-    signature,
+    { inspected, signature, verifySignature },
     options,
   );
 
@@ -177,6 +181,56 @@ describe('identique hors signature (SEC-25)', () => {
     const result = await resign();
     const expected = (await rpmFormat.parse(new BufferSource(result.resigned), options)).digests;
     expect(await verify(result)).toEqual(expected);
+  });
+
+  it('fait vérifier la signature sur l en-tête relu dans le paquet re-signé', async () => {
+    const result = await resign();
+    const { header } = await readRpmLayout(new BufferSource(result.resigned), options);
+    const calls: [string, string][] = [];
+    await verify(result, async (content, signature) => {
+      calls.push([Buffer.from(content).toString('hex'), Buffer.from(signature).toString('hex')]);
+      return true;
+    });
+    expect(calls).toEqual([[Buffer.from(header.bytes).toString('hex'), result.signature.toString('hex')]]);
+  });
+
+  it('refuse une signature que le vérificateur ne reconnaît pas, ou ne sait pas juger', async () => {
+    const result = await resign();
+    expect(await codeOf(() => verify(result, async () => false))).toBe('FORMAT_INVALID');
+    // Un vérificateur mal typé ne vaut pas accord.
+    expect(await codeOf(() => verify(result, (async () => undefined) as unknown as RpmSignatureVerifier))).toBe(
+      'FORMAT_INVALID',
+    );
+    const failure = new Error('clé illisible');
+    await expect(verify(result, () => Promise.reject(failure))).rejects.toBe(failure);
+  });
+
+  it('avec une vraie clé : signature du dépôt acceptée, d une autre clé ou d un autre contenu refusée', async () => {
+    // RSA 2048 : plus rapide à générer que la clé de production, même type de signature.
+    const newKey = () =>
+      openpgp.generateKey({
+        type: 'rsa',
+        rsaBits: 2048,
+        userIDs: [{ name: 'e' }],
+        date: new Date(Date.now() - 60_000),
+      });
+    const [repoKey, otherKey] = [await newKey(), await newKey()];
+    const verifySignature: RpmSignatureVerifier = async (header, signature) => {
+      const armored = (await openpgp.readSignature({ binarySignature: signature })).armor();
+      await verifyDetached(repoKey.publicKey, header, armored, new Date());
+      return true;
+    };
+    const original = buildRpm();
+    const inspected = await inspectRpm(new BufferSource(original), options);
+    const outcome = async (privateKey: string, content: Uint8Array) => {
+      const signature = Buffer.from(await detachSignBinary(privateKey, content, new Date()));
+      const { head, copyFrom } = replaceRpmSignature(inspected, signature);
+      const resigned = Buffer.concat([head, original.subarray(copyFrom)]);
+      return codeOf(() => verify({ original, resigned, inspected, signature, size: resigned.length }, verifySignature));
+    };
+    expect(await outcome(repoKey.privateKey, inspected.header)).toBe('aucune erreur');
+    expect(await outcome(otherKey.privateKey, inspected.header)).toBe('OPENPGP_SIGNATURE_INVALID');
+    expect(await outcome(repoKey.privateKey, Buffer.from('autre contenu'))).toBe('OPENPGP_SIGNATURE_INVALID');
   });
 
   it('refuse tout octet changé, où qu il soit', async () => {
