@@ -338,8 +338,8 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   tous les admins et au canal de sécurité. Mono-administrateur : délai de 24 h + notification au lieu des
   4 yeux, signalé en permanence dans l'UI.
 - **État** (2027-01-01, M6) : fait pour les droits d'accès (rôles admin et maintainer, groupes qui les portent, groupe
-  de secours, réactivation), avec le délai de 24 h de l'administrateur unique, le refus d'élever un compte dont un
-  admin connaît le mot de passe et les recours de l'hôte (`docs/02` §3.5, `test/security/SEC-18-*.test.ts`). Reste à M8 : les autres réglages et les notifications ; d'ici là,
+  de secours, réactivation), avec le délai de 24 h de l'administrateur unique, le refus d'élever un compte tenu
+  par un admin ou de le faire approuver par lui, et les recours de l'hôte (`docs/02` §3.5, `test/security/SEC-18-*.test.ts`). Reste à M8 : les autres réglages et les notifications ; d'ici là,
   journal (`access.*`) et état interrogeable seulement.
 
 ### SEC-19 (H) : Garde-fous de développement affaiblissables

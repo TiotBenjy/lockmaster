@@ -157,15 +157,18 @@ Administration des identités (M6, `docs/02` §3.5) :
   `POST /admin/group-roles` `{group: {kind: local|directory, id}, role, repo}` (`repo` : nom du dépôt, ou `null` écrit
   explicitement pour un rôle global) ; `DELETE /admin/group-roles/:id`. Le nom d'un groupe est rendu normalisé.
 - Changement de droits : 200 `{status: applied}`, ou 202 `{status: pending, request}` s'il attend les 4 yeux.
-  `GET /access-requests` -> `{items, soleAdministrator}` ; `summary.members` liste tous les bénéficiaires :
-  `{accountId, username, disabled, email, createdAt, totpEnabled, createdBy}`.
-- Erreurs : 403 `ACCOUNT_PRIVILEGED`, `ACCESS_FOUR_EYES`, `ACCESS_APPROVER_RECENT`, `TOKEN_SCOPE_DENIED`,
+  `GET /access-requests` -> `{items, soleAdministrator}` ; `summary.members` décrit les comptes touchés :
+  `{accountId, username, disabled, email, createdAt, totpEnabled, createdBy, controllers}`, avec `controllers` :
+  `[{adminId, username, reason: created|password|email, at}]`. `summary.memberCount` est leur nombre exact ;
+  `summary.membersTruncated` vaut `true` si la liste s'arrête à 200, ce qui n'arrive que pour un retrait.
+- Erreurs : 403 `ACCOUNT_PRIVILEGED`, `ACCESS_FOUR_EYES`, `ACCESS_APPROVER_RECENT`, `ACCESS_APPROVER_CONTROLLER`, `TOKEN_SCOPE_DENIED`,
   `TOKEN_BREAK_GLASS` ; 404 `ACCOUNT_NOT_FOUND`, `GROUP_NOT_FOUND`, `GROUP_MEMBER_NOT_FOUND`, `GROUP_ROLE_NOT_FOUND`,
   `TOKEN_NOT_FOUND` (aussi pour le jeton d'un autre), `ACCESS_REQUEST_NOT_FOUND` ; 409 `LAST_ADMIN`,
   `BREAK_GLASS_PROTECTED`, `BREAK_GLASS_LOCAL_ONLY`, `ACCOUNT_DIRECTORY`, `ACCOUNT_DISABLED`, `ACCOUNT_NOT_DISABLED`,
   `ACCOUNT_PASSWORD_KNOWN`, `ACCESS_TOO_MANY_MEMBERS`, `TOKEN_REVOKED`, `..._EXISTS`, `ACCESS_REQUEST_CLOSED`, `ACCESS_REQUEST_EXPIRED`, `ACCESS_REQUEST_STALE` ; 422
   `ACCOUNT_INVALID`, `PASSWORD_WEAK`, `PASSWORD_INVALID`, `GROUP_INVALID`, `ROLE_SCOPE_INVALID`, `TOKEN_INVALID`,
-  `ACCESS_REASON_REQUIRED`.
+  `ACCESS_REASON_REQUIRED`. `ACCOUNT_PASSWORD_KNOWN` et `ACCESS_APPROVER_CONTROLLER` ajoutent `accounts` à l'erreur :
+  les noms des comptes qui bloquent.
 
 ### Hors `/api/v1`
 | Chemin | Accès |
@@ -277,6 +280,8 @@ lockmaster user passwd --name N [--password-file F] ; lockmaster user disable --
                                     ne se désactive pas : passwd l'arrête (docs/02 §3.5). disable confirme aussi une
                                     désactivation faite depuis l'application
 lockmaster user enable --name N          réactive un compte, même admin, avec les rôles de ses groupes
+lockmaster user release --name N         atteste qu'aucun admin ne tient plus le compte qu'il a créé ou modifié
+                                    (docs/02 §3.5) : à vérifier d'abord auprès du titulaire, audité
 lockmaster user list ; lockmaster user mfa-reset
 lockmaster token create --user U --name N --scopes P[:dépôt][,...] --expires D
                                     jeton d'API (au plus 366 j), valeur affichée une seule fois ; refusé

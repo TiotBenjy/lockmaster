@@ -199,9 +199,11 @@ Administration des identités (`src/modules/auth/identity/`, service unique pour
   groupe, membres touchés, et pour chaque compte son nom, son adresse, son mot de passe, son second facteur et sa
   désactivation. Un écart à l'approbation la clôt (`stale`) sans rien appliquer. Elle expire au bout de 7 jours. Les
   membres d'un groupe d'annuaire n'entrent pas dans l'empreinte : l'annuaire les change à chaque synchronisation.
-- L'approbateur lit **tous** les bénéficiaires, avec leur adresse, leur date de création, leur créateur et leur second
-  facteur. Au-delà de 200 comptes touchés, la demande est refusée (`ACCESS_TOO_MANY_MEMBERS`) : à répartir en
-  plusieurs groupes.
+- Pour une élévation, l'approbateur lit **tous** les bénéficiaires, avec leur adresse, leur date de création, leur
+  créateur, leurs contrôleurs et leur second facteur. Au-delà de 200 comptes, elle est refusée
+  (`ACCESS_TOO_MANY_MEMBERS`) : à répartir en plusieurs groupes. Un retrait de rôle ou une suppression de groupe n'a
+  pas de plafond : la demande donne le nombre exact (`memberCount`) et signale une liste coupée (`membersTruncated`) ;
+  l'empreinte couvre tous les membres, montrés ou non.
 - L'approbateur agit depuis une **session relue dans la transaction** (ouverte, second facteur validé, compte actif,
   rôle admin), n'est pas le demandeur, et n'a été ni créé ni élevé depuis moins de 24 heures. Le demandeur doit être
   encore admin.
@@ -215,20 +217,35 @@ Administration des identités (`src/modules/auth/identity/`, service unique pour
 - **Prise de contrôle d'un compte** : l'administration ne change ni le mot de passe ni l'adresse d'un compte admin,
   maintainer ou de secours (`ACCOUNT_PRIVILEGED`) ; seule la CLI, sur l'hôte, pose ce mot de passe. Toute autre voie
   qui rend un compte utilisable (réinitialisation, second facteur) doit suivre la même règle.
-- **Compte tenu par un admin** (`account.password_set_by`) : un admin qui crée un compte, en pose le mot de passe ou en
-  change l'adresse peut l'ouvrir à la place de son titulaire. Tant que la colonne est remplie, ce compte n'entre ni
-  dans `admin`, ni dans `maintainer`, ni dans un groupe de secours, et un groupe qui le contient ne reçoit pas ces
-  rôles (`ACCOUNT_PASSWORD_KNOWN`, vérifié à la demande et à l'application). Ce qui la vide :
-  - le titulaire change son mot de passe depuis une session, mot de passe courant vérifié ;
-  - l'hôte pose le mot de passe (`lockmaster user passwd`). L'hôte est de confiance : qui le tient lit et écrit déjà la
-    base. Un compte créé par `lockmaster init` ou `lockmaster user add` n'est donc pas marqué.
-  Un lien de réinitialisation ne la vide pas : il part vers une adresse qu'un admin a pu choisir. Tout code qui
-  enregistre un mot de passe choisi par le titulaire passe par `setHolderPassword` (`src/modules/auth/holder-password.ts`),
-  avec la preuve donnée (`current_password` ou `reset_link`) ; il clôt aussi les demandes du compte.
-- **Risque résiduel** : l'admin qui connaît le mot de passe peut se connecter au compte et le changer « en titulaire ».
-  Rien dans l'application ne distingue les deux. L'approbateur doit donc vérifier auprès de la personne tout compte
-  créé par le demandeur ; la création et la connexion sont auditées. Sans second admin pour approuver, seuls restent
-  le délai de 24 heures et le journal.
+- **Compte tenu par un admin** (`account_controller`, `docs/05`) : un admin qui crée un compte, en pose le mot de passe
+  ou en change l'adresse peut l'ouvrir à la place de son titulaire. Chacun de ces gestes ajoute une ligne que rien ne
+  modifie ni n'efface. Elle a deux effets, qui ne cessent pas en même temps :
+  - **Élévation refusée** (`ACCOUNT_PASSWORD_KNOWN`, comptes nommés) vers `admin`, `maintainer` ou le secours, à la
+    demande et à l'application, y compris pour un groupe qui contient ce compte et pour une réactivation. Elle redevient
+    possible quand le titulaire change son mot de passe depuis une session, mot de passe courant vérifié, ou quand
+    l'hôte le pose (`lockmaster user passwd`). Un lien de réinitialisation ne suffit pas : il part vers une adresse
+    qu'un admin a pu choisir.
+  - **Décision interdite à cet admin** : il n'approuve pas l'élévation du compte (`ACCESS_APPROVER_CONTROLLER`), et
+    `mayDecideFor` l'écarte de ses dépôts. Le titulaire n'y change rien ; seul l'hôte lève ce contrôle.
+- **Levée par l'hôte** : `lockmaster user release --name N` ajoute une ligne `lifted`, auditée (`account.release`), qui
+  annule l'effet de toutes les lignes d'avant. À lancer après avoir vérifié auprès de la personne que le mot de passe et
+  l'adresse sont les siens ; la commande rappelle l'adresse. Un contrôle repris ensuite compte de nouveau. L'hôte est de
+  confiance : qui le tient lit et écrit déjà la base. Un compte créé par `lockmaster init` ou `lockmaster user add` n'a
+  donc aucun contrôleur.
+- **Mot de passe choisi par le titulaire** : tout code qui l'enregistre passe par `setHolderPassword`
+  (`src/modules/auth/holder-password.ts`), avec la preuve donnée (`current_password` ou `reset_link`) ; il clôt aussi
+  les demandes du compte.
+- **Risque résiduel** : l'admin qui connaît le mot de passe peut se connecter au compte et le changer « en titulaire » ;
+  rien dans l'application ne distingue les deux. Il lui faut encore l'accord d'un admin qui n'est pas contrôleur, à qui
+  la demande montre les contrôleurs, et qui doit interroger la personne hors de l'application. S'il l'obtient, il
+  dispose d'une seconde identité d'admin, et l'adresse qu'il a choisie reçoit toujours les liens de réinitialisation.
+  Sans second admin, seuls restent le délai de 24 heures et le journal. Avec deux admins, si l'un et l'autre sont
+  contrôleurs d'un compte, seul l'hôte débloque son élévation.
+- **Parade prévue** (à faire avec l'inscription au second facteur, M6) : à l'application d'une élévation vers `admin`,
+  `maintainer` ou le secours, le second facteur, les codes de récupération, l'inscription et les réinitialisations en
+  cours sont effacés, et le nouveau lien d'inscription n'est jamais remis à un contrôleur du compte, même avec l'accord
+  d'un autre admin. Point d'accroche unique : `resetElevatedAccount` (`src/modules/auth/identity/role-effects.ts`), qui
+  révoque aujourd'hui les jetons d'API.
 - **Désactivation** : immédiate, sans 4 yeux, pour réagir à un compte compromis ; depuis une session si le compte est
   privilégié. Elle est auditée et journalisée (`warn`). Conséquence : si l'un des deux admins désactive l'autre, plus
   aucune demande n'aboutit tant que l'hôte n'a pas tranché (`user disable` pour confirmer, `user enable` pour annuler).
@@ -249,16 +266,17 @@ Administration des identités (`src/modules/auth/identity/`, service unique pour
   `user:manage`. Le contrôle fait à la réception des en-têtes ne suffit pas : un corps lent ou un calcul scrypt laisse
   le temps d'être désactivé.
 - **Noms de groupe** : NFKC, espaces rognés, une seule écriture par nom (pas de lettre cyrillique dans un nom latin) ;
-  le nom du groupe de secours est réservé, casse et séparateurs ignorés. Les noms de compte n'admettent que l'ASCII.
+  le nom du groupe de secours est réservé, casse et séparateurs ignorés ; aucun caractère sans dessin
+  (`Default_Ignorable_Code_Point`), pas plus que dans un nom affiché. Les noms de compte n'admettent que l'ASCII.
   Risque résiduel : deux noms écrits chacun dans un seul alphabet peuvent encore se ressembler.
 - **Jetons sans second facteur (risque accepté)** : un compte que ses rôles ne soumettent pas à la MFA crée ses jetons
   avec son seul mot de passe. Celui d'un `auditor` lit tout l'état d'administration : ajouter `auditor` à
   `security.mfa_required_roles` est recommandé.
 - **Décisions de revue (limite actuelle)** : `mayDecideFor` (`src/modules/auth/decision-independence.ts`) refuse un
-  décideur créé ou élevé depuis moins de 24 heures, et celui qui est l'auteur du dépôt, a créé son compte ou en a posé
-  le mot de passe ou l'adresse. **La revue des paquets ne l'appelle pas encore** : un admin qui pose le mot de passe
-  d'un uploader peut aujourd'hui déposer sous ce nom puis approuver sous le sien. Une fois câblé, une équipe dont un
-  seul admin a créé tous les comptes aura besoin d'un second décideur, ou de comptes créés par la CLI.
+  décideur créé ou élevé depuis moins de 24 heures, l'auteur du dépôt, et tout contrôleur de son compte non levé par
+  l'hôte. **La revue des paquets ne l'appelle pas encore** : un admin qui pose le mot de passe d'un uploader peut
+  aujourd'hui déposer sous ce nom puis approuver sous le sien. Une fois câblé, une équipe dont un seul admin a créé tous
+  les comptes aura besoin d'un second décideur, de comptes créés par la CLI, ou de `lockmaster user release`.
 
 ### 3.6 HTTP
 - `@fastify/helmet` : CSP (ADR-0004), `Strict-Transport-Security` (si TLS), `X-Content-Type-Options`,
