@@ -67,8 +67,11 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
   const provided = packageNames(citedNames(relations.provides)).filter((name) => !isSoname(name));
   const supplemented = citedNames(relations.supplements);
   const evicted = citedNames([...relations.conflicts, ...relations.obsoletes]);
+  const installConditions = packageNames(supplemented);
+  const others = packageNames([...evicted, ...citedNames(relations.enhances)]);
   return {
-    packages: [...provided, ...packageNames([...supplemented, ...evicted, ...citedNames(relations.enhances)])],
+    packages: [...provided, ...installConditions, ...others],
+    installConditions,
     unattributed: [
       ...supplemented.filter((name) => packageNameOf(name) === undefined),
       ...evicted.filter(isTooLongForPackage),

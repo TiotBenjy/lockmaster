@@ -16,6 +16,11 @@ export interface RelationTargets {
   /** Noms de paquets, à comparer aux noms protégés ou possédés par un autre dépôt. */
   readonly packages: readonly string[];
   /**
+   * Ceux de `packages` qui conditionnent une installation automatique : signalés dès que le dépôt ne les possède
+   * pas, même si aucun index amont ne les connaît. `glibc` ou `busybox` désigne toute la flotte.
+   */
+  readonly installConditions: readonly string[];
+  /**
    * Conditions d'installation automatique que rien ne rattache à un paquet (`so:libc.musl-x86_64.so.1`,
    * `/bin/sh`) : toujours signalées, car elles peuvent désigner un composant présent sur toute la flotte.
    */

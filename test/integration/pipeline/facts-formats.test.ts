@@ -98,6 +98,13 @@ describe('faits d un paquet rpm', () => {
     expect(await shadows({ provides: [...provides, '/usr/bin/acme', 'perl(Acme)'] })).toEqual([]);
   });
 
+  it('signale un Supplements sur un nom que le dépôt ne possède pas, sans index amont', async () => {
+    expect(await shadows({ supplements: ['glibc', 'acme-tools', '(acme-app and busybox(x86-64))'] })).toEqual([
+      'glibc',
+      'busybox',
+    ]);
+  });
+
   it('signale une installation automatique liée à une capacité que rien ne rattache à un paquet', async () => {
     expect(await shadows({ supplements: ['libcrypto.so.3()(64bit)', '/bin/sh'] })).toEqual([
       'libcrypto.so.3()(64bit)',
@@ -169,6 +176,11 @@ describe('faits d un paquet apk', () => {
 
   it('signale un install_if lié à une étiquette que rien ne rattache à un paquet', async () => {
     expect(await shadows(['install_if', 'so:libc.musl-x86_64.so.1'])).toEqual(['so:libc.musl-x86_64.so.1']);
+  });
+
+  it('signale un install_if sur un nom que le dépôt ne possède pas, sans index amont', async () => {
+    expect(await shadows(['install_if', 'acme-app=2.10-r3 acme-tools'])).toEqual([]);
+    expect(await shadows(['install_if', 'busybox acme-tools !glibc'])).toEqual(['busybox', 'glibc']);
   });
 
   it('signale un nom trop long pour un paquet, visé par un conflit ou install_if', async () => {

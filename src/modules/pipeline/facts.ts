@@ -46,17 +46,19 @@ function exceedsUpstream(db: Db, subject: FactsSubject): boolean {
 }
 
 /**
- * Noms visés qui sont protégés (index amont) ou possédés par un autre dépôt, puis conditions d'installation
- * automatique que rien ne rattache à un paquet.
+ * Noms visés qui sont protégés (index amont), possédés par un autre dépôt, ou condition d'installation automatique
+ * sans appartenir au dépôt ; puis ce que rien ne rattache à un paquet.
  */
 function shadowedNames(db: Db, subject: FactsSubject): string[] {
-  const { packages, unattributed } = rulesOf(subject).relationTargets(subject.parsed);
+  const { packages, installConditions, unattributed } = rulesOf(subject).relationTargets(subject.parsed);
   const targets = [...new Set(packages)].filter((name) => name !== subject.parsed.name);
   const ownership = otherRepositoriesOwnership(db, subject.repo.id);
   const protectedNames = upstreamNamesAmong(db, subject.repo.distro, targets);
   const matchesOwnedPattern = compileNamePatterns(ownership.patterns);
+  const isOwnName = compileNamePatterns(subject.repo.allowedNames);
+  const foreignConditions = new Set(installConditions.filter((name) => !isOwnName(name)));
   const isShadowed = (name: string) =>
-    protectedNames.has(name) || ownership.names.has(name) || matchesOwnedPattern(name);
+    foreignConditions.has(name) || protectedNames.has(name) || ownership.names.has(name) || matchesOwnedPattern(name);
   return [...targets.filter(isShadowed), ...new Set(unattributed)];
 }
 

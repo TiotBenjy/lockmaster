@@ -28,6 +28,7 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
   const evicted = [...parsed.conflicts, ...parsed.replaces].map((relation) => relation.name);
   return {
     packages: [...relations, ...conditions].filter(isPackageName),
+    installConditions: conditions.filter(isPackageName),
     unattributed: [...conditions.filter((name) => !isPackageName(name)), ...evicted.filter(isTooLongForPackage)],
   };
 }
