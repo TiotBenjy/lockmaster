@@ -34,6 +34,8 @@ const MAX_CONNECTIONS = 1024;
 /** Un huitième du total : plusieurs postes derrière une même adresse (NAT) passent, un seul ne sature pas. */
 const MAX_CONNECTIONS_PER_CLIENT = 128;
 const HEADERS_TIMEOUT_MS = 30_000;
+/** Node ne contrôle ses délais qu'à cet intervalle : avec ses 30 s par défaut, les en-têtes tiendraient 60 s. */
+const TIMEOUT_CHECK_INTERVAL_MS = 1_000;
 
 function createFastify(deps: Deps, hsts: boolean): FastifyInstance {
   const { http } = deps.config;
@@ -44,6 +46,7 @@ function createFastify(deps: Deps, hsts: boolean): FastifyInstance {
     requestIdHeader: false,
     trustProxy: http.trusted_proxies.length > 0 ? [...http.trusted_proxies] : false,
     bodyLimit: DEFAULT_BODY_LIMIT,
+    http: { connectionsCheckingInterval: TIMEOUT_CHECK_INTERVAL_MS },
     requestTimeout: http.request_timeout,
     connectionTimeout: http.request_timeout,
     keepAliveTimeout: 5_000,
