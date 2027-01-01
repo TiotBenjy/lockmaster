@@ -134,7 +134,7 @@ describe('registre des publieurs', () => {
   it('refuse un format sans publieur', () => {
     expect(publisherFor(undefined, 'deb').format).toBe('deb');
     for (const format of ['rpm', 'apk'] as const) {
-      expect(() => publisherFor(undefined, format)).toThrow(
+      expect(() => publisherFor(new Map(), format)).toThrow(
         expect.objectContaining({ code: 'PUBLISH_FORMAT_UNSUPPORTED' }),
       );
     }
