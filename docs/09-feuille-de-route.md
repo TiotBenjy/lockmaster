@@ -423,7 +423,7 @@ sont validés par `rpm -K` et `dnf` (`gpgcheck=1`, `repo_gpgcheck=1`).
 
 Re-signature (`docs/04` §2.5), à faire à l'ouverture de l'upload rpm :
 - un upload dans un dépôt rpm en mode `preserve` est refusé tant que la signature d'origine n'est pas vérifiée
-  (`docs/03` §3.4), et un RPM sans `PAYLOADDIGEST` est refusé dès la réception en mode `resign` ;
+  (`docs/03` §3.4) ;
 - un même fichier envoyé de nouveau est reconnu, qu'il soit l'original ou l'artefact re-signé.
 
 À placer dans un jalon : `POST /packages/:id/rescan` (`docs/06`), seule sortie prévue de l'état `error`.

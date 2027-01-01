@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
+import { findPackageDescription } from '#db/repos/packages.js';
 import type { RepositoryRecord } from '#db/repos/repositories.js';
 import { MAX_SIGNED_CONTENT_BYTES } from '#domain/signer-protocol.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { parseRpm } from '#formats/rpm/format.js';
 import { FORMAT_RULES } from '#pipeline/format-rules/registry.js';
 import { assertAccepted, assertNoPathCollision } from '#pipeline/reception-rules.js';
+import { buildRpm } from '#test/fixtures/builders/rpm.js';
 import { addParsedPackage, apkPackage, insertFormatRepository, rpmPackage } from '#test/helpers/format-repository.js';
+import { OBSOLETES_TAGS } from '#test/helpers/resign.js';
 
 // Règles de réception propres aux formats rpm et apk (docs/04 §2.2), appelées directement : l'upload de ces
 // formats reste refusé.
@@ -138,6 +144,18 @@ describe('données nécessaires à l index du dépôt', () => {
     for (const signMode of ['resign', 'preserve'] as const) {
       expect(() => assertAccepted({ ...rpm, signMode }, withoutIndex)).toThrow(refusal('PKG_NOT_INDEXABLE'));
     }
+  });
+});
+
+describe('RPM dont la signature ne couvrirait pas le payload', () => {
+  it('est refusé en mode resign, et la lacune est gardée avec ses données d index', async () => {
+    const PAYLOADDIGEST_TAGS = [5092, 5093, 5097];
+    const omit = [...PAYLOADDIGEST_TAGS, ...OBSOLETES_TAGS];
+    const bytes = buildRpm({ name: 'acme-app', omit });
+    const parsed = await parseRpm(new BufferSource(bytes), { limits: DEFAULT_LIMITS });
+    expect(() => assertAccepted(rpm, parsed)).toThrow(refusal('PKG_NOT_SIGNABLE'));
+    const id = addParsedPackage(db, rpm, parsed);
+    expect(findPackageDescription(db, id)?.index).toMatchObject({ payloadDigestMissing: true });
   });
 });
 

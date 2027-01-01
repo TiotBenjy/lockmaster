@@ -89,8 +89,9 @@ stateDiagram-v2
     ses `Obsoletes` (rpm en mode `resign`), ses `provides` versionnés sans étiquette (apk ;
     `replaces` n'est pas dans l'index, il part en revue, §3) ;
   - `PKG_NOT_SIGNABLE` (rpm en mode `resign`) : en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
-    `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères.
-  Limite connue : l'absence de `PAYLOADDIGEST`, que le signataire refuse aussi, n'est pas encore vue ici.
+    `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères,
+    `PAYLOADDIGEST` absent (la signature de l'en-tête ne couvrirait pas le payload ; l'absence est gardée dans les
+    données d'index, donc revue à l'admission).
 - `PKG_NOT_INDEXABLE` (422, à la réception) : rpm lu sans ses données d'index, ou apk sans identifiant `C:` valide.
   Le parseur les fournit toujours ; sans elles, aucun index du canal ne pourrait plus être écrit.
 

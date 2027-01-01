@@ -83,8 +83,11 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
 const assertSignable: SignableCheck = (repo, { name, version, arch, index }) => {
   // En mode preserve, l'en-tête garde sa signature d'origine : le signataire ne le voit pas.
   if (repo.signMode !== 'resign') return;
-  const { headerRange, relations } = requireIndex(index);
+  const { headerRange, relations, payloadDigestMissing } = requireIndex(index);
   const obsoletes = relations.obsoletes.map((relation) => relation.name);
+  if (payloadDigestMissing) {
+    throw new LockmasterError('PKG_NOT_SIGNABLE', 'RPM sans PAYLOADDIGEST : sa signature ne couvrirait pas le payload');
+  }
   if (headerRange.end - headerRange.start > MAX_SIGNED_CONTENT_BYTES) {
     throw new LockmasterError('PKG_NOT_SIGNABLE', 'en-tête RPM trop grand pour être re-signé');
   }

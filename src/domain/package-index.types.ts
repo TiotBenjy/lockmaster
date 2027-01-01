@@ -39,6 +39,8 @@ export interface RpmIndex {
   readonly format: 'rpm';
   /** Octets de l'en-tête principal dans le fichier. */
   readonly headerRange: { readonly start: number; readonly end: number };
+  /** PAYLOADDIGEST absent : une signature de l'en-tête ne couvrirait pas le payload (docs/03 §3.4). */
+  readonly payloadDigestMissing?: true;
   /** Secondes depuis l'époque Unix, 0 si le paquet ne l'indique pas (comme createrepo_c). */
   readonly buildTime: number;
   /** Tailles installée et du payload décompressé, 0 si le paquet ne les indique pas. */
