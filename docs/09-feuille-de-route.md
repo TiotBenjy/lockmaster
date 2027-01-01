@@ -502,6 +502,11 @@ L'export CSV de l'audit neutralise les débuts de formule (`=`, `+`, `-`, `@`, t
 en tête de cellule) ; l'URL d'un webhook est un secret (elle porte souvent son jeton) et n'entre pas dans
 l'audit, qui ne garde que l'identifiant du canal de notification.
 
+Reporté de M5 (revue du renouvellement de `Valid-Until`) : le renouvellement à mi-validité republie le contenu
+courant du canal. Après un rollback, il remettrait en service ce que le rollback a écarté : un canal revenu
+en arrière est renouvelé depuis la génération choisie (re-signée), ou pas du tout, jamais depuis son contenu
+courant. Test : rollback, mi-validité, contrôle ; les paquets écartés restent absents de l'index servi.
+
 - [ ] Canaux, promotion (unitaire et par lot), approbation 4 yeux
 - [ ] Snapshots nommés, rollback audité
 - [ ] Rétention : versions par canal, blobs orphelins, audit (avec checkpoint), générations
