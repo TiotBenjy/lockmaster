@@ -396,8 +396,8 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
       1000 vulnérabilités listées par règle, résumé illisible signalé), le moteur lit les waivers actifs.
       Relèvent d'autres jalons : la notification SLA (M8) et la page de revue (M6).)
 - [x] Re-matching quotidien ; notifications « nouvelle CVE bloquante sur paquet publié »
-      (2027-01-01 : job `cve.rematch` après la mise à jour des bases, une fois par cycle quotidien, même si
-      un flux échoue ; SBOM reconstruit depuis la base, politique réévaluée ; aggravation = couple
+      (2027-01-01 : job `cve.rematch` après la mise à jour des bases, même si un flux échoue, un passage par
+      base Grype dans le cycle quotidien et au plus trois par cycle ; SBOM reconstruit depuis la base, politique réévaluée ; aggravation = couple
       règle-vulnérabilité `review` ou `block` non couvert par l'évaluation acceptée (verdict au moins aussi
       sévère, certitude par vulnérabilité, table `policy_match`, migration 0008) ; notification par audit
       `pkg.rematch_escalated`, journal et `GET /api/v1/rematch/escalations`, échecs visibles par
