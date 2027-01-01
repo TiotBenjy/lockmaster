@@ -157,6 +157,11 @@ Conséquences pour le signataire :
   de SEC-02 dans le pipeline et par l'épinglage `@<dépôt>` côté client. Une application compromise peut
   donc faire installer un paquet aux motifs autorisés sur un client qui n'épingle pas le dépôt (e2e de
   M5 : `p:so:libcrypto.so.3=99` sur un client non épinglé).
+  Une priorité (`k:`, `provider_priority`) rend actif un provides sans version. Mesuré le 2027-01-01 sur
+  apk-tools 2.14.4 et 2.14.12, avec un autre dépôt qui contient le vrai paquet `vraie-lib` et un paquet qui en
+  dépend : un paquet autorisé qui porte `p:vraie-lib` et `k:1000` est installé à la place du vrai, demandé
+  directement ou par dépendance, sur un client **non étiqueté**. Sans `k:`, ou avec le dépôt étiqueté comme dans
+  `docs/03` §4.4, le vrai paquet est installé. Le contrôle du signataire ne change pas.
 
 Un motif est un glob dont seul `*` est spécial. Il est ancré aux deux bouts et sensible à la casse
 (`nameAllowed`, `src/domain/signing-key.ts`). Une liste vide ne permet de signer aucun paquet.
