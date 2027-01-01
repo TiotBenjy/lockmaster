@@ -12,7 +12,7 @@ import type { JobRunnerOptions } from './types.js';
 // déclaré sans plafond (`unlimitedRetryKinds`). Seul le code d'erreur stable est enregistré. L'arrêt
 // annule le job en cours par AbortSignal ; il est repris au démarrage suivant. Un exécuteur peut être mis
 // en attente (`canClaim`) : ses jobs restent en file, sans tentative consommée. Les jobs dus sont pris du plus
-// ancien au plus récent, après le premier essai des types prioritaires (`priorityKinds`).
+// ancien au plus récent, après les premiers essais des types prioritaires (`priorityKinds`).
 
 const BASE_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 15 * 60_000;

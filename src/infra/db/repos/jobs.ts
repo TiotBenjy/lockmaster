@@ -87,17 +87,21 @@ function oldestDueJob(kinds: readonly string[], now: number) {
 }
 
 /**
- * Premier essai dû d'un type prioritaire. Un rejeu n'est plus prioritaire : des jobs lents, rejoués sans fin sur
- * une cible en panne, occuperaient sinon l'exécuteur en permanence.
+ * Essais pendant lesquels un job d'un type prioritaire garde sa priorité. Cinq couvrent une panne passagère
+ * (7 min 30 de délais de rejeu cumulés) ou un arrêt du service pendant un essai. Au-delà, l'ordre normal : des
+ * jobs lents, rejoués sans fin sur une cible en panne, occuperaient sinon l'exécuteur en permanence.
  */
+const PRIORITY_ATTEMPTS = 5;
+
+/** Plus ancien job dû qui a encore sa priorité. */
 function nextPriorityJob(t: Tx, kinds: readonly string[], now: number): Selectable<JobTable> | undefined {
   if (kinds.length === 0) return undefined;
-  return first(t, oldestDueJob(kinds, now).where('attempts', '=', 0));
+  return first(t, oldestDueJob(kinds, now).where('attempts', '<', PRIORITY_ATTEMPTS));
 }
 
 /**
- * Prend un job dû parmi `kinds` et le passe en `running` (dedupe_key effacée) : d'abord un premier essai d'un
- * type de `priorityKinds`, sinon le plus ancien.
+ * Prend un job dû parmi `kinds` et le passe en `running` (dedupe_key effacée) : d'abord l'un des premiers essais
+ * d'un type de `priorityKinds`, sinon le plus ancien.
  */
 export function claimJob(
   t: Tx,

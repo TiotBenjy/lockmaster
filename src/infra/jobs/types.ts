@@ -23,8 +23,8 @@ export interface JobRunnerOptions {
    */
   unlimitedRetryKinds?: readonly string[];
   /**
-   * Types dont le premier essai, une fois dû, passe avant les autres jobs dus : ceux qui ne doivent pas attendre
-   * la fin d'un lot (retrait d'un paquet des cibles). Un rejeu reprend l'ordre normal.
+   * Types dont les cinq premiers essais, une fois dus, passent avant les autres jobs dus : ceux qui ne doivent pas
+   * attendre la fin d'un lot (retrait d'un paquet des cibles). Les rejeux suivants reprennent l'ordre normal.
    */
   priorityKinds?: readonly string[];
   /**
