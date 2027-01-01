@@ -43,6 +43,8 @@ export const debRules: FormatRules = {
   isEssential: (parsed) => declaresEssential(parsed.control),
   // L'index se construit depuis les champs de contrôle, toujours présents.
   isIndexable: () => true,
+  indexBudgets: [],
+  indexCosts: async () => ({}),
   // Seul le fichier Release est signé : le signataire n'y voit aucun nom de paquet.
   assertSignable: null,
 };

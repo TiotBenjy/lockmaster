@@ -1,8 +1,11 @@
+import type { ContentInventory } from '#domain/content-inventory.js';
 import { LockmasterError } from '#domain/errors.js';
+import type { IndexBudget, IndexCosts } from '#domain/index-budget.types.js';
 import type { ParsedPackage } from '#domain/package.js';
 import type { PackageIndex, RpmIndex, RpmIndexRelation } from '#domain/package-index.types.js';
 import { MAX_SIGNED_CONTENT_BYTES } from '#domain/signer-protocol.js';
 import { FormatError } from '#formats/common/errors.js';
+import { rpmIndexBytes } from '#formats/rpm/index-bytes.js';
 import { RPM_NAME } from '#formats/rpm/metadata.js';
 import { richDependencyNames } from '#formats/rpm/rich-dependency.js';
 import { assertSignableRpmClaims } from '#formats/rpm/signing-input.js';
@@ -108,6 +111,23 @@ const assertSignable: SignableCheck = (repo, { name, version, arch, index }) => 
   assertSignedNames([name, ...obsoletes], repo.allowedNames);
 };
 
+/**
+ * 512 Mio décompressés par architecture : dnf de Rocky 9 met de 12 s (348 Mo) à 41 s (698 Mo) à les relire après
+ * chaque publication (docs/03 §3.3).
+ */
+const INDEX_BUDGETS: readonly IndexBudget[] = [{ kind: 'rpm-index-bytes', limit: 512 * 1024 * 1024, counting: 'sum' }];
+
+async function indexCosts(
+  { name, version, arch, control, index, files = [], digests, size }: ParsedPackage,
+  _inventory: ContentInventory,
+  signal?: AbortSignal,
+): Promise<IndexCosts> {
+  // Chemin d'au moins la longueur de celui qui sera publié : le dossier y porte le début de l'empreinte.
+  const href = `Packages/${digests.sha256}/${name}-${version.replace(EPOCH_PREFIX, '')}.${arch}.rpm`;
+  const entry = { control, index: requireIndex(index), files, digests, size, href };
+  return { 'rpm-index-bytes': await rpmIndexBytes(entry, signal) };
+}
+
 export const rpmRules: FormatRules = {
   format: 'rpm',
   anyArch: 'noarch',
@@ -121,5 +141,7 @@ export const rpmRules: FormatRules = {
   // /etc/dnf/protected.d/, relevés par la règle `sensitive-content`.
   isEssential: () => false,
   isIndexable: ({ index }) => index?.format === 'rpm',
+  indexBudgets: INDEX_BUDGETS,
+  indexCosts,
   assertSignable,
 };

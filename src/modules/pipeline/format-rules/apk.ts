@@ -1,5 +1,8 @@
+import type { ContentInventory } from '#domain/content-inventory.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { IndexBudget, IndexCosts } from '#domain/index-budget.types.js';
 import type { ParsedPackage } from '#domain/package.js';
-import { APK_INDEX_CHECKSUM } from '#formats/apk/index-builder.js';
+import { APK_INDEX_CHECKSUM, buildApkIndexBlock } from '#formats/apk/index-builder.js';
 import { parseDependency } from '#formats/apk/pkginfo.js';
 import { claimedNames } from '#formats/apk/signing-input.js';
 import { compareApkVersion } from '#formats/apk/version.js';
@@ -54,6 +57,30 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
   return collector.targets();
 }
 
+/**
+ * Par index : 4 194 304 paires, soit environ 0,6 s par commande apk (731 437 pour le plus gros index officiel), et 16
+ * noms sans dossier. Au pire mesuré, 23 tronquent la base du client ; 16 laisse de la place à ses autres dépôts.
+ */
+const INDEX_BUDGETS: readonly IndexBudget[] = [
+  { kind: 'apk-resolution', limit: 4_194_304, counting: 'sum' },
+  { kind: 'apk-directoryless', limit: 16, counting: 'distinct-names' },
+];
+
+/** apk n'écrit aucune ligne `F:` : aucun dossier qu'il retienne, ou `size` nul ou absent, et il n'extrait rien. */
+function isDirectoryless(parsed: ParsedPackage, inventory: ContentInventory): boolean {
+  if (inventory.writesDirectoryLine === undefined) {
+    throw new LockmasterError('INDEX_COST_UNKNOWN', 'inventaire apk sans relevé des dossiers');
+  }
+  const extractsNothing = Number(parsed.control['size'] ?? '0') === 0;
+  return extractsNothing || !inventory.writesDirectoryLine;
+}
+
+async function indexCosts(parsed: ParsedPackage, inventory: ContentInventory): Promise<IndexCosts> {
+  const { name, version, arch, size, control, indexChecksum = '' } = parsed;
+  const { resolutionCost } = buildApkIndexBlock({ name, version, arch, size, control, indexChecksum });
+  return { 'apk-resolution': resolutionCost, 'apk-directoryless': isDirectoryless(parsed, inventory) ? 1 : 0 };
+}
+
 export const apkRules: FormatRules = {
   format: 'apk',
   anyArch: 'noarch',
@@ -65,6 +92,8 @@ export const apkRules: FormatRules = {
   // `sensitive-content`.
   isEssential: () => false,
   isIndexable: ({ indexChecksum }) => indexChecksum !== undefined && APK_INDEX_CHECKSUM.test(indexChecksum),
+  indexBudgets: INDEX_BUDGETS,
+  indexCosts,
   // Le paquet n'est pas signé (ADR-0017), mais le signataire contrôle chaque nom revendiqué dans l'APKINDEX :
   // un seul hors des motifs fait refuser l'index entier. `replaces` n'y est pas écrit : il relève de la revue.
   assertSignable(repo, { name, control }) {

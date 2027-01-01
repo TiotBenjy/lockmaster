@@ -375,6 +375,27 @@ Verdicts : `allow` (publié), `warn` (publié + bannière + notification), `revi
 (file de revue), `block` (rejeté, levable par un humain avec justification + 4 yeux).
 Malware : rejet **non levable** (seule action : suppression).
 
+### 3.1 Budgets d'un canal
+
+Un paquet est borné dès sa lecture, mais certains coûts s'additionnent dans l'index que chaque client lit. Un budget
+par canal et par architecture les borne (`src/modules/pipeline/index-budget.ts`) ; un paquet `noarch` compte dans
+l'index de chaque architecture du dépôt.
+
+| Format | Coût d'un paquet | Limite par index | Compte |
+|---|---|---|---|
+| apk | produit `depend` x `provides` (`docs/03` §4.3) | 4 194 304 | somme des versions listées |
+| apk | paquet sans ligne `F:` : aucun dossier qu'apk retienne (chemin brut), ou `size` nul ou absent | 16 | noms distincts |
+| rpm | octets décompressés ajoutés à `primary.xml` et `filelists.xml` | 512 Mio | somme des versions listées |
+
+Un coût non enregistré est une erreur (`INDEX_COST_UNKNOWN`), jamais un coût nul. Un paquet de coût nul passe même
+dans un canal déjà plein : il n'aggrave rien.
+
+Le calcul et le contrôle existent ; leur appel à l'admission attend la table qui enregistre ces coûts. Comportement
+prévu : le paquet qui ferait déborder un budget n'est ni rejeté ni perdu. Une décision `allow` ou `warn` devient une
+mise en revue, et une approbation humaine est refusée par `CHANNEL_BUDGET_EXCEEDED`, qui nomme le canal,
+l'architecture, le total et la limite : le paquet reste `pending_review`. L'opérateur retire d'autres paquets du canal,
+puis approuve de nouveau, sans renvoyer le fichier.
+
 ## 4. File de revue
 
 - Page « Revue » : paquets `pending_review` triés par ancienneté/criticité, avec findings, KEV,

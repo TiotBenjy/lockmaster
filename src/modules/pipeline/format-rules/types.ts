@@ -1,5 +1,7 @@
 import type { PackageDescription } from '#db/repos/packages.types.js';
 import type { RepositoryRecord } from '#db/repos/repositories.js';
+import type { ContentInventory } from '#domain/content-inventory.js';
+import type { IndexBudget, IndexCosts } from '#domain/index-budget.types.js';
 import type { PackageFormatName, ParsedPackage } from '#domain/package.js';
 
 // Ce que la réception, la politique et l'admission attendent d'un format de paquets (docs/01 §6). Un format
@@ -84,6 +86,15 @@ export interface FormatRules {
    * bloquerait la publication de tout le canal.
    */
   isIndexable(parsed: ParsedPackage): boolean;
+
+  /** Budgets de l'index d'une architecture dans un canal ; chacun porte sur un coût rendu par `indexCosts`. */
+  readonly indexBudgets: readonly IndexBudget[];
+
+  /**
+   * Ce que le paquet ajoute à l'index de chaque architecture qui le liste. Lève INDEX_COST_UNKNOWN si l'inventaire ne
+   * permet pas de le dire.
+   */
+  indexCosts(parsed: ParsedPackage, inventory: ContentInventory, signal?: AbortSignal): Promise<IndexCosts>;
 
   /** `null` si le signataire ne voit rien du paquet : ses métadonnées n'ont alors pas à être relues. */
   readonly assertSignable: SignableCheck | null;
