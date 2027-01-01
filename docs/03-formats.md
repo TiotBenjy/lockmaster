@@ -234,8 +234,11 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
 4. Le **payload** (cpio compressé) n'est décompressé que pour l'antivirus (SEC-01), jamais extrait.
    `SHA256HEADER` est **obligatoire** et doit correspondre à l'en-tête lu ; `SHA1HEADER`, `SIZE` /
    `LONGSIZE` et `PAYLOADDIGEST` (avec `PAYLOADDIGESTALGO` = 8, SHA-256) sont vérifiés s'ils sont
-   présents. Compresseur absent = gzip (comme `rpmte.c`) ; `lzma` refusé (ADR-0015) ; payload autre
-   que cpio refusé ; paquet source (lead de type 1) refusé.
+   présents, comme les autres empreintes du payload : `PAYLOADDIGESTALT` (5097), SHA-512 et SHA3-256 de rpm 6
+   (5121 à 5124). Celles du payload décompressé (ALT) ne sont comparées qu'à la fin du flux `payload.cpio` :
+   en mode `resign`, la signature ne doit être demandée qu'après la lecture complète de ses flux (ADR-0009).
+   Compresseur absent = gzip (comme `rpmte.c`) ; `lzma` refusé (ADR-0015) ; payload autre que cpio refusé ;
+   paquet source (lead de type 1) refusé.
 5. Calculer `headerStart`/`headerEnd` (octets) : requis par `<rpm:header-range>` dans `primary.xml`
    (`ParsedPackage.headerRange`).
 6. Contrôles de structure repris de `lib/header.c` (rpm 4.19.1) : région et trailer couvrant tout
@@ -296,8 +299,8 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
     (`RSAHEADER`/`OPENPGP`, signature v4 sur les octets du header) avec la clé du dépôt.
     La demande `rpm-header` du signataire rend le paquet de signature binaire à y placer. Il couvre l'en-tête
     principal entier, magie de 8 octets comprise, comme `SHA256HEADER`. L'en-tête doit porter `PAYLOADDIGEST` en
-    SHA-256 et faire au plus 11,25 Mio ; son nom et ses `Obsoletes` doivent être conformes aux motifs de la clé
-    (ADR-0009, précision du 2027-01-01). `RSAHEADER` est réservé aux signatures RSA (format_v4.md de rpm) ; le
+    SHA-256 et faire au plus 11,25 Mio ; son nom et ses `Obsoletes` (1 000 au plus) doivent être conformes
+    aux motifs de la clé (ADR-0009, précision du 2027-01-01). `RSAHEADER` est réservé aux signatures RSA (format_v4.md de rpm) ; le
     tag d'une signature Ed25519 reste à vérifier.
     Le paquet re-signé est un **nouveau blob** (nouveau sha256) ; l'original est conservé et lié.
     Compatibilité : clés **RSA 4096** par défaut (RHEL 9/10 n'acceptent pas toutes les courbes).

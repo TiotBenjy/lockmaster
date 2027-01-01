@@ -251,9 +251,22 @@ armure. Le nom, la version et l'architecture journalisés sont lus dans l'en-tê
   signée est SHA-256 ou plus (SHA-512 avec les réglages actuels d'OpenPGP.js).
 - Les octets forment exactement un en-tête, lu avec les limites et les contrôles de la réception des paquets
   (`SIGNER_CHECK_FORMAT`). Un paquet source est refusé (`SOURCEPACKAGE` présent ou `SOURCERPM` absent).
-- `PAYLOADDIGEST` en SHA-256 est obligatoire : c'est le seul lien entre la signature et le payload.
+- La signature ne lie le payload que par les empreintes inscrites dans l'en-tête. `PAYLOADDIGEST` en SHA-256 est
+  obligatoire, mais ne suffit pas : rpm 4.16, 4.19 et 6.0.2 acceptent (`rpmkeys -K`) un paquet dont
+  `PAYLOADDIGEST` est faux si `PAYLOADDIGESTALT` (5097), ou l'une de ses valeurs, est l'empreinte du payload
+  stocké. De même, en rpm 6, `PAYLOADSHA512ALT` (5122) fait accepter un `PAYLOADSHA512` (5121) faux, mais ni 5122
+  ni 5124 ne rachètent un `PAYLOADDIGEST` faux. La **réception** vérifie donc chaque empreinte présente (5092,
+  5097, 5121 à 5124), sur le payload stocké ou décompressé (`src/formats/rpm/payload-digests.ts`) ; celles du
+  payload décompressé le sont à la fin de la lecture faite pour l'antivirus. Le **signataire**, qui ne voit pas
+  le payload, exige au plus une valeur bien formée par tag et journalise toutes les empreintes présentes.
 - `NAME` et chaque nom visé par `Obsoletes`, versionné ou non, sont conformes aux motifs liés à la clé
-  (`SIGNER_CHECK_NAME`).
+  (`SIGNER_CHECK_NAME`). Un nom visé par `Obsoletes` a la forme d'un nom de paquet (ni dépendance riche, ni
+  chemin), et il y en a au plus 1 000 (`SIGNER_CHECK_FORMAT`) : le maximum constaté dans les dépôts de Rocky 9 et
+  10 est de 68.
+
+**Temps borné** (`rpm-header` et `apk-index`) : une application compromise choisit les motifs d'une clé comme les
+noms à comparer. La comparaison est linéaire (`src/domain/name-patterns.ts`), chaque nom n'est comparé qu'une fois,
+et le signataire rend la main tous les 500 noms : l'échéance de la demande et les autres connexions restent servies.
 
 **Pas de confusion entre types** : un repomd.xml accepté commence par `<?xml`, un en-tête par les octets
 `8E AD E8 01`. Aucun contenu ne passe les deux contrôles, et `apt-release` exige une clé de dépôt `deb`.
@@ -272,6 +285,11 @@ alors que `docs/03` en admet 64 à la lecture. Le client refuse au-delà avec `S
 envoyer la demande. Un tel paquet ne peut pas être publié en mode `resign` ; la limite n'est pas relevée.
 
 **Risques résiduels** :
+- **Scriptlets** : le contrôle des noms n'empêche pas l'exécution de code en root. Un paquet au nom autorisé, signé
+  à la demande d'une application compromise, exécute ses scriptlets sur chaque hôte qui l'installe.
+- **Client sans `gpgcheck=1`** : la signature d'en-tête n'y est pas vérifiée, `rpm-header` ne protège alors rien.
+- **Autre clé importée** : rpm accepte toute clé de son trousseau, sans la lier à un dépôt. Un `primary.xml`
+  mensonger pourrait donc désigner un paquet signé par une autre clé importée par le client (non testé).
 - **`primary.xml` n'est pas vu par le signataire**, qui n'en signe que l'empreinte. Or dnf 4 résout sur
   `primary.xml` et ne le compare pas à l'en-tête du paquet. Constaté sur Rocky 9 et 10 : avec un `primary.xml`
   mensonger, un `acme-agent` est installé par `dnf upgrade` à la place d'un paquet `victime` (nom et version
@@ -292,4 +310,4 @@ envoyer la demande. Un tel paquet ne peut pas être publié en mode `resign` ; l
   hachée ; rpm 4.16 ne l'accepte que dans la zone non hachée, où gpg l'écrit. Constaté par comparaison de clés ne
   différant que par ce point ; une clé sans sous-clé est acceptée. rpm 4.19 (Rocky 10) accepte les deux.
 
-**Taille du code** : `src/signer/` passe de 1 981 à 2 046 lignes, au-delà de l'objectif de 2 000.
+**Taille du code** : `src/signer/` passe de 1 981 à 2 065 lignes, au-delà de l'objectif de 2 000.
