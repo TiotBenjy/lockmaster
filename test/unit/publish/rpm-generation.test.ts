@@ -1,0 +1,224 @@
+import { createHash } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import { gunzipSync } from 'node:zlib';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { RpmPublicationSource } from '#db/repos/rpm-publication.types.js';
+import { readRepomd } from '#formats/rpm/repomd.js';
+import type { RepomdDataType } from '#formats/rpm/repomd.types.js';
+import type { ContentRequest } from '#publish/publisher.types.js';
+import { buildRpmGeneration } from '#publish/rpm/generation.js';
+import { type PublishableRpm, parseTestRpm, publishableRpm } from '#test/helpers/publishable-rpm.js';
+
+const DATE = new Date('2027-01-01T12:00:00.700Z');
+const REVISION = 1_798_804_800;
+const TYPES: readonly RepomdDataType[] = ['primary', 'filelists', 'other'];
+const repo = {
+  name: 'rocky-9',
+  codename: null,
+  components: ['main'],
+  archs: ['aarch64', 'x86_64'],
+  originLabel: 'rocky-9',
+};
+
+const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+const textOf = (data: Uint8Array | undefined) => Buffer.from(data ?? []).toString('utf8');
+
+interface BuildOptions {
+  previous?: readonly (readonly PublishableRpm[])[];
+  slowIndexBytes?: number;
+}
+
+function build(packages: readonly PublishableRpm[], { previous = [], slowIndexBytes }: BuildOptions = {}) {
+  const sources = new Map<string, RpmPublicationSource>();
+  for (const { pkg, source } of [...packages, ...previous.flat()]) sources.set(pkg.id, source);
+  const request: ContentRequest = {
+    generation: { repo, channel: 'stable', number: 2 },
+    packages: packages.map(({ pkg }) => pkg),
+    previousPackages: () => previous.map((list) => list.map(({ pkg }) => pkg)),
+    date: DATE,
+    validUntil: DATE,
+  };
+  const options = { packageSource: (id: string) => sources.get(id) };
+  return buildRpmGeneration(request, slowIndexBytes === undefined ? options : { ...options, slowIndexBytes });
+}
+
+let outil: PublishableRpm;
+let doc: PublishableRpm;
+
+beforeAll(async () => {
+  const files = [{ name: './usr/bin/acme', data: 'x' }];
+  outil = publishableRpm('p1', await parseTestRpm({ name: 'acme-outil', epoch: 2, arch: 'x86_64', files }));
+  doc = publishableRpm('p2', await parseTestRpm({ name: 'acme-doc', arch: 'noarch' }));
+});
+
+describe('génération RPM', () => {
+  it('écrit un repodata par architecture, dont repomd.xml décrit les trois fichiers', async () => {
+    const { files, entries } = await build([outil, doc]);
+    expect(files.size).toBe(8);
+    for (const arch of repo.archs) {
+      const { revision, data } = readRepomd(textOf(files.get(`${arch}/repodata/repomd.xml`)));
+      expect(revision).toBe(REVISION);
+      for (const type of TYPES) {
+        const described = data[type];
+        const compressed = files.get(`${arch}/repodata/${described.sha256}-${type}.xml.gz`) ?? new Uint8Array();
+        const open = gunzipSync(compressed);
+        expect(described).toEqual({
+          sha256: sha256(compressed),
+          size: compressed.length,
+          openSha256: sha256(open),
+          openSize: open.length,
+          timestamp: REVISION,
+        });
+      }
+    }
+    expect(entries).toEqual([
+      {
+        path: 'rpm/rocky-9/stable/aarch64/Packages/a/acme-doc-2.10-3.el9.noarch.rpm',
+        artifact: doc.pkg.sha256,
+        size: doc.pkg.size,
+      },
+      {
+        path: 'rpm/rocky-9/stable/x86_64/Packages/a/acme-doc-2.10-3.el9.noarch.rpm',
+        artifact: doc.pkg.sha256,
+        size: doc.pkg.size,
+      },
+      {
+        path: 'rpm/rocky-9/stable/x86_64/Packages/a/acme-outil-2.10-3.el9.x86_64.rpm',
+        artifact: outil.pkg.sha256,
+        size: outil.pkg.size,
+      },
+    ]);
+  });
+
+  const document = async (arch: string, type: RepomdDataType) => {
+    const { files } = await build([outil, doc]);
+    const { data } = readRepomd(textOf(files.get(`${arch}/repodata/repomd.xml`)));
+    return gunzipSync(files.get(`${arch}/repodata/${data[type].sha256}-${type}.xml.gz`) ?? '').toString('utf8');
+  };
+
+  it('décrit un noarch dans chaque architecture, un autre paquet dans la sienne seulement', async () => {
+    const x86 = await document('x86_64', 'primary');
+    const arm = await document('aarch64', 'primary');
+    expect(x86).toContain('packages="2"');
+    expect(x86).toContain('<location href="Packages/a/acme-outil-2.10-3.el9.x86_64.rpm"/>');
+    expect(x86).toContain('<version epoch="2" ver="2.10" rel="3.el9"/>');
+    for (const text of [x86, arm]) expect(text).toContain('href="Packages/a/acme-doc-2.10-3.el9.noarch.rpm"');
+    expect(arm).toContain('packages="1"');
+    expect(arm).not.toContain('acme-outil');
+    expect(await document('x86_64', 'filelists')).toContain('<file>/usr/bin/acme</file>');
+  });
+
+  it("est déterministe, quel que soit l'ordre des paquets", async () => {
+    const one = await build([outil, doc]);
+    const two = await build([doc, outil]);
+    expect([...two.files.keys()]).toEqual([...one.files.keys()]);
+    for (const [path, data] of one.files)
+      expect(sha256(two.files.get(path) ?? new Uint8Array()), path).toBe(sha256(data));
+    expect(two.entries).toEqual(one.entries);
+    expect(two.manifestSha256).toBe(one.manifestSha256);
+  });
+
+  it('publie un canal vide', async () => {
+    const { files, entries } = await build([]);
+    expect(files.size).toBe(8);
+    expect(entries).toEqual([]);
+  });
+
+  it("ignore un paquet d'une architecture que le dépôt ne publie pas", async () => {
+    const other = publishableRpm('p3', await parseTestRpm({ name: 'acme-s390', arch: 's390x' }));
+    const { entries, manifestSha256 } = await build([doc, other]);
+    expect(entries.some(({ artifact }) => artifact === other.pkg.sha256)).toBe(false);
+    expect(manifestSha256).toBe((await build([doc])).manifestSha256);
+  });
+});
+
+describe('index des générations précédentes', () => {
+  it("garde les fichiers qu'un client ayant lu l'ancien repomd.xml va encore demander", async () => {
+    const before = await build([outil, doc]);
+    // La base rend un noarch une fois par architecture publiée.
+    const after = await build([doc], { previous: [[outil, doc, doc]] });
+    const names = [...before.files.keys()].filter((path) => !path.endsWith('/repomd.xml'));
+    expect(names).toHaveLength(6);
+    for (const path of names) expect(after.files.has(path), path).toBe(true);
+    const current = readRepomd(textOf(after.files.get('x86_64/repodata/repomd.xml')));
+    expect(after.files.has(`x86_64/repodata/${current.data.primary.sha256}-primary.xml.gz`)).toBe(true);
+    expect(after.entries.some(({ artifact }) => artifact === outil.pkg.sha256)).toBe(false);
+  });
+
+  it("n'exige pas qu'un ancien paquet soit re-signé : il ne bloquerait que les suivants", async () => {
+    const original = { ...outil, source: { ...outil.source, derivedFrom: null } };
+    await expect(build([doc], { previous: [[original]] })).resolves.toBeDefined();
+  });
+});
+
+describe('paquets refusés, toujours nommés', () => {
+  const refusal = async (entry: PublishableRpm) => {
+    try {
+      await build([doc, entry]);
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  };
+
+  it('refuse un paquet qui devait être re-signé et ne l a pas été', async () => {
+    const error = await refusal({ ...outil, source: { ...outil.source, derivedFrom: null } });
+    expect(error).toMatchObject({ code: 'PUBLISH_PACKAGE_NOT_RESIGNED' });
+    expect(String(error)).toContain('acme-outil 2:2.10-3.el9');
+    expect(String(error)).toContain('p1');
+  });
+
+  it('publie tel quel un paquet en mode preserve', async () => {
+    const source = { ...outil.source, derivedFrom: null, signMode: 'preserve' as const };
+    expect((await build([{ ...outil, source }])).entries).toHaveLength(1);
+  });
+
+  it.each<[string, () => PublishableRpm]>([
+    ['métadonnées illisibles', () => ({ ...outil, pkg: { ...outil.pkg, metadata: '{' } })],
+    ['liste de fichiers absente', () => ({ ...outil, source: { ...outil.source, files: null } })],
+    ["données d'index absentes", () => ({ ...outil, pkg: { ...outil.pkg, metadata: '{"Name":"acme-outil"}' } })],
+    ["version d'une autre ligne", () => ({ ...outil, pkg: { ...outil.pkg, version: '2:2.11-3.el9' } })],
+    ["nom d'une autre ligne", () => ({ ...outil, pkg: { ...outil.pkg, name: 'acme-autre' } })],
+  ])('refuse un paquet à réanalyser : %s', async (_label, make) => {
+    const entry = make();
+    const error = await refusal(entry);
+    expect(error).toMatchObject({ code: 'PUBLISH_METADATA_INVALID' });
+    expect(String(error)).toContain(`${entry.pkg.name} ${entry.pkg.version}`);
+  });
+});
+
+describe('grands canaux', () => {
+  it('signale un index coûteux pour les clients, et le publie quand même', async () => {
+    expect((await build([outil, doc])).slowIndexes).toEqual([]);
+    const { slowIndexes, files } = await build([outil, doc], { slowIndexBytes: 2000 });
+    expect(slowIndexes?.map(({ arch, threshold }) => ({ arch, threshold }))).toEqual([
+      { arch: 'x86_64', threshold: 2000 },
+    ]);
+    const { primary, filelists } = readRepomd(textOf(files.get('x86_64/repodata/repomd.xml'))).data;
+    expect(slowIndexes?.[0]?.resolutionCost).toBe(primary.openSize + filelists.openSize);
+  });
+
+  it("rend la main à la boucle d'événements", async () => {
+    const files = Array.from({ length: 2000 }, (_, index) => ({ name: `./usr/share/acme/${index}` }));
+    const parsed = await parseTestRpm({ name: 'acme-gros', arch: 'noarch', files });
+    const packages = Array.from({ length: 50 }, (_, index) => {
+      const version = `1.${index}-1`;
+      const control = { ...parsed.control, Version: `1.${index}`, Release: '1' };
+      return publishableRpm(`g${index}`, { ...parsed, version, control });
+    });
+    let turns = 0;
+    let isRunning = true;
+    const count = async () => {
+      while (isRunning) {
+        await nextTurn();
+        turns++;
+      }
+    };
+    const counting = count();
+    await build(packages);
+    isRunning = false;
+    await counting;
+    // Au moins un tour par paquet lu ; sans cela, tout le canal serait écrit d'un seul bloc.
+    expect(turns).toBeGreaterThan(packages.length);
+  });
+});

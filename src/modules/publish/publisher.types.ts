@@ -8,8 +8,8 @@ import type { SignerClient } from '#signer-client/client.js';
 // et verify.ts ; tout ce qui dépend du format passe par `ChannelPublisher`. Un format s'ajoute par une
 // implémentation inscrite dans publishers.ts, qui passe test/contracts/channel-publisher.contract.ts.
 
-/** Signatures que les publieurs demandent au signataire. */
-export type PublishSigner = Pick<SignerClient, 'signAptRelease'>;
+/** Signatures que les publieurs demandent au signataire ; celle de RPM est facultative tant que `serve` ne publie pas ce format. */
+export type PublishSigner = Pick<SignerClient, 'signAptRelease'> & Partial<Pick<SignerClient, 'signRpmRepomd'>>;
 
 /** Ce qu'un publieur a besoin de savoir du dépôt. */
 export type PublishedRepository = Pick<RepositoryRecord, 'name' | 'codename' | 'components' | 'archs' | 'originLabel'>;
@@ -48,6 +48,14 @@ export interface ContentRequest {
   validUntil: Date;
 }
 
+/** Index dont la lecture ralentit chaque commande des clients ; il est publié quand même. */
+export interface SlowIndex {
+  arch: string;
+  /** Coût total de ses paquets, dans l'unité du format. */
+  resolutionCost: number;
+  threshold: number;
+}
+
 /** Contenu d'une génération avant signature. */
 export interface GenerationContent {
   /** Chemins relatifs au dossier de la génération. */
@@ -55,6 +63,8 @@ export interface GenerationContent {
   entries: GenerationPackageEntry[];
   /** Empreinte de la liste triée des sha256 publiés (generation.manifest_sha256). */
   manifestSha256: string;
+  /** À journaliser : un canal dont les index sont devenus coûteux pour les clients. */
+  slowIndexes?: readonly SlowIndex[];
 }
 
 export interface SignatureRequest {

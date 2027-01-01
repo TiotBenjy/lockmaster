@@ -1,0 +1,33 @@
+import { serializePackageMetadata } from '#db/repos/package-metadata.js';
+import type { PublishablePackage } from '#db/repos/publication.types.js';
+import type { RpmPublicationSource } from '#db/repos/rpm-publication.types.js';
+import type { ParsedPackage } from '#domain/package.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { rpmFormat } from '#formats/rpm/format.js';
+import { buildRpm, type RpmSpec } from '#test/fixtures/builders/rpm.js';
+
+// Paquet RPM tel que le publieur le lit en base, sans base : les colonnes sont écrites par le vrai
+// sérialiseur à partir d'un vrai .rpm analysé.
+
+export interface PublishableRpm {
+  pkg: PublishablePackage;
+  source: RpmPublicationSource;
+}
+
+export async function parseTestRpm(spec: RpmSpec): Promise<ParsedPackage> {
+  return rpmFormat.parse(new BufferSource(buildRpm(spec)), { limits: DEFAULT_LIMITS });
+}
+
+/** Par défaut, paquet re-signé d'un dépôt en mode `resign`. */
+export function publishableRpm(
+  id: string,
+  parsed: ParsedPackage,
+  source: Partial<RpmPublicationSource> = {},
+): PublishableRpm {
+  const { name, version, arch, size, digests, sourceName = null } = parsed;
+  return {
+    pkg: { id, name, version, arch, sourceName, size, ...digests, metadata: serializePackageMetadata(parsed) },
+    source: { files: JSON.stringify(parsed.files), derivedFrom: 'f'.repeat(64), signMode: 'resign', ...source },
+  };
+}
