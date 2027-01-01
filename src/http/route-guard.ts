@@ -25,6 +25,11 @@ export interface RouteDeclaration {
   scopeFromBody?: true;
   /** Lecture d'administration : `system:read` global suffit aussi (docs/06 §2, GET seulement). */
   readAlternative?: true;
+  /**
+   * Corps long à recevoir (envoi d'un paquet) : une fois l'appelant autorisé, `http.request_timeout` remplace
+   * le délai court de src/http/body-deadline.ts. Écriture sous permission seulement.
+   */
+  longBody?: true;
 }
 
 interface RouteLike {
@@ -72,6 +77,13 @@ function assertScope(route: RouteLike, config: Record<string, unknown>): void {
   if (readAlternative === true && !isReadOnly(route)) throw reject(route, 'readAlternative sur une écriture');
 }
 
+function assertLongBody(route: RouteLike, config: Record<string, unknown>): void {
+  const { longBody } = config;
+  if (longBody === undefined) return;
+  if (longBody !== true) throw reject(route, 'longBody doit valoir true ou être absent');
+  if (isReadOnly(route)) throw reject(route, 'longBody sur une lecture');
+}
+
 export function assertRouteDeclared(route: RouteLike): void {
   const config = (route.config ?? {}) as Record<string, unknown>;
   const isPublic = config['public'];
@@ -79,7 +91,7 @@ export function assertRouteDeclared(route: RouteLike): void {
   if (isPublic !== undefined && isPublic !== true) throw reject(route, 'public doit valoir true ou être absent');
   if (isPublic === true && perm !== undefined) throw reject(route, 'public et perm sont exclusifs');
   if (isPublic === true) {
-    const extra = [...SCOPE_KEYS, 'readAlternative'].find((key) => config[key] !== undefined);
+    const extra = [...SCOPE_KEYS, 'readAlternative', 'longBody'].find((key) => config[key] !== undefined);
     if (extra !== undefined) throw reject(route, `${extra} sans permission`);
     return;
   }
@@ -87,4 +99,5 @@ export function assertRouteDeclared(route: RouteLike): void {
     throw reject(route, 'config.perm (permission de docs/02 §3.5) ou config.public: true obligatoire');
   }
   assertScope(route, config);
+  assertLongBody(route, config);
 }

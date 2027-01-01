@@ -5,6 +5,7 @@ import type { Deps } from '#app';
 import type { ApiAccess } from '#auth/api-access.types.js';
 import type { WebAccess } from '#auth/web-access.types.js';
 import { registerAuthorization } from './authorize.js';
+import { BodyDeadlines } from './body-deadline.js';
 import { registerErrorHandlers, sendError } from './errors.js';
 import { assertRouteDeclared, type RouteDeclaration } from './route-guard.js';
 import { applyBaselineHeaders, applyCommonHeaders, CSP_DIRECTIVES } from './security-headers.js';
@@ -56,6 +57,15 @@ function createFastify(deps: Deps, hsts: boolean): FastifyInstance {
   return app;
 }
 
+/** Délai court sur chaque corps ; enregistré après l'autorisation, le crochet ne voit que les requêtes admises. */
+function registerBodyDeadlines(app: FastifyInstance, deps: Deps): void {
+  const deadlines = new BodyDeadlines(deps.logger);
+  deadlines.watch(app.server);
+  app.addHook('onRequest', async (request) => {
+    if (request.routeOptions.config.longBody === true) deadlines.lift(request.raw);
+  });
+}
+
 function registerProbes(app: FastifyInstance, checks: ReadonlyArray<() => boolean>): void {
   app.get('/healthz', { config: { public: true } }, async (_request, reply) => reply.type('text/plain').send('ok'));
   app.get('/readyz', { config: { public: true } }, async (request, reply) => {
@@ -89,6 +99,7 @@ export async function buildServer(deps: Deps, options: ServerOptions = {}): Prom
     hsts: hsts ? { maxAge: 31_536_000, includeSubDomains: true } : false,
   });
   registerAuthorization(app, { api: options.access, web: options.webAccess });
+  registerBodyDeadlines(app, deps);
   app.addHook('onSend', async (request, reply) => applyCommonHeaders(request, reply));
   registerErrorHandlers(app);
   registerProbes(app, options.readinessChecks ?? []);

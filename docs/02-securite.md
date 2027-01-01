@@ -156,6 +156,11 @@ Permissions atomiques (`src/modules/auth/permissions.ts`) :
   `Cross-Origin-Resource-Policy: same-origin`. helmet n'émet pas `Permissions-Policy` : l'ajouter
   dans un hook `onSend` (`camera=(), microphone=(), geolocation=(), payment=(), usb=()`).
 - CORS désactivé. `trustProxy` seulement pour `http.trusted_proxies`.
+- Clients lents : en-têtes reçus en 30 s au plus, corps en 15 s au plus à partir de la fin des en-têtes
+  (`src/http/body-deadline.ts`). Ce délai est absolu (un octet de temps en temps ne le repousse pas) et vaut
+  aussi pour une route inconnue ; au-delà, 408 si aucune réponse n'est partie, et connexion fermée. Seule une route
+  qui déclare `longBody: true` (écriture sous permission) le lève, une fois l'appelant autorisé :
+  `http.request_timeout` (15 min) la borne alors.
 - L'application ne sert aucun fichier de dépôt ; `/api/v1/packages/:id/download` (administration)
   répond avec `Content-Type: application/octet-stream`, `Content-Disposition: attachment`, `nosniff`.
 - Erreurs : `{ "error": { "code": "...", "message": "...", "requestId": "..." } }`, jamais de pile.
