@@ -122,13 +122,11 @@ describe('désactivation et mot de passe', () => {
     expect(isAccepted(token)).toBe(false);
   });
 
-  it('par un jeton : désactive un lecteur, jamais un admin, et ne pose aucun mot de passe', async () => {
+  it('par un jeton : désactive un lecteur, jamais un admin', async () => {
     const bob = await bench.established('bob', 'admin');
     expect(() => bench.service.disableAccount(bench.token(alice), bob)).toThrow(code('SESSION_REQUIRED'));
     bench.service.disableAccount(bench.token(alice), carol);
     expect(bench.service.account(carol).disabled).toBe(true);
-    const attempt = bench.service.setPassword(bench.token(alice), carol, testPassword());
-    await expect(attempt).rejects.toThrow(code('SESSION_REQUIRED'));
   });
 
   it('la CLI, sur l hôte, pose le mot de passe d un admin', async () => {
@@ -219,7 +217,9 @@ describe('groupes', () => {
   it('se créent, se renomment et se suppriment ; un nom déjà pris est refusé', () => {
     const groupId = group('Équipe CI');
     expect(() => group('Équipe CI')).toThrow(code('GROUP_EXISTS'));
+    expect(() => group('\u00c9QUIPE\u00a0 CI ')).toThrow(code('GROUP_EXISTS'));
     expect(() => group('a\u200bb')).toThrow(code('GROUP_INVALID'));
+    expect(() => bench.service.updateGroup(admin, groupId, { name: '\u0430dmins' })).toThrow(code('GROUP_INVALID'));
     bench.service.updateGroup(admin, groupId, { name: 'Intégration' });
     expect(bench.service.group(groupId)).toMatchObject({ name: 'Intégration', privileged: false, breakGlass: false });
     expect(bench.service.submit(admin, { kind: 'group.delete', groupId })).toEqual({ status: 'applied' });
@@ -241,7 +241,11 @@ describe('groupes de secours et dernier administrateur', () => {
 
   it('seul init crée un groupe de secours, et son nom lui est réservé', () => {
     expect(bench.service.group(group()).breakGlass).toBe(false);
-    expect(() => group('Admins-Secours')).toThrow(code('BREAK_GLASS_PROTECTED'));
+    for (const name of ['Admins-Secours', 'admins-secours ', 'admins secours', '\uff41dmins-secours']) {
+      expect(() => group(name)).toThrow(code('BREAK_GLASS_PROTECTED'));
+    }
+    // Un a cyrillique n'est pas un a latin : refusé parce que le nom mêle deux alphabets.
+    expect(() => group('\u0430dmins-secours')).toThrow(code('GROUP_INVALID'));
   });
 
   it("n'y admet pas un compte d'annuaire", () => {

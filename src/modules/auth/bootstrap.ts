@@ -126,7 +126,9 @@ function createAccount(step: Step, input: BreakGlassInput): { id: string; userna
     );
   }
   const id = step.deps.newId();
-  createLocalAccount(step.t, { id, username: input.username, passwordHash: input.passwordHash, now: step.now });
+  const { username, passwordHash } = input;
+  // password_set_by reste NULL : un mot de passe posé sur l'hôte est de confiance (docs/02 §3.5).
+  createLocalAccount(step.t, { id, username, passwordHash, now: step.now, createdBy: step.actor });
   audit(step, 'account.create', id, { username: input.username, authSource: 'local', mfaRequired: true });
   return { id, username: input.username };
 }

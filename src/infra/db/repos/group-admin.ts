@@ -1,7 +1,14 @@
 import type { Db } from '../connection.js';
 import { all, first, qb, run } from '../query.js';
 import type { Tx } from '../tx.js';
-import type { GroupMember, GroupRecord, GroupRef, GroupRoleRecord, NewGroupRoleBinding } from './group-admin.types.js';
+import type {
+  AdminHolder,
+  GroupMember,
+  GroupRecord,
+  GroupRef,
+  GroupRoleRecord,
+  NewGroupRoleBinding,
+} from './group-admin.types.js';
 
 // Administration des groupes et de leurs rôles (ADR-0010). Les groupes d'annuaire se lisent ici comme les groupes
 // locaux ; leur composition vient de la synchronisation et ne se modifie jamais par ces fonctions.
@@ -114,21 +121,25 @@ export function accountGroups(db: Db, accountId: string): GroupRef[] {
   ];
 }
 
-/** Comptes non désactivés qui ont le rôle admin, par un groupe local ou d'annuaire. */
-export function activeAdmins(db: Db): { id: string; authSource: 'local' | 'directory' }[] {
+/** Comptes qui ont le rôle admin, par un groupe local ou d'annuaire, désactivés compris. */
+export function listAdmins(db: Db): AdminHolder[] {
   const local = qb
     .selectFrom('group_role')
     .innerJoin('local_group_member', 'local_group_member.group_id', 'group_role.local_group_id')
     .innerJoin('account', 'account.id', 'local_group_member.account_id')
     .select(['account.id as id', 'account.auth_source as authSource'])
-    .where('group_role.role', '=', 'admin')
-    .where('account.disabled', '=', 0);
+    .select(['account.disabled as disabled', 'account.disabled_by_host as disabledByHost'])
+    .where('group_role.role', '=', 'admin');
   const directory = qb
     .selectFrom('group_role')
     .innerJoin('account_directory_group', 'account_directory_group.directory_group_id', 'group_role.directory_group_id')
     .innerJoin('account', 'account.id', 'account_directory_group.account_id')
     .select(['account.id as id', 'account.auth_source as authSource'])
-    .where('group_role.role', '=', 'admin')
-    .where('account.disabled', '=', 0);
-  return all(db, local.union(directory));
+    .select(['account.disabled as disabled', 'account.disabled_by_host as disabledByHost'])
+    .where('group_role.role', '=', 'admin');
+  return all(db, local.union(directory)).map((row) => ({
+    ...row,
+    disabled: row.disabled !== 0,
+    disabledByHost: row.disabledByHost !== 0,
+  }));
 }

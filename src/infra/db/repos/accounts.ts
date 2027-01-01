@@ -13,6 +13,10 @@ export interface NewLocalAccount {
   /** Empreinte de PasswordHasher, jamais un mot de passe en clair (le typage l'impose). */
   passwordHash: PasswordHash;
   now: number;
+  /** Identifiant d'un compte, ou `cli:<utilisateur>`. */
+  createdBy?: string;
+  /** Admin qui connaît ce premier mot de passe ; absent : posé sur l'hôte. */
+  passwordSetBy?: string | null;
 }
 
 export function createLocalAccount(db: Db, account: NewLocalAccount): void {
@@ -32,6 +36,8 @@ export function createLocalAccount(db: Db, account: NewLocalAccount): void {
       last_login_at: null,
       directory_synced_at: null,
       elevated_at: null,
+      created_by: account.createdBy ?? null,
+      password_set_by: account.passwordSetBy ?? null,
     }),
   );
 }
@@ -72,8 +78,14 @@ export function completeLogin(t: Tx, id: string, now: number): void {
   run(t, qb.updateTable('account').set({ last_login_at: now }).where('id', '=', id));
 }
 
+/** Nouvelle empreinte seule : un recalcul à la connexion ne dit rien de qui connaît le mot de passe. */
 export function updatePasswordHash(t: Tx, id: string, passwordHash: PasswordHash): void {
   run(t, qb.updateTable('account').set({ password_hash: passwordHash }).where('id', '=', id));
+}
+
+/** Admin qui peut ouvrir le compte (mot de passe ou adresse choisis par lui) ; null : le titulaire ou l'hôte. */
+export function setPasswordSetBy(t: Tx, id: string, adminId: string | null): void {
+  run(t, qb.updateTable('account').set({ password_set_by: adminId }).where('id', '=', id));
 }
 
 const accountRecords = qb
@@ -90,6 +102,7 @@ const accountRecords = qb
     'created_at as createdAt',
     'last_login_at as lastLoginAt',
     'elevated_at as elevatedAt',
+    'created_by as createdBy',
   ]);
 
 export function findAccountById(db: Db, id: string): AccountRecord | undefined {
@@ -112,10 +125,22 @@ export function accountSecurityState(db: Db, id: string): AccountSecurityState |
   const query = qb
     .selectFrom('account')
     .select(['id', 'username', 'email', 'password_hash as passwordHash', 'auth_source as authSource', 'disabled'])
+    .select([
+      'totp_enabled as totpEnabled',
+      'totp_secret_enc as totpSecret',
+      'password_set_by as passwordSetBy',
+      'disabled_by_host as disabledByHost',
+    ])
     .where('id', '=', id);
   const row = first(db, query);
   if (row === undefined) return undefined;
-  return { ...row, disabled: row.disabled !== 0 };
+  return {
+    ...row,
+    disabled: row.disabled !== 0,
+    totpEnabled: row.totpEnabled !== 0,
+    totpSecret: row.totpSecret?.toString('hex') ?? null,
+    disabledByHost: row.disabledByHost !== 0,
+  };
 }
 
 export function updateAccountProfile(t: Tx, id: string, profile: Pick<AccountRecord, 'displayName' | 'email'>): void {
@@ -123,14 +148,14 @@ export function updateAccountProfile(t: Tx, id: string, profile: Pick<AccountRec
   run(t, qb.updateTable('account').set(values).where('id', '=', id));
 }
 
-export function setAccountDisabled(t: Tx, id: string, disabled: boolean): void {
-  run(
-    t,
-    qb
-      .updateTable('account')
-      .set({ disabled: disabled ? 1 : 0 })
-      .where('id', '=', id),
-  );
+/** `byHost` : fait ou confirmé par la CLI, sur l'hôte. */
+export function disableAccountRow(t: Tx, id: string, byHost: boolean): void {
+  const values = { disabled: 1, disabled_by_host: byHost ? 1 : 0 } as const;
+  run(t, qb.updateTable('account').set(values).where('id', '=', id));
+}
+
+export function enableAccountRow(t: Tx, id: string): void {
+  run(t, qb.updateTable('account').set({ disabled: 0, disabled_by_host: 0 }).where('id', '=', id));
 }
 
 /** Dernière élévation de rôle (SEC-08) : ouvre la période pendant laquelle le compte ne décide de rien. */

@@ -12,7 +12,7 @@ import type { RoleGrant } from '../scope.types.js';
 import { requireAccount } from './access-change.js';
 import type { IdentityCaller, IdentityDeps, OwnTokenInput } from './identity.types.js';
 import { stepOf } from './identity-audit.js';
-import { requireSession } from './session-guard.js';
+import { requireAdminTokenOrHost, requireSession } from './session-guard.js';
 
 // Jetons d'API depuis l'application (SEC-08) : chacun crée les siens, depuis une session seulement ; un admin voit et
 // révoque ceux des autres, sans pouvoir en créer pour eux. Les droits d'un jeton restent l'intersection de ses
@@ -37,7 +37,10 @@ export function revokeAccountToken(
   accountId: string,
   tokenId: string,
 ): void {
-  tx(deps.db, (t) => revokeTokenOf(t, deps, caller, accountId, tokenId));
+  tx(deps.db, (t) => {
+    requireAdminTokenOrHost(t, deps, caller);
+    revokeTokenOf(t, deps, caller, accountId, tokenId);
+  });
 }
 
 export function ownTokens(deps: IdentityDeps, caller: IdentityCaller): ApiTokenSummary[] {

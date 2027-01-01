@@ -1,6 +1,6 @@
 import type { Tx } from '#db/tx.js';
 import { recordedAddress } from '#net/client-address.js';
-import type { IdentityCaller, IdentityDeps, IdentityStep } from './identity.types.js';
+import type { AuditStep, IdentityCaller, IdentityDeps, IdentityStep } from './identity.types.js';
 
 // Audit des changements d'identité, toujours dans leur transaction (invariant 9).
 
@@ -16,12 +16,7 @@ export function stepOf(t: Tx, deps: IdentityDeps, caller: IdentityCaller): Ident
 }
 
 /** Entrée d'audit d'un changement ; elle cite la demande à 4 yeux qui l'a permis, s'il y en a une. */
-export function recordChange(
-  step: IdentityStep,
-  action: string,
-  target: string,
-  details: Record<string, unknown>,
-): void {
+export function recordChange(step: AuditStep, action: string, target: string, details: Record<string, unknown>): void {
   const { t, deps, now, actor, ip, requestId } = step;
   const traced = requestId === undefined ? details : { ...details, requestId };
   deps.recorder.record(t, { at: now, actor, ip, action, target, details: traced });

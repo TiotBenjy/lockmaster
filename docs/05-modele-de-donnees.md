@@ -711,6 +711,10 @@ Demandes sur les droits d'accès soumises aux 4 yeux (SEC-18, docs/02 §3.5), é
 une seule demande en attente par changement. La base refuse d'elle-même qu'un demandeur applique sa demande, et
 n'admet une application sans décideur qu'en mode `delay`, 24 heures au moins après la demande.
 
+La même migration ajoute à `account` ce qui dit qui tient vraiment un compte : son créateur, l'admin qui en a posé le
+mot de passe ou l'adresse, et si l'hôte a confirmé sa désactivation. Sur une base existante, créateur inconnu (`NULL`)
+et désactivation non confirmée.
+
 ```sql
 -- Demandes à 4 yeux sur les droits d'accès (SEC-18, docs/02 §3.5) : rôle admin ou maintainer lié ou retiré,
 -- composition ou suppression d'un groupe qui en porte un, réactivation d'un compte qui en détient un.
@@ -754,6 +758,13 @@ CREATE TRIGGER access_request_final BEFORE UPDATE ON access_request WHEN OLD.sta
   BEGIN SELECT RAISE(ABORT, 'access request decision is final'); END;
 CREATE TRIGGER access_request_no_delete BEFORE DELETE ON access_request
   BEGIN SELECT RAISE(ABORT, 'access request is append-only'); END;
+-- Qui a créé le compte : identifiant d'un compte, ou `cli:<utilisateur>` ; NULL : inconnu.
+ALTER TABLE account ADD COLUMN created_by TEXT;
+-- Admin qui a posé le mot de passe ou l'adresse, et peut donc ouvrir le compte ; NULL : titulaire ou hôte.
+-- Tant qu'elle est remplie, le compte n'entre dans aucun rôle admin, maintainer ou de secours.
+ALTER TABLE account ADD COLUMN password_set_by TEXT REFERENCES account(id);
+-- Désactivation faite ou confirmée par la CLI. Sans elle, un admin désactivé compte encore comme second admin.
+ALTER TABLE account ADD COLUMN disabled_by_host INTEGER NOT NULL DEFAULT 0 CHECK (disabled_by_host IN (0,1));
 ```
 
 ## Export et vérification de l'audit

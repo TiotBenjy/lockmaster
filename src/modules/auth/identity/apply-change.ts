@@ -1,5 +1,5 @@
 import type { Db } from '#db/connection.js';
-import { markAccountElevated, setAccountDisabled } from '#db/repos/accounts.js';
+import { enableAccountRow, markAccountElevated } from '#db/repos/accounts.js';
 import {
   deleteGroupRole,
   deleteLocalGroup,
@@ -12,6 +12,7 @@ import { neutralAuditText } from '#domain/audit.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { ChangeTarget } from './access-change.js';
 import type { AccessChange } from './access-change.types.js';
+import { assertHoldersInControl } from './holder-control.js';
 import type { IdentityStep } from './identity.types.js';
 import { recordChange } from './identity-audit.js';
 import { withRoleEffects } from './role-effects.js';
@@ -69,6 +70,7 @@ export function assertApplicable(db: Db, change: AccessChange, target: ChangeTar
     case 'account.enable':
       if (target.account?.disabled !== true) throw fail('ACCOUNT_NOT_DISABLED', "le compte n'est pas désactivé");
   }
+  assertHoldersInControl(db, change, target);
 }
 
 /** Écriture d'un changement et entrée d'audit qui l'accompagne. */
@@ -80,7 +82,7 @@ interface Effect {
 }
 
 function enableAccount({ t, now }: IdentityStep, accountId: string): void {
-  setAccountDisabled(t, accountId, false);
+  enableAccountRow(t, accountId);
   // Le compte retrouve d'un coup tous ses droits : même période d'attente qu'une élévation (SEC-08).
   if (effectiveRoles(t, accountId).length > 0) markAccountElevated(t, accountId, now);
 }

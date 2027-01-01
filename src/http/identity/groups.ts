@@ -41,10 +41,10 @@ function groupPatch(body: { name?: string | undefined; description?: string | un
   return patch;
 }
 
-/** `prefix` : `/api/v1` (jeton) ou `/admin` (session). */
-export function registerGroupWrites(app: FastifyInstance, prefix: string, identity: IdentityService): void {
+/** Par session seulement : un jeton ne compose aucun groupe et ne donne aucun rôle (SEC-08). */
+export function registerGroupWrites(app: FastifyInstance, identity: IdentityService): void {
   app.post(
-    `${prefix}/groups`,
+    '/admin/groups',
     WRITE,
     identityHandler((caller, request, reply) => {
       const body = newGroupBody.safeParse(request.body);
@@ -53,7 +53,7 @@ export function registerGroupWrites(app: FastifyInstance, prefix: string, identi
     }),
   );
   app.patch(
-    `${prefix}/groups/:id`,
+    '/admin/groups/:id',
     WRITE,
     identityHandler((caller, request, reply) => {
       const params = idParams.safeParse(request.params);
@@ -62,7 +62,7 @@ export function registerGroupWrites(app: FastifyInstance, prefix: string, identi
       return identity.updateGroup(caller, params.data.id, groupPatch(body.data));
     }),
   );
-  registerRightsChanges(app, prefix, identity);
+  registerRightsChanges(app, identity);
 }
 
 /** Changements de droits désignés par l'URL et le corps ; null : requête mal formée. */
@@ -89,19 +89,19 @@ function roleRemoval(params: unknown): AccessChange | null {
   return binding.success ? { kind: 'role.remove', bindingId: binding.data.id } : null;
 }
 
-function registerRightsChanges(app: FastifyInstance, prefix: string, identity: IdentityService): void {
+function registerRightsChanges(app: FastifyInstance, identity: IdentityService): void {
   const submits = (read: (params: unknown, body: unknown) => AccessChange | null) =>
     identityHandler((caller, request, reply) => {
       const change = read(request.params, request.body);
       if (change === null) return sendError(reply, request, 400);
       return sendOutcome(reply, identity.submit(caller, change));
     });
-  app.delete(`${prefix}/groups/:id`, WRITE, submits(groupDeletion));
-  app.post(`${prefix}/groups/:id/members`, WRITE, submits(memberAddition));
-  app.delete(`${prefix}/groups/:id/members/:accountId`, WRITE, submits(memberRemoval));
-  app.delete(`${prefix}/group-roles/:id`, WRITE, submits(roleRemoval));
+  app.delete('/admin/groups/:id', WRITE, submits(groupDeletion));
+  app.post('/admin/groups/:id/members', WRITE, submits(memberAddition));
+  app.delete('/admin/groups/:id/members/:accountId', WRITE, submits(memberRemoval));
+  app.delete('/admin/group-roles/:id', WRITE, submits(roleRemoval));
   app.post(
-    `${prefix}/group-roles`,
+    '/admin/group-roles',
     WRITE,
     identityHandler((caller, request, reply) => {
       const body = roleBody.safeParse(request.body);

@@ -41,18 +41,19 @@ async function call(method: InjectOptions['method'], url: string, headers: Recor
 }
 
 const errorCode = (code: string) => ({ error: { code } });
-const newGroup = async (name: string) => (await call('POST', '/api/v1/groups', api, { name })).body.id as string;
+const newGroup = async (name: string) => (await call('POST', '/admin/groups', web, { name })).body.id as string;
 
 describe('comptes', () => {
   it('crée, lit, modifie et désactive, sans jamais rendre de secret', async () => {
     const password = testPassword();
-    const created = await call('POST', '/api/v1/users', api, { username: 'dave', password, email: 'd@example.org' });
+    const created = await call('POST', '/admin/users', web, { username: 'dave', password, email: 'd@example.org' });
     expect(created).toMatchObject({ status: 201, body: { username: 'dave', roles: [], disabled: false } });
     const url = `/api/v1/users/${created.body.id}`;
-    const patched = await call('PATCH', url, api, { displayName: 'Dave' });
+    const writeUrl = `/admin/users/${created.body.id}`;
+    const patched = await call('PATCH', writeUrl, web, { displayName: 'Dave' });
     expect(patched).toMatchObject({ status: 200, body: { displayName: 'Dave', email: 'd@example.org' } });
     expect((await call('PATCH', url, api, { disabled: true })).body).toMatchObject({ disabled: true });
-    expect((await call('PATCH', url, api, { disabled: false })).body).toMatchObject({ disabled: false });
+    expect((await call('PATCH', writeUrl, web, { disabled: false })).body).toMatchObject({ disabled: false });
     const list = await call('GET', '/api/v1/users?limit=2', api);
     expect(list.body.items).toHaveLength(2);
     const next = await call('GET', `/api/v1/users?limit=2&cursor=${list.body.nextCursor}`, api);
@@ -68,7 +69,7 @@ describe('comptes', () => {
     ['mot de passe court', { username: 'x', password: 'court' }, 422],
     ['nom déjà pris', { username: 'alice', password: 'x'.repeat(12) }, 409],
   ])('création refusée : %s', async (_label, body, status) => {
-    expect((await call('POST', '/api/v1/users', api, body)).status).toBe(status);
+    expect((await call('POST', '/admin/users', web, body)).status).toBe(status);
   });
 
   it('profil et désactivation ne se mêlent pas ; un corps vide est refusé', async () => {
@@ -98,28 +99,27 @@ describe('comptes', () => {
 });
 
 describe('groupes, rôles et demandes', () => {
-  it('un groupe ordinaire se compose par jeton', async () => {
+  it('un groupe ordinaire se compose sans attendre', async () => {
     const id = await newGroup('Intégration');
-    expect((await call('POST', `/api/v1/groups/${id}/members`, api, { accountId: carol })).status).toBe(200);
+    expect((await call('POST', `/admin/groups/${id}/members`, web, { accountId: carol })).status).toBe(200);
     const binding = { group: { kind: 'local', id }, role: 'uploader', repo: 'debian' };
-    expect(await call('POST', '/api/v1/group-roles', api, binding)).toMatchObject({ body: { status: 'applied' } });
+    expect(await call('POST', '/admin/group-roles', web, binding)).toMatchObject({ body: { status: 'applied' } });
     const members = await call('GET', `/api/v1/groups/${id}/members`, api);
     expect(members.body.items).toEqual([{ accountId: carol, username: 'carol', disabled: false }]);
     const roles = (await call('GET', '/api/v1/group-roles', api)).body.items;
     const own = roles.find((role: { group: { id: string } }) => role.group.id === id);
     expect(own).toMatchObject({ role: 'uploader', repoName: 'debian' });
-    expect((await call('DELETE', `/api/v1/group-roles/${own.id}`, api)).status).toBe(200);
-    expect((await call('DELETE', `/api/v1/groups/${id}/members/${carol}`, api)).status).toBe(200);
-    expect((await call('PATCH', `/api/v1/groups/${id}`, api, { description: 'CI' })).body.description).toBe('CI');
-    expect((await call('DELETE', `/api/v1/groups/${id}`, api)).status).toBe(200);
+    expect((await call('DELETE', `/admin/group-roles/${own.id}`, web)).status).toBe(200);
+    expect((await call('DELETE', `/admin/groups/${id}/members/${carol}`, web)).status).toBe(200);
+    expect((await call('PATCH', `/admin/groups/${id}`, web, { description: 'CI' })).body.description).toBe('CI');
+    expect((await call('DELETE', `/admin/groups/${id}`, web)).status).toBe(200);
     expect((await call('GET', `/api/v1/groups/${id}`, api)).status).toBe(404);
   });
 
-  it('un rôle admin : refusé par jeton, 202 par session, appliqué par un autre admin', async () => {
+  it('un rôle admin : aucune route par jeton, 202 par session, appliqué par un autre admin', async () => {
     const id = await newGroup('Administration');
     const binding = { group: { kind: 'local', id }, role: 'admin', repo: null };
-    const byToken = await call('POST', '/api/v1/group-roles', api, binding);
-    expect(byToken).toMatchObject({ status: 403, body: errorCode('SESSION_REQUIRED') });
+    expect((await call('POST', '/api/v1/group-roles', api, binding)).status).toBe(404);
     const pending = await call('POST', '/admin/group-roles', web, binding);
     expect(pending).toMatchObject({ status: 202, body: { status: 'pending', request: { mode: 'approval' } } });
     expect(JSON.stringify(pending.body)).not.toContain('tateDigest');
@@ -133,6 +133,13 @@ describe('groupes, rôles et demandes', () => {
     expect((await call('POST', approveUrl, sessionHeaders(bench, bob))).status).toBe(409);
     const applied = await call('GET', '/api/v1/access-requests?state=applied', api);
     expect(applied.body.items).toMatchObject([{ id: requestId, decidedBy: bob }]);
+  });
+
+  it('dit pourquoi un compte créé par un admin ne devient pas admin', async () => {
+    const created = await call('POST', '/admin/users', web, { username: 'dave', password: testPassword() });
+    const url = `/admin/groups/${bench.adminGroup()}/members`;
+    const refused = await call('POST', url, web, { accountId: created.body.id });
+    expect(refused).toMatchObject({ status: 409, body: errorCode('ACCOUNT_PASSWORD_KNOWN') });
   });
 
   it('se rejette avec un motif, se retire par son auteur', async () => {

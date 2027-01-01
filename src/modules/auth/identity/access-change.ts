@@ -10,13 +10,11 @@ import { listRepositories } from '#db/repos/repositories.js';
 import type { Role } from '#db/schema.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { AccessChange } from './access-change.types.js';
-import type { AccessRequestSummary } from './identity.types.js';
+import type { AccessRequestSummary, Beneficiary } from './identity.types.js';
 import { accountRoles, isPrivilegedAccount, isPrivilegedRole } from './privilege.js';
 
 // Ce que vise un changement de droits, lu en base : groupe, rôles, membres, compte. Le même calcul sert à décider
 // si les 4 yeux s'imposent, à décrire la demande à l'approbateur, et à prouver à l'application que rien n'a bougé.
-
-const MAX_SHOWN_MEMBERS = 100;
 
 const id = z.string().min(1).max(64);
 const role = z.enum(['admin', 'maintainer', 'uploader', 'auditor', 'reader']);
@@ -128,8 +126,8 @@ export function needsFourEyes(db: Db, change: AccessChange, target: ChangeTarget
 }
 
 /**
- * Empreinte de tout ce dont dépend l'effet du changement. Elle couvre, pour chaque compte visé, le mot de passe et
- * l'adresse : sinon le demandeur pourrait en prendre le contrôle entre la demande et l'approbation. Les membres
+ * Empreinte de tout ce dont dépend l'effet du changement. Elle couvre, pour chaque compte visé, le mot de passe,
+ * l'adresse et le second facteur : sinon le demandeur pourrait en prendre le contrôle entre la demande et l'approbation. Les membres
  * d'un groupe d'annuaire n'y sont pas : l'annuaire les change à chaque synchronisation.
  */
 export function stateDigest(db: Db, change: AccessChange, target: ChangeTarget): string {
@@ -146,6 +144,13 @@ export function stateDigest(db: Db, change: AccessChange, target: ChangeTarget):
   return createHash('sha256').update(state, 'utf8').digest('hex');
 }
 
+function describe(db: Db, accountId: string): Beneficiary {
+  const { username, disabled, email, createdAt, totpEnabled, createdBy } = requireAccount(db, accountId);
+  const creator = createdBy === null ? undefined : findAccountById(db, createdBy);
+  const creatorName = creator?.username ?? createdBy;
+  return { accountId, username, disabled, email, createdAt, totpEnabled, createdBy: creatorName };
+}
+
 export function summarize(db: Db, target: ChangeTarget): AccessRequestSummary {
   const { group, account, role: bound, members } = target;
   let currentRoles = target.groupRoles.map((binding) => ({ role: binding.role, repo: binding.repoName }));
@@ -156,13 +161,7 @@ export function summarize(db: Db, target: ChangeTarget): AccessRequestSummary {
     group: group && { kind: group.kind, id: group.id, name: group.name, breakGlass: group.breakGlass },
     currentRoles,
     role: bound && { role: bound.role, repo: bound.repo },
-    account: account && {
-      id: account.id,
-      username: account.username,
-      disabled: account.disabled,
-      createdAt: account.createdAt,
-    },
-    members: members.slice(0, MAX_SHOWN_MEMBERS),
-    memberCount: members.length,
+    account: account && describe(db, account.id),
+    members: members.map((member) => describe(db, member.accountId)),
   };
 }

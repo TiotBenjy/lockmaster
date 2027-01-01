@@ -1,4 +1,5 @@
 import type { GroupRoleTable, Role } from '../schema.js';
+import type { AccountSecurityState } from './accounts.types.js';
 
 // Types des accès d'administration aux groupes. Le code est dans group-admin.ts.
 
@@ -20,6 +21,9 @@ export interface GroupMember {
   username: string;
   disabled: boolean;
 }
+
+/** Titulaire du rôle admin, désactivé ou non. */
+export interface AdminHolder extends Pick<AccountSecurityState, 'id' | 'authSource' | 'disabled' | 'disabledByHost'> {}
 
 /** Liaison groupe -> rôle ; `repoId` null : rôle global. */
 export interface GroupRoleRecord {

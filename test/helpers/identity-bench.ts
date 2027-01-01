@@ -1,20 +1,26 @@
+import { createApiToken } from '#auth/api-tokens.js';
 import type { AccessChange } from '#auth/identity/access-change.types.js';
 import type { ChangeOutcome, IdentityCaller, IdentityDeps, IdentityService } from '#auth/identity/identity.types.js';
 import { createIdentityService } from '#auth/identity/identity-service.js';
+import { PasswordHasher } from '#crypto/password.js';
+import { findAccountById } from '#db/repos/accounts.js';
 import { insertGroupRole } from '#db/repos/group-admin.js';
 import type { Role } from '#db/schema.js';
 import { tx } from '#db/tx.js';
 import { createLogger } from '#log';
-import { AuthBench, SESSION_POLICY } from './auth-bench.js';
-import { LogCapture, testConfig } from './deps.js';
+import { SESSION_POLICY } from './auth-bench.js';
+import { testConfig } from './deps.js';
+import { LoginBench } from './login-bench.js';
 
 export const MINUTE = 60_000;
 export const HOUR_MS = 60 * MINUTE;
 export const DAY_MS = 24 * HOUR_MS;
 
+/** La CLI, lancée sur l'hôte. */
+export const HOST: IdentityCaller = { kind: 'cli', actor: 'cli:root' };
+
 /** Banc de l'administration des identités : vrai service, vraie base, comptes et sessions du banc de connexion. */
-export class IdentityBench extends AuthBench {
-  readonly logs = new LogCapture();
+export class IdentityBench extends LoginBench {
   readonly service: IdentityService;
   readonly #deps: IdentityDeps;
 
@@ -82,8 +88,20 @@ export class IdentityBench extends AuthBench {
     return { kind: 'session', accountId, sessionId: id, ip: '192.0.2.10' };
   }
 
-  token(accountId: string): IdentityCaller {
-    return { kind: 'token', accountId, tokenId: this.newId(), ip: '192.0.2.10' };
+  /** Jeton d'API en cours de validité, créé pour ce compte avec ces portées. */
+  token(accountId: string, scopes: readonly string[] = ['user:manage']): IdentityCaller {
+    const { recorder, clock, newId } = this;
+    const username = findAccountById(this.db, accountId)?.username ?? '';
+    const input = { username, name: 'test', scopes: [...scopes], lifetimeMs: DAY_MS };
+    const { id } = tx(this.db, (t) => createApiToken(t, { recorder, clock, newId, actor: 'system' }, input));
+    return { kind: 'token', accountId, tokenId: id, ip: '192.0.2.10' };
+  }
+
+  /** Connexion par le vrai service ; `cost` : paramètre N du hacheur, pour provoquer un recalcul de l'empreinte. */
+  login(username: string, password: string, cost?: number) {
+    const params = { N: cost ?? 2 ** 10, r: 8, p: 1 };
+    const passwords = new PasswordHasher({ threadPoolSize: 5, concurrency: 3, params });
+    return this.localLogin(cost === undefined ? {} : { passwords }).login(this.attempt({ username, password }));
   }
 
   /** Compte au rôle donné (groupe local du rôle), créé depuis assez longtemps pour approuver. */

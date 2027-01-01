@@ -1,10 +1,12 @@
 import type { Db } from '#db/connection.js';
 import {
+  accountSecurityState,
   createLocalAccount,
+  disableAccountRow,
   findAccountByUsername,
   listAccounts,
-  setAccountDisabled,
   setLoginCounter,
+  setPasswordSetBy,
   updateAccountProfile,
   updatePasswordHash,
 } from '#db/repos/accounts.js';
@@ -29,8 +31,9 @@ import type {
 } from './identity.types.js';
 import { recordChange, stepOf } from './identity-audit.js';
 import { accountRoles, isPrivilegedAccount } from './privilege.js';
+import { closeRequestsOf } from './requester-requests.js';
 import { keepingAnAdmin } from './role-effects.js';
-import { requireAdminSession } from './session-guard.js';
+import { requireAdminOrHost, requireAdminTokenOrHost } from './session-guard.js';
 
 // Comptes : création, profil, désactivation, mot de passe posé par un admin. Un compte ne se supprime jamais (ses
 // décisions et l'audit le citent). Sa réactivation est un changement de droits (access-change.ts).
@@ -71,6 +74,14 @@ function assertPassword(password: string): void {
   throw fail('PASSWORD_INVALID', 'mot de passe non conforme');
 }
 
+/**
+ * Admin qui connaît le mot de passe que l'appelant vient de choisir (account.password_set_by) ; null pour la CLI :
+ * l'hôte est de confiance, qui le tient lit déjà la base et n'a pas besoin d'un compte.
+ */
+function adminInTheKnow(caller: IdentityCaller): string | null {
+  return caller.kind === 'cli' ? null : caller.accountId;
+}
+
 export async function createAccount(
   deps: IdentityDeps,
   caller: IdentityCaller,
@@ -80,13 +91,16 @@ export async function createAccount(
   if (!isUsername(username)) throw fail('ACCOUNT_INVALID', 'nom de compte non conforme');
   assertProfile({ displayName, email });
   assertPassword(password);
-  // scrypt est asynchrone : calculé avant la transaction.
+  // Contrôle avant le calcul scrypt, coûteux et asynchrone, puis de nouveau dans la transaction qui écrit.
+  tx(deps.db, (t) => requireAdminOrHost(t, deps, caller));
   const passwordHash = await deps.passwords.hash(password);
   return tx(deps.db, (t) => {
+    requireAdminOrHost(t, deps, caller);
     if (findAccountByUsername(t, username) !== undefined) throw fail('ACCOUNT_EXISTS', 'nom de compte déjà pris');
     const step = stepOf(t, deps, caller);
     const id = deps.newId();
-    createLocalAccount(t, { id, username, passwordHash, now: step.now });
+    const origin = { createdBy: step.actor, passwordSetBy: adminInTheKnow(caller) };
+    createLocalAccount(t, { id, username, passwordHash, now: step.now, ...origin });
     updateAccountProfile(t, id, { displayName, email });
     recordChange(step, 'account.create', id, { username: neutralAuditText(username), authSource: 'local' });
     return accountDetail(t, id);
@@ -107,6 +121,15 @@ function assertNotPrivileged(step: IdentityStep, caller: IdentityCaller, account
   throw fail('ACCOUNT_PRIVILEGED', "compte admin, maintainer ou de secours : action réservée à l'hôte");
 }
 
+/**
+ * L'adresse reçoit les liens de réinitialisation : la choisir, c'est pouvoir poser le mot de passe. Un admin déjà noté
+ * le reste, puisqu'il connaît le mot de passe lui-même.
+ */
+function markReachable({ t }: IdentityStep, caller: IdentityCaller, accountId: string): void {
+  const isMarked = (accountSecurityState(t, accountId)?.passwordSetBy ?? null) !== null;
+  if (!isMarked) setPasswordSetBy(t, accountId, adminInTheKnow(caller));
+}
+
 export function updateProfile(
   deps: IdentityDeps,
   caller: IdentityCaller,
@@ -115,6 +138,7 @@ export function updateProfile(
 ): AccountDetail {
   assertProfile(patch);
   return tx(deps.db, (t) => {
+    requireAdminOrHost(t, deps, caller);
     const step = stepOf(t, deps, caller);
     const account = requireAccount(t, id);
     requireLocal(account);
@@ -124,7 +148,10 @@ export function updateProfile(
     if (displayName !== account.displayName) fields.push('displayName');
     if (email !== account.email) fields.push('email');
     if (fields.length === 0) return accountDetail(t, id);
-    if (fields.includes('email')) assertNotPrivileged(step, caller, id);
+    if (fields.includes('email')) {
+      assertNotPrivileged(step, caller, id);
+      markReachable(step, caller, id);
+    }
     updateAccountProfile(t, id, { displayName, email });
     recordChange(step, 'account.update', id, { fields });
     return accountDetail(t, id);
@@ -140,24 +167,36 @@ function revokeAccess(step: IdentityStep, userId: string, reason: RevocationReas
 
 /**
  * Désactivation immédiate, sans 4 yeux : face à un compte compromis, attendre un second admin coûterait plus cher
- * que de désactiver à tort. Celle d'un compte privilégié exige une session et se voit dans le journal.
+ * que de désactiver à tort. Celle d'un compte privilégié exige une session et se voit dans le journal. Faite depuis
+ * l'application, elle ne rend pas l'autre admin seul (access-requests.ts) tant que l'hôte ne l'a pas confirmée.
  */
 export function disableAccount(deps: IdentityDeps, caller: IdentityCaller, id: string): void {
+  const byHost = caller.kind === 'cli';
   const isPrivileged = tx(deps.db, (t) => {
+    requireAdminTokenOrHost(t, deps, caller);
     const step = stepOf(t, deps, caller);
     const account = requireAccount(t, id);
-    if (account.disabled) throw fail('ACCOUNT_DISABLED', 'compte déjà désactivé');
+    const isConfirmable = byHost && accountSecurityState(t, id)?.disabledByHost === false;
+    if (account.disabled && !isConfirmable) throw fail('ACCOUNT_DISABLED', 'compte déjà désactivé');
     const privileged = isPrivilegedAccount(t, id);
-    if (privileged && caller.kind !== 'cli') requireAdminSession(t, deps, caller);
-    keepingAnAdmin(t, () => setAccountDisabled(t, id, true));
+    if (privileged) requireAdminOrHost(t, deps, caller);
+    keepingAnAdmin(t, () => disableAccountRow(t, id, byHost));
+    closeRequestsOf(step, id);
     const revokedApiAccess = revokeAccess(step, id, 'account_disabled');
-    recordChange(step, 'account.disable', id, { privileged, revokedApiAccess });
+    recordChange(step, 'account.disable', id, { privileged, revokedApiAccess, confirmed: account.disabled });
     return privileged;
   });
   if (!isPrivileged) return;
-  deps.logger.warn({ event: 'access.privileged_account_disabled', accountId: id }, 'privileged account disabled');
+  const message = byHost
+    ? 'privileged account disabled on the host'
+    : 'privileged account disabled: still counted as an administrator until confirmed on the host';
+  deps.logger.warn({ event: 'access.privileged_account_disabled', accountId: id, byHost }, message);
 }
 
+/**
+ * Mot de passe posé par un admin, ou par l'hôte. Pour l'hôte, c'est aussi le moyen d'arrêter un admin compromis, même
+ * le dernier, qui ne se désactive pas : sessions, jetons et demandes en attente tombent avec l'ancien mot de passe.
+ */
 export async function setPassword(
   deps: IdentityDeps,
   caller: IdentityCaller,
@@ -166,7 +205,7 @@ export async function setPassword(
 ): Promise<void> {
   assertPassword(password);
   const assertAllowed = (step: IdentityStep) => {
-    if (caller.kind !== 'cli') requireAdminSession(step.t, deps, caller);
+    requireAdminOrHost(step.t, deps, caller);
     requireLocal(requireAccount(step.t, id));
     assertNotPrivileged(step, caller, id);
   };
@@ -177,7 +216,9 @@ export async function setPassword(
     const step = stepOf(t, deps, caller);
     assertAllowed(step);
     updatePasswordHash(t, id, passwordHash);
+    setPasswordSetBy(t, id, adminInTheKnow(caller));
     setLoginCounter(t, id, { failedLogins: 0, lockedUntil: null });
+    closeRequestsOf(step, id);
     const revokedApiAccess = revokeAccess(step, id, 'password_change');
     recordChange(step, 'account.password_change', id, { revokedApiAccess });
   });

@@ -1,3 +1,4 @@
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Role } from '#db/schema.js';
@@ -8,7 +9,7 @@ import { IdentityBench } from '#test/helpers/identity-bench.js';
 import { bearerOf, identityServer, sessionHeaders } from '#test/helpers/identity-server.js';
 
 // SEC-11 : toutes les routes que `serve` enregistre x tous les rôles x l'origine du rôle (groupe local, groupe
-// d'annuaire). La liste des routes est relevée au démarrage ; qui passe est écrit ici en clair, d'après docs/02
+// d'annuaire). La liste des routes est relevée dès la création du serveur, sondes comprises ; qui passe est écrit ici en clair, d'après docs/02
 // §3.5 et docs/06 §2, sans rien demander au code testé. Une nouvelle route sans attente fait échouer ce test.
 
 const ID = '01J0000000000000000000000A';
@@ -76,16 +77,9 @@ const EXPECTED: Readonly<Record<string, Expectation>> = {
   'GET /api/v1/groups/:id/members': ADMIN_READ,
   'GET /api/v1/group-roles': ADMIN_READ,
   'GET /api/v1/access-requests': ADMIN_READ,
-  'POST /api/v1/users': ADMIN,
+  // Un jeton n'écrit rien d'autre : il désactive un compte ordinaire et révoque un jeton (SEC-08).
   'PATCH /api/v1/users/:id': ADMIN,
   'DELETE /api/v1/users/:id/tokens/:tokenId': ADMIN,
-  'POST /api/v1/groups': ADMIN,
-  'PATCH /api/v1/groups/:id': ADMIN,
-  'DELETE /api/v1/groups/:id': ADMIN,
-  'POST /api/v1/groups/:id/members': ADMIN,
-  'DELETE /api/v1/groups/:id/members/:accountId': ADMIN,
-  'POST /api/v1/group-roles': ADMIN,
-  'DELETE /api/v1/group-roles/:id': ADMIN,
 
   'POST /admin/users': ADMIN,
   'PATCH /admin/users/:id': ADMIN,
@@ -122,6 +116,13 @@ let app: FastifyInstance;
 const declared = new Set<string>();
 const credentials = new Map<string, Credentials>();
 
+function watchRoutes(message: unknown): void {
+  const { fastify } = message as { fastify: FastifyInstance };
+  fastify.addHook('onRoute', ({ method, url }) => {
+    for (const verb of [method].flat()) if (verb !== 'HEAD') declared.add(`${verb} ${url}`);
+  });
+}
+
 const keyOf = (holder: Holder, origin: Origin) => `${holder} / ${origin}`;
 
 /** Compte dont le rôle vient d'un groupe local, ou d'un groupe d'annuaire synchronisé à l'instant. */
@@ -151,10 +152,9 @@ beforeAll(async () => {
   }
   const api = { uploadsPerPrincipal: 1, packageRepository: () => REPO, waiverRepository: () => REPO };
   const auth = { loginRatePerMinute: 10_000, renderLogin: () => '' };
+  // Fastify publie chaque instance à sa création : aucune route de buildServer n'échappe ainsi au relevé.
+  subscribe('fastify.initialization', watchRoutes);
   app = await identityServer(bench, async (instance) => {
-    instance.addHook('onRoute', ({ method, url }) => {
-      for (const verb of [method].flat()) if (verb !== 'HEAD') declared.add(`${verb} ${url}`);
-    });
     // Après les contrôles d'accès, avant le gestionnaire : 204 veut dire « admis », rien n'est exécuté.
     instance.addHook('onRequest', async (_request, reply) => reply.code(204).send());
     await registerRoutes(instance, {
@@ -163,8 +163,7 @@ beforeAll(async () => {
       identity: bench.service,
     });
   });
-  // Sondes enregistrées par le serveur avant `register`.
-  for (const url of ['/healthz', '/readyz']) if (app.hasRoute({ method: 'GET', url })) declared.add(`GET ${url}`);
+  unsubscribe('fastify.initialization', watchRoutes);
 }, 60_000);
 
 afterAll(async () => {

@@ -42,10 +42,9 @@ function profilePatch(body: { displayName?: string | undefined; email?: string |
   return patch;
 }
 
-/** `prefix` : `/api/v1` (jeton) ou `/admin` (session). */
-export function registerAccountWrites(app: FastifyInstance, prefix: string, identity: IdentityService): void {
+export function registerAccountCreation(app: FastifyInstance, identity: IdentityService): void {
   app.post(
-    `${prefix}/users`,
+    '/admin/users',
     WRITE,
     identityHandler(async (caller, request, reply) => {
       const body = newAccountBody.safeParse(request.body);
@@ -53,7 +52,10 @@ export function registerAccountWrites(app: FastifyInstance, prefix: string, iden
       return reply.code(201).send(await identity.createAccount(caller, body.data));
     }),
   );
+}
 
+/** `prefix` : `/admin` (session), ou `/api/v1` : un jeton n'y obtient que la désactivation et la révocation. */
+export function registerAccountChanges(app: FastifyInstance, prefix: string, identity: IdentityService): void {
   const setDisabled = (caller: IdentityCaller, accountId: string, disabled: boolean) => {
     if (!disabled) return identity.submit(caller, { kind: 'account.enable', accountId });
     identity.disableAccount(caller, accountId);

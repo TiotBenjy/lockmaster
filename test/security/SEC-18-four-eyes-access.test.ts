@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { IdentityCaller } from '#auth/identity/identity.types.js';
-import { DAY_MS, HOUR_MS, IdentityBench } from '#test/helpers/identity-bench.js';
+import { DAY_MS, HOST, HOUR_MS, IdentityBench } from '#test/helpers/identity-bench.js';
 import { testPassword } from '#test/helpers/secrets.js';
 
 // SEC-18 : un administrateur seul ne peut ni nommer un autre admin ou maintainer, ni toucher à un groupe qui en
@@ -137,7 +137,7 @@ describe('contournements', () => {
   it('un compte créé par le demandeur ne peut pas approuver pour lui', async () => {
     const account = { username: 'double', displayName: '', email: '', password: testPassword() };
     const double = await bench.service.createAccount(aliceSession, account);
-    const id = bench.request(aliceSession, addToAdmins(double.id));
+    const id = bench.request(aliceSession, addToAdmins(carol));
     expect(() => bench.service.approve(bench.session(double.id), id)).toThrow(code('ACCESS_DENIED'));
     const uploaders = { kind: 'local', id: plainGroup() } as const;
     bench.service.submit(aliceSession, { kind: 'role.add', group: uploaders, role: 'uploader', repoId: null });
@@ -164,7 +164,6 @@ describe('contournements', () => {
     expect(request?.summary).toMatchObject({
       role: { role: 'admin', repo: null },
       members: [{ accountId: carol, username: 'carol' }],
-      memberCount: 1,
     });
   });
 
@@ -186,8 +185,9 @@ describe('contournements', () => {
     const byPassword = bench.request(aliceSession, addToAdmins(carol));
     await bench.service.setPassword(aliceSession, carol, testPassword());
     expect(() => bench.service.approve(bobSession, byPassword)).toThrow(code('ACCESS_REQUEST_STALE'));
-    const byEmail = bench.request(aliceSession, addToAdmins(carol));
-    bench.service.updateProfile(aliceSession, carol, { email: 'autre@example.org' });
+    const dave = await bench.established('dave');
+    const byEmail = bench.request(aliceSession, addToAdmins(dave));
+    bench.service.updateProfile(aliceSession, dave, { email: 'autre@example.org' });
     expect(() => bench.service.approve(bobSession, byEmail)).toThrow(code('ACCESS_REQUEST_STALE'));
   });
 
@@ -213,7 +213,8 @@ describe('contournements', () => {
   it("une demande d'un admin désactivé ou rétrogradé depuis ne s'applique plus", () => {
     const id = bench.request(aliceSession, addToAdmins(carol));
     bench.service.disableAccount(bobSession, alice);
-    expect(() => bench.service.approve(bobSession, id)).toThrow(code('ACCESS_REQUEST_STALE'));
+    expect(() => bench.service.approve(bobSession, id)).toThrow(code('ACCESS_REQUEST_CLOSED'));
+    expect(bench.requestState(id)).toBe('stale');
   });
 
   it('désactiver le second admin après coup ne transforme pas une demande en application différée', () => {
@@ -260,9 +261,8 @@ describe('vie de la demande', () => {
 });
 
 describe('un seul administrateur', () => {
-  beforeEach(() => {
-    bench.service.disableAccount(aliceSession, bob);
-  });
+  // Par l'hôte : depuis l'application, bob compterait encore (SEC-18-host-control.test.ts).
+  beforeEach(() => bench.service.disableAccount(HOST, bob));
 
   it('attend 24 heures, puis la demande s applique sans décideur et reste tracée', () => {
     const id = bench.request(aliceSession, addToAdmins(carol));
@@ -289,15 +289,15 @@ describe('un seul administrateur', () => {
     expect(() => bench.service.approve(bench.session(alice), id)).toThrow(code('ACCESS_FOUR_EYES'));
   });
 
-  it("revérifie l'état à l'échéance, et s'arrête si un second admin est apparu", () => {
+  it("revérifie l'état à l'échéance, et s'arrête si un second admin est apparu", async () => {
     const changed = bench.request(aliceSession, addToAdmins(carol));
     bench.service.updateProfile(aliceSession, carol, { email: 'autre@example.org' });
     bench.clock.advance(DAY_MS);
     bench.service.settle();
     expect(bench.requestState(changed)).toBe('stale');
 
-    const id = bench.request(bench.session(alice), addToAdmins(carol));
-    bench.db.prepare('UPDATE account SET disabled = 0 WHERE id = ?').run(bob);
+    const id = bench.request(bench.session(alice), addToAdmins(await bench.established('dave')));
+    bench.service.submit(HOST, { kind: 'account.enable', accountId: bob });
     bench.clock.advance(DAY_MS);
     bench.service.settle();
     expect(bench.requestState(id)).toBe('stale');

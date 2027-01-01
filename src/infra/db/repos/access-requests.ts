@@ -73,6 +73,10 @@ export function dueAccessRequests(db: Db, now: number): AccessRequestRecord[] {
   return all(db, query);
 }
 
+export function pendingRequestsOf(db: Db, requestedBy: string): AccessRequestRecord[] {
+  return all(db, requests.where('requested_by', '=', requestedBy).where('state', '=', 'pending').orderBy('id'));
+}
+
 /** Clôt une demande en attente ; lève ACCESS_REQUEST_CLOSED si elle ne l'est plus. */
 export function closeAccessRequest(t: Tx, id: string, decision: AccessRequestDecision): void {
   const values = {

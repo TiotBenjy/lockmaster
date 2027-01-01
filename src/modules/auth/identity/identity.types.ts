@@ -39,14 +39,18 @@ export interface IdentityDeps {
 }
 
 /** Une action en cours dans sa transaction : date unique, auteur de l'audit, demande qui l'a permise. */
-export interface IdentityStep {
+export interface AuditStep {
   t: Tx;
-  deps: IdentityDeps;
+  deps: Pick<IdentityDeps, 'recorder'>;
   now: number;
   actor: string;
   ip: string | null;
   /** Demande à 4 yeux appliquée, recopiée dans l'audit du changement. */
   requestId?: string;
+}
+
+export interface IdentityStep extends AuditStep {
+  deps: IdentityDeps;
 }
 
 /** Rôle effectif d'un compte et groupe d'où il vient (docs/07). */
@@ -80,6 +84,12 @@ export interface GroupDetail extends GroupRecord {
 
 export type GroupInput = Pick<GroupRecord, 'name' | 'description'>;
 
+/** Compte touché par une demande, avec de quoi reconnaître une identité fabriquée par le demandeur. */
+export interface Beneficiary extends GroupMember, Pick<AccountRecord, 'email' | 'createdAt' | 'totpEnabled'> {
+  /** Nom du compte qui l'a créé, ou `cli:<utilisateur>` ; null : inconnu. */
+  createdBy: string | null;
+}
+
 /** Ce que l'approbateur lit : l'état exact au moment de la demande. */
 export interface AccessRequestSummary {
   group: Pick<GroupRecord, 'kind' | 'id' | 'name' | 'breakGlass'> | null;
@@ -87,10 +97,10 @@ export interface AccessRequestSummary {
   currentRoles: { role: Role; repo: string | null }[];
   /** Rôle lié ou retiré. */
   role: { role: Role; repo: string | null } | null;
-  account: Pick<AccountRecord, 'id' | 'username' | 'disabled' | 'createdAt'> | null;
-  /** Comptes qui gagnent ou perdent le rôle ; liste bornée, `memberCount` est exact. */
-  members: GroupMember[];
-  memberCount: number;
+  /** Compte ajouté, retiré ou réactivé. */
+  account: Beneficiary | null;
+  /** Tous les comptes qui gagnent ou perdent le rôle : au-delà du plafond, la demande est refusée. */
+  members: Beneficiary[];
 }
 
 export interface AccessRequestView extends Omit<AccessRequestRecord, 'change' | 'summary' | 'stateDigest'> {
@@ -100,7 +110,10 @@ export interface AccessRequestView extends Omit<AccessRequestRecord, 'change' | 
 
 export interface AccessRequestList {
   items: AccessRequestView[];
-  /** Un seul admin actif : ses demandes s'appliquent seules après 24 heures (SEC-18, à signaler en permanence). */
+  /**
+   * Un seul admin : ses demandes s'appliquent seules après 24 heures (SEC-18, à signaler en permanence). Un admin
+   * désactivé depuis l'application compte encore, tant que l'hôte ne l'a pas confirmé.
+   */
   soleAdministrator: boolean;
 }
 
@@ -120,7 +133,10 @@ export interface IdentityService {
   account(id: string): AccountDetail;
   createAccount(caller: IdentityCaller, input: NewAccountInput): Promise<AccountDetail>;
   updateProfile(caller: IdentityCaller, id: string, patch: AccountProfilePatch): AccountDetail;
-  /** Effet immédiat : sessions et jetons révoqués. Un compte privilégié ne se désactive que depuis une session. */
+  /**
+   * Effet immédiat : sessions et jetons révoqués, demandes closes. Un compte privilégié ne se désactive pas par un
+   * jeton. La CLI confirme aussi une désactivation déjà faite depuis l'application.
+   */
   disableAccount(caller: IdentityCaller, id: string): void;
   /** Mot de passe posé par un admin ; refusé pour un compte privilégié, sauf par la CLI. */
   setPassword(caller: IdentityCaller, id: string, password: string): Promise<void>;

@@ -8,7 +8,8 @@ import {
 } from '#db/repos/access-requests.js';
 import type { AccessRequestRecord } from '#db/repos/access-requests.types.js';
 import { findAccountById } from '#db/repos/accounts.js';
-import { activeAdmins } from '#db/repos/group-admin.js';
+import { listAdmins } from '#db/repos/group-admin.js';
+import type { AdminHolder } from '#db/repos/group-admin.types.js';
 import { type Tx, tx } from '#db/tx.js';
 import { neutralAuditText } from '#domain/audit.js';
 import { LockmasterError } from '#domain/errors.js';
@@ -25,7 +26,8 @@ import type {
   IdentityStep,
 } from './identity.types.js';
 import { recordChange, stepOf } from './identity-audit.js';
-import { canAdminister, requireAdminSession, requireApprover } from './session-guard.js';
+import { closeWithoutDecision } from './requester-requests.js';
+import { canAdminister, requireAdminOrHost, requireAdminSession, requireApprover } from './session-guard.js';
 
 // Demandes à 4 yeux sur les droits d'accès (SEC-18). Rien ne s'applique avant l'approbation d'un autre admin. Seul
 // admin de l'instance : la demande s'applique d'elle-même après 24 heures. À l'application, l'état visé doit être
@@ -34,6 +36,7 @@ import { canAdminister, requireAdminSession, requireApprover } from './session-g
 const HOUR_MS = 3600 * 1000;
 const DELAY_MS = 24 * HOUR_MS;
 const LIFETIME_MS = 7 * 24 * HOUR_MS;
+const MAX_BENEFICIARIES = 200;
 
 const fail = (code: string, message: string) => new LockmasterError(code, message);
 
@@ -42,9 +45,26 @@ export function viewRequest(record: AccessRequestRecord): AccessRequestView {
   return { ...rest, change: parseChange(change), summary: JSON.parse(summary) as AccessRequestSummary };
 }
 
-/** Vrai si aucun autre admin actif ne peut approuver pour `accountId`. */
+/**
+ * Admins qui comptent pour savoir si l'instance n'en a qu'un. Celui que l'application a désactivé compte encore :
+ * sinon, désactiver l'autre admin suffirait à se passer de son approbation. Seul l'hôte le retire du compte.
+ */
+function countedAdmins(db: Db): AdminHolder[] {
+  return listAdmins(db).filter((admin) => !(admin.disabled && admin.disabledByHost));
+}
+
+/** Vrai si l'instance n'a pas d'autre admin que `accountId`. */
 function isAlone(db: Db, accountId: string): boolean {
-  return activeAdmins(db).every((admin) => admin.id === accountId);
+  return countedAdmins(db).every((admin) => admin.id === accountId);
+}
+
+/** Un approbateur lit chaque bénéficiaire : une liste trop longue pour être relue se découpe en groupes. */
+function assertReviewable(target: ChangeTarget): void {
+  if (target.members.length <= MAX_BENEFICIARIES) return;
+  throw fail(
+    'ACCESS_TOO_MANY_MEMBERS',
+    `plus de ${MAX_BENEFICIARIES} comptes touchés : à répartir en plusieurs groupes`,
+  );
 }
 
 /** Une seule demande en attente par changement ; celle qui a expiré sans être encore close laisse la place. */
@@ -63,6 +83,7 @@ function openRequest(
 ): AccessRequestView {
   const { t, deps, now } = step;
   const text = serializeChange(change);
+  assertReviewable(target);
   assertNotPending(step, text);
   const mode = isAlone(t, requestedBy) ? 'delay' : 'approval';
   const request = {
@@ -84,10 +105,13 @@ function openRequest(
 /** Applique un changement ordinaire ; ouvre une demande pour un changement soumis aux 4 yeux. */
 export function submitChange(deps: IdentityDeps, caller: IdentityCaller, change: AccessChange): ChangeOutcome {
   const outcome = tx(deps.db, (t): ChangeOutcome => {
+    requireAdminOrHost(t, deps, caller);
     const step = stepOf(t, deps, caller);
     const target = readTarget(t, change);
     assertApplicable(t, change, target);
-    if (!needsFourEyes(t, change, target)) {
+    // L'hôte rend son accès à un admin que l'autre a écarté ; il ne donne aucun rôle.
+    const isHostEnabling = caller.kind === 'cli' && change.kind === 'account.enable';
+    if (isHostEnabling || !needsFourEyes(t, change, target)) {
       applyChange(step, change, target);
       return { status: 'applied' };
     }
@@ -127,18 +151,13 @@ function readUnchangedTarget(t: Tx, request: AccessRequestRecord, change: Access
   try {
     const target = readTarget(t, change);
     assertApplicable(t, change, target);
+    // Un groupe d'annuaire a pu grossir depuis la demande : ses membres ne sont pas dans l'empreinte.
+    assertReviewable(target);
     return stateDigest(t, change, target) === request.stateDigest ? target : null;
   } catch (error) {
     if (error instanceof LockmasterError) return null;
     throw error;
   }
-}
-
-/** Clôture sans décideur : demande expirée, ou dont l'état visé a changé. */
-function closeWithoutDecision(step: IdentityStep, request: AccessRequestRecord, state: 'expired' | 'stale'): void {
-  const decision = { state, decidedBy: null, decidedAt: step.now, reason: null };
-  closeAccessRequest(step.t, request.id, decision);
-  recordChange(step, state === 'expired' ? 'access.expire' : 'access.stale', request.id, {});
 }
 
 /** Applique la demande et la clôt ; rend faux, demande close comme périmée, si l'état visé a changé. */
@@ -158,6 +177,7 @@ function applyRequest(step: IdentityStep, request: AccessRequestRecord, decidedB
 
 export function approveRequest(deps: IdentityDeps, caller: IdentityCaller, requestId: string): void {
   const isApplied = tx(deps.db, (t) => {
+    requireAdminSession(t, deps, caller);
     const request = requirePending(t, requestId);
     const { accountId } = requireApprover(t, deps, caller, request.requestedBy);
     const step = stepOf(t, deps, caller);
@@ -171,8 +191,8 @@ export function rejectRequest(deps: IdentityDeps, caller: IdentityCaller, reques
   const text = neutralAuditText(reason.trim());
   if (text === '') throw fail('ACCESS_REASON_REQUIRED', 'motif de rejet obligatoire');
   tx(deps.db, (t) => {
-    const request = requirePending(t, requestId);
     const { accountId } = requireAdminSession(t, deps, caller);
+    const request = requirePending(t, requestId);
     if (accountId === request.requestedBy) throw fail('ACCESS_FOUR_EYES', 'le demandeur retire sa demande');
     const step = stepOf(t, deps, caller);
     const decision = { state: 'rejected', decidedBy: accountId, decidedAt: step.now, reason: text } as const;
@@ -183,8 +203,8 @@ export function rejectRequest(deps: IdentityDeps, caller: IdentityCaller, reques
 
 export function cancelRequest(deps: IdentityDeps, caller: IdentityCaller, requestId: string): void {
   tx(deps.db, (t) => {
-    const request = requirePending(t, requestId);
     const { accountId } = requireAdminSession(t, deps, caller);
+    const request = requirePending(t, requestId);
     if (accountId !== request.requestedBy) throw fail('ACCESS_DENIED', 'seul le demandeur retire sa demande');
     const step = stepOf(t, deps, caller);
     const decision = { state: 'cancelled', decidedBy: accountId, decidedAt: step.now, reason: null } as const;
@@ -234,5 +254,5 @@ export function settleRequests(deps: IdentityDeps): number {
 }
 
 export function isSoleAdministrator(db: Db): boolean {
-  return activeAdmins(db).length === 1;
+  return countedAdmins(db).length === 1;
 }

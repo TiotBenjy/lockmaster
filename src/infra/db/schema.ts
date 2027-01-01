@@ -317,6 +317,9 @@ export interface AccountTable {
   last_login_at: number | null;
   directory_synced_at: number | null;
   elevated_at: number | null;
+  created_by: string | null;
+  password_set_by: string | null;
+  disabled_by_host: Generated<Bit>;
 }
 
 export interface RecoveryCodeTable {
