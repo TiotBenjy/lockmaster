@@ -109,8 +109,10 @@ jobs:
             cp -R /deploy/quadlet/lockmaster/* /deploy/proxy/quadlet/* /with-proxy/
             for dir in /deploy/quadlet/lockmaster /deploy/quadlet/lockmaster-signer /with-proxy; do
               QUADLET_UNIT_DIRS="$dir" /usr/libexec/podman/quadlet -dryrun -user >/tmp/units
+              grep -q "^ExecStart=.* run " /tmp/units
             done
-            grep -Eq "^ExecStart=.*--name[= ]lockmaster .*--network[= ]lockmaster-admin" /tmp/units'
+            grep -Eq "^ExecStart=.*--name[= ]lockmaster .*--network[= ]lockmaster-admin" /tmp/units
+            grep -Eq "^ExecStart=.*--name[= ]proxy .*--ip[= ]10\.213\.78\.250" /tmp/units'
       - name: compose (compose config)
         run: docker compose -f deploy/compose.yaml config -q
 
