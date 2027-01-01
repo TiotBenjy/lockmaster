@@ -58,6 +58,13 @@ export class MemoryBlobs implements BlobStore, BlobWriter, BlobRemover, BlobFile
     this.#blobs.delete(assertSha256(sha256));
   }
 
+  /** Change un octet d'un blob en place, comme le ferait un disque défaillant ou un intrus. */
+  corrupt(sha256: string, offset: number): void {
+    const content = this.#blobs.get(assertSha256(sha256));
+    if (content === undefined || offset >= content.length) throw new Error('octet absent du blob');
+    content[offset] = (content[offset] ?? 0) ^ 1;
+  }
+
   /** Nombre de blobs présents : un échec ne doit en laisser aucun de plus. */
   count(): number {
     return this.#blobs.size;

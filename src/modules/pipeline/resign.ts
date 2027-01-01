@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { artifactExists, artifactSize, findPackageById } from '#db/repos/packages.js';
+import { artifactExists, artifactSize, findPackageById, findPackageDescription } from '#db/repos/packages.js';
 import type { PackageRecord } from '#db/repos/packages.types.js';
 import { escalationSinceApproval } from '#db/repos/rematch.js';
 import { findRepositoryById } from '#db/repos/repositories.js';
@@ -15,7 +15,6 @@ import { insertScanRun } from '#db/repos/scans.js';
 import { activeRepositoryKey } from '#db/repos/signing-keys.js';
 import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { ParsedPackage } from '#domain/package.js';
 import type { JobHandler } from '#jobs/types.js';
 import { enterEntryChannel } from './admission.js';
 import type { RepositoryKey, ResignDeps, ResignedArtifact, ResignTask } from './resign.types.js';
@@ -38,6 +37,7 @@ const payloadSchema = z.strictObject({ packageId: z.string().min(1).max(64) });
 /** Échecs propres à la re-signature qui se reproduiraient à l'identique ; les refus du signataire en sont. */
 const PERMANENT_CODES = new Set([
   'RESIGN_PACKAGE_MISMATCH',
+  'RESIGN_METADATA_CHANGED',
   'OPENPGP_SIGNATURE_INVALID',
   'BLOB_TOO_LARGE',
   'SIGNER_CONTENT_TOO_LARGE',
@@ -55,6 +55,12 @@ function isPermanentResignFailure(error: unknown): boolean {
 function errorCodeOf(error: unknown): string {
   if (error instanceof LockmasterError) return error.code.slice(0, MAX_CODE_LENGTH);
   return 'RESIGN_FAILED';
+}
+
+/** Explication d'un échec : seulement celles écrites par ce job, qui ne citent rien du paquet. */
+function reasonOf(error: unknown): { reason?: string } {
+  const isOwnError = error instanceof LockmasterError && error.code.startsWith('RESIGN_');
+  return isOwnError ? { reason: error.message } : {};
 }
 
 interface PendingResignature {
@@ -121,13 +127,13 @@ class PackageResign {
     const { db } = this.#deps;
     const repo = findRepositoryById(db, pkg.repoId);
     const originalSize = artifactSize(db, resignature.original);
-    if (repo === undefined || originalSize === undefined) {
+    const approved = findPackageDescription(db, pkg.id);
+    if (repo === undefined || originalSize === undefined || approved === undefined) {
       throw new LockmasterError('BLOB_NOT_FOUND', 'dépôt ou contenu d origine non enregistré');
     }
-    const { id: packageId, name, version, arch } = pkg;
     const key = activeKey(db, pkg.repoId);
     requireUnexpiredKey(key, this.#deps.clock.now());
-    return { packageId, name, version, arch, original: resignature.original, originalSize, repo, key };
+    return { packageId: pkg.id, approved, original: resignature.original, originalSize, repo, key };
   }
 
   /** L'aggravation est relue à chaque essai et dans la transaction finale ; vrai si le paquet part en revue. */
@@ -151,10 +157,10 @@ class PackageResign {
       const pending = pendingResignature(t, this.#packageId);
       if (pending === undefined) return false;
       this.#insertScan(t, artifact);
-      const { parsed } = artifact;
-      if (artifact.clamav.kind === 'malware' || parsed === undefined) {
+      const { clamav, index } = artifact;
+      if (clamav.kind === 'malware' || index === undefined) {
         const event = { packageId: this.#packageId, event: 'malware_found' as const, actor: ACTOR, now: this.#now() };
-        transitionPackage(t, this.#deps, { ...event, details: { artifact: artifact.sha256 } });
+        transitionPackage(t, this.#deps, { ...event, details: { artifact: artifact.blob.sha256 } });
         return false;
       }
       if (this.#sendBackToReview(t)) return false;
@@ -162,28 +168,29 @@ class PackageResign {
       if (activeKey(t, task.repo.id).fingerprint !== task.key.fingerprint) {
         throw new LockmasterError('RESIGN_KEY_CHANGED', 'clé du dépôt remplacée pendant la re-signature');
       }
-      this.#retain(t, task, parsed, pending.resignature.requestedBy);
+      this.#retain(t, task, { blob: artifact.blob, index }, pending.resignature.requestedBy);
       return true;
     });
     if (isPublished) this.#deps.notifyJobs();
   }
 
-  #retain(t: Tx, task: ResignTask, parsed: ParsedPackage, requestedBy: string | null): void {
+  #retain(
+    t: Tx,
+    task: ResignTask,
+    { blob, index }: Required<Pick<ResignedArtifact, 'blob' | 'index'>>,
+    requestedBy: string | null,
+  ): void {
     const now = this.#now();
     const { packageId, original, repo, key } = task;
-    if (parsed.index?.format !== 'rpm') {
-      throw new LockmasterError('RESIGN_PACKAGE_MISMATCH', 'artefact sans données d index');
-    }
-    const { headerRange, archiveSize } = parsed.index;
-    const index = { headerRange, archiveSize };
-    completeResignature(t, { packageId, original, artifact: parsed, index, keyFingerprint: key.fingerprint, now });
-    const details = { repo: repo.name, original, artifact: parsed.digests.sha256, key: key.fingerprint };
+    const artifact = { size: blob.size, digests: blob };
+    completeResignature(t, { packageId, original, artifact, index, keyFingerprint: key.fingerprint, now });
+    const details = { repo: repo.name, original, artifact: blob.sha256, key: key.fingerprint };
     this.#audit(t, 'pkg.resign', details, now);
     enterEntryChannel(t, this.#deps.newId, { packageId, repoId: repo.id, repoName: repo.name, by: requestedBy, now });
     this.#deps.logger.info({ event: 'resign.done', packageId, artifact: details.artifact });
   }
 
-  #insertScan(t: Tx, { sha256, clamav, scanStartedAt }: ResignedArtifact): void {
+  #insertScan(t: Tx, { blob, clamav, scanStartedAt }: ResignedArtifact): void {
     insertScanRun(t, {
       id: this.#deps.newId(),
       packageId: this.#packageId,
@@ -191,7 +198,7 @@ class PackageResign {
       scannerVersion: null,
       dbVersion: clamav.signatureVersion,
       status: clamav.kind === 'clean' ? 'pass' : 'fail',
-      summary: { artifact: sha256, streams: clamav.streams },
+      summary: { artifact: blob.sha256, streams: clamav.streams },
       startedAt: scanStartedAt,
       finishedAt: this.#now(),
     });
@@ -199,24 +206,30 @@ class PackageResign {
 
   /** Échec définitif : état `error`. Panne : le code est noté et l'erreur remonte, pour que la file rejoue. */
   #fail(error: unknown): void {
-    const code = errorCodeOf(error);
-    const isFinal = isPermanentResignFailure(error);
     const packageId = this.#packageId;
-    tx(this.#deps.db, (t) => {
-      if (pendingResignature(t, packageId) === undefined) return;
-      const now = this.#now();
-      const isNewCode = setResignatureError(t, packageId, code) === 1;
-      // Sans plafond d'essais, une panne n'est auditée qu'à son début ; le journal, lui, a chaque essai.
-      if (isNewCode || isFinal) this.#audit(t, 'pkg.resign.failed', { code, final: isFinal }, now);
-      if (!isFinal) return;
-      transitionPackage(t, this.#deps, { packageId, event: 'resign_failed', actor: ACTOR, now, details: { code } });
-    });
+    const cause = { code: errorCodeOf(error), ...reasonOf(error) };
+    const isFinal = tx(this.#deps.db, (t) => this.#recordFailure(t, error, cause));
     if (isFinal) {
-      this.#deps.logger.error({ event: 'resign.failed', packageId, code });
+      this.#deps.logger.error({ event: 'resign.failed', packageId, ...cause });
       return;
     }
-    this.#deps.logger.warn({ event: 'resign.waiting', packageId, code });
+    this.#deps.logger.warn({ event: 'resign.waiting', packageId, ...cause });
     throw error;
+  }
+
+  /** Rend vrai si l'échec est définitif. Un paquet qui n'attend plus (retiré entre-temps) n'est pas jugé. */
+  #recordFailure(t: Tx, error: unknown, cause: { code: string; reason?: string }): boolean {
+    const packageId = this.#packageId;
+    if (pendingResignature(t, packageId) === undefined) return false;
+    const now = this.#now();
+    const failures = setResignatureError(t, packageId, cause.code);
+    const isFinal = isPermanentResignFailure(error);
+    // Sans plafond d'essais, une panne n'est auditée qu'à son début ; le journal, lui, a chaque essai.
+    if (failures === 1 || isFinal) this.#audit(t, 'pkg.resign.failed', { ...cause, final: isFinal }, now);
+    if (!isFinal) return false;
+    const details = { code: cause.code };
+    transitionPackage(t, this.#deps, { packageId, event: 'resign_failed', actor: ACTOR, now, details });
+    return true;
   }
 
   #audit(t: Tx, action: string, details: Record<string, unknown>, at: number): void {

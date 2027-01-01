@@ -13,12 +13,14 @@ import type {
   ResignedArtifact,
   ResignTask,
 } from './resign.types.js';
+import { assertApprovedContent } from './resign-approved.js';
 import type { AnalysisOptions, AnalysisTarget } from './sandbox/types.js';
 import { clamavStep } from './scan-steps.js';
 
 // Fabrication de l'artefact re-signé d'un RPM approuvé, dans l'ordre imposé par src/formats/rpm/resign.ts :
 // inspection de l'original, comparaison au paquet approuvé, signature, écriture, preuve, antivirus (fichier entier
-// et flux internes), relecture. Rien n'est retenu ici : l'appelant conclut en base.
+// et flux internes), relecture. Rien n'est retenu ici : l'appelant conclut en base. Taille, empreintes et place de
+// l'en-tête viennent du fil principal ; un worker d'analyse ne fait que confirmer ce qui a été approuvé.
 
 /** Écriture et contrôle de l'artefact : une minute, plus le temps de relire deux fois le paquet à 10 Mo/s. */
 const BASE_DEADLINE_MS = 60_000;
@@ -30,12 +32,15 @@ function rpmTarget(deps: ResignArtifactDeps, sha256: string, size: number, limit
   return { format: 'rpm', path: deps.blobs.filePath(sha256), size, limits };
 }
 
-/** L'original inspecté est celui que le pipeline a approuvé, et pas seulement un RPM valide. */
+/** L'original inspecté est celui que le pipeline a approuvé, lu comme alors, et pas seulement un RPM valide. */
 function assertApprovedPackage(task: ResignTask, parsed: ParsedPackage): void {
+  const { name, version, arch } = task.approved;
   const isSameContent = parsed.digests.sha256 === task.original;
-  const isSamePackage = parsed.name === task.name && parsed.version === task.version && parsed.arch === task.arch;
-  if (isSameContent && isSamePackage) return;
-  throw new LockmasterError('RESIGN_PACKAGE_MISMATCH', 'contenu différent du paquet approuvé');
+  const isSamePackage = parsed.name === name && parsed.version === version && parsed.arch === arch;
+  if (!isSameContent || !isSamePackage) {
+    throw new LockmasterError('RESIGN_PACKAGE_MISMATCH', 'contenu différent du paquet approuvé');
+  }
+  assertApprovedContent(task.approved, parsed);
 }
 
 /** Borne une étape du fil principal ; son dépassement est une panne passagère, pas un défaut du paquet. */
@@ -108,27 +113,30 @@ async function proveArtifact(
 
 /** Ce qu'une re-signature ne change pas : tout, sauf la taille, les empreintes et la place de l'en-tête. */
 function unchangedByResigning(parsed: ParsedPackage): unknown {
-  const { size: _size, digests: _digests, headerRange: _headerRange, index, ...rest } = parsed;
-  if (index === undefined) return rest;
-  const { headerRange: _indexRange, archiveSize: _archiveSize, ...stableIndex } = index;
-  return { ...rest, index: stableIndex };
+  const { size: _size, digests: _digests, headerRange: _headerRange, index: _index, ...rest } = parsed;
+  return rest;
 }
 
+/** Relecture par un worker ; rend la taille du payload décompressé, seule donnée qui n'existe pas ailleurs. */
 async function rereadArtifact(
   deps: ResignArtifactDeps,
+  task: ResignTask,
   target: AnalysisTarget,
-  sha256: string,
+  blob: StoredBlob,
   original: ParsedPackage,
   signal: AbortSignal | undefined,
-): Promise<ParsedPackage> {
+): Promise<number> {
   const parsed = await deps.analyzer.parse(target, analysisOptions(signal));
-  if (parsed.digests.sha256 !== sha256) {
+  if (parsed.digests.sha256 !== blob.sha256) {
     throw new LockmasterError('BLOB_CORRUPT', 'artefact re-signé modifié depuis son contrôle');
   }
-  if (!isDeepStrictEqual(unchangedByResigning(parsed), unchangedByResigning(original))) {
+  assertApprovedContent(task.approved, parsed);
+  // Les relations, qui ne sont pas toutes gardées en base, sont comparées à l'inspection.
+  const isReadAsOriginal = isDeepStrictEqual(unchangedByResigning(parsed), unchangedByResigning(original));
+  if (!isReadAsOriginal || parsed.index === undefined) {
     throw new LockmasterError('RESIGN_PACKAGE_MISMATCH', 'artefact re-signé lu autrement que l original');
   }
-  return parsed;
+  return parsed.index.archiveSize;
 }
 
 export async function buildResignedArtifact(
@@ -156,7 +164,10 @@ export async function buildResignedArtifact(
   const target = rpmTarget(deps, blob.sha256, blob.size, limits);
   const scanStartedAt = deps.clock.now().getTime();
   const clamav = await clamavStep(deps, target, signal);
-  const scanned = { sha256: blob.sha256, clamav, scanStartedAt };
+  const scanned = { blob, clamav, scanStartedAt };
   if (clamav.kind === 'malware') return scanned;
-  return { ...scanned, parsed: await rereadArtifact(deps, target, blob.sha256, inspected.parsed, signal) };
+  const archiveSize = await rereadArtifact(deps, task, target, blob, inspected.parsed, signal);
+  // Place prouvée par verifyResignedRpm : l'en-tête suit immédiatement le début réécrit.
+  const headerRange = { start: resigned.head.length, end: resigned.head.length + inspected.header.length };
+  return { ...scanned, index: { headerRange, archiveSize } };
 }

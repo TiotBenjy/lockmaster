@@ -464,7 +464,11 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     (empreintes fausses, bombe de décompression, octets en trop, archive illisible). Une signature serait alors posée
     sur ce paquet, y compris si `PAYLOADDIGESTALT` rend son en-tête valable pour un second payload (voir plus haut).
     Il peut aussi fausser le `MD5` et la taille décompressée écrits dans l'en-tête de signature, que rien ne signe,
-    et les champs de `parsed` que l'étape 2 ne compare pas : l'appelant n'en tire ni décision ni métadonnée. L'analyse ClamAV de l'étape 6 reste due.
+    et tout champ de `parsed`. L'appelant compare donc l'inspection et la relecture à ce qui a été approuvé, gardé en
+    base depuis la réception (nom, version, architecture, champs de contrôle, fichiers, données d'index), et pas
+    seulement l'une à l'autre. Taille, empreintes et place de l'en-tête publiées sont calculées par le fil principal ;
+    seule la taille décompressée (`archiveSize`) vient encore du worker. Un worker qui mentait déjà à la réception
+    n'est pas détecté ici. L'analyse ClamAV de l'étape 6 reste due.
     Échéances : celle du pool d'analyse (`limits.analysis_timeout`, 15 min par défaut) pour l'inspection, qui décompresse ;
     une minute plus 1 s par 5 Mo pour l'écriture et la preuve des étapes 4 et 5. La décompression
     bzip2 est projetée à 85 s pour 1 Gio décompressé, au-delà des 30 s de la réception, et une machine chargée a mis

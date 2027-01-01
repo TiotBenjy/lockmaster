@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
+import { basename } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { GeneratedOpenPgpKey } from '#crypto/openpgp.js';
+import type { ParsedPackage } from '#domain/package.js';
+import type { RpmIndex } from '#domain/package-index.types.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
 import type { ResignDeps } from '#pipeline/resign.types.js';
 import { PUBLISH_JOB_KIND } from '#publish/job.js';
 import type { MalwareScanner } from '#scan/types.js';
@@ -62,6 +66,42 @@ function corruptingBlobs(blobs: MemoryBlobs, offset: number): MemoryBlobs {
     return blobs.write(altered(), options);
   };
   return corrupting;
+}
+
+/** Stockage du test, dont certaines méthodes sont remplacées. */
+function blobsWith(patch: Partial<Pick<ResignDeps['blobs'], 'write' | 'source'>>): ResignDeps['blobs'] {
+  const { blobs } = fx;
+  return {
+    filePath: (sha) => blobs.filePath(sha),
+    has: (sha) => blobs.has(sha),
+    read: (sha) => blobs.read(sha),
+    remove: (sha) => blobs.remove(sha),
+    source: (sha, size) => blobs.source(sha, size),
+    write: (source, options) => blobs.write(source, options),
+    ...patch,
+  };
+}
+
+/** Workers d'analyse qui altèrent de la même façon tout ce qu'ils lisent : inspection et relecture concordent. */
+function lyingWorkers(alter: (parsed: ParsedPackage) => ParsedPackage): Pick<ResignDeps, 'inspector' | 'analyzer'> {
+  const honest = new InProcessAnalyzer();
+  return {
+    inspector: {
+      inspectRpm: async (target) => {
+        const inspected = await honest.inspectRpm(target);
+        return Object.assign(inspected, { parsed: alter(inspected.parsed) });
+      },
+    },
+    analyzer: {
+      inspect: honest.inspect.bind(honest),
+      parse: async (target) => alter(await honest.parse(target)),
+    },
+  };
+}
+
+function withIndex(parsed: ParsedPackage, patch: Partial<RpmIndex>): ParsedPackage {
+  if (parsed.index?.format !== 'rpm') throw new Error('index rpm attendu');
+  return { ...parsed, index: { ...parsed.index, ...patch } };
 }
 
 /** Le paquet a fini en échec définitif : état `error`, aucun artefact retenu, rien à publier. */
@@ -164,6 +204,105 @@ describe('SEC-25 : l artefact ne diffère de l original approuvé que par sa sig
     };
     expect(await fx.runJob(id, { analyzer: lying })).toBeNull();
     expectRefused(id, original);
+  });
+});
+
+describe('SEC-25 : ce qui est publié est ce qui a été approuvé, même si les workers mentent', () => {
+  it.each<[string, (parsed: ParsedPackage) => ParsedPackage]>([
+    ['control', (parsed) => ({ ...parsed, control: { ...parsed.control, Ajout: 'x' } })],
+    ['files', (parsed) => ({ ...parsed, files: [...(parsed.files ?? []), '/usr/bin/sudo'] })],
+    ['index', (parsed) => withIndex(parsed, { buildTime: 1 })],
+  ])('inspection et relecture altérées à l identique (%s) : échec nommé, sans signature', async (part, alter) => {
+    const { id, original } = await fx.approve();
+    expect(await fx.runJob(id, lyingWorkers(alter))).toBeNull();
+    expectRefused(id, original);
+    expect(fx.signer.signatures).toBe(0);
+    const [audit] = fx.audits('pkg.resign.failed');
+    expect(audit).toMatchObject({ code: 'RESIGN_METADATA_CHANGED', final: true });
+    expect(audit?.['reason']).toContain(`(${part})`);
+    expect(audit?.['reason']).toContain('analyseur mis à jour');
+  });
+
+  it('une relecture seule altérée est refusée aussi', async () => {
+    const { id, original } = await fx.approve();
+    const { analyzer } = lyingWorkers((parsed) => withIndex(parsed, { buildTime: 1 }));
+    expect(await fx.runJob(id, { analyzer })).toBeNull();
+    expectRefused(id, original);
+    expect(fx.resignature(id)?.lastError).toBe('RESIGN_METADATA_CHANGED');
+  });
+
+  it('taille, empreintes et place de l en-tête ne viennent pas de la relecture', async () => {
+    const { id } = await fx.approve();
+    const { analyzer } = lyingWorkers((parsed) => ({
+      ...withIndex(parsed, { headerRange: { start: 1, end: 2 } }),
+      size: 1,
+      digests: { ...parsed.digests, md5: '0'.repeat(32), sha1: '0'.repeat(40), sha512: '0'.repeat(128) },
+    }));
+    expect(await fx.runJob(id, { analyzer })).toBeNull();
+    const { artifact } = fx.package(id);
+    const bytes = await contentOf(fx.blobs.read(artifact));
+    const row = fx.db.prepare('SELECT size, md5, sha1, sha512 FROM artifact WHERE sha256 = ?').get(artifact);
+    const hash = (algorithm: string) => createHash(algorithm).update(bytes).digest('hex');
+    expect(row).toEqual({ size: bytes.length, md5: hash('md5'), sha1: hash('sha1'), sha512: hash('sha512') });
+    const { start } = fx.metadata(id).index.headerRange;
+    expect(bytes.subarray(start, start + 3).toString('hex')).toBe('8eade8');
+  });
+});
+
+describe('SEC-25 : un blob altéré en cours de route n est jamais retenu', () => {
+  const LEAD_NAME_OFFSET = 10;
+
+  it('enregistré sous une autre empreinte que celle du contenu prouvé', async () => {
+    const { id, original } = await fx.approve();
+    let expected: Uint8Array = new Uint8Array();
+    let storedAs = '';
+    const blobs = blobsWith({
+      write: async (source, options) => {
+        expected = await contentOf(source);
+        const altered = Buffer.from(expected);
+        altered[altered.length - 1] = (altered.at(-1) ?? 0) ^ 1;
+        async function* body() {
+          yield altered;
+        }
+        const stored = await fx.blobs.write(body(), options);
+        storedAs = stored.sha256;
+        return stored;
+      },
+      source: (sha, size) => (sha === storedAs ? new BufferSource(expected) : fx.blobs.source(sha, size)),
+    });
+    expect(await fx.runJob(id, { blobs })).toBeNull();
+    expectRefused(id, original);
+    expect(fx.resignature(id)?.lastError).toBe('BLOB_CORRUPT');
+  });
+
+  it('entre l écriture et la preuve', async () => {
+    const { id, original } = await fx.approve();
+    const blobs = blobsWith({
+      write: async (source, options) => {
+        const stored = await fx.blobs.write(source, options);
+        fx.blobs.corrupt(stored.sha256, LEAD_NAME_OFFSET);
+        return stored;
+      },
+    });
+    expect(await fx.runJob(id, { blobs })).toBeNull();
+    expectRefused(id, original);
+    expect(fx.resignature(id)?.lastError).toBe('FORMAT_INVALID');
+  });
+
+  it('entre la preuve et la relecture, sur un octet que la lecture ignore', async () => {
+    const { id, original } = await fx.approve();
+    const honest = new InProcessAnalyzer();
+    const analyzer: ResignDeps['analyzer'] = {
+      inspect: honest.inspect.bind(honest),
+      parse: async (target) => {
+        const sha = basename(target.path);
+        fx.blobs.corrupt(sha, LEAD_NAME_OFFSET);
+        return honest.parse({ ...target, path: fx.blobs.filePath(sha) });
+      },
+    };
+    expect(await fx.runJob(id, { analyzer })).toBeNull();
+    expectRefused(id, original);
+    expect(fx.resignature(id)?.lastError).toBe('BLOB_CORRUPT');
   });
 });
 
