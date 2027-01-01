@@ -79,6 +79,12 @@ export function enqueueJob(t: Tx, job: NewJob): boolean {
   return run(t, query).changes === 1;
 }
 
+/** Vrai si un job de cette clé attend son tour ou son rejeu ; un job en cours n'a plus cette clé. */
+export function isJobQueued(db: Db, dedupeKey: string): boolean {
+  const query = qb.selectFrom('job').select('id').where('dedupe_key', '=', dedupeKey).where('state', '=', 'queued');
+  return first(db, query) !== undefined;
+}
+
 /**
  * Avance à `runAfter` le job de cette clé, s'il est prévu plus tard et n'a jamais été tenté. Le rejeu d'un échec
  * garde son délai croissant.

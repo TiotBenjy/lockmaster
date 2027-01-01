@@ -236,8 +236,9 @@ met en file le job `package.resign` dans la même transaction (clé de déduplic
 `approved`, hors de tout canal, donc ni publié ni envoyé ; un trigger refuse toute autre entrée (`docs/05`
 §0009_package_resignature).
 
-0. Place disque et présence du signataire (`ping`) : si l'une manque, le paquet n'est ni décompressé ni signé. La place
-   est revérifiée juste avant la signature.
+0. Coûts d'index manquants et budgets du canal (§3.1) : un canal plein renvoie le paquet en revue, un coût incalculable
+   le fait attendre, sans rien signer. Puis place disque et présence du signataire (`ping`) : si l'une
+   manque, le paquet n'est ni décompressé ni signé. La place est revérifiée juste avant la signature.
 1. Inspection de l'original par un worker d'analyse, comparaison à ce qui a été approuvé (`docs/03` §3.4), signature de l'en-tête, écriture et contrôle de l'artefact dans
    l'ordre de `docs/03` §3.4.
 2. Antivirus sur l'artefact : fichier entier et flux internes (§2.3, SEC-25). Un malware rejette le paquet
@@ -463,7 +464,9 @@ dans un canal déjà plein : il n'aggrave rien.
 Le paquet qui ferait déborder un budget n'est ni rejeté ni perdu (`channel-budget.ts`). Une décision `allow` ou `warn`
 devient une mise en revue, sous l'identifiant de règle réservé `channel-budget` ; une approbation humaine est refusée
 par `CHANNEL_BUDGET_EXCEEDED`. Le motif nomme le canal, l'architecture, le total et la limite, et le paquet reste
-`pending_review`. L'opérateur retire d'autres paquets du canal, puis approuve de nouveau, sans renvoyer le fichier.
+`pending_review` tant que d'autres paquets n'ont pas été retirés du canal ; il s'approuve ensuite sans être renvoyé. Ce
+retrait par un opérateur est `DELETE /packages/:id` (`docs/06`), prérequis de l'ouverture de l'envoi rpm et apk
+(`docs/09` §M5) : sans cette route, seul le re-matching retire un paquet, et un canal plein le reste.
 
 Les coûts d'un paquet s'enregistrent avec la décision du pipeline (`package_index_cost`, `docs/05`). L'admission et le
 retrait suivent les règles ci-dessous. La promotion, le retour arrière et l'ajout d'une architecture devront les tenir
@@ -473,7 +476,8 @@ quand ils existeront :
   entrées simultanées tiendraient chacune dans le budget et le dépasseraient ensemble.
 - **RPM à re-signer.** Il n'entre au canal qu'à la fin de sa re-signature (§2.5), donc deux contrôles. À l'approbation,
   le total compte aussi les paquets approuvés qui attendent leur re-signature. À l'entrée, il ne compte que les paquets
-  du canal : un paquet qui n'y tient plus retourne en revue. Le coût compté reste celui du fichier reçu : la
+  du canal : un paquet qui n'y tient plus retourne en revue. Ce second contrôle se fait avant de demander la signature,
+  puis de nouveau dans la transaction finale. Le coût compté reste celui du fichier reçu : la
   re-signature ne change dans l'index que des nombres (taille, place de l'en-tête), soit quelques octets.
 - **Promotion.** Même contrôle qu'à l'admission, sur le canal d'arrivée : il a ses propres voisins. Un refus laisse le
   paquet dans son canal de départ. Une promotion par lot se juge sur l'ensemble du lot, et entre en entier ou pas du
@@ -495,8 +499,19 @@ quand ils existeront :
   enregistrés. Une approbation humaine ne peut pas attendre cette lecture : elle est refusée (`INDEX_COST_UNKNOWN`) et
   met en file le job `repository.index-cost`, après lequel elle passe. Un RPM à re-signer est approuvé quand même,
   puisque sa re-signature fait le calcul et le contrôle. Un paquet illisible est journalisé (`index_cost.failed`) et
-  n'arrête pas les autres ; tant que son coût manque, le pipeline met en revue les entrées de ce canal et une
-  re-signature attend. Publications et retraits continuent.
+  n'arrête pas les autres. Seul le job le relit ensuite, sans plafond d'essais, toutes les 15 min au plus ; tant que ce
+  job attend, le pipeline et la re-signature ne recalculent rien eux-mêmes. Tant que le coût manque, le pipeline met en
+  revue les entrées de ce canal, et une re-signature attend sans rien faire signer. Publications et retraits
+  continuent.
+- **Nouvelle voie d'entrée.** Ni la base ni `admitToEntryChannel` n'imposent ce contrôle : l'appelant le fait, dans sa
+  transaction. `test/unit/pipeline/channel-entry-callers.test.ts` fige la liste des appelants.
+
+**Risque résiduel : worker d'analyse compromis.** `writesDirectoryLine` et les métadonnées viennent du worker qui lit le
+paquet. Un paquet qui en prendrait le contrôle peut se déclarer avec dossier, ou de coût nul, et le canal dépasser alors
+les 16 noms sans que rien ne le signale. L'effet est un déni de service chez les clients apk du canal : leur base
+installée finit tronquée (`docs/03` §4.3). Un tel worker peut déjà mentir sur tout ce qu'il extrait, y compris les
+flux remis à l'antivirus : la protection est l'isolation du bac à sable (`docs/01` §4), pas ce budget. Après un
+soupçon, les coûts enregistrés ne sont pas fiables ; aucune commande ne les recalcule encore.
 
 ## 4. File de revue
 

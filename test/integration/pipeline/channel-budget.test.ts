@@ -181,6 +181,13 @@ describe('approbation par la politique', () => {
     expect(await runPipeline({ ...deps, analyzer }, id)).toEqual({ status: 'pending_review' });
     expect(() => approve(fx.db, id)).toThrow(code('INDEX_COST_UNKNOWN'));
     expect(stateOf(fx.db, id)).toBe('pending_review');
+
+    // Le rejeu revient au job : l'envoi suivant ne relit que son propre fichier.
+    expect(listJobs(fx.db, INDEX_COST_JOB_KIND)).toMatchObject([{ state: 'queued', payload: { repoId: repo.id } }]);
+    inspections = 0;
+    const next = addParsedPackage(fx.db, repo, await apkVersion('1.1-r0'));
+    await runPipeline({ ...deps, analyzer: { ...analyzer, parse: async () => apkVersion('1.1-r0') } }, next);
+    expect(inspections).toBe(1);
   });
 
   it('n évalue aucun budget pour un deb', async () => {
@@ -275,7 +282,7 @@ describe('re-signature d un RPM', () => {
     expect(approve(resign.db, third)).toMatchObject({ state: 'approved' });
   });
 
-  it('renvoie en revue le paquet qui ne tient plus au moment d entrer', async () => {
+  it('renvoie en revue sans rien signer le paquet qui ne tient plus dans le canal', async () => {
     const { id } = await resign.approve();
     record(resign.db, id, bytes(1000));
     addOtherListed(RPM_LIMIT - 999);
@@ -283,8 +290,31 @@ describe('re-signature d un RPM', () => {
     expect(stateOf(resign.db, id)).toBe('pending_review');
     expect(resign.published()).toEqual([OTHER_ARTIFACT]);
     expect(resign.audits('pkg.state').at(-1)).toMatchObject({ to: 'pending_review', resign: 'channel_full' });
+    expect(resign.signer.signatures).toBe(0);
+  });
+
+  it('contrôle encore le canal dans la transaction finale : il a pu se remplir pendant la signature', async () => {
+    const { id } = await resign.approve();
+    record(resign.db, id, bytes(1000));
+    resign.signer.before = () => addOtherListed(RPM_LIMIT - 999);
+    expect(await resign.runJob(id)).toBeNull();
+    expect(stateOf(resign.db, id)).toBe('pending_review');
+    expect(resign.published()).toEqual([OTHER_ARTIFACT]);
     // Blob de l'essai non retenu : supprimé.
     expect(resign.resignature(id)).toMatchObject({ candidate: null, completedAt: null });
+  });
+
+  it('attend sans rien signer, à chaque essai, tant que le coût d un voisin est incalculable', async () => {
+    const { id } = await resign.approve();
+    // Métadonnées vides : aucun coût ne s'en déduit.
+    addOtherListed();
+    expect(await resign.runJob(id)).toBe('INDEX_COST_UNKNOWN');
+    expect(await resign.runJob(id)).toBe('INDEX_COST_UNKNOWN');
+    expect(resign.signer.signatures).toBe(0);
+    expect(stateOf(resign.db, id)).toBe('approved');
+    expect(resign.jobs(INDEX_COST_JOB_KIND)).toHaveLength(1);
+    // Une seule lecture du voisin : les essais suivants la laissent au job de recalcul.
+    expect(resign.logs.lines.filter((line) => line['event'] === 'index_cost.failed')).toHaveLength(1);
   });
 
   it('entre, et garde le coût du fichier reçu, quand il tient exactement', async () => {
@@ -312,7 +342,7 @@ describe('re-signature d un RPM', () => {
   });
 
   /** Paquet du canal, entré sans re-signature : la base refuserait cette ligne, dont seul le coût compte ici. */
-  function addOtherListed(cost: number): void {
+  function addOtherListed(cost?: number): void {
     const db = resign.db;
     db.prepare(
       `INSERT INTO artifact (sha256, sha512, sha1, md5, size, format, created_at) VALUES (?, 'a', 'b', 'c', 1, 'rpm', 0)`,
@@ -322,7 +352,7 @@ describe('re-signature d un RPM', () => {
        VALUES ('voisin', ?, ?, 'acme-voisin', '1-1', 'x86_64', '{}', 'received', 'upload', 0, 0)`,
     ).run(resign.repo.id, OTHER_ARTIFACT);
     tx(db, (t) => advancePackage(t, 'voisin', 'approved', Date.now()));
-    record(db, 'voisin', bytes(cost));
+    if (cost !== undefined) record(db, 'voisin', bytes(cost));
     db.exec('DROP TRIGGER channel_entry_resigned');
     db.prepare(
       "INSERT INTO channel_entry (channel_id, package_id, added_at) VALUES ('canal-interne', 'voisin', 0)",

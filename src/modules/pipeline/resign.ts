@@ -18,7 +18,7 @@ import { LockmasterError } from '#domain/errors.js';
 import type { JobHandler } from '#jobs/types.js';
 import { enterEntryChannel } from './admission.js';
 import { overrunReview } from './channel-budget.js';
-import { completeIndexCosts } from './index-cost-job.js';
+import { prepareIndexCosts } from './index-cost-job.js';
 import type { RepositoryKey, ResignDeps, ResignedArtifact, ResignTask } from './resign.types.js';
 import { buildResignedArtifact, requireUnexpiredKey } from './resign-artifact.js';
 import { countFailures, isFinalResignFailure, resignErrorCode } from './resign-failures.js';
@@ -82,13 +82,13 @@ class PackageResign {
     try {
       await this.#discardCandidate(pending.resignature.candidate);
       const task = this.#task(pending);
+      if (!(await this.#canEnter(task))) return;
       const artifact = await buildResignedArtifact(
         this.#deps,
         task,
         (blob) => this.#keepTrack(blob.sha256),
         this.#signal,
       );
-      await completeIndexCosts(this.#deps, task.repo, this.#signal);
       this.#conclude(task, artifact);
     } catch (error) {
       // Arrêt du processus : rien n'est conclu, le job est repris au démarrage suivant.
@@ -114,6 +114,19 @@ class PackageResign {
     const key = activeKey(db, pkg.repoId);
     requireUnexpiredKey(key, this.#deps.clock.now());
     return { packageId: pkg.id, approved, original: resignature.original, originalSize, repo, key };
+  }
+
+  /**
+   * Premier contrôle du budget, avant de faire signer : rejoué sans plafond, un canal plein ou un coût inconnu
+   * demanderait sinon une signature à chaque essai. La transaction finale le refait, car le canal a pu se remplir.
+   */
+  async #canEnter({ repo }: ResignTask): Promise<boolean> {
+    await prepareIndexCosts(this.#deps, repo, this.#signal);
+    return tx(this.#deps.db, (t) => {
+      // Le paquet a pu être retiré pendant le calcul des coûts.
+      if (pendingResignature(t, this.#packageId) === undefined) return false;
+      return !this.#sendBackIfFull(t, repo.id);
+    });
   }
 
   /** L'aggravation est relue à chaque essai et dans la transaction finale ; vrai si le paquet part en revue. */

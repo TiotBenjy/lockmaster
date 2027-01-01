@@ -24,7 +24,7 @@ import { admitToEntryChannel } from './admission.js';
 import { approvalReview } from './channel-budget.js';
 import { packageFacts } from './facts.js';
 import { FORMAT_RULES } from './format-rules/registry.js';
-import { completeIndexCosts, computeIndexCosts } from './index-cost-job.js';
+import { computeIndexCosts, prepareIndexCosts } from './index-cost-job.js';
 import { decisionOf, findingRows } from './policy-decision.js';
 import { currentPolicy } from './policy-store.js';
 import { policySummary } from './policy-summary.js';
@@ -319,7 +319,7 @@ export async function runPipeline(
     // L'admission le revérifie, mais trop tard pour conclure : le paquet resterait en `scanning`.
     FORMAT_RULES[repo.format].assertSignable?.(repo, parsed);
     costs = await computeIndexCosts(repo, parsed, clamav.inventory, signal);
-    await completeIndexCosts(deps, repo, signal);
+    await prepareIndexCosts(deps, repo, signal);
     const distroEndOfLife = grype.report.distroEndOfLife;
     const facts = packageFacts(deps.db, { id: packageId, repo, parsed, inventory: clamav.inventory, distroEndOfLife });
     const findings = grype.findings.map((finding) => finding.policy);

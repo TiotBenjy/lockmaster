@@ -55,9 +55,11 @@ export function createJobLanes(options: JobLanesOptions): JobLanes {
       onAbandoned: pipelineAbandoned === undefined ? {} : { [PIPELINE_JOB_KIND]: pipelineAbandoned },
       // Une panne (signataire arrêté) ne doit pas laisser un paquet approuvé hors de son canal pour de bon ; un échec
       // définitif est absorbé par le job, qui met le paquet en `error`.
-      unlimitedRetryKinds: [RESIGN_JOB_KIND],
-      // Une file de re-signatures en panne, rejouées sans fin, ne retarde pas l'analyse d'un nouveau paquet.
-      priorityKinds: [PIPELINE_JOB_KIND],
+      // Le recalcul des coûts aussi : lui seul relit un paquet illisible, dont dépendent les entrées du canal.
+      unlimitedRetryKinds: [RESIGN_JOB_KIND, INDEX_COST_JOB_KIND],
+      // Une file de re-signatures en panne, rejouées sans fin, ne retarde pas l'analyse d'un nouveau paquet. Un
+      // recalcul demandé passe à son tour parmi les analyses : elles ont besoin de ces coûts.
+      priorityKinds: [PIPELINE_JOB_KIND, INDEX_COST_JOB_KIND],
     }),
     rematchJobs: rematchLane(options),
   };

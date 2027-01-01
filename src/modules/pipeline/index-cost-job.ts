@@ -1,6 +1,7 @@
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { z } from 'zod';
 import { packagesWithoutCosts, recordIndexCosts } from '#db/repos/index-costs.js';
-import { enqueueJob } from '#db/repos/jobs.js';
+import { enqueueJob, isJobQueued } from '#db/repos/jobs.js';
 import { findArtifact, findPackageById, findPackageDescription } from '#db/repos/packages.js';
 import { findRepositoryById } from '#db/repos/repositories.js';
 import { type Tx, tx } from '#db/tx.js';
@@ -12,7 +13,12 @@ import type { JobHandler } from '#jobs/types.js';
 import { FORMAT_RULES } from './format-rules/registry.js';
 import type { IndexedPackage } from './format-rules/types.js';
 import { assertKnownCosts } from './index-budget.js';
-import type { IndexCostDeps, IndexCostRequest, IndexedRepository } from './index-cost-job.types.js';
+import type {
+  IndexCostDeps,
+  IndexCostRequest,
+  IndexCostRequestDeps,
+  IndexedRepository,
+} from './index-cost-job.types.js';
 import type { InnerStreamConsumer } from './sandbox/types.js';
 
 // Coûts d'index des paquets (docs/04 §3.1) : calcul à l'analyse, et recalcul de ceux qui manquent, pour les paquets
@@ -21,6 +27,9 @@ import type { InnerStreamConsumer } from './sandbox/types.js';
 
 export const INDEX_COST_JOB_KIND = 'repository.index-cost';
 const payloadSchema = z.strictObject({ repoId: z.string().min(1).max(64) });
+/** Attente avant de relire un paquet qui vient d'échouer. */
+const RETRY_DELAY_MS = 60_000;
+const dedupeKeyOf = (repoId: string) => `index-cost:${repoId}`;
 
 /** Met en file le recalcul d'un dépôt ; un seul attend par dépôt. */
 export function enqueueIndexCosts(t: Tx, { id, repoId, now, createdBy }: IndexCostRequest): boolean {
@@ -28,7 +37,7 @@ export function enqueueIndexCosts(t: Tx, { id, repoId, now, createdBy }: IndexCo
     id,
     kind: INDEX_COST_JOB_KIND,
     payload: { repoId },
-    dedupeKey: `index-cost:${repoId}`,
+    dedupeKey: dedupeKeyOf(repoId),
     runAfter: now,
     createdBy,
   });
@@ -91,6 +100,9 @@ export async function completeIndexCosts(
   if (kinds.length === 0) return 0;
   let failures = 0;
   for (const packageId of packagesWithoutCosts(deps.db, repo.id, kinds)) {
+    // Un coût rpm se calcule sans rien attendre : tout un catalogue bloquerait le processus plusieurs secondes.
+    await nextTurn();
+    signal?.throwIfAborted();
     try {
       await recompute(deps, repo, packageId, signal);
     } catch (error) {
@@ -102,10 +114,32 @@ export async function completeIndexCosts(
   return failures;
 }
 
+/**
+ * Recalcul fait avant de juger un paquet. Après un échec, le rejeu revient au job : chaque envoi relirait sinon le même
+ * paquet illisible. Tant que ce job attend, rien n'est lu ici, et un total incomplet reste une erreur pour l'appelant.
+ */
+export async function prepareIndexCosts(
+  deps: IndexCostRequestDeps,
+  repo: IndexedRepository,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { db, newId, clock } = deps;
+  if (isJobQueued(db, dedupeKeyOf(repo.id))) return;
+  const failures = await completeIndexCosts(deps, repo, signal);
+  if (failures === 0) return;
+  const now = clock.now().getTime() + RETRY_DELAY_MS;
+  tx(db, (t) => enqueueIndexCosts(t, { id: newId(), repoId: repo.id, now, createdBy: null }));
+}
+
 export function indexCostJobHandler(deps: IndexCostDeps): JobHandler {
   return async (job, signal) => {
-    const { repoId } = payloadSchema.parse(job.payload);
-    const repo = findRepositoryById(deps.db, repoId);
+    const payload = payloadSchema.safeParse(job.payload);
+    if (!payload.success) {
+      // Sans plafond d'essais, une demande illisible serait rejouée à jamais.
+      deps.logger.error({ event: 'index_cost.invalid_job', jobId: job.id });
+      return;
+    }
+    const repo = findRepositoryById(deps.db, payload.data.repoId);
     if (repo === undefined) return;
     const failures = await completeIndexCosts(deps, repo, signal);
     if (failures > 0) throw new LockmasterError('INDEX_COST_UNKNOWN', `${failures} paquet(s) sans coût calculable`);
