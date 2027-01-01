@@ -197,6 +197,7 @@ overrides:                    # politiques par dépôt (fusionnées sur la globa
   #   interne:
   #     allow_maintainer_scripts: true   # écarte maintainer-scripts pour ce seul dépôt (4 yeux, SEC-18)
   #     disabled_rules: [high]           # règles du document global seulement
+  #     on_rematch: retire               # re-matching plus sévère : retrait (§5) ; défaut notify
 ```
 
 Opérateurs `when` (ET logique entre clés, OU dans une liste) : `severity`, `cvss_gte`,
@@ -287,7 +288,8 @@ Job `cve.rematch` (après la mise à jour des bases) : pour chaque paquet `appro
 SBOM stocké (rapide, aucun binaire relu), mise à jour des findings, réévaluation de la politique.
 Si le verdict devient plus sévère :
 - `notify` (défaut) : notification + bannière, le paquet reste publié ;
-- `retire` (option par dépôt) : retrait du canal (nouvelle génération), **suppression immédiate du
+- `retire` (option par dépôt, `overrides.repos.<dépôt>.on_rematch` de la politique, lue par
+  `rematchActionForRepository`) : retrait du canal (nouvelle génération), **suppression immédiate du
   fichier sur toutes les cibles** de publication, générations et snapshots qui le contenaient marqués
   `purged` (ADR-0003), puis `pending_review`.
 Un malware détecté après coup (nouvelle signature ClamAV) mène toujours au retrait et à l'état `rejected`
