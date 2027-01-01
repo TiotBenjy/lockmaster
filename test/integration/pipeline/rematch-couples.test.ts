@@ -193,6 +193,21 @@ describe('retrait borné', () => {
     expect(findPackageById(fx.db, id)?.state).toBe('approved');
   });
 
+  it('fin de vie sur deux passages : une seule notification par paquet, toujours listée, jamais retirée', async () => {
+    const first = await approvedByPolicy('acme-app');
+    const second = await approvedByPolicy('acme-other');
+    vulns.endOfLife = true;
+    const retirer = new TransitionRetirer();
+    const passes = [rematchDeps({ retirement: retirement(retirer) }), rematchDeps({ retirement: retirement(retirer) })];
+
+    for (const deps of passes) await runRematch(deps);
+
+    const notified = passes.map((deps) => deps.escalations.map((escalation) => escalation.packageId).sort());
+    expect(notified).toEqual([[first, second].sort(), []]);
+    expect(fx.db.prepare('SELECT count(*) AS n FROM rematch_escalation').get()).toEqual({ n: 2 });
+    expect([first, second].map((id) => findPackageById(fx.db, id)?.state)).toEqual(['approved', 'approved']);
+  });
+
   it('au-delà du plafond de retraits du passage, le job cesse de retirer et notifie', async () => {
     const first = await approvedByPolicy('acme-app');
     const second = await approvedByPolicy('acme-other');
