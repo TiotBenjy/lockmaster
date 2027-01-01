@@ -57,8 +57,9 @@ describe('entrée dans le canal', () => {
     const apk = insertFormatRepository(db, 'apk');
     expect(admit(rpm, await rpmPackage({}, { obsoletes: ['acme-old'] }))).toBe('stable');
     expect(admit(apk, await apkPackage([['provides', 'acme-tools=1.0']]))).toBe('stable');
-    expect(entries()).toHaveLength(2);
-    expect(listJobs(db, 'publish')).toHaveLength(2);
+    expect(entries()).toHaveLength(1);
+    expect(listJobs(db, 'publish')).toHaveLength(1);
+    expect(listJobs(db, 'package.resign')).toHaveLength(1);
   });
 
   it('admet un deb sans relire ses métadonnées, que le signataire ne voit pas', async () => {
