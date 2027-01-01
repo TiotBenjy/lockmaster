@@ -9,11 +9,12 @@ import type {
 } from '#pipeline/review.types.js';
 import type { WaiverRequest, WaiverView } from '#pipeline/waivers.types.js';
 import type { TargetOverview } from '#publish/targets-overview.types.js';
+import type { ClientSetupServices } from './client-setup.types.js';
 
 // Services appelés par les routes de l'API (/api/v1). Les routes n'accèdent jamais à la base
 // (CONVENTIONS.md) : elles reçoivent ces fonctions, assemblées par `serve`.
 
-export interface ApiServices {
+export interface ApiServices extends ClientSetupServices {
   uploadPackage(input: IngestInput): Promise<IngestResult>;
   /** Relit jeton, compte et droits `pkg:upload` sur le dépôt (fin d'un upload long). */
   stillAllowed(authorization: string | undefined, repoName: string): boolean;

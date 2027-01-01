@@ -1,4 +1,4 @@
-import { supportedDistro, supportedDistroNames } from './distribution.js';
+import { isDistributionName, supportedDistro, supportedDistroNames } from './distribution.js';
 import { LockmasterError } from './errors.js';
 import type { RepoFormat } from './signing-key.js';
 
@@ -59,7 +59,10 @@ function list(values: readonly string[], pattern: RegExp, what: string, allowEmp
   }
 }
 
-/** Valide une définition de dépôt ; lève REPO_INVALID au premier écart, REPO_DISTRO_UNSUPPORTED en dernier. */
+/**
+ * Valide une définition de dépôt ; lève REPO_INVALID au premier écart de forme, puis REPO_ORIGIN_RESERVED et
+ * REPO_DISTRO_UNSUPPORTED.
+ */
 export function validateRepositoryDefinition(definition: RepositoryDefinition): void {
   if (!isRepositoryName(definition.name)) throw invalid('nom non conforme');
   if (!['deb', 'rpm', 'apk'].includes(definition.format)) throw invalid('format inconnu');
@@ -76,7 +79,17 @@ export function validateRepositoryDefinition(definition: RepositoryDefinition): 
   if (definition.archs.includes('all')) throw invalid("« all » n'est pas une architecture de dépôt");
   list(definition.channels, CHANNEL_NAME, 'canal');
   list(definition.allowedNames, NAME_PATTERN, 'motif de nom', true);
+  assertOriginFree(definition.originLabel);
   assertDistroSupported(definition);
+}
+
+/**
+ * L'épinglage client désigne le dépôt par son Origin (SEC-02) : avec celle d'une distribution, la même règle
+ * abaisserait aussi les paquets de la distribution, et le dépôt pourrait les remplacer.
+ */
+function assertOriginFree(originLabel: string): void {
+  if (!isDistributionName(originLabel)) return;
+  throw new LockmasterError('REPO_ORIGIN_RESERVED', `dépôt : Origin réservée à une distribution (${originLabel})`);
 }
 
 /**
