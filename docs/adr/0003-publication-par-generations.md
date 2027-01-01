@@ -132,7 +132,9 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
 - Une génération relue en staging est entièrement revérifiée avant un renvoi : empreinte, signatures, puis chaque index
   contre les empreintes que le fichier signé liste (`Release`, `repomd.xml`). En APT, `Suite` et `Label`
   doivent être ceux du canal : la clé est commune aux canaux du dépôt. Corrompue, d'un autre canal, absente ou périmée,
-  elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée.
+  elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée. Intacte mais de signature non
+  vérifiable (horloge reculée, certificat expiré), elle n'est ni renvoyée ni reconstruite : le job échoue et
+  est rejoué, car une génération signée à une date fausse irait aussi sur les cibles saines.
 - Les liens d'un canal ne dépendent que du dépôt (architectures) et du canal, jamais des paquets : une
   architecture sans paquet garde son index, vide. Les architectures sont fixées à la création du dépôt ;
   permettre d'en retirer une demandera de supprimer d'abord son lien.

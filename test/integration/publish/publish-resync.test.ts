@@ -259,6 +259,41 @@ describe('empreinte de la génération en staging', () => {
   });
 });
 
+describe('staging intact dont la signature ne se vérifie pas', () => {
+  const DAY_MS = 86_400_000;
+  const audits = () =>
+    fx.db.prepare("SELECT action, details FROM audit_event WHERE action LIKE 'publish.staging.%'").all();
+
+  it.each([
+    ['horloge reculée', -30 * DAY_MS],
+    ['certificat expiré', 20 * 366 * DAY_MS],
+  ])('ne bascule rien et ne l audite pas comme falsifié (%s)', async (_case, shift) => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    broken.failNext = 'prepare';
+    await publishChannel(fx.deps([broken]), fx.repoName, 'stable');
+
+    const shifted = fx.deps([broken], { clock: { now: () => new Date(Date.now() + shift) } });
+    const resync = job(RESYNC_JOB_KIND, { target: 'panne', repo: fx.repoName, channel: 'stable' });
+    await expect(resyncJobHandler(shifted, ids)(resync, new AbortController().signal)).rejects.toMatchObject({
+      code: 'PUBLISH_SIGNATURE_UNVERIFIABLE',
+    });
+    expect(broken.public.has(inRelease(1))).toBe(false);
+    expect(audits()).toEqual([
+      {
+        action: 'publish.staging.unverifiable',
+        details: JSON.stringify({ code: 'OPENPGP_SIGNATURE_INVALID', number: 1 }),
+      },
+    ]);
+    // Pas de reconstruction : signée à une date fausse, elle irait aussi sur les cibles saines.
+    expect(listJobs(fx.db, 'publish')).toEqual([]);
+
+    // Horloge corrigée : le rejeu du job renvoie la même génération.
+    await resyncJobHandler(fx.deps([broken]), ids)(resync, new AbortController().signal);
+    expect(broken.public.has(inRelease(1))).toBe(true);
+  });
+});
+
 describe('clé du dépôt à la resynchronisation', () => {
   it("ne renvoie pas une génération signée par une clé qui n'est plus active : met en file une publication", async () => {
     await fx.addPackage('acme-outil', '1.0-1');

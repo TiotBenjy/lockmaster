@@ -109,7 +109,10 @@ export function verifyJobHandler(options: VerifyJobOptions): JobHandler {
   };
 }
 
-/** Aucun rejeu ne réparerait ces erreurs : le même staging serait relu. */
+/**
+ * Aucun rejeu ne réparerait ces erreurs : le même staging serait relu. PUBLISH_SIGNATURE_UNVERIFIABLE n'en
+ * fait pas partie : la cause est l'horloge ou le certificat, qu'une nouvelle publication ne corrige pas.
+ */
 const REBUILD_CODES = new Set(['PUBLISH_GENERATION_STALE', 'PUBLISH_STAGING_MISSING', 'PUBLISH_STAGING_INVALID']);
 
 /** Vrai si la génération relue en staging ne doit plus être renvoyée (expirée, absente, invalide). */

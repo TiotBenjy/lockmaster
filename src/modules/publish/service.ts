@@ -121,13 +121,25 @@ function recordActivation(deps: PublishDeps, built: BuiltGeneration): void {
   });
 }
 
+/** Génération refusée à la relecture du staging, telle qu'elle est auditée. */
+interface RefusedStaging {
+  repo: string;
+  channel: string;
+  number: number;
+}
+
 /**
  * Staging falsifié ou corrompu : audité, car le job de resynchronisation finit en succès (il demande une
  * nouvelle publication) et un journal seul passerait inaperçu.
  */
-function recordInvalidStaging(
+function recordInvalidStaging(deps: PublishDeps, generation: RefusedStaging, error: unknown): void {
+  recordRefusedStaging(deps, 'publish.staging.invalid', generation, error);
+}
+
+function recordRefusedStaging(
   deps: PublishDeps,
-  generation: { repo: string; channel: string; number: number },
+  action: 'publish.staging.invalid' | 'publish.staging.unverifiable',
+  generation: RefusedStaging,
   error: unknown,
 ): void {
   const { repo, channel, number } = generation;
@@ -138,12 +150,12 @@ function recordInvalidStaging(
       at,
       actor: deps.actor,
       ip: null,
-      action: 'publish.staging.invalid',
+      action,
       target: `${repo}/${channel}`,
       details: { number, code },
     }),
   );
-  deps.logger.warn({ event: 'publish.staging.invalid', repo, channel, number, code, ...errorKind(error) });
+  deps.logger.warn({ event: action, repo, channel, number, code, ...errorKind(error) });
 }
 
 /** Fichiers en staging, ou null s'ils n'y sont pas ; une entrée inattendue (un lien) est auditée. */
@@ -206,10 +218,13 @@ async function alterationCause(verifySignatures: () => Promise<void>): Promise<u
 
 /**
  * Une génération relue en staging est revérifiée avant d'être basculée (G3) : fichiers identiques à ceux
- * construits (empreinte enregistrée), signatures valides avec la clé du dépôt, index intacts et du bon canal
- * (sinon PUBLISH_STAGING_INVALID), péremption éventuelle (`Valid-Until`) assez loin pour que les clients ne la
- * refusent pas aussitôt (sinon PUBLISH_GENERATION_STALE). Dans les deux cas, l'appelant demande une nouvelle
- * publication au lieu de pousser.
+ * construits (empreinte enregistrée, sinon PUBLISH_STAGING_INVALID), signatures valides avec la clé du dépôt,
+ * index intacts et du bon canal (sinon PUBLISH_SIGNATURE_UNVERIFIABLE), péremption éventuelle (`Valid-Until`)
+ * assez loin pour que les clients ne la refusent pas aussitôt (sinon PUBLISH_GENERATION_STALE).
+ *
+ * Un staging intact dont la signature ne se vérifie pas n'est pas falsifié : horloge reculée ou certificat
+ * expiré. Rien n'est basculé, et le job échoue au lieu de demander une publication : signée à une date
+ * fausse, elle irait aussi sur les cibles saines. Le rejeu aboutit une fois la cause corrigée.
  */
 async function assertStillPublishable(
   deps: PublishDeps,
@@ -219,17 +234,21 @@ async function assertStillPublishable(
 ): Promise<void> {
   const now = deps.clock.now();
   const generation = { repo, channel: built.suite, number: built.number };
-  const refuse = (error: unknown): never => {
-    recordInvalidStaging(deps, { repo: built.repoName, channel: built.suite, number: built.number }, error);
-    throw new LockmasterError('PUBLISH_STAGING_INVALID', `génération ${built.number} invalide en staging : republier`);
-  };
+  const refused = { repo: built.repoName, channel: built.suite, number: built.number };
   const verifySignatures = () => built.publisher.verifySignatures(built.files, built.key.publicKey, now, generation);
   const isIntact = stagedFilesDigest(built.files) === filesSha256;
-  if (!isIntact) refuse(await alterationCause(verifySignatures));
+  if (!isIntact) {
+    recordInvalidStaging(deps, refused, await alterationCause(verifySignatures));
+    throw new LockmasterError('PUBLISH_STAGING_INVALID', `génération ${built.number} invalide en staging : republier`);
+  }
   try {
     await verifySignatures();
   } catch (error) {
-    refuse(error);
+    recordRefusedStaging(deps, 'publish.staging.unverifiable', refused, error);
+    throw new LockmasterError(
+      'PUBLISH_SIGNATURE_UNVERIFIABLE',
+      `génération ${built.number} intacte mais signature non vérifiable : contrôler l'horloge et la clé du dépôt`,
+    );
   }
   const expiresAt = built.publisher.expiresAt(built.files);
   if (expiresAt === null) return;
