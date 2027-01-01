@@ -167,6 +167,16 @@ describe('un passage par cycle quotidien, plus un par nouvelle base Grype', () =
     expect(passes()).toHaveLength(2);
   });
 
+  it('horloge revenue en arrière : un passage daté du futur ne couvre pas la base installée', () => {
+    installBase(OLD_BASE);
+    recordedPass('future', local(3, 4), { grypeDb: OLD_BASE });
+    const { schedule } = setup(local(1, 4));
+
+    schedule.enqueue();
+
+    expect(passes()).toHaveLength(2);
+  });
+
   it('un passage ancien ({}) ou de charge utile hors schéma ne couvre aucune base', () => {
     installBase(OLD_BASE);
     recordedPass('legacy', local(1, 3), {});

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { feedState } from '#db/repos/feeds.js';
-import { enqueueJob, jobPayloadsSince } from '#db/repos/jobs.js';
+import { enqueueJob, jobPayloadsBetween } from '#db/repos/jobs.js';
 import {
   clearEscalation,
   closeFailure,
@@ -75,6 +75,12 @@ const ENVIRONMENT_CODES: ReadonlySet<string> = new Set([
  */
 const rematchPayloadSchema = z.object({ grypeDb: z.string().nullable() });
 
+/** Cycle quotidien en cours : de la dernière occurrence de `refresh_at` à maintenant. */
+interface RematchCycle {
+  readonly start: number;
+  readonly now: number;
+}
+
 /** Met le job en file ; un seul attend à la fois (clé de déduplication). */
 export function enqueueRematch(
   t: Tx,
@@ -91,12 +97,12 @@ export function enqueueRematch(
 }
 
 /**
- * Vrai si un passage mis en file depuis `cycleStart`, quel que soit son état, couvre la base `grypeDb` : mis en
- * file alors qu'elle était déjà installée. Un passage de charge utile illisible (antérieur à ce champ) n'en
- * couvre aucune.
+ * Vrai si un passage du cycle en cours, quel que soit son état, couvre la base `grypeDb` : mis en file alors
+ * qu'elle était déjà installée. Un passage de charge utile illisible (antérieur à ce champ) n'en couvre aucune,
+ * un passage daté du futur (horloge revenue en arrière) non plus.
  */
-function isBaseCovered(t: Tx, cycleStart: number, grypeDb: string | null): boolean {
-  return jobPayloadsSince(t, REMATCH_JOB_KIND, cycleStart).some((payload) => {
+function isBaseCovered(t: Tx, cycle: RematchCycle, grypeDb: string | null): boolean {
+  return jobPayloadsBetween(t, REMATCH_JOB_KIND, cycle.start, cycle.now).some((payload) => {
     const parsed = rematchPayloadSchema.safeParse(payload);
     return parsed.success && parsed.data.grypeDb === grypeDb;
   });
@@ -113,12 +119,12 @@ export function createRematchSchedule(options: RematchScheduleOptions): { enqueu
   return {
     enqueue() {
       const now = options.clock.now();
-      const cycleStart = lastDailyOccurrence(now, options.cycleAt);
+      const cycle: RematchCycle = { start: lastDailyOccurrence(now, options.cycleAt), now: now.getTime() };
       const id = options.newId();
       const queued = tx(options.db, (t) => {
         const grypeDb = feedState(t, GRYPE_FEED_NAME)?.version ?? null;
-        if (isBaseCovered(t, cycleStart, grypeDb)) return false;
-        return enqueueRematch(t, { id, now: now.getTime(), createdBy: null, grypeDb });
+        if (isBaseCovered(t, cycle, grypeDb)) return false;
+        return enqueueRematch(t, { id, now: cycle.now, createdBy: null, grypeDb });
       });
       if (queued) options.notify();
     },
