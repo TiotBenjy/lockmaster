@@ -7,6 +7,7 @@ import findingKevUnknown from './migrations/0004_finding_kev_unknown.sql';
 import repositoryApkSignMode from './migrations/0005_repository_apk_sign_mode.sql';
 import generationFilesSha256 from './migrations/0006_generation_files_sha256.sql';
 import packageInsertReceived from './migrations/0007_package_insert_received.sql';
+import rematch from './migrations/0008_rematch.sql';
 
 // Migrations de la base de l'application, embarquées dans le bundle (ADR-0002). Une migration
 // fusionnée n'est jamais modifiée : son empreinte est vérifiée à chaque ouverture.
@@ -19,6 +20,7 @@ export const APP_MIGRATIONS: readonly Migration[] = [
   { version: 5, name: 'repository_apk_sign_mode', sql: repositoryApkSignMode },
   { version: 6, name: 'generation_files_sha256', sql: generationFilesSha256 },
   { version: 7, name: 'package_insert_received', sql: packageInsertReceived },
+  { version: 8, name: 'rematch', sql: rematch },
 ];
 
 /** Applique les migrations en attente ; rend leurs noms. */

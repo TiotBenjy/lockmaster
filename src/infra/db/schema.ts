@@ -102,6 +102,30 @@ export interface ScanRunTable {
   finished_at: number | null;
 }
 
+/** Couple règle-vulnérabilité d'une évaluation de la politique (0008_rematch). vuln_id vide : règle de paquet. */
+export interface PolicyMatchTable {
+  scan_run_id: string;
+  rule_id: string;
+  vuln_id: string;
+  verdict: 'review' | 'block';
+  certain: Bit;
+}
+
+/** Aggravation en cours d'un paquet publié (0008_rematch). */
+export interface RematchEscalationTable {
+  package_id: string;
+  verdict: 'review' | 'block';
+  unaccepted: string;
+  escalated_at: number;
+}
+
+/** Série d'échecs ouverte du re-matching d'un paquet (0008_rematch). */
+export interface RematchFailureTable {
+  package_id: string;
+  code: string;
+  failed_at: number;
+}
+
 export interface FindingTable {
   id: Generated<number>;
   scan_run_id: string;
@@ -492,4 +516,7 @@ export interface Database {
   setting: SettingTable;
   notification_channel: NotificationChannelTable;
   download_stat: DownloadStatTable;
+  policy_match: PolicyMatchTable;
+  rematch_escalation: RematchEscalationTable;
+  rematch_failure: RematchFailureTable;
 }

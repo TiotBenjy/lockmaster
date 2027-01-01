@@ -1,4 +1,4 @@
-import type { PackageVersionTable, RepositoryTable } from '../schema.js';
+import type { PackageVersionTable, RematchEscalationTable, RepositoryTable } from '../schema.js';
 
 // Types des lectures du re-matching quotidien (docs/04 §5). Le code est dans rematch.ts.
 
@@ -21,7 +21,7 @@ export interface RematchCandidate {
   updatedAt: number;
 }
 
-/** Identité lisible d'un paquet approuvé, pour les rapports. */
+/** Identité lisible d'un paquet approuvé, pour l'observateur et les rapports. */
 export interface RematchPackageLabel {
   packageId: string;
   repoName: string;
@@ -30,14 +30,36 @@ export interface RematchPackageLabel {
   arch: string;
 }
 
-/** Paquet approuvé et le résumé JSON brut de sa dernière évaluation de politique. */
-export interface RematchSummaryRow extends RematchPackageLabel {
+/** Scan_run `policy` : identifiant (couples de policy_match) et résumé JSON brut. */
+export interface PolicyRun {
+  id: string;
   summary: string;
-  evaluatedAt: number;
+}
+
+/** Aggravation en cours d'un paquet. */
+export interface EscalationState {
+  packageId: string;
+  verdict: RematchEscalationTable['verdict'];
+  /** Couples non acceptés regroupés par règle, en JSON, listes bornées par l'appelant. */
+  unaccepted: string;
+  escalatedAt: number;
 }
 
 /** Série d'échecs ouverte : code stable du premier échec et sa date. */
-export interface RematchFailureMark {
+export interface FailureState {
+  packageId: string;
   code: string;
   failedAt: number;
+}
+
+/** Filtre d'un rapport : dépôts lisibles (identifiants) et nombre maximal de lignes. */
+export interface RematchListQuery {
+  repoIds: readonly string[];
+  limit: number;
+}
+
+/** États restés sur des paquets qui ne sont plus approuvés. */
+export interface RematchStaleStates {
+  escalations: string[];
+  failures: string[];
 }
