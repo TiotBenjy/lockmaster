@@ -49,8 +49,8 @@ describe('échappement XML', () => {
     expect(emptyElement('e', { a: 1, b: '<' })).toBe('<e a="1" b="&lt;"/>');
   });
 
-  it('propriété : la relecture rend le texte, moins les caractères interdits, et aucun balisage ne passe', () => {
-    fc.assert(
+  it('propriété : la relecture rend le texte, moins les caractères interdits, et aucun balisage ne passe', async () => {
+    await fc.assert(
       fc.property(anyText, (text) => {
         expect(unescapeXml(escapeXmlText(text))).toBe(allowedOnly(text));
         expect(unescapeXml(escapeXmlAttribute(text))).toBe(allowedOnly(text));

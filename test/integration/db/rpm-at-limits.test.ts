@@ -29,10 +29,10 @@ describe('paquet rpm à toutes les limites', () => {
     const parsed = await parseRpm(new BufferSource(buildRpm(rpmAtLimits('&'))), { limits: DEFAULT_LIMITS });
     tx(db, (t) => insertPackage(t, { id: 'P', repoId: 'R', parsed, state: 'received', uploadedBy: null, now: 1 }));
     const row = db.prepare('SELECT metadata, files FROM package_version').get() as { metadata: string; files: string };
-    const { control, index } = readPackageMetadata(row.metadata);
-    if (index === undefined) throw new Error("données d'index absentes");
+    const { control, index, files } = readPackageMetadata(row);
+    if (files === undefined) throw new Error('liste des fichiers absente');
     const href = `Packages/l/${parsed.name}-${parsed.version}.${parsed.arch}.rpm`;
-    entry = { control, index, files: JSON.parse(row.files), digests: parsed.digests, size: parsed.size, href };
+    entry = { control, index, files, digests: parsed.digests, size: parsed.size, href };
   }, 120_000);
 
   afterAll(() => db.close());

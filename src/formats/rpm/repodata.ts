@@ -5,7 +5,7 @@
 // document, ni même un paquet, en une seule chaîne.
 // Paquets triés par (nom, version, architecture, empreinte) : mêmes paquets, mêmes octets.
 
-import type { RpmChangelog, RpmIndexRelation, RpmVersionOperator } from '#domain/package-index.types.js';
+import type { RpmChangelog, RpmIndex, RpmIndexRelation, RpmVersionOperator } from '#domain/package-index.types.js';
 import { FormatError } from '../common/errors.js';
 import { RPM_ARCH, RPM_NAME } from './metadata.js';
 import { isPrimaryFile } from './primary-file.js';
@@ -27,6 +27,7 @@ const OPERATORS: Readonly<Record<RpmVersionOperator, string>> = { lt: 'LT', le: 
 /** Identité relue dans les champs de contrôle et revalidée : ils reviennent de la base. */
 interface Package {
   readonly entry: RpmRepodataEntry;
+  readonly index: RpmIndex;
   readonly name: string;
   readonly arch: string;
   readonly epoch: number;
@@ -38,7 +39,8 @@ interface Package {
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `repodata : ${reason}`);
 
 function identify(entry: RpmRepodataEntry): Package {
-  const { control } = entry;
+  const { control, index } = entry;
+  if (index === undefined) throw invalid("données d'index absentes");
   const name = control['Name'] ?? '';
   const arch = control['Arch'] ?? '';
   if (!RPM_NAME.test(name)) throw invalid('Name');
@@ -53,7 +55,7 @@ function identify(entry: RpmRepodataEntry): Package {
   if (!SHA256.test(entry.digests.sha256)) throw invalid('empreinte sha256');
   if (!Number.isSafeInteger(entry.size) || entry.size <= 0) throw invalid('taille');
   if (!HREF.test(entry.href)) throw invalid('location');
-  return { entry, name, arch, epoch, version, release, evr };
+  return { entry, index, name, arch, epoch, version, release, evr };
 }
 
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -105,7 +107,7 @@ export function rpmFilelistsXml(entries: readonly RpmRepodataEntry[]): Generator
   return repodataDocument(root, entries, function* (pkg) {
     yield openPackage(pkg);
     yield versionElement(pkg);
-    yield* fileElements(pkg.entry, () => true);
+    yield* fileElements(pkg, () => true);
     yield '</package>';
   });
 }
@@ -115,7 +117,7 @@ export function rpmOtherXml(entries: readonly RpmRepodataEntry[]): Generator<str
   return repodataDocument(root, entries, function* (pkg) {
     yield openPackage(pkg);
     yield versionElement(pkg);
-    yield* changelogElements(pkg.entry.index.changelogs);
+    yield* changelogElements(pkg.index.changelogs);
     yield '</package>';
   });
 }
@@ -129,7 +131,8 @@ function* primaryPackage(pkg: Package): Generator<string> {
 }
 
 function identityElements(pkg: Package): string[] {
-  const { control, digests, href, index, size } = pkg.entry;
+  const { index } = pkg;
+  const { control, digests, href, size } = pkg.entry;
   const field = (name: string): string => control[name] ?? '';
   return [
     '<package type="rpm">',
@@ -148,8 +151,8 @@ function identityElements(pkg: Package): string[] {
   ];
 }
 
-function* formatElements({ entry }: Package): Generator<string> {
-  const { index } = entry;
+function* formatElements(pkg: Package): Generator<string> {
+  const { entry, index } = pkg;
   const field = (name: string): string => entry.control[name] ?? '';
   yield textElement('rpm:license', field('License'));
   yield textElement('rpm:vendor', field('Vendor'));
@@ -165,7 +168,7 @@ function* formatElements({ entry }: Package): Generator<string> {
   yield* relationElements('rpm:enhances', index.relations.enhances);
   yield* relationElements('rpm:recommends', index.relations.recommends);
   yield* relationElements('rpm:supplements', index.relations.supplements);
-  yield* fileElements(entry, isPrimaryFile);
+  yield* fileElements(pkg, isPrimaryFile);
 }
 
 function openPackage(pkg: Package): string {
@@ -197,9 +200,9 @@ function relationEntry(relation: RpmIndexRelation): string {
 }
 
 /** Fichiers retenus, dans l'ordre de l'en-tête. */
-function* fileElements(entry: RpmRepodataEntry, isListed: (path: string) => boolean): Generator<string> {
-  const directories = new Set(entry.index.directories);
-  const ghosts = new Set(entry.index.ghosts);
+function* fileElements({ entry, index }: Package, isListed: (path: string) => boolean): Generator<string> {
+  const directories = new Set(index.directories);
+  const ghosts = new Set(index.ghosts);
   for (const [position, path] of entry.files.entries()) {
     if (!isListed(path)) continue;
     let type: string | undefined;

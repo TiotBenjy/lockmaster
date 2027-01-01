@@ -135,6 +135,7 @@ describe('rpmPrimaryXml', () => {
     ['chemin qui remonte', { href: '../acme.rpm' }],
     ['chemin absolu', { href: '/acme.rpm' }],
     ['URL', { href: 'https://example.org/acme.rpm' }],
+    ["données d'index absentes", { index: undefined }],
   ])('refuse une donnée relue invalide : %s', (_label, patch) => {
     expect(() => text(rpmPrimaryXml([entry(patch)]))).toThrow(expect.objectContaining({ code: 'FORMAT_INVALID' }));
   });
@@ -211,11 +212,11 @@ describe('déterminisme (propriété)', () => {
   const generateAll = (list: readonly RpmRepodataEntry[]): string[] =>
     [rpmPrimaryXml, rpmFilelistsXml, rpmOtherXml].map((generate) => text(generate(list)));
 
-  it("l'ordre d'entrée ne change pas un octet, et les versions suivent rpmvercmp", () => {
+  it("l'ordre d'entrée ne change pas un octet, et les versions suivent rpmvercmp", async () => {
     const reference = generateAll(entries);
     const versions = [...(reference[1] ?? '').matchAll(/ ver="([^"]*)"/g)].map((match) => match[1]);
     expect(versions).toEqual(['1.9~rc1', '1.9~rc1', '1.9', '1.9', '1.10', '1.10']);
-    fc.assert(
+    await fc.assert(
       fc.property(fc.shuffledSubarray(entries, { minLength: entries.length }), (shuffled) => {
         expect(generateAll(shuffled)).toEqual(reference);
       }),

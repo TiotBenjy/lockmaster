@@ -33,7 +33,7 @@ describe('package_version.metadata', () => {
   it("rpm : rend les champs de contrôle et les données d'index enregistrés", async () => {
     const parsed = await parseRpm(new BufferSource(buildRpm({ epoch: 1 })), options);
     const row = stored(parsed);
-    expect(readPackageMetadata(row.metadata)).toEqual({ control: parsed.control, index: parsed.index });
+    expect(readPackageMetadata(row)).toEqual({ control: parsed.control, index: parsed.index, files: parsed.files });
     expect(JSON.parse(row.files ?? '')).toEqual(parsed.files);
   });
 
@@ -46,9 +46,9 @@ describe('package_version.metadata', () => {
 
   it('deb : garde la forme existante, les champs de contrôle seuls', async () => {
     const parsed = await parseDeb(new BufferSource(buildDeb()), options);
-    const { metadata } = stored(parsed);
-    expect(JSON.parse(metadata)).toEqual(parsed.control);
-    expect(readPackageMetadata(metadata)).toEqual({ control: parsed.control });
+    const row = stored(parsed);
+    expect(JSON.parse(row.metadata)).toEqual(parsed.control);
+    expect(readPackageMetadata(row)).toEqual({ control: parsed.control });
   });
 
   it.each([
@@ -58,7 +58,9 @@ describe('package_version.metadata', () => {
     ["données d'index incomplètes", '{"control":{"Name":"a"},"index":{"format":"rpm"}}'],
     ["format d'index inconnu", '{"control":{},"index":{"format":"autre"}}'],
     ['index absent à côté de control', '{"control":{"Name":"a"}}'],
-  ])('refuse : %s', (_label, text) => {
-    expect(() => readPackageMetadata(text)).toThrow(expect.objectContaining({ code: 'PACKAGE_METADATA_INVALID' }));
+  ])('refuse : %s', (_label, metadata) => {
+    expect(() => readPackageMetadata({ metadata, files: '[]' })).toThrow(
+      expect.objectContaining({ code: 'PACKAGE_METADATA_INVALID' }),
+    );
   });
 });

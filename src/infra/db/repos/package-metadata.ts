@@ -7,15 +7,25 @@ import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
 import type { RpmIndex, RpmIndexRelation } from '#domain/package-index.types.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
-import type { PackageMetadata } from './package-metadata.types.js';
+import type { PackageMetadata, PackageMetadataRow } from './package-metadata.types.js';
 
 const count = z.number().int().nonnegative();
 
 /** Bornes de l'analyse, revérifiées : une valeur démesurée rendrait l'index du dépôt illisible. */
 const versionPart = z.string().min(1).max(DEFAULT_LIMITS.rpmMaxRelationVersionBytes);
+const fieldText = z.string().max(DEFAULT_LIMITS.maxFieldBytes);
 const MAX_EPOCH = 0xffffffff;
 
-const relationSchema = z.strictObject({
+/** Une relation versionnée porte opérateur, epoch et version ; la release, facultative, suit la version. */
+function isCoherentRelation(relation: RpmIndexRelation): boolean {
+  const isVersioned = relation.version !== undefined;
+  const hasOperator = relation.operator !== undefined;
+  const hasEpoch = relation.epoch !== undefined;
+  if (hasOperator !== isVersioned || hasEpoch !== isVersioned) return false;
+  return isVersioned || relation.release === undefined;
+}
+
+const relationShape = z.strictObject({
   name: z.string().min(1).max(DEFAULT_LIMITS.maxFieldBytes),
   operator: z.enum(['lt', 'le', 'eq', 'ge', 'gt']).exactOptional(),
   epoch: count.max(MAX_EPOCH).exactOptional(),
@@ -23,12 +33,13 @@ const relationSchema = z.strictObject({
   release: versionPart.exactOptional(),
   pre: z.literal(true).exactOptional(),
 }) satisfies z.ZodType<RpmIndexRelation>;
+const relationSchema = relationShape.refine(isCoherentRelation);
 
 const relations = z.array(relationSchema);
 
 const rpmIndexSchema = z.strictObject({
   format: z.literal('rpm'),
-  headerRange: z.strictObject({ start: count, end: count }),
+  headerRange: z.strictObject({ start: count, end: count }).refine(({ start, end }) => start < end),
   buildTime: count,
   installedSize: count,
   archiveSize: count,
@@ -44,10 +55,10 @@ const rpmIndexSchema = z.strictObject({
   }),
   directories: z.array(count),
   ghosts: z.array(count),
-  changelogs: z.array(z.strictObject({ author: z.string(), time: count, text: z.string() })),
+  changelogs: z.array(z.strictObject({ author: fieldText, time: count, text: fieldText })),
 }) satisfies z.ZodType<RpmIndex>;
 
-const controlSchema = z.record(z.string(), z.string());
+const controlSchema = z.record(z.string(), fieldText);
 
 /** Un format de plus (APKINDEX) ajoute son schéma à cette union, discriminée par `format`. */
 const indexedSchema = z.strictObject({
@@ -56,6 +67,8 @@ const indexedSchema = z.strictObject({
 });
 
 const metadataSchema = z.union([indexedSchema, controlSchema.transform((control) => ({ control }))]);
+const installedPath = z.string().startsWith('/').max(DEFAULT_LIMITS.rpmMaxPathBytes);
+const filesSchema = z.array(installedPath);
 
 export function serializePackageMetadata(parsed: Pick<ParsedPackage, 'control' | 'index'>): string {
   if (parsed.index === undefined) return JSON.stringify(parsed.control);
@@ -70,11 +83,21 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** Relit la colonne ; lève PACKAGE_METADATA_INVALID pour toute autre forme que les deux écrites ci-dessus. */
-export function readPackageMetadata(text: string): PackageMetadata {
-  const result = metadataSchema.safeParse(parseJson(text));
-  if (!result.success) {
-    throw new LockmasterError('PACKAGE_METADATA_INVALID', "métadonnées d'un paquet illisibles en base");
-  }
+const unreadable = (): LockmasterError =>
+  new LockmasterError('PACKAGE_METADATA_INVALID', "métadonnées d'un paquet illisibles en base");
+
+function parseColumn<T>(schema: z.ZodType<T>, text: string): T {
+  const result = schema.safeParse(parseJson(text));
+  if (!result.success) throw unreadable();
   return result.data;
+}
+
+/** Relit les colonnes ; lève PACKAGE_METADATA_INVALID pour toute autre forme que les deux écrites ci-dessus. */
+export function readPackageMetadata(row: PackageMetadataRow): PackageMetadata {
+  const metadata = parseColumn(metadataSchema, row.metadata);
+  if (!('index' in metadata)) return metadata;
+  const files = parseColumn(filesSchema, row.files ?? '');
+  const positions = [...metadata.index.directories, ...metadata.index.ghosts];
+  if (positions.some((position) => position >= files.length)) throw unreadable();
+  return { ...metadata, files };
 }

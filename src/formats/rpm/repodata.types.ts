@@ -3,7 +3,8 @@ import type { RpmIndex } from '#domain/package-index.types.js';
 
 /** Paquet à décrire dans primary.xml, filelists.xml et other.xml. */
 export interface RpmRepodataEntry {
-  readonly index: RpmIndex;
+  /** Absent pour un paquet enregistré sans données d'index : il doit être réanalysé, l'écriture le refuse. */
+  readonly index: RpmIndex | undefined;
   /** Chemins installés, auxquels renvoient les positions de `index`. */
   readonly files: readonly string[];
   readonly control: ParsedPackage['control'];
