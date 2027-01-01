@@ -339,16 +339,22 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
 ```
 /rpm/<repo>/<canal>/<basearch>/
   repodata -> ../../_gen/<canal>/<N>/<basearch>/repodata              lien basculé (ADR-0003)
-  Packages/<n>/<name>-<version>-<release>.<arch>.rpm                  fichier immuable
+  Packages/<empreinte>/<name>-<version>-<release>.<arch>.rpm          fichier immuable
 /rpm/<repo>/_gen/<canal>/<N>/<basearch>/repodata/
   repomd.xml, repomd.xml.asc                                          signature détachée armurée
   <sha256>-primary.xml.gz, <sha256>-filelists.xml.gz, <sha256>-other.xml.gz
 /keys/RPM-GPG-KEY-lockmaster-<repo>
 ```
 
-- `<n>` est la première lettre du nom, en minuscule. Chemins calculés et validés par
-  `src/infra/storage/paths.ts` ; l'epoch n'y figure pas, comme dans un nom de fichier RPM : deux versions qui ne
-  diffèrent que par elle sont refusées (`PUBLISH_PATH_COLLISION`).
+- `<empreinte>` : 16 premiers caractères du sha256 du fichier, et non l'initiale du nom comme dans les dépôts
+  officiels. Un paquet re-signé après sa publication (rotation de clé) garde son nom et change d'octets : il change
+  alors de chemin, et le fichier déjà servi n'est pas remplacé. Chemins calculés et validés par
+  `src/infra/storage/paths.ts`.
+- L'epoch ne figure pas dans le nom, comme dans tout nom de fichier RPM. Deux versions qui ne diffèrent que par
+  elle se publient ensemble : leur empreinte les sépare, et dnf met à jour de l'une vers l'autre. rpm refuse en
+  revanche d'installer la plus ancienne par-dessus la plus récente (`package ... is already installed`).
+- dnf nomme un paquet de son cache par son seul nom de fichier, et le retélécharge si l'empreinte de l'index
+  diffère. Vérifié avec dnf 4.14 et 4.20, l'ancien fichier en cache (`test/e2e/publish/rpm-client.test.ts`).
 - Un paquet `noarch` est listé et publié sous chaque `<basearch>`, car `location` reste relatif à ce dossier. Un
   paquet `i686` n'est pas listé sous `x86_64`.
 - Chaque génération contient aussi les `primary`, `filelists` et `other` des générations précédentes conservées :

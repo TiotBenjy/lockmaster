@@ -4,7 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readRepomd } from '#formats/rpm/repomd.js';
 import type { RepomdDataType } from '#formats/rpm/repomd.types.js';
-import type { ContentRequest } from '#publish/publisher.types.js';
+import type { ContentRequest, GenerationPackageEntry } from '#publish/publisher.types.js';
 import { buildRpmGeneration } from '#publish/rpm/generation.js';
 import { type PublishableRpm, parseTestRpm, publishableRpm } from '#test/helpers/publishable-rpm.js';
 
@@ -23,6 +23,12 @@ const repo = {
 
 const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
 const textOf = (data: Uint8Array | undefined) => Buffer.from(data ?? []).toString('utf8');
+
+/** Dossier sous Packages/ : 16 premiers caractères du sha256 du fichier publié. */
+const directoryOf = ({ pkg }: PublishableRpm) => pkg.sha256.slice(0, 16);
+
+const byArtifactThenPath = (a: GenerationPackageEntry, b: GenerationPackageEntry) =>
+  `${a.artifact} ${a.path}` < `${b.artifact} ${b.path}` ? -1 : 1;
 
 interface BuildOptions {
   previous?: readonly (readonly PublishableRpm[])[];
@@ -74,23 +80,26 @@ describe('génération RPM', () => {
         });
       }
     }
-    expect(entries).toEqual([
+    const expected = [
       {
-        path: 'rpm/rocky-9/stable/aarch64/Packages/a/acme-doc-2.10-3.el9.noarch.rpm',
+        path: `rpm/rocky-9/stable/aarch64/Packages/${directoryOf(doc)}/acme-doc-2.10-3.el9.noarch.rpm`,
         artifact: doc.pkg.sha256,
         size: doc.pkg.size,
       },
       {
-        path: 'rpm/rocky-9/stable/x86_64/Packages/a/acme-doc-2.10-3.el9.noarch.rpm',
+        path: `rpm/rocky-9/stable/x86_64/Packages/${directoryOf(doc)}/acme-doc-2.10-3.el9.noarch.rpm`,
         artifact: doc.pkg.sha256,
         size: doc.pkg.size,
       },
       {
-        path: 'rpm/rocky-9/stable/x86_64/Packages/a/acme-outil-2.10-3.el9.x86_64.rpm',
+        path: `rpm/rocky-9/stable/x86_64/Packages/${directoryOf(outil)}/acme-outil-2.10-3.el9.x86_64.rpm`,
         artifact: outil.pkg.sha256,
         size: outil.pkg.size,
       },
-    ]);
+    ];
+    // Le dossier de chaque paquet dépend de son empreinte : l'ordre aussi.
+    expect([...entries].sort(byArtifactThenPath)).toEqual(expected.sort(byArtifactThenPath));
+    expect(entries.map(({ path }) => path)).toEqual(entries.map(({ path }) => path).sort());
   });
 
   const document = async (arch: string, type: RepomdDataType) => {
@@ -103,9 +112,10 @@ describe('génération RPM', () => {
     const x86 = await document('x86_64', 'primary');
     const arm = await document('aarch64', 'primary');
     expect(x86).toContain('packages="2"');
-    expect(x86).toContain('<location href="Packages/a/acme-outil-2.10-3.el9.x86_64.rpm"/>');
+    expect(x86).toContain(`<location href="Packages/${directoryOf(outil)}/acme-outil-2.10-3.el9.x86_64.rpm"/>`);
     expect(x86).toContain('<version epoch="2" ver="2.10" rel="3.el9"/>');
-    for (const text of [x86, arm]) expect(text).toContain('href="Packages/a/acme-doc-2.10-3.el9.noarch.rpm"');
+    for (const text of [x86, arm])
+      expect(text).toContain(`href="Packages/${directoryOf(doc)}/acme-doc-2.10-3.el9.noarch.rpm"`);
     expect(arm).toContain('packages="1"');
     expect(arm).not.toContain('acme-outil');
     expect(await document('x86_64', 'filelists')).toContain('<file>/usr/bin/acme</file>');

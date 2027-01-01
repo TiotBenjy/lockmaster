@@ -12,6 +12,7 @@ const base = {
   name: 'acme-outil',
   version: '1.0-1.el9',
   packageArch: 'x86_64',
+  sha256: `0123456789abcdef${'f'.repeat(48)}`,
 };
 
 function codeOf(fn: () => unknown): string | undefined {
@@ -24,18 +25,18 @@ function codeOf(fn: () => unknown): string | undefined {
 }
 
 describe('rpmPackagePath', () => {
-  it('range un paquet sous Packages/<initiale en minuscule>/, sans epoch', () => {
-    const directory = 'rpm/rocky-9/stable/x86_64/Packages';
-    expect(rpmPackagePath(base)).toBe(`${directory}/a/acme-outil-1.0-1.el9.x86_64.rpm`);
-    expect(rpmPackagePath({ ...base, version: '3:1.0-1.el9' })).toBe(`${directory}/a/acme-outil-1.0-1.el9.x86_64.rpm`);
+  it('range un paquet sous Packages/<début de son sha256>/, sans epoch', () => {
+    const directory = 'rpm/rocky-9/stable/x86_64/Packages/0123456789abcdef';
+    expect(rpmPackagePath(base)).toBe(`${directory}/acme-outil-1.0-1.el9.x86_64.rpm`);
+    expect(rpmPackagePath({ ...base, version: '3:1.0-1.el9' })).toBe(`${directory}/acme-outil-1.0-1.el9.x86_64.rpm`);
     expect(rpmPackagePath({ ...base, name: 'NetworkManager', version: '1.46~rc1^git2-1' })).toBe(
-      `${directory}/n/NetworkManager-1.46~rc1^git2-1.x86_64.rpm`,
+      `${directory}/NetworkManager-1.46~rc1^git2-1.x86_64.rpm`,
     );
   });
 
   it("publie un noarch dans le dossier de l'architecture du dépôt", () => {
     expect(rpmPackagePath({ ...base, arch: 'aarch64', packageArch: 'noarch' })).toBe(
-      'rpm/rocky-9/stable/aarch64/Packages/a/acme-outil-1.0-1.el9.noarch.rpm',
+      'rpm/rocky-9/stable/aarch64/Packages/0123456789abcdef/acme-outil-1.0-1.el9.noarch.rpm',
     );
   });
 
@@ -54,9 +55,17 @@ describe('rpmPackagePath', () => {
     ['canal _gen', { channel: '_gen' }],
     ['canal avec remontée', { channel: '..' }],
     ['dépôt avec barre', { repo: 'a/b' }],
+    ['sha256 trop court', { sha256: '0123456789abcdef' }],
+    ['sha256 avec remontée', { sha256: `../${'0'.repeat(61)}` }],
     ['nom de fichier de 256 octets', { name: 'a'.repeat(256 - '-1.0-1.el9.x86_64.rpm'.length) }],
   ])('refuse : %s', (_label, change) => {
     expect(codeOf(() => rpmPackagePath({ ...base, ...change }))).toBe('PUBLISHED_PATH_INVALID');
+  });
+
+  it("donne un autre chemin au même paquet quand son contenu change : un fichier publié n'est jamais remplacé", () => {
+    const resigned = { ...base, sha256: 'a'.repeat(64) };
+    expect(rpmPackagePath(resigned)).not.toBe(rpmPackagePath(base));
+    expect(rpmPackagePath(resigned).split('/').at(-1)).toBe('acme-outil-1.0-1.el9.x86_64.rpm');
   });
 
   it('donne un chemin distinct à chaque identité, toujours validé pour son dépôt (propriété)', () => {
@@ -103,7 +112,7 @@ describe('rpmRepodataPath', () => {
 
 describe('assertRpmPackagePath', () => {
   const file = 'acme-outil-1.0-1.el9.x86_64.rpm';
-  const valid = `rpm/rocky-9/stable/x86_64/Packages/a/${file}`;
+  const valid = `rpm/rocky-9/stable/x86_64/Packages/0123456789abcdef/${file}`;
 
   it('rend un chemin de paquet de ce dépôt', () => {
     expect(assertRpmPackagePath('rocky-9', valid)).toBe(valid);
@@ -117,15 +126,17 @@ describe('assertRpmPackagePath', () => {
     ['un canal', 'rpm/rocky-9/stable'],
     ["le dossier d'une architecture", 'rpm/rocky-9/stable/x86_64'],
     ['le dossier Packages', 'rpm/rocky-9/stable/x86_64/Packages'],
-    ["le dossier d'une initiale", 'rpm/rocky-9/stable/x86_64/Packages/a'],
+    ["le dossier d'une empreinte", 'rpm/rocky-9/stable/x86_64/Packages/0123456789abcdef'],
     ['un dossier nommé comme un paquet', `rpm/rocky-9/stable/x86_64/Packages/${file}`],
-    ['une autre initiale', valid.replace('/a/', '/b/')],
+    ['une empreinte trop courte', valid.replace('0123456789abcdef', '0123456789abcde')],
+    ['une empreinte en majuscules', valid.replace('abcdef', 'ABCDEF')],
+    ['une initiale, comme dans les dépôts officiels', valid.replace('0123456789abcdef', 'a')],
     ['une génération', `rpm/rocky-9/_gen/stable/000001/x86_64/repodata/${file}`],
     ['un index', 'rpm/rocky-9/stable/x86_64/repodata/repomd.xml'],
     ['une extension différente', valid.replace(/rpm$/, 'xml')],
-    ['un fichier sans release', 'rpm/rocky-9/stable/x86_64/Packages/a/acme-1.0.x86_64.rpm'],
+    ['un fichier sans release', 'rpm/rocky-9/stable/x86_64/Packages/0123456789abcdef/acme-1.0.x86_64.rpm'],
     ["l'architecture d'un autre dossier", valid.replace('/x86_64/', '/aarch64/')],
-    ['une traversée', `rpm/rocky-9/../rocky-10/stable/x86_64/Packages/a/${file}`],
+    ['une traversée', `rpm/rocky-9/../rocky-10/stable/x86_64/Packages/0123456789abcdef/${file}`],
     ['un segment de plus', `${valid}/x.rpm`],
     ['un chemin absolu', `/${valid}`],
   ])('refuse %s', (_case, path) => {
@@ -133,7 +144,18 @@ describe('assertRpmPackagePath', () => {
   });
 
   it('tout chemin accepté est un fichier .rpm de ce dépôt (propriété)', () => {
-    const segment = fc.constantFrom('rpm', 'rocky-9', 'stable', '_gen', 'x86_64', 'Packages', 'a', file, '..', '');
+    const segment = fc.constantFrom(
+      'rpm',
+      'rocky-9',
+      'stable',
+      '_gen',
+      'x86_64',
+      'Packages',
+      '0123456789abcdef',
+      file,
+      '..',
+      '',
+    );
     fc.assert(
       fc.property(fc.array(segment, { minLength: 1, maxLength: 9 }), (segments) => {
         const path = segments.join('/');

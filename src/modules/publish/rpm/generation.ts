@@ -77,8 +77,8 @@ class PackageReader {
   }
 }
 
-function publishedPath(directory: ArchDirectory, { name, version, arch }: PublishablePackage): string {
-  return rpmPackagePath({ ...directory, name, version, packageArch: arch });
+function publishedPath(directory: ArchDirectory, { name, version, arch, sha256 }: PublishablePackage): string {
+  return rpmPackagePath({ ...directory, name, version, packageArch: arch, sha256 });
 }
 
 function repodataEntry(directory: ArchDirectory, { pkg, entry }: DescribedRpm): RpmRepodataEntry {

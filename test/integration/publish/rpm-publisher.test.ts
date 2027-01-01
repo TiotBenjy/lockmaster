@@ -45,6 +45,14 @@ async function open(options?: RpmPublishOptions): Promise<RpmPublishFixture> {
 
 const outil = { name: 'acme-outil', version: '1.0', release: '1.el9', arch: 'x86_64' };
 const doc = { name: 'acme-doc', version: '1.0', release: '1.el9', arch: 'noarch' };
+const outilFile = 'acme-outil-1.0-1.el9.x86_64.rpm';
+/** Dossier sous Packages/ : 16 premiers caractères du sha256 du fichier publié. */
+const directoryOf = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+
+async function readPackage(fx: RpmPublishFixture, target: MemoryTarget, file: string, bytes: Uint8Array) {
+  const path = `rpm/${fx.repoName}/stable/x86_64/Packages/${directoryOf(bytes)}/${file}`;
+  return Buffer.from((await target.readPublic(path)) ?? []);
+}
 const textOf = (data: Uint8Array | undefined) => Buffer.from(data ?? []).toString('utf8');
 const encode = (text: string) => new TextEncoder().encode(text);
 
@@ -216,16 +224,16 @@ describe("publication d'un canal RPM", () => {
     const fx = await open();
     const target = new MemoryTarget('local');
     const bytes = await fx.addPackage(outil);
-    await fx.addPackage(doc);
+    const docBytes = await fx.addPackage(doc);
     await publishChannel(depsOf(fx, target), fx.repoName, 'stable');
 
     const root = `rpm/${fx.repoName}/stable`;
     const first = `rpm/${fx.repoName}/_gen/stable/000001/x86_64/repodata`;
     expect(await target.readLink(`${root}/x86_64/repodata`)).toBe('../../_gen/stable/000001/x86_64/repodata');
-    const published = await target.readPublic(`${root}/x86_64/Packages/a/acme-outil-1.0-1.el9.x86_64.rpm`);
-    expect(Buffer.from(published ?? []).equals(bytes)).toBe(true);
+    expect(await readPackage(fx, target, outilFile, bytes)).toEqual(Buffer.from(bytes));
     for (const arch of ['x86_64', 'aarch64']) {
-      expect(await target.readPublic(`${root}/${arch}/Packages/a/acme-doc-1.0-1.el9.noarch.rpm`)).not.toBeNull();
+      const file = `${arch}/Packages/${directoryOf(docBytes)}/acme-doc-1.0-1.el9.noarch.rpm`;
+      expect(await target.readPublic(`${root}/${file}`)).not.toBeNull();
     }
     const before = readRepomd(textOf((await target.readPublic(`${first}/repomd.xml`)) ?? undefined));
 
@@ -260,13 +268,27 @@ describe("publication d'un canal RPM", () => {
     });
   });
 
-  it('refuse deux versions qui ne diffèrent que par leur epoch : elles auraient le même fichier', async () => {
+  it('publie deux versions qui ne diffèrent que par leur epoch, dans des dossiers distincts', async () => {
     const fx = await open();
-    await fx.addPackage(outil);
-    await fx.addPackage({ ...outil, epoch: 1 });
-    await expect(publishChannel(depsOf(fx, new MemoryTarget('local')), fx.repoName, 'stable')).rejects.toMatchObject({
-      code: 'PUBLISH_PATH_COLLISION',
-    });
+    const target = new MemoryTarget('local');
+    const files = [await fx.addPackage(outil), await fx.addPackage({ ...outil, epoch: 1 })];
+    const result = await publishChannel(depsOf(fx, target), fx.repoName, 'stable');
+    expect(result.targets).toMatchObject([{ status: 'active' }]);
+    for (const bytes of files) expect(await readPackage(fx, target, outilFile, bytes)).toEqual(Buffer.from(bytes));
+  });
+
+  it('republie un paquet re-signé après sa publication, sans remplacer le fichier déjà servi', async () => {
+    const fx = await open();
+    const target = new MemoryTarget('local');
+    const before = await fx.addPackage(outil);
+    await publishChannel(depsOf(fx, target), fx.repoName, 'stable');
+    const after = await fx.replaceFile('acme-outil', '1.0-1.el9');
+    expect(Buffer.from(after).equals(before)).toBe(false);
+    const result = await publishChannel(depsOf(fx, target), fx.repoName, 'stable');
+    expect(result).toMatchObject({ number: 2, targets: [{ status: 'active' }] });
+    for (const bytes of [before, after]) {
+      expect(await readPackage(fx, target, outilFile, bytes)).toEqual(Buffer.from(bytes));
+    }
   });
 
   it('journalise un index coûteux, et le publie', async () => {

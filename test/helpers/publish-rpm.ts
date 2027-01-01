@@ -2,11 +2,14 @@ import * as openpgp from 'openpgp';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { verifyDetached } from '#crypto/openpgp.js';
 import { qb, run } from '#db/query.js';
+import { serializePackageMetadata } from '#db/repos/package-metadata.js';
 import { addChannelEntry, insertPackage, removeChannelEntry } from '#db/repos/packages.js';
 import { publishablePackages } from '#db/repos/publication.js';
+import type { PublishablePackage } from '#db/repos/publication.types.js';
 import { type ChannelRecord, findRepository, listChannels, type RepositoryRecord } from '#db/repos/repositories.js';
-import { tx } from '#db/tx.js';
+import { type Tx, tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
+import type { ParsedPackage } from '#domain/package.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { parseRpm } from '#formats/rpm/format.js';
@@ -84,6 +87,13 @@ export interface RpmPublishFixture {
   resign(original: Uint8Array): Promise<Uint8Array>;
   /** Rend les octets publiés du paquet. */
   addPackage(original: Uint8Array | RpmSpec, options?: RpmPackageOptions): Promise<Uint8Array>;
+  /**
+   * Re-signe l'original d'un paquet déjà dans un canal et remplace son fichier, comme après une rotation de clé.
+   * Rend les nouveaux octets.
+   */
+  replaceFile(name: string, version: string): Promise<Uint8Array>;
+  /** Paquet publiable du canal, tel que lu en base. */
+  findPublished(name: string, version: string, channel?: string): PublishablePackage;
   /** Retire du canal la version donnée d'un paquet. */
   removePackage(name: string, version: string, channel?: string): void;
   setSignMode(mode: 'preserve' | 'resign'): void;
@@ -165,39 +175,69 @@ export async function createRpmPublishFixture(
     );
   }
 
+  /**
+   * Seul endroit des tests qui remplace le fichier d'un paquet par sa version re-signée. L'original reste un
+   * artefact, auquel `derived_from` renvoie.
+   */
+  function recordResigned(t: Tx, packageId: string, originalSha256: string, parsed: ParsedPackage, at: number): void {
+    const { sha256, sha512, sha1, md5 } = parsed.digests;
+    const artifact = { sha256, sha512, sha1, md5, size: parsed.size, format: 'rpm' as const, created_at: at };
+    run(t, qb.insertInto('artifact').values({ ...artifact, derived_from: originalSha256 }));
+    const changes = { artifact: sha256, metadata: serializePackageMetadata(parsed) };
+    run(t, qb.updateTable('package_version').set(changes).where('id', '=', packageId));
+  }
+
   let counter = 0;
-  /** L'original reste un artefact, auquel `derived_from` du paquet re-signé renvoie. */
+  const originals = new Map<string, Uint8Array>();
+  /** Le paquet reçu est l'original ; son fichier est remplacé avant l'approbation, comme le fera le pipeline. */
   async function addPackage(input: Uint8Array | RpmSpec, options: RpmPackageOptions = {}) {
-    const { channel: target, withoutResign, resignedBy = { resign } } = options;
+    const { channel: target, withoutResign = false, resignedBy = { resign } } = options;
     const original = input instanceof Uint8Array ? input : buildRpm({ omit: OBSOLETES, ...input });
-    const originalParsed = await parseRpm(new BufferSource(original), parseOptions);
-    const bytes = withoutResign === true ? original : await resignedBy.resign(original);
+    const received = await parseRpm(new BufferSource(original), parseOptions);
+    const bytes = withoutResign ? original : await resignedBy.resign(original);
     const parsed = await parseRpm(new BufferSource(bytes), parseOptions);
     await store(bytes);
     counter++;
     const id = `rpm-${counter}`;
+    originals.set(id, original);
     const at = Date.now();
     tx(db, (t) => {
-      insertPackage(t, { id, repoId: repo().id, parsed, state: 'received', uploadedBy: null, now: at });
-      if (withoutResign !== true) {
-        const { sha256, sha512, sha1, md5 } = originalParsed.digests;
-        const row = { sha256, sha512, sha1, md5, size: original.length, format: 'rpm' as const, created_at: at };
-        run(t, qb.insertInto('artifact').values({ ...row, derived_from: null }));
-        run(t, qb.updateTable('artifact').set({ derived_from: sha256 }).where('sha256', '=', parsed.digests.sha256));
-      }
+      insertPackage(t, { id, repoId: repo().id, parsed: received, state: 'received', uploadedBy: null, now: at });
+      if (!withoutResign) recordResigned(t, id, received.digests.sha256, parsed, at);
       advancePackage(t, id, 'approved', at);
       addChannelEntry(t, channel(target).id, id, null, at);
     });
     return bytes;
   }
 
-  function removePackage(packageName: string, version: string, channelName?: string): void {
-    const channelId = channel(channelName).id;
-    const pkg = publishablePackages(db, channelId).find(
+  function findPublished(packageName: string, version: string, channelName?: string): PublishablePackage {
+    const pkg = publishablePackages(db, channel(channelName).id).find(
       (candidate) => candidate.name === packageName && candidate.version === version,
     );
     if (pkg === undefined) throw new Error(`paquet absent : ${packageName} ${version}`);
-    tx(db, (t) => removeChannelEntry(t, channelId, pkg.id));
+    return pkg;
+  }
+
+  async function replaceFile(packageName: string, version: string): Promise<Uint8Array> {
+    const { id, sha256: replaced } = findPublished(packageName, version);
+    const original = originals.get(id) ?? new Uint8Array();
+    const { digests } = await parseRpm(new BufferSource(original), parseOptions);
+    for (;;) {
+      const bytes = await resign(original);
+      const parsed = await parseRpm(new BufferSource(bytes), parseOptions);
+      if (parsed.digests.sha256 !== replaced) {
+        await store(bytes);
+        tx(db, (t) => recordResigned(t, id, digests.sha256, parsed, Date.now()));
+        return bytes;
+      }
+      // Une signature est datée à la seconde : dans la même seconde, les octets sont les mêmes.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
+  function removePackage(packageName: string, version: string, channelName?: string): void {
+    const { id } = findPublished(packageName, version, channelName);
+    tx(db, (t) => removeChannelEntry(t, channel(channelName).id, id));
   }
 
   function setSignMode(mode: 'preserve' | 'resign'): void {
@@ -206,5 +246,6 @@ export async function createRpmPublishFixture(
 
   const publisher = new RpmPublisher(rpmPublisherSources({ db, blobs: base.blobs }));
   const access = { repo, key, channel };
-  return { base, publisher, repoName, ...access, resign, addPackage, removePackage, setSignMode, close: base.close };
+  const packages = { resign, addPackage, replaceFile, findPublished, removePackage };
+  return { base, publisher, repoName, ...access, ...packages, setSignMode, close: base.close };
 }

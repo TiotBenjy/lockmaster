@@ -4,9 +4,10 @@ import { pinnedImage, startContainer } from './containers.js';
 import type { BuiltRpmSpec } from './rpm-build.types.js';
 
 /** Contenu installé : `/usr/share/<nom>/version`. */
-const specFile = ({ name, version, release, noarch }: BuiltRpmSpec) => `Name: ${name}
+const specFile = ({ name, version, release, epoch, noarch }: BuiltRpmSpec) => `Name: ${name}
 Version: ${version}
 Release: ${release}
+${epoch === undefined ? '' : `Epoch: ${epoch}`}
 Summary: paquet de test
 License: MIT
 ${noarch === true ? 'BuildArch: noarch' : ''}

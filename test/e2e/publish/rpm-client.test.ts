@@ -36,11 +36,17 @@ let other: RpmPublishFixture;
 let server: RepoServer;
 /** acme-outil 1.1, publié pendant les tests. */
 let update: Uint8Array;
+/** acme-epoch 1:1.0-1, même nom de fichier que 1.0-1. */
+let epochUpdate: Uint8Array;
 const clients = new Map<DnfClientDistribution, ConfiguredClient>();
 
 const channelPath = () => `rpm/${fx.repoName}/stable/${ARCH}`;
 const published = (path: string) => join(root, 'public', path);
-const packagePath = (file: string) => published(`${channelPath()}/Packages/a/${file}`);
+/** Fichier publié d'un paquet : son dossier est le début de son empreinte. */
+const packagePath = (name: string, version: string, arch = ARCH) => {
+  const digest = fx.findPublished(name, version).sha256.slice(0, 16);
+  return `${channelPath()}/Packages/${digest}/${name}-${version}.${arch}.rpm`;
+};
 const repomdPath = () => published(`${channelPath()}/repodata/repomd.xml`);
 const otherRepomdPath = () => join(otherRoot, 'public/rpm', other.repoName, 'stable', ARCH, 'repodata/repomd.xml');
 
@@ -76,17 +82,23 @@ beforeAll(async () => {
   signer = await startTestSigner({ now: () => new Date() }, productionGenerators);
   fx = await createRpmPublishFixture(signer);
   other = await createRpmPublishFixture(signer);
-  const [outil, next, doc, caret, altered, removed, foreign] = await buildInstallableRpms([
-    { name: 'acme-outil', version: '1.0', release: '1' },
-    { name: 'acme-outil', version: '1.1', release: '1' },
-    { name: 'acme-doc', version: '2.0', release: '1', noarch: true },
-    { name: 'acme-pre', version: '1.0~rc1^git2', release: '1+b', noarch: true },
-    { name: 'acme-altere', version: '1.0', release: '1' },
-    { name: 'acme-retire', version: '1.0', release: '1' },
-    { name: 'acme-autre', version: '1.0', release: '1' },
-  ]);
+  const [outil, next, doc, caret, altered, removed, foreign, signed, withoutEpoch, withEpoch] =
+    await buildInstallableRpms([
+      { name: 'acme-outil', version: '1.0', release: '1' },
+      { name: 'acme-outil', version: '1.1', release: '1' },
+      { name: 'acme-doc', version: '2.0', release: '1', noarch: true },
+      { name: 'acme-pre', version: '1.0~rc1^git2', release: '1+b', noarch: true },
+      { name: 'acme-altere', version: '1.0', release: '1' },
+      { name: 'acme-retire', version: '1.0', release: '1' },
+      { name: 'acme-autre', version: '1.0', release: '1' },
+      { name: 'acme-resigne', version: '1.0', release: '1' },
+      { name: 'acme-epoch', version: '1.0', release: '1' },
+      { name: 'acme-epoch', version: '1.0', release: '1', epoch: 1 },
+    ]);
   update = next ?? new Uint8Array();
-  for (const bytes of [outil, doc, caret, altered, removed]) await fx.addPackage(bytes ?? new Uint8Array());
+  epochUpdate = withEpoch ?? new Uint8Array();
+  for (const bytes of [outil, doc, caret, altered, removed, signed, withoutEpoch])
+    await fx.addPackage(bytes ?? new Uint8Array());
   await other.addPackage(foreign ?? new Uint8Array());
   await publish(fx, root);
   await publish(other, otherRoot);
@@ -195,7 +207,7 @@ describe.each(DISTRIBUTIONS)('%s', (distribution) => {
 
   it('refuse un paquet altéré, même de la même taille', async () => {
     const client = clientOf(distribution);
-    const path = packagePath(`acme-altere-1.0-1.${ARCH}.rpm`);
+    const path = published(packagePath('acme-altere', '1.0-1'));
     const altered = readFileSync(path);
     const last = altered.length - 1;
     altered[last] = (altered[last] ?? 0) ^ 0x01;
@@ -235,3 +247,52 @@ describe("bascule d'une génération à l'autre", () => {
     }
   });
 });
+
+describe('même nom de fichier, autre contenu', () => {
+  it('installe le nouveau fichier quand un paquet est re-signé, même avec l ancien en cache', async () => {
+    const old = packagePath('acme-resigne', '1.0-1');
+    for (const [distribution, client] of clients) {
+      const download = await client.run('dnf -y install --downloadonly acme-resigne');
+      expect(download.exitCode, `${distribution}\n${download.output}`).toBe(0);
+      expect(await cachedFiles(client, 'acme-resigne'), distribution).toHaveLength(1);
+    }
+    await fx.replaceFile('acme-resigne', '1.0-1');
+    await publish(fx, root);
+    const current = packagePath('acme-resigne', '1.0-1');
+    expect(current).not.toBe(old);
+    for (const path of [old, current]) expect((await server.https(`/${path}`)).status).toBe(200);
+    for (const [distribution, client] of clients) {
+      const [before] = await cachedFiles(client, 'acme-resigne');
+      const refresh = await client.command('refresh');
+      expect(refresh.exitCode, `${distribution}\n${refresh.output}`).toBe(0);
+      const install = await client.run('dnf -y --setopt=keepcache=1 install acme-resigne');
+      expect(install.exitCode, `${distribution}\n${install.output}`).toBe(0);
+      expect(await client.installedVersion('acme-resigne'), distribution).toBe('1.0-1');
+      const digest = fx.findPublished('acme-resigne', '1.0-1').sha256;
+      expect(before, distribution).not.toBe(digest);
+      expect(await cachedFiles(client, 'acme-resigne'), distribution).toEqual([digest]);
+    }
+  });
+
+  it("met à jour vers une version qui ne diffère que par l'epoch, même avec l'ancien fichier en cache", async () => {
+    for (const [distribution, client] of clients) {
+      const install = await client.run('dnf -y --setopt=keepcache=1 install acme-epoch');
+      expect(install.exitCode, `${distribution}\n${install.output}`).toBe(0);
+    }
+    await fx.addPackage(epochUpdate);
+    await publish(fx, root);
+    for (const [distribution, client] of clients) {
+      await client.command('refresh');
+      const upgrade = await client.run('dnf -y --setopt=keepcache=1 upgrade acme-epoch');
+      expect(upgrade.exitCode, `${distribution}\n${upgrade.output}`).toBe(0);
+      const epoch = await client.run("rpm -q --qf '%{EPOCH}' acme-epoch");
+      expect(epoch.output, distribution).toBe('1');
+    }
+  });
+});
+
+/** sha256 des fichiers d'un paquet gardés dans le cache de dnf. */
+async function cachedFiles(client: ConfiguredClient, name: string): Promise<string[]> {
+  const { output } = await client.run(`find /var/cache/dnf -name '${name}-*.rpm' -exec sha256sum {} +`);
+  return [...output.matchAll(/^([0-9a-f]{64}) /gm)].map(([, digest = '']) => digest);
+}
