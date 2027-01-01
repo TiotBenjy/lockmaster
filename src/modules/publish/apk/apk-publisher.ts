@@ -6,6 +6,7 @@ import { readSignedApkIndex, signedApkIndex } from '#formats/apk/index-signature
 import { readApkIndexFiles } from '#formats/apk/signing-input.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { apkIndexPath, assertApkPackagePath } from '#storage/paths.js';
+import { belongsToIndex } from '../index-packages.js';
 import { generationName, linkTo } from '../layout.js';
 import type {
   ChannelPublisher,
@@ -18,7 +19,7 @@ import type {
   ServedFile,
   SignatureRequest,
 } from '../publisher.types.js';
-import { belongsToIndex, buildApkGeneration, indexFile } from './generation.js';
+import { buildApkGeneration, indexFile } from './generation.js';
 
 // Publieur APK (docs/03 §4.2 et §4.3, ADR-0017) : un APKINDEX.tar.gz signé RSA256 par architecture, et un lien
 // vers chacun ; les paquets sont publiés avec les octets analysés, sans re-signature.

@@ -1,6 +1,15 @@
 import type { PackageDigests, ParsedPackage } from '#domain/package.js';
 import type { RpmIndex } from '#domain/package-index.types.js';
 
+/** Ce qui suffit à placer un paquet dans un document, sans le relire. */
+export interface RpmIdentity {
+  readonly name: string;
+  /** `[epoch:]version-release`. */
+  readonly version: string;
+  readonly arch: string;
+  readonly sha256: string;
+}
+
 /** Paquet à décrire dans primary.xml, filelists.xml et other.xml. */
 export interface RpmRepodataEntry {
   /** Absent pour un paquet enregistré sans données d'index : il doit être réanalysé, l'écriture le refuse. */

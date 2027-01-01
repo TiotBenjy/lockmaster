@@ -208,6 +208,27 @@ export async function detachSignBinary(privateKey: string, data: Uint8Array, dat
   return signWith(() => openpgp.sign({ message, signingKeys, date, detached: true, format: 'binary' }));
 }
 
+/** Empreintes qu'une signature de cette clé peut annoncer : clé primaire, puis sous-clés. */
+export async function signingFingerprints(publicKey: string): Promise<string[]> {
+  const keys = await readVerificationKeys(publicKey);
+  return keys.flatMap((key) => key.getKeys().map((part) => part.getFingerprint()));
+}
+
+/**
+ * Empreinte de l'émetteur annoncé par une signature binaire unique (sous-paquet 33), NON VÉRIFIÉE : dit quelle
+ * clé chercher, jamais que la signature est valide. Undefined si elle est illisible ou ne l'annonce pas.
+ */
+export async function signatureIssuer(binarySignature: Uint8Array): Promise<string | undefined> {
+  let signature: openpgp.Signature;
+  try {
+    signature = await openpgp.readSignature({ binarySignature });
+  } catch {
+    return undefined;
+  }
+  const issuer = signature.packets.length === 1 ? signature.packets[0]?.issuerFingerprint : undefined;
+  return issuer ? Buffer.from(issuer).toString('hex') : undefined;
+}
+
 type Verification = Awaited<ReturnType<typeof openpgp.verify>>;
 
 /**

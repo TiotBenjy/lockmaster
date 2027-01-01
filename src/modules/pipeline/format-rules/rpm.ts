@@ -103,7 +103,9 @@ const assertSignable: SignableCheck = (repo, { name, version, arch, index }) => 
 export const rpmRules: FormatRules = {
   format: 'rpm',
   anyArch: 'noarch',
-  // L'epoch n'entre pas dans le nom de fichier (docs/03 §3.2) : `1:1.0-1` et `1.0-1` s'écraseraient.
+  // Nom du fichier sans l'epoch ni le dossier tiré de l'empreinte (docs/03 §3.2) : `1:1.0-1` et `1.0-1` auraient deux
+  // chemins, mais le même nom, et rpm refuse de revenir de l'une à l'autre (« is already installed »). Les recevoir
+  // toutes deux donnerait une version que les clients ne pourraient plus quitter.
   publishedFile: (_repo, { name, version, arch }) =>
     assertPublishedPath(`${name}-${version.replace(EPOCH_PREFIX, '')}.${arch}.rpm`),
   compareVersions: compareRpmEvr,

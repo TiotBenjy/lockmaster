@@ -9,7 +9,8 @@ import type { RpmChangelog, RpmIndex, RpmIndexRelation, RpmVersionOperator } fro
 import { FormatError } from '../common/errors.js';
 import { RPM_ARCH, RPM_NAME } from './metadata.js';
 import { isPrimaryFile } from './primary-file.js';
-import type { RpmRepodataEntry } from './repodata.types.js';
+import type { RpmIdentity, RpmRepodataEntry } from './repodata.types.js';
+import type { RepomdDataType } from './repomd.types.js';
 import { publishedRequires } from './requires.js';
 import { compareRpmEvr, formatRpmEvr, parseRpmEvr } from './version.js';
 import { emptyElement, textElement } from './xml.js';
@@ -18,6 +19,10 @@ const XML_HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n';
 const NAMESPACE = 'http://linux.duke.edu/metadata';
 /** Taille à partir de laquelle un morceau est rendu, pour qu'un gros paquet reste loin des limites de V8. */
 const CHUNK_LENGTH = 64 * 1024;
+/** Fichiers parcourus entre deux pauses : primary.xml peut n'en retenir aucun sur des centaines de milliers. */
+const FILES_PER_PAUSE = 8192;
+/** Ligne sans contenu, qu'aucun élément ne produit. */
+const PAUSE = '';
 const SHA256 = /^[0-9a-f]{64}$/;
 // Même règle que les segments de chemin publiés (src/infra/storage/paths.ts).
 const HREF = /^(?:[A-Za-z0-9_][A-Za-z0-9._+~^-]*\/)*[A-Za-z0-9_][A-Za-z0-9._+~^-]*\.rpm$/;
@@ -60,23 +65,37 @@ function identify(entry: RpmRepodataEntry): Package {
 
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** Ordre des paquets dans chaque document : le même pour tout appelant, qu'il tienne ou non tous les paquets. */
+export function compareRpmIdentity(a: RpmIdentity, b: RpmIdentity): number {
+  return (
+    byCodeUnit(a.name, b.name) ||
+    compareRpmEvr(a.version, b.version) ||
+    byCodeUnit(a.arch, b.arch) ||
+    byCodeUnit(a.sha256, b.sha256)
+  );
+}
+
+function identityOf({ name, evr, arch, entry }: Package): RpmIdentity {
+  return { name, version: evr, arch, sha256: entry.digests.sha256 };
+}
+
 function sortedPackages(entries: readonly RpmRepodataEntry[]): Package[] {
   return entries
     .map(identify)
-    .sort(
-      (a, b) =>
-        byCodeUnit(a.name, b.name) ||
-        compareRpmEvr(a.evr, b.evr) ||
-        byCodeUnit(a.arch, b.arch) ||
-        byCodeUnit(a.entry.digests.sha256, b.entry.digests.sha256) ||
-        byCodeUnit(a.entry.href, b.entry.href),
-    );
+    .sort((a, b) => compareRpmIdentity(identityOf(a), identityOf(b)) || byCodeUnit(a.entry.href, b.entry.href));
 }
 
-/** Une ligne par élément, réunies en morceaux de taille bornée. */
+/**
+ * Une ligne par élément, réunies en morceaux de taille bornée. PAUSE devient un morceau vide : l'appelant n'a rien à
+ * écrire, mais peut rendre la main.
+ */
 function* chunksOf(lines: Iterable<string>): Generator<string> {
   let chunk = '';
   for (const line of lines) {
+    if (line === PAUSE) {
+      yield '';
+      continue;
+    }
     chunk += `${line}\n`;
     if (chunk.length < CHUNK_LENGTH) continue;
     yield chunk;
@@ -85,41 +104,69 @@ function* chunksOf(lines: Iterable<string>): Generator<string> {
   if (chunk !== '') yield chunk;
 }
 
+interface DocumentShape {
+  readonly root: string;
+  readonly namespaces: string;
+  readonly describe: (pkg: Package) => Iterable<string>;
+}
+
+const DOCUMENTS: Readonly<Record<RepomdDataType, DocumentShape>> = {
+  primary: {
+    root: 'metadata',
+    namespaces: `xmlns="${NAMESPACE}/common" xmlns:rpm="${NAMESPACE}/rpm"`,
+    describe: primaryPackage,
+  },
+  filelists: { root: 'filelists', namespaces: `xmlns="${NAMESPACE}/filelists"`, describe: filelistsPackage },
+  other: { root: 'otherdata', namespaces: `xmlns="${NAMESPACE}/other"`, describe: otherPackage },
+};
+
+/** Début d'un document de `count` paquets. */
+export function repodataOpening(type: RepomdDataType, count: number): string {
+  const { root, namespaces } = DOCUMENTS[type];
+  return `${XML_HEADER}<${root} ${namespaces} packages="${count}">\n`;
+}
+
+/** Élément `package` d'un paquet, à écrire dans l'ordre de `compareRpmIdentity`. Un morceau peut être vide. */
+export function repodataPackage(type: RepomdDataType, entry: RpmRepodataEntry): Generator<string> {
+  return chunksOf(DOCUMENTS[type].describe(identify(entry)));
+}
+
+export function repodataClosing(type: RepomdDataType): string {
+  return `</${DOCUMENTS[type].root}>\n`;
+}
+
 /** Document complet : racine avec le nombre de paquets, un élément `package` par paquet. */
-function* repodataDocument(
-  root: { readonly name: string; readonly namespaces: string },
-  entries: readonly RpmRepodataEntry[],
-  describe: (pkg: Package) => Iterable<string>,
-): Generator<string> {
+function* repodataDocument(type: RepomdDataType, entries: readonly RpmRepodataEntry[]): Generator<string> {
   const packages = sortedPackages(entries);
-  yield `${XML_HEADER}<${root.name} ${root.namespaces} packages="${packages.length}">\n`;
-  for (const pkg of packages) yield* chunksOf(describe(pkg));
-  yield `</${root.name}>\n`;
+  yield repodataOpening(type, packages.length);
+  for (const pkg of packages) yield* chunksOf(DOCUMENTS[type].describe(pkg));
+  yield repodataClosing(type);
 }
 
 export function rpmPrimaryXml(entries: readonly RpmRepodataEntry[]): Generator<string> {
-  const namespaces = `xmlns="${NAMESPACE}/common" xmlns:rpm="${NAMESPACE}/rpm"`;
-  return repodataDocument({ name: 'metadata', namespaces }, entries, primaryPackage);
+  return repodataDocument('primary', entries);
 }
 
 export function rpmFilelistsXml(entries: readonly RpmRepodataEntry[]): Generator<string> {
-  const root = { name: 'filelists', namespaces: `xmlns="${NAMESPACE}/filelists"` };
-  return repodataDocument(root, entries, function* (pkg) {
-    yield openPackage(pkg);
-    yield versionElement(pkg);
-    yield* fileElements(pkg, () => true);
-    yield '</package>';
-  });
+  return repodataDocument('filelists', entries);
 }
 
 export function rpmOtherXml(entries: readonly RpmRepodataEntry[]): Generator<string> {
-  const root = { name: 'otherdata', namespaces: `xmlns="${NAMESPACE}/other"` };
-  return repodataDocument(root, entries, function* (pkg) {
-    yield openPackage(pkg);
-    yield versionElement(pkg);
-    yield* changelogElements(pkg.index.changelogs);
-    yield '</package>';
-  });
+  return repodataDocument('other', entries);
+}
+
+function* filelistsPackage(pkg: Package): Generator<string> {
+  yield openPackage(pkg);
+  yield versionElement(pkg);
+  yield* fileElements(pkg, () => true);
+  yield '</package>';
+}
+
+function* otherPackage(pkg: Package): Generator<string> {
+  yield openPackage(pkg);
+  yield versionElement(pkg);
+  yield* changelogElements(pkg.index.changelogs);
+  yield '</package>';
 }
 
 function* primaryPackage(pkg: Package): Generator<string> {
@@ -161,7 +208,7 @@ function* formatElements(pkg: Package): Generator<string> {
   yield textElement('rpm:sourcerpm', field('SourceRpm'));
   yield emptyElement('rpm:header-range', index.headerRange);
   yield* relationElements('rpm:provides', index.relations.provides);
-  yield* relationElements('rpm:requires', publishedRequires(index.relations, new Set(entry.files)));
+  yield* relationElements('rpm:requires', publishedRequires(index.relations, entry.files));
   yield* relationElements('rpm:conflicts', index.relations.conflicts);
   yield* relationElements('rpm:obsoletes', index.relations.obsoletes);
   yield* relationElements('rpm:suggests', index.relations.suggests);
@@ -204,6 +251,7 @@ function* fileElements({ entry, index }: Package, isListed: (path: string) => bo
   const directories = new Set(index.directories);
   const ghosts = new Set(index.ghosts);
   for (const [position, path] of entry.files.entries()) {
+    if (position % FILES_PER_PAUSE === FILES_PER_PAUSE - 1) yield PAUSE;
     if (!isListed(path)) continue;
     let type: string | undefined;
     if (directories.has(position)) type = 'dir';

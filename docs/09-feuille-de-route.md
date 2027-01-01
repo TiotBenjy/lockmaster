@@ -456,6 +456,12 @@ l'est, en RSA256.
   environ 800 octets aux autres dépôts du client. La borne ne couvre pas un client configuré sur plusieurs dépôts qui
   l'atteignent chacun.
 
+Avec SEC-25, ou au plus tard avec la rotation des clés de signature (M9) (revue de la publication RPM) :
+`referencedPackagePaths` (`src/infra/db/repos/publication.ts`) rattache un fichier publié à son paquet par l'artefact
+actuel. Après une re-signature, l'ancien fichier d'un paquet sain n'est donc plus retenu dans une génération purgée
+que la cible sert encore : le ramassage peut le supprimer, et un client reçoit une erreur 404 jusqu'à la publication
+suivante. Relier les fichiers par paquet avec `package_resignature`, qui garde l'original et chaque re-signé.
+
 Piste non retenue pour l'instant : une étiquette apk courte pour les dépôts au nom long (début du nom, `_`, empreinte du
 nom), qui ramènerait la ligne `s:` de 67 à 27 octets et relèverait ces seuils. L'étiquette reste le nom du dépôt.
 

@@ -8,6 +8,7 @@ import type { ApkIndexBlock } from '#formats/apk/index-builder.types.js';
 import { claimedNames } from '#formats/apk/signing-input.js';
 import { FormatError } from '#formats/common/errors.js';
 import { apkPackagePath } from '#storage/paths.js';
+import { belongsToIndex, byPath, describePackage, metadataInvalid, NOARCH } from '../index-packages.js';
 import { manifestOf } from '../manifest.js';
 import type {
   ContentRequest,
@@ -22,7 +23,6 @@ import type {
 // dépôt. Un paquet `noarch` garde `A:noarch` et figure dans chacun ; apk cherche son fichier dans le dossier
 // que nomme `A:`, donc un seul fichier sous `noarch/` sert toutes les architectures.
 
-const NOARCH = 'noarch';
 /**
  * Somme des `D:` x `p:` des paquets d'un index au-delà de laquelle la publication le signale : environ 0,6 s par
  * commande apk. Le plus gros index officiel (community d'Alpine 3.22, 20 741 paquets) totalise 731 437. Jamais un
@@ -33,20 +33,6 @@ const SLOW_INDEX_COST = 4_194_304;
 /** Fichier d'index d'une architecture, relatif au dossier de la génération. */
 export function indexFile(arch: string): string {
   return `${arch}/APKINDEX.tar.gz`;
-}
-
-/** Un paquet de cette architecture peut figurer dans l'index de `indexArch`. */
-export function belongsToIndex(arch: string, indexArch: string): boolean {
-  return arch === indexArch || arch === NOARCH;
-}
-
-/** Désigne le paquet fautif : sans cela, l'échec de tout le canal serait inexplicable. */
-function describePackage(pkg: PublishablePackage): string {
-  return `paquet ${JSON.stringify(`${pkg.name} ${pkg.version}`.slice(0, 200))} (${pkg.id})`;
-}
-
-function metadataInvalid(pkg: PublishablePackage, reason: string): LockmasterError {
-  return new LockmasterError('PUBLISH_METADATA_INVALID', `${describePackage(pkg)} : ${reason}`);
 }
 
 function readMetadata(pkg: PublishablePackage): PackageMetadata {
@@ -85,12 +71,6 @@ function indexBlock(repo: PublishedRepository, pkg: PublishablePackage): ApkInde
   }
   assertNamesAllowed(repo, pkg, control['provides']);
   return block;
-}
-
-function byPath(a: GenerationPackageEntry, b: GenerationPackageEntry): number {
-  if (a.path < b.path) return -1;
-  if (a.path > b.path) return 1;
-  return 0;
 }
 
 /** Texte de DESCRIPTION, qu'`apk update` affiche. Le signataire refuserait le mot « ustar » d'un nom de dépôt. */

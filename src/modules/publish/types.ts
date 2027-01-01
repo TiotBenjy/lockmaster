@@ -6,11 +6,11 @@ import type { Clock } from '#domain/ports.js';
 import type { Logger } from '#log';
 import type { BlobStore } from '#storage/types.js';
 import type {
-  ChannelPublisher,
   ChannelPublishers,
   GenerationContent,
   GenerationLink,
   GenerationPackageEntry,
+  PublishedFormat,
   PublishedKey,
   PublishedRepository,
   PublishSigner,
@@ -44,7 +44,7 @@ export interface BuiltGeneration {
   suite: string;
   number: number;
   /** Publieur du format du dépôt. */
-  publisher: ChannelPublisher;
+  publisher: PublishedFormat;
   /** Clé active du dépôt, qui a signé la génération. */
   key: PublishedKey;
   /** Dossier de la génération, relatif à public/. */
