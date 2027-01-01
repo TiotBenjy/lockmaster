@@ -63,6 +63,28 @@ describe('CodeBlock et SecretOnce', () => {
     expect(find('[role="status"]').textContent).toBe('Copié');
   });
 
+  it.each([
+    ['202a', '202b', '202c', '202d', '202e'],
+    ['2066', '2067', '2068', '2069', '200e', '200f', '061c'],
+    ['200b', '200c', '200d', '2060', 'feff', '00ad', '3164', 'e0041'],
+    ['00a0', '2028', '2029', '0000', '001b', '000d', '009b'],
+  ])('rend visibles les caractères qui trompent le relecteur (%s...)', async (...codes) => {
+    for (const code of codes) {
+      const hidden = String.fromCodePoint(Number.parseInt(code, 16));
+      await show(<CodeBlock label="postinst" code={`rm${hidden} -rf`} />);
+      const marker = `[U+${code.toUpperCase().padStart(4, '0')}]`;
+      expect(find('pre').textContent).toBe(`rm${marker} -rf`);
+      expect(find('pre .hidden-character').textContent).toBe(marker);
+    }
+  });
+
+  it('laisse intacts lignes, tabulations, accents et autres écritures', async () => {
+    const code = 'if true; then\n\techo "\u00e9t\u00e9 \u65e5\u672c \u05d0"\nfi\n';
+    await show(<CodeBlock label="postinst" code={code} />);
+    expect(find('pre').textContent).toBe(code);
+    expect(document.querySelector('.hidden-character')).toBeNull();
+  });
+
   it("secret : lecture seule, avertissement, case exigée avant de quitter, secret jamais dans l'URL", async () => {
     await show(<SecretOnce label="Jeton d'API" value="lkm_exemple" doneHref={internalPath('/me')} />);
     const secret = find<HTMLInputElement>('input[readonly]');

@@ -845,6 +845,13 @@ main:focus {
   line-height: 1.6;
 }
 
+/* Code d'un caractère invisible ou bidirectionnel : une anomalie, signalée comme une alerte. */
+.hidden-character {
+  border-radius: var(--radius-1);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
 .code-block-body:focus-visible {
   outline-offset: -2px;
 }
