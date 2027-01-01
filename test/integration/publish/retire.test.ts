@@ -133,8 +133,14 @@ describe('retirePackage : changement d état', () => {
       { kind: PUBLISH_JOB_KIND, dedupe_key: `publish:${fx.repoName}:stable` },
       { kind: RETIRE_JOB_KIND, dedupe_key: `retire:${id}` },
     ]);
-    const decision = fx.db.prepare('SELECT verdict, source, rule_id FROM decision WHERE package_id = ?').get(id);
-    expect(decision).toEqual({ verdict: 'review', source: 'policy', rule_id: 'critical' });
+    // Décision qui a approuvé le paquet (fixture : politique allow), puis celle du retrait.
+    const decisions = fx.db.prepare(
+      'SELECT verdict, source, rule_id FROM decision WHERE package_id = ? ORDER BY rowid',
+    );
+    expect(decisions.all(id)).toEqual([
+      { verdict: 'allow', source: 'policy', rule_id: 'default' },
+      { verdict: 'review', source: 'policy', rule_id: 'critical' },
+    ]);
     expect(auditOf(id).map((entry) => entry.action)).toEqual(['pkg.state', 'pkg.retire']);
     expect(auditOf(id)[1]?.details).toEqual({
       cause: 'cve',
@@ -154,7 +160,9 @@ describe('retirePackage : changement d état', () => {
     const record = findPackageById(fx.db, id);
     expect(record?.state).toBe('rejected');
     expect(record?.rejection).toBe('malware');
-    expect(fx.db.prepare('SELECT count(*) AS n FROM decision WHERE package_id = ?').get(id)).toEqual({ n: 0 });
+    // Seule reste la décision qui a approuvé le paquet : le retrait pour malware n'en ajoute aucune.
+    const decisions = fx.db.prepare('SELECT verdict, source FROM decision WHERE package_id = ?');
+    expect(decisions.all(id)).toEqual([{ verdict: 'allow', source: 'policy' }]);
   });
 
   it('retire le paquet de chaque canal où il est publié', async () => {
@@ -209,7 +217,8 @@ describe('retirePackage : changement d état', () => {
 
     expect(again).toEqual({ status: 'already_retired', state: 'pending_review', channels: [], purged: 0 });
     expect(auditOf(id).filter((entry) => entry.action === 'pkg.retire')).toHaveLength(1);
-    expect(fx.db.prepare('SELECT count(*) AS n FROM decision WHERE package_id = ?').get(id)).toEqual({ n: 1 });
+    // Décision d'approbation de la fixture et décision du premier retrait, pas de nouvelle.
+    expect(fx.db.prepare('SELECT count(*) AS n FROM decision WHERE package_id = ?').get(id)).toEqual({ n: 2 });
   });
 
   it('un malware découvert sur un paquet déjà retiré pour CVE le rejette définitivement', async () => {

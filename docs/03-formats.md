@@ -167,7 +167,8 @@ vide, triées par (nom, version). Génération déterministe (même entrée -> m
 
 Champs : `Origin`, `Label` (= `repository.origin_label`, uniques par dépôt, `Label` inclut le canal ;
 ils servent à l'épinglage client, SEC-02/SEC-05), `Suite`, `Codename`, `Version`?, `Date` (RFC 2822 UTC),
-`Valid-Until` (Date + `valid_until_days`, défaut **7 j**, renouvelé par republication planifiée à mi-parcours),
+`Valid-Until` (Date + `valid_until_days`, défaut **7 j**, renouvelé par republication
+planifiée à mi-validité, `docs/06` §3),
 `Architectures`, `Components`, `Description`, `Acquire-By-Hash: yes`,
 `Signed-By: <empreinte>` (optionnel, non écrit : sans effet quand la source a son propre `Signed-By`),
 puis `SHA256:` et `SHA512:` (MD5Sum et SHA1 ne sont pas jugés sûrs par apt) listant

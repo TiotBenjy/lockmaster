@@ -29,7 +29,8 @@ export interface NewPackage {
   id: string;
   repoId: string;
   parsed: ParsedPackage;
-  state: PackageState;
+  /** Un paquet n'entre qu'en received : la suite passe par le pipeline (trigger package_insert_state, 0007). */
+  state: 'received';
   uploadedBy: string | null;
   now: number;
 }

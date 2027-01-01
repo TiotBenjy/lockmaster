@@ -1,32 +1,47 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startServer } from '#cli/commands/serve.js';
+import { type RunningServer, startServer } from '#cli/commands/serve.js';
 import { loadConfig } from '#config/load.js';
 import { databasePath, openDatabase } from '#db/connection.js';
+import { FakeMalwareScanner } from '#test/fakes/malware-scanner.js';
+import { FakeVulnScanner } from '#test/fakes/vuln-scanner.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { cli, freePort, installation } from '#test/helpers/cli.js';
 import { type InitReady, readyForInit } from '#test/helpers/init.js';
-import { createDebRepository, createUploadToken, grantUploader, waitFor } from '#test/helpers/upload-install.js';
+import {
+  createDebRepository,
+  createToken,
+  createUploadToken,
+  grantRole,
+  grantUploader,
+  packageState,
+  waitFor,
+} from '#test/helpers/upload-install.js';
 
-// Parcours de M3 dans `serve` : jeton créé par la CLI, upload par l'API, et, sous le drapeau de test
-// (paramètre de startServer, absent de la CLI et de la configuration), publication du premier canal par
-// la file de jobs sur la cible locale. Sans le drapeau, le paquet reste `received` et rien n'est publié.
+// Parcours de `serve` : jeton créé par la CLI, upload par l'API, pipeline de sécurité complet avec le faux
+// antivirus et le faux analyseur CVE (suites de conformité), file de revue pour un nom nouveau, décision d'un
+// second compte par l'API, puis publication du premier canal par la file de jobs sur la cible locale.
 
+const MIB = 1024 * 1024;
 let install: ReturnType<typeof installation>;
 let ready: InitReady;
 let token: string;
+let reviewerToken: string;
 const REPO = 'interne';
 
 beforeAll(async () => {
-  install = installation(await freePort());
+  // Sonde des limites de l'antivirus bornée à 2 Mio : le faux la passe sans lire la taille par défaut.
+  install = installation(await freePort(), `\n[scanners.clamav]\nmax_stream_bytes = ${2 * MIB}\n`);
   ready = await readyForInit(install);
   // Racine de la cible locale : créée par le paquet lockmaster-repo (ou le volume du conteneur repo).
   mkdirSync(join(install.root, 'repo'));
   expect((await cli(ready.initArgs)).code).toBe(0);
   await createDebRepository(install.config, REPO);
   grantUploader(install.dataDir);
+  grantRole(install.dataDir, 'relecteur', 'maintainer');
   token = await createUploadToken(install.config, REPO);
+  reviewerToken = await createToken(install.config, 'relecteur', [`review:decide:${REPO}`]);
 }, 120_000);
 
 afterAll(async () => {
@@ -43,37 +58,43 @@ async function upload(base: string, version: string): Promise<Response> {
   });
 }
 
-describe('serve : upload et publication', () => {
+describe('serve : pipeline de sécurité, revue et publication', () => {
   const config = () => loadConfig({ path: install.config, env: {} });
+  const base = () => `http://127.0.0.1:${config().http.listen.port}`;
   const inRelease = () => join(install.root, 'repo', 'public', 'apt', REPO, 'dists', 'stable', 'InRelease');
+  let running: RunningServer;
+  let packageId: string;
 
-  it('sans le drapeau de test, laisse le paquet en received et ne publie rien', async () => {
-    const running = await startServer(config());
-    try {
-      const response = await upload(`http://127.0.0.1:${config().http.listen.port}`, '0.9');
-      expect(response.status).toBe(202);
-      expect(await response.json()).toMatchObject({ state: 'received' });
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      expect(existsSync(inRelease())).toBe(false);
-    } finally {
-      await running.stop();
-    }
+  beforeAll(async () => {
+    const scanners = { malware: new FakeMalwareScanner(2 * MIB), vulns: new FakeVulnScanner() };
+    running = await startServer(config(), { scanners });
+  });
+  afterAll(async () => {
+    await running.stop();
   });
 
-  it('sous le drapeau de test, publie le paquet sur la cible locale par la file de jobs', async () => {
-    const running = await startServer(config(), { approveWithoutScanForTests: true });
-    try {
-      const response = await upload(`http://127.0.0.1:${config().http.listen.port}`, '1.0');
-      expect(response.status).toBe(202);
-      expect(await response.json()).toMatchObject({ state: 'approved' });
-      await waitFor(() => existsSync(inRelease()));
-      expect(readFileSync(inRelease(), 'utf8')).toContain('Suite: stable');
-      const pool = join(install.root, 'repo', 'public', 'apt', REPO, 'pool', 'main', 'a', 'acme-app');
-      expect(existsSync(join(pool, 'acme-app_1.0_amd64.deb'))).toBe(true);
-      expect(existsSync(join(pool, 'acme-app_0.9_amd64.deb'))).toBe(false);
-    } finally {
-      await running.stop();
-    }
+  it('analyse le paquet reçu et le met en revue (nom nouveau), sans rien publier', async () => {
+    const response = await upload(base(), '1.0');
+    expect(response.status).toBe(202);
+    const body = (await response.json()) as { id: string; state: string };
+    expect(body.state).toBe('received');
+    packageId = body.id;
+    await waitFor(() => packageState(install.dataDir, packageId) === 'pending_review');
+    expect(existsSync(inRelease())).toBe(false);
+  });
+
+  it('publie le paquet sur la cible locale par la file de jobs une fois approuvé par un relecteur', async () => {
+    const response = await fetch(`${base()}/api/v1/packages/${packageId}/decisions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${reviewerToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ verdict: 'allow', reason: 'nom nouveau vérifié : paquet interne attendu' }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toMatchObject({ state: 'approved', channel: 'stable' });
+    await waitFor(() => existsSync(inRelease()));
+    expect(readFileSync(inRelease(), 'utf8')).toContain('Suite: stable');
+    const pool = join(install.root, 'repo', 'public', 'apt', REPO, 'pool', 'main', 'a', 'acme-app');
+    expect(existsSync(join(pool, 'acme-app_1.0_amd64.deb'))).toBe(true);
   });
 });
 

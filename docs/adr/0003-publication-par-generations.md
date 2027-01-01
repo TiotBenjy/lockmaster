@@ -134,7 +134,8 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
   doivent être ceux du canal : la clé est commune aux canaux du dépôt. Corrompue, d'un autre canal, absente ou périmée,
   elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée. Intacte mais de signature non
   vérifiable (horloge reculée, certificat expiré), elle n'est ni renvoyée ni reconstruite : le job échoue et
-  est rejoué, car une génération signée à une date fausse irait aussi sur les cibles saines.
+  est rejoué, car une génération signée à une date fausse irait aussi sur les cibles saines. Intacte mais
+  refusée par une autre règle, durcie depuis sa construction, elle est reconstruite.
 - Les liens d'un canal ne dépendent que du dépôt (architectures) et du canal, jamais des paquets : une
   architecture sans paquet garde son index, vide. Les architectures sont fixées à la création du dépôt ;
   permettre d'en retirer une demandera de supprimer d'abord son lien.
@@ -165,6 +166,7 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
 ## Conséquences
 
 - La base est la seule vérité ; `lockmaster publish --all [--target T]` reconstruit et repousse tout,
-  y compris vers une nouvelle cible vide.
+  y compris vers une nouvelle cible vide. Une cible déjà servie dont `public/` ou `private/` manque n'est pas
+  une nouvelle cible : rien n'y est créé (`docs/08` §8).
 - Plus de reprepro/createrepo_c/apk-tools ; plus aucun service de fichiers dans l'application.
 - Seul `src/publish/` écrit vers les cibles et dans `data/staging/`.
