@@ -3,5 +3,5 @@ import type { ClientSetupRequest, RepositoryClientSetup } from '#repos/client-se
 // Service appelé par la route de configuration client (implémentation : src/modules/repos/client-setup.ts).
 
 export interface ClientSetupServices {
-  clientSetup(request: ClientSetupRequest): RepositoryClientSetup;
+  clientSetup(request: ClientSetupRequest): Promise<RepositoryClientSetup>;
 }

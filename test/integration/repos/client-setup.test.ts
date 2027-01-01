@@ -27,7 +27,7 @@ const codeError = (code: string) => expect.objectContaining({ code });
 describe('repositoryClientSetup', () => {
   it('prend par défaut la cible principale et le dernier canal promu', async () => {
     const created = await addRepository(db, signer, repositoryOf('deb', { name: 'defauts' }));
-    const setup = repositoryClientSetup({ db, endpoints: ENDPOINTS }, { repoName: 'defauts', client: 'apt' });
+    const setup = await repositoryClientSetup({ db, endpoints: ENDPOINTS }, { repoName: 'defauts', client: 'apt' });
     expect(setup).toMatchObject({ repo: 'defauts', target: 'principal', channel: 'stable', client: 'apt' });
     expect(setup.architectures).toEqual(['amd64', 'arm64']);
     expect(setup.key.fingerprint).toBe(created.fingerprint);
@@ -38,14 +38,14 @@ describe('repositoryClientSetup', () => {
   it('suit la cible et le canal demandés', async () => {
     await addRepository(db, signer, repositoryOf('rpm', { name: 'choix' }));
     const request = { repoName: 'choix', client: 'dnf', channel: 'testing', target: 'miroir' } as const;
-    const setup = repositoryClientSetup({ db, endpoints: ENDPOINTS }, request);
+    const setup = await repositoryClientSetup({ db, endpoints: ENDPOINTS }, request);
     expect(setup).toMatchObject({ target: 'miroir', channel: 'testing' });
     expect(setup.files.at(-1)?.content).toContain('baseurl=https://miroir.example.com/depots/rpm/choix/testing/');
   });
 
   it('nomme la clé apk d après sa création et son empreinte', async () => {
     const created = await addRepository(db, signer, repositoryOf('apk', { name: 'cle-apk' }));
-    const setup = repositoryClientSetup({ db, endpoints: ENDPOINTS }, { repoName: 'cle-apk', client: 'apk' });
+    const setup = await repositoryClientSetup({ db, endpoints: ENDPOINTS }, { repoName: 'cle-apk', client: 'apk' });
     const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
     const prefix = created.fingerprint.slice(0, 8);
     expect(setup.key.path).toBe(`/etc/apk/keys/lockmaster-cle-apk-${day}-${prefix}.rsa.pub`);
@@ -56,13 +56,21 @@ describe('repositoryClientSetup', () => {
     await addRepository(db, signer, repositoryOf('deb', { name: 'refus' }));
     const deps = { db, endpoints: ENDPOINTS };
     const apt = { repoName: 'refus', client: 'apt' } as const;
-    expect(() => repositoryClientSetup(deps, { ...apt, repoName: 'absent' })).toThrow(codeError('REPO_NOT_FOUND'));
-    expect(() => repositoryClientSetup(deps, { ...apt, client: 'dnf' })).toThrow(
+    await expect(repositoryClientSetup(deps, { ...apt, repoName: 'absent' })).rejects.toThrow(
+      codeError('REPO_NOT_FOUND'),
+    );
+    await expect(repositoryClientSetup(deps, { ...apt, client: 'dnf' })).rejects.toThrow(
       codeError('CLIENT_SETUP_CLIENT_MISMATCH'),
     );
-    expect(() => repositoryClientSetup(deps, { ...apt, channel: 'absent' })).toThrow(codeError('CHANNEL_NOT_FOUND'));
-    expect(() => repositoryClientSetup(deps, { ...apt, target: 'absente' })).toThrow(codeError('TARGET_NOT_FOUND'));
-    expect(() => repositoryClientSetup({ db, endpoints: [] }, apt)).toThrow(codeError('CLIENT_SETUP_NO_TARGET'));
+    await expect(repositoryClientSetup(deps, { ...apt, channel: 'absent' })).rejects.toThrow(
+      codeError('CHANNEL_NOT_FOUND'),
+    );
+    await expect(repositoryClientSetup(deps, { ...apt, target: 'absente' })).rejects.toThrow(
+      codeError('TARGET_NOT_FOUND'),
+    );
+    await expect(repositoryClientSetup({ db, endpoints: [] }, apt)).rejects.toThrow(
+      codeError('CLIENT_SETUP_NO_TARGET'),
+    );
   });
 
   it('refuse une clé absente ou non active', async () => {
@@ -70,8 +78,21 @@ describe('repositoryClientSetup', () => {
     const deps = { db, endpoints: ENDPOINTS };
     const request = { repoName: 'sans-cle', client: 'apt' } as const;
     db.prepare("UPDATE signing_key SET state = 'retired'").run();
-    expect(() => repositoryClientSetup(deps, request)).toThrow(codeError('CLIENT_SETUP_KEY_UNAVAILABLE'));
+    await expect(repositoryClientSetup(deps, request)).rejects.toThrow(codeError('CLIENT_SETUP_KEY_UNAVAILABLE'));
     db.prepare('UPDATE repository SET signing_key_id = NULL').run();
-    expect(() => repositoryClientSetup(deps, request)).toThrow(codeError('CLIENT_SETUP_KEY_UNAVAILABLE'));
+    await expect(repositoryClientSetup(deps, request)).rejects.toThrow(codeError('CLIENT_SETUP_KEY_UNAVAILABLE'));
+  });
+
+  it.each([
+    ['deb', 'apt'],
+    ['rpm', 'dnf'],
+    ['apk', 'apk'],
+  ] as const)("refuse une clé dont l'empreinte enregistrée ne correspond pas (%s)", async (format, client) => {
+    const name = `empreinte-${format}`;
+    const created = await addRepository(db, signer, repositoryOf(format, { name }));
+    const other = `${created.fingerprint.startsWith('0') ? '1' : '0'}${created.fingerprint.slice(1)}`;
+    db.prepare('UPDATE signing_key SET fingerprint = ?').run(other);
+    const setup = repositoryClientSetup({ db, endpoints: ENDPOINTS }, { repoName: name, client });
+    await expect(setup).rejects.toThrow(codeError('CLIENT_SETUP_KEY_UNAVAILABLE'));
   });
 });

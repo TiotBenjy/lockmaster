@@ -1,3 +1,5 @@
+import { apkKeyFingerprint } from '#crypto/apk-rsa.js';
+import { openPgpFingerprint } from '#crypto/openpgp.js';
 import { findRepository, listChannels, type RepositoryRecord } from '#db/repos/repositories.js';
 import { buildClientSetup, clientOfFormat } from '#domain/client-setup.js';
 import type { SetupKeySource } from '#domain/client-setup.types.js';
@@ -8,10 +10,26 @@ import type { ClientSetupDeps, ClientSetupRequest, RepositoryClientSetup } from 
 // sa clé publique active, choisit la cible, et laisse le domaine écrire les instructions. Lecture seule : aucun
 // secret n'est lu, les identifiants d'un dépôt privé restent des marqueurs.
 
-function activeKey(repository: RepositoryRecord): SetupKeySource {
+const keyUnavailable = (repository: RepositoryRecord, reason: string) =>
+  new LockmasterError('CLIENT_SETUP_KEY_UNAVAILABLE', `dépôt ${repository.name} : ${reason}`);
+
+async function computedFingerprint(repository: RepositoryRecord, publicKey: string): Promise<string> {
+  try {
+    if (repository.format === 'apk') return apkKeyFingerprint(publicKey);
+    return await openPgpFingerprint(publicKey);
+  } catch {
+    throw keyUnavailable(repository, 'clé publique illisible');
+  }
+}
+
+/** Clé active, dont l'empreinte affichée est bien celle de la clé rendue (SEC-03). */
+async function activeKey(repository: RepositoryRecord): Promise<SetupKeySource> {
   const key = repository.signingKey;
   if (key === null || key.state !== 'active') {
-    throw new LockmasterError('CLIENT_SETUP_KEY_UNAVAILABLE', `dépôt ${repository.name} : aucune clé active`);
+    throw keyUnavailable(repository, 'aucune clé active');
+  }
+  if ((await computedFingerprint(repository, key.publicKey)) !== key.fingerprint) {
+    throw keyUnavailable(repository, "l'empreinte enregistrée n'est pas celle de la clé publique");
   }
   return key;
 }
@@ -26,7 +44,10 @@ function chooseEndpoint(deps: ClientSetupDeps, target: string | undefined): Clie
   return requested;
 }
 
-export function repositoryClientSetup(deps: ClientSetupDeps, request: ClientSetupRequest): RepositoryClientSetup {
+export async function repositoryClientSetup(
+  deps: ClientSetupDeps,
+  request: ClientSetupRequest,
+): Promise<RepositoryClientSetup> {
   const repository = findRepository(deps.db, request.repoName);
   if (repository === undefined) throw new LockmasterError('REPO_NOT_FOUND', 'dépôt inconnu');
   if (clientOfFormat(repository.format) !== request.client) {
@@ -35,7 +56,7 @@ export function repositoryClientSetup(deps: ClientSetupDeps, request: ClientSetu
       `dépôt ${repository.name} au format ${repository.format} : client ${request.client} impossible`,
     );
   }
-  const key = activeKey(repository);
+  const key = await activeKey(repository);
   const endpoint = chooseEndpoint(deps, request.target);
   const channels = listChannels(deps.db, repository.id).map((channel) => channel.name);
   // Dernier canal de la chaîne de promotion : celui des paquets promus, pas celui qui reçoit les uploads.

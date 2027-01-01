@@ -36,7 +36,7 @@ export function registerClientSetupRoutes(app: FastifyInstance, services: Client
     const query = querySchema.safeParse(request.query);
     if (!params.success || !query.success) return sendError(reply, request, 400);
     try {
-      return services.clientSetup({ repoName: params.data.repo, ...query.data });
+      return await services.clientSetup({ repoName: params.data.repo, ...query.data });
     } catch (error) {
       if (!(error instanceof LockmasterError)) throw error;
       const status = CLIENT_SETUP_ERRORS[error.code];
