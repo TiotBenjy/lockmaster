@@ -233,6 +233,7 @@ describe('migration 0003 sur une base au schéma 2 remplie', () => {
         '0006_generation_files_sha256',
         '0007_package_insert_received',
         '0008_rematch',
+        '0009_access_request',
       ]);
       expect(old.pragma('integrity_check', { simple: true })).toBe('ok');
       expect(old.pragma('foreign_key_check')).toEqual([]);

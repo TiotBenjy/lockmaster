@@ -222,6 +222,21 @@ const DECLARED = {
   rematch_escalation: ['package_id', 'verdict', 'unaccepted', 'escalated_at'],
   rematch_failure: ['package_id', 'code', 'failed_at'],
   rematch_retirement: ['package_id', 'retired_at'],
+  access_request: [
+    'id',
+    'change',
+    'summary',
+    'state_digest',
+    'mode',
+    'requested_by',
+    'requested_at',
+    'apply_after',
+    'expires_at',
+    'state',
+    'decided_by',
+    'decided_at',
+    'reason',
+  ],
 } as const satisfies DeclaredColumns;
 
 /** Colonnes des types absentes de la liste : doit rester vide (vérifié par `pnpm check`). */

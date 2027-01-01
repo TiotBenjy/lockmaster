@@ -470,6 +470,23 @@ export interface NotificationChannelTable {
   enabled: Generated<Bit>;
 }
 
+/** Demande à 4 yeux sur les droits d'accès (SEC-18). */
+export interface AccessRequestTable {
+  id: string;
+  change: string;
+  summary: string;
+  state_digest: string;
+  mode: 'approval' | 'delay';
+  requested_by: string;
+  requested_at: number;
+  apply_after: number | null;
+  expires_at: number;
+  state: 'pending' | 'applied' | 'rejected' | 'cancelled' | 'expired' | 'stale';
+  decided_by: string | null;
+  decided_at: number | null;
+  reason: string | null;
+}
+
 export interface DownloadStatTable {
   day: number;
   repo_id: string;
@@ -526,4 +543,5 @@ export interface Database {
   rematch_escalation: RematchEscalationTable;
   rematch_failure: RematchFailureTable;
   rematch_retirement: RematchRetirementTable;
+  access_request: AccessRequestTable;
 }

@@ -114,6 +114,12 @@ describe("schéma de la base de l'application", () => {
     expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0008_rematch')));
   });
 
+  it('0009_access_request.sql est identique à son bloc de docs/05', () => {
+    const migration = APP_MIGRATIONS[8];
+    expect(migration?.name).toBe('access_request');
+    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### access_request')));
+  });
+
   it('une base neuve est intègre et sans référence pendante', () => {
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(db.pragma('foreign_key_check')).toEqual([]);
