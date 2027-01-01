@@ -1,0 +1,62 @@
+# Proxy inverse d'administration de Lockmaster en conteneur (service `proxy` de compose.yaml, ou
+# quadlet/lockmaster-proxy.container). Termine TLS et transmet à l'application l'adresse de chaque
+# client. Ce n'est pas le serveur de dépôt (deploy/nginx/).
+#
+# Modèle traité par l'entrée de l'image nginx-unprivileged : seule ${NGINX_LOCAL_RESOLVERS} (le DNS du
+# réseau de conteneurs) est remplacée. Certificat : /etc/nginx/tls/admin.crt et admin.key.
+#
+# L'adresse de ce proxy doit figurer, seule, dans http.trusted_proxies de lockmaster.toml (docs/08 §4).
+
+# L'application est résolue à nouveau toutes les 10 s : son adresse change quand son conteneur est recréé.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+
+upstream lockmaster_app {
+    zone lockmaster_app 64k;
+    server lockmaster:8080 resolve;
+}
+
+# Par adresse de client. En HTTP/2, chaque requête en cours compte pour une.
+limit_conn_zone $binary_remote_addr zone=per_client:10m;
+
+server {
+    listen 9443 ssl;
+    listen [::]:9443 ssl;
+    http2 on;
+    server_tokens off;
+
+    ssl_certificate     /etc/nginx/tls/admin.crt;
+    ssl_certificate_key /etc/nginx/tls/admin.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:admin_tls:5m;
+
+    limit_conn per_client 64;
+    limit_conn_status 429;
+
+    client_header_timeout 15s;
+    client_body_timeout   30s;
+    send_timeout          30s;
+    keepalive_timeout     30s;
+
+    # Au moins http.max_upload_bytes (2 Gio par défaut), plus l'enveloppe d'un envoi multipart.
+    client_max_body_size 2049m;
+
+    location / {
+        proxy_pass http://lockmaster_app;
+        proxy_http_version 1.1;
+        # En flux dans les deux sens : ni un paquet de 2 Gio ni un export ne passent par le disque du
+        # proxy, et la progression des tâches (SSE) arrive sans retard.
+        proxy_request_buffering off;
+        proxy_buffering         off;
+        # Aligné sur http.request_timeout (15 min).
+        proxy_send_timeout 15m;
+        proxy_read_timeout 15m;
+
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        # Fixés par ce proxy : ce que le client envoie dans ces en-têtes est écrasé ou retiré.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header Forwarded "";
+    }
+}
