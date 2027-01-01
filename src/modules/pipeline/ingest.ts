@@ -1,14 +1,13 @@
-import { artifactExists, findPackageByIdentity, insertPackage, listPackageVariants } from '#db/repos/packages.js';
+import { artifactExists, findPackageByIdentity, insertPackage } from '#db/repos/packages.js';
 import { findRepository, type RepositoryRecord } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
-import { nameAllowed } from '#domain/signing-key.js';
 import { FormatError } from '#formats/common/errors.js';
 import { PARSE_TIMEOUT_MS } from '#formats/common/limits.js';
-import { debPoolPath } from '#storage/paths.js';
 import type { BlobWriteOptions, StoredBlob } from '#storage/types.js';
 import type { IngestDeps, IngestInput, IngestResult } from './ingest.types.js';
+import { assertAccepted, assertNoPathCollision } from './reception-rules.js';
 import { enqueuePipeline } from './run.js';
 
 /** L'espace libre est revérifié pendant la réception à chaque fois que ce volume a été reçu. */
@@ -31,7 +30,7 @@ function packageInvalid(error: FormatError): LockmasterError {
 function repositoryFor(deps: IngestDeps, name: string): RepositoryRecord {
   const repo = findRepository(deps.db, name);
   if (repo === undefined) throw new LockmasterError('REPO_NOT_FOUND', 'dépôt inconnu');
-  // RPM et APK : M5.
+  // RPM et APK : leurs règles existent (format-rules/), l'upload s'ouvrira avec SEC-25 (M5).
   if (repo.format !== 'deb') throw new LockmasterError('PKG_FORMAT_UNSUPPORTED', 'format de dépôt non pris en charge');
   return repo;
 }
@@ -86,37 +85,6 @@ async function parseStored(
   }
 }
 
-/** Règles du dépôt : nom possédé (SEC-02), architecture publiée ou `all`. */
-function assertAccepted(repo: RepositoryRecord, parsed: ParsedPackage): void {
-  if (!nameAllowed(parsed.name, repo.allowedNames)) {
-    throw new LockmasterError('PKG_NAME_NOT_ALLOWED', 'nom de paquet non possédé par le dépôt');
-  }
-  const archAccepted = parsed.arch === 'all' || repo.archs.includes(parsed.arch);
-  if (!archAccepted) throw new LockmasterError('PKG_ARCH_NOT_ALLOWED', 'architecture non publiée par le dépôt');
-}
-
-function poolPathOf(repo: RepositoryRecord, name: string, version: string, arch: string, source: string): string {
-  const component = repo.components[0];
-  if (component === undefined) throw new LockmasterError('REPO_INVALID', 'dépôt sans composant');
-  return debPoolPath({ component, source, name, version, arch });
-}
-
-/**
- * L'epoch n'entre pas dans le nom de fichier Debian (docs/03 §2.2) : `1:1.0` et `1.0` d'un même nom
- * auraient le même chemin `pool/`. Refusé dès la réception plutôt qu'à la publication.
- */
-function assertNoPathCollision(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage): void {
-  const source = parsed.sourceName ?? parsed.name;
-  const path = poolPathOf(repo, parsed.name, parsed.version, parsed.arch, source);
-  for (const variant of listPackageVariants(deps.db, repo.id, parsed.name, parsed.arch)) {
-    const variantSource = variant.sourceName ?? parsed.name;
-    const samePath = poolPathOf(repo, parsed.name, variant.version, parsed.arch, variantSource) === path;
-    if (samePath && variant.artifact !== parsed.digests.sha256) {
-      throw new LockmasterError('PKG_PATH_COLLISION', 'une autre version publierait le même fichier');
-    }
-  }
-}
-
 function record(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage, input: IngestInput): IngestResult {
   const now = deps.clock.now().getTime();
   const identity = { repoId: repo.id, name: parsed.name, version: parsed.version, arch: parsed.arch };
@@ -131,7 +99,7 @@ function record(deps: IngestDeps, repo: RepositoryRecord, parsed: ParsedPackage,
       }
       return { packageId: existing.id, state: existing.state, created: false };
     }
-    assertNoPathCollision(deps, repo, parsed);
+    assertNoPathCollision(t, repo, parsed);
     const state = 'received';
     const packageId = deps.newId();
     insertPackage(t, { id: packageId, repoId: repo.id, parsed, state, uploadedBy: input.uploader.userId, now });

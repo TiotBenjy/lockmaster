@@ -8,14 +8,7 @@ import vitestConfig from '../../vitest.config.js';
 // Un contrôle qui vise un chemin disparu reste au vert sans rien vérifier (ADR-0019) : règles de couches,
 // motifs interdits, seuils de couverture, relecture obligatoire. Chaque chemin de src/ cité par un contrôle
 // désigne donc un fichier existant, ou un emplacement prévu et pas encore créé, listé ici.
-const PLANNED = [
-  'src/modules/notify/',
-  'src/modules/stats/',
-  'src/modules/upstream/',
-  'src/web/client/',
-  'src/web/contracts/',
-  'src/web/static/vendor',
-];
+const PLANNED = ['src/modules/notify/', 'src/modules/stats/', 'src/modules/upstream/'];
 
 const sourceFiles = readdirSync(join(REPO_ROOT, 'src'), { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())

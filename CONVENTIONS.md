@@ -80,8 +80,9 @@ esbuild dans `static/app.js`). Le signataire n'utilise que `openpgp`, `node:cryp
 `better-sqlite3`, `zod`, `pino`, `smol-toml` (lecture de `signer.toml`) et les parseurs de `src/formats/`. Dev : `typescript`, `@biomejs/biome`, `vitest`, `@vitest/coverage-v8`,
 `fast-check`, `tsx`, `esbuild`, `dependency-cruiser` (règles de couches), `happy-dom`
 (tests des composants Alpine), `@playwright/test` et `@axe-core/playwright` (parcours UI et
-accessibilité), `@phosphor-icons/core` (source des icônes, extraites au build). Décompression xz et bzip2 et lecture tar :
-sans bibliothèque, code maison dans `src/formats/common/` (ADR-0015).
+accessibilité), `@phosphor-icons/core` (source des icônes, extraites par `scripts/build-icons.mjs`),
+`htmx.org` (0BSD, source du fichier servi au navigateur, copié par `scripts/vendor-htmx.mjs`).
+Décompression xz et bzip2 et lecture tar : sans bibliothèque, code maison dans `src/formats/common/` (ADR-0015).
 
 ## Commandes
 

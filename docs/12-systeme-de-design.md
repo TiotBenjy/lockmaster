@@ -44,6 +44,8 @@ Définies une seule fois dans `src/web/static/app.css` sous forme de variables C
 littérale ailleurs** (ni dans les composants, ni dans d'autres règles CSS). Thème selon
 `prefers-color-scheme`, surchargeable par l'utilisateur (`/me` -> cookie non sensible
 `lockmaster_theme=light|dark|system`, rendu côté serveur dans `<html data-theme>` pour éviter le flash).
+Chaque jeton s'écrit `light-dark(clair, sombre)` et suit `color-scheme` : une seule liste pour les deux
+thèmes. Navigateurs requis : Chrome et Edge 123, Firefox 120, Safari 17.5.
 
 | Jeton | Clair | Sombre | Usage |
 |---|---|---|---|
@@ -51,7 +53,8 @@ littérale ailleurs** (ni dans les composants, ni dans d'autres règles CSS). Th
 | `--surface` | `#FFFFFF` | `#1B2336` | cartes, tableaux, formulaires |
 | `--surface-2` | `#F1F5F9` | `#272F42` | en-têtes de tableau, zones secondaires |
 | `--text` | `#0F172A` | `#F8FAFC` | texte principal |
-| `--text-muted` | `#475569` | `#94A3B8` (`#A3B1C6` sur `--surface-2`) | texte secondaire |
+| `--text-muted` | `#475569` | `#94A3B8` | texte secondaire |
+| `--text-muted-on-2` | `#475569` | `#A3B1C6` | texte secondaire posé sur `--surface-2` |
 | `--divider` | `#E2E8F0` | `#334155` | séparateurs décoratifs uniquement |
 | `--control-border` | `#64748B` | `#64748B` | bordures de champs et contrôles (>= 3:1) |
 | `--primary` / `--on-primary` | `#1D4ED8` / `#FFFFFF` | `#60A5FA` / `#0F172A` | action principale, navigation active, liens du texte courant |
@@ -180,10 +183,10 @@ Tous dans `src/web/components/`, un fichier par composant, propriétés typées 
 | `Flash`, notifications | `aria-live="polite"`, ne volent pas le focus ; succès effacé après 5 s (pause au survol/focus) ; **erreurs persistantes** jusqu'à fermeture, `role="alert"`, avec cause + action de reprise |
 | `Tabs` | motif ARIA « tabs » (flèches, `Home`/`End`), onglet actif dans l'URL (`tabs`) |
 | `Menu`, divulgation | bouton avec `aria-expanded` / `aria-controls`, fermeture par `Échap` et clic extérieur |
-| `CodeBlock` | snippets client (apt/dnf/apk) en `<pre><code>`, bouton « Copier » (`copyButton`) avec retour « Copié » annoncé |
-| `SecretOnce` | secret affiché une seule fois (jeton d'API, identifiant client) : champ en lecture seule, « Copier », case « J'ai enregistré ce secret » requise pour fermer, avertissement explicite |
+| `CodeBlock` | snippets client (apt/dnf/apk) en `<pre><code>`, bouton « Copier » (`copyButton`) avec retour « Copié » annoncé ; un caractère invisible ou bidirectionnel est remplacé par son code (`[U+202E]`, `VisibleText`), y compris dans la copie ; ordre logique imposé, même avec des lettres hébraïques ou arabes |
+| `SecretOnce` | secret affiché une seule fois (jeton d'API, identifiant client) : champ en lecture seule, « Copier », case « J'ai enregistré ce secret » requise pour quitter la page (`required` natif), avertissement explicite |
 | `JobProgress` | SSE ; `role="progressbar"` avec `aria-valuenow` et texte (« 42 / 120 paquets analysés ») ; erreur avec bouton « Réessayer » |
-| `Time` | `<time datetime>` ; date absolue (« 25 oct. 2026, 14:03 ») avec relatif en infobulle, `Intl` `fr-FR` |
+| `Time` | `<time datetime>` ; date absolue (« 25 oct. 2026, 14:03 ») avec relatif en infobulle, `Intl` `fr-FR` ; sur une seule ligne ; « Date inconnue » si la valeur est illisible |
 | `Skeleton` | uniquement pour un chargement > 1 s ; espace réservé à la taille finale (pas de saut de mise en page) |
 | `EmptyState` | phrase d'explication + action utile (« Aucun paquet. Configurer la CI » -> `/repos/:repo/setup`) |
 
@@ -195,8 +198,9 @@ tronqué à 64 KiB avec mention « tronqué » (ADR-0004, invariant 10).
 - Une seule famille : **Phosphor**, graisse `regular` (MIT), recommandée par le skill. Pas d'emoji
   comme icône, pas d'icône raster.
 - Les SVG d'une **liste blanche** (`src/web/icons/list.ts`) sont extraits du paquet de développement
-  `@phosphor-icons/core` par `scripts/build-icons.mjs` en composants TSX (`src/web/icons/generated.tsx`,
-  commité, régénéré et comparé en CI) : SVG en ligne, aucun sprite externe, aucune requête.
+  `@phosphor-icons/core` par `scripts/build-icons.mjs` en tracés (`src/web/icons/generated.ts`,
+  commité, régénéré et comparé en CI), affichés par le composant `Icon` : SVG en ligne, aucun sprite
+  externe, aucune requête.
 - Tailles en jetons : 16 px (dans le texte, tableaux), 20 px (boutons), 24 px (navigation) ;
   `currentColor`, alignées sur la ligne de base.
 - Sémantique selon l'usage : décorative à côté d'un libellé -> `aria-hidden="true"` ; seule et
