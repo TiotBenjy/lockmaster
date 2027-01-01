@@ -12,10 +12,14 @@ const COST_LABELS: Readonly<Record<IndexCostKind, string>> = {
   'rpm-index-bytes': "octets d'index (primary et filelists), que dnf relit",
 };
 
+/** Comparé à une limite, NaN rend toujours faux et un nombre négatif fait de la place : les deux laisseraient passer. */
+function assertCount(value: number | undefined, subject: string): number {
+  if (value !== undefined && Number.isSafeInteger(value) && value >= 0) return value;
+  throw new LockmasterError('INDEX_COST_UNKNOWN', `${subject} inconnu ou invalide`);
+}
+
 function costOf(candidate: IndexCandidate, budget: IndexBudget): number {
-  const cost = candidate.costs[budget.kind];
-  if (cost !== undefined) return cost;
-  throw new LockmasterError('INDEX_COST_UNKNOWN', `coût ${budget.kind} du paquet ${candidate.packageId} inconnu`);
+  return assertCount(candidate.costs[budget.kind], `coût ${budget.kind} du paquet ${candidate.packageId}`);
 }
 
 /** Index du dépôt qui listeraient le candidat : le sien, ou tous pour un paquet sans architecture. */
@@ -36,7 +40,8 @@ export function findBudgetOverrun(
     if (cost === 0) continue;
     for (const arch of indexesListing(candidate, channel)) {
       const packageArchs = [arch, anyArch];
-      const used = usage.usage({ channelId: channel.id, packageArchs, budget, candidate });
+      const total = usage.usage({ channelId: channel.id, packageArchs, budget, candidate });
+      const used = assertCount(total, `total ${budget.kind} du canal ${channel.name} pour ${arch}`);
       if (used + cost > budget.limit) return { budget, channel: channel.name, arch, used, cost };
     }
   }

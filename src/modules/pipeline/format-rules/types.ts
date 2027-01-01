@@ -91,8 +91,8 @@ export interface FormatRules {
   readonly indexBudgets: readonly IndexBudget[];
 
   /**
-   * Ce que le paquet ajoute à l'index de chaque architecture qui le liste. Lève INDEX_COST_UNKNOWN si l'inventaire ne
-   * permet pas de le dire.
+   * Ce que le paquet ajoute à l'index de chaque architecture qui le liste. Lève INDEX_COST_UNKNOWN si le
+   * paquet lu ou son inventaire ne permet pas de le dire.
    */
   indexCosts(parsed: ParsedPackage, inventory: ContentInventory, signal?: AbortSignal): Promise<IndexCosts>;
 

@@ -118,10 +118,11 @@ const assertSignable: SignableCheck = (repo, { name, version, arch, index }) => 
 const INDEX_BUDGETS: readonly IndexBudget[] = [{ kind: 'rpm-index-bytes', limit: 512 * 1024 * 1024, counting: 'sum' }];
 
 async function indexCosts(
-  { name, version, arch, control, index, files = [], digests, size }: ParsedPackage,
+  { name, version, arch, control, index, files, digests, size }: ParsedPackage,
   _inventory: ContentInventory,
   signal?: AbortSignal,
 ): Promise<IndexCosts> {
+  if (files === undefined) throw new LockmasterError('INDEX_COST_UNKNOWN', 'paquet RPM sans sa liste de fichiers');
   // Chemin d'au moins la longueur de celui qui sera publié : le dossier y porte le début de l'empreinte.
   const href = `Packages/${digests.sha256}/${name}-${version.replace(EPOCH_PREFIX, '')}.${arch}.rpm`;
   const entry = { control, index: requireIndex(index), files, digests, size, href };

@@ -56,6 +56,13 @@ describe('coûts d un paquet des autres formats', () => {
     expect((await rpm.indexCosts(parsed, PLAIN_CONTENT))['rpm-index-bytes']).toBeGreaterThan(500);
   });
 
+  it('refuse un paquet rpm lu sans sa liste de fichiers', async () => {
+    const { files: _files, ...parsed } = await rpmPackage();
+    await expect(rpm.indexCosts(parsed, PLAIN_CONTENT)).rejects.toThrow(
+      expect.objectContaining({ code: 'INDEX_COST_UNKNOWN' }),
+    );
+  });
+
   it('n en a aucun en deb', async () => {
     expect(await deb.indexCosts(await rpmPackage(), PLAIN_CONTENT)).toEqual({});
   });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IndexCosts } from '#domain/index-budget.types.js';
 import { assertWithinBudgets, findBudgetOverrun } from '#pipeline/index-budget.js';
-import type { IndexCandidate, TargetChannel } from '#pipeline/index-budget.types.js';
+import type { ChannelIndexUsage, IndexCandidate, TargetChannel } from '#pipeline/index-budget.types.js';
 import { describeChannelIndexUsageContract } from '#test/contracts/channel-index-usage.contract.js';
 import { FakeChannelIndexUsage } from '#test/fakes/channel-index-usage.js';
 
@@ -94,6 +94,21 @@ describe('refus', () => {
   it('refuse un candidat dont un coût manque, plutôt que de le tenir pour nul', () => {
     const incomplete = pkg('acme-x', { 'apk-resolution': 0 });
     expect(() => findBudgetOverrun(new FakeChannelIndexUsage(), APK, incomplete)).toThrow(
+      expect.objectContaining({ code: 'INDEX_COST_UNKNOWN' }),
+    );
+  });
+
+  it.each([Number.NaN, -1, 0.5, Number.POSITIVE_INFINITY, 2 ** 53])('refuse un coût de %d', (cost) => {
+    const invalid = apk('acme-x', { 'apk-resolution': cost });
+    expect(() => findBudgetOverrun(new FakeChannelIndexUsage(), APK, invalid)).toThrow(
+      expect.objectContaining({ code: 'INDEX_COST_UNKNOWN' }),
+    );
+  });
+
+  // Comparé à une limite, NaN rend toujours faux : tout passerait.
+  it.each([Number.NaN, -1, 0.5, 2 ** 53])('refuse un total de %d pour le canal', (total) => {
+    const usage: ChannelIndexUsage = { usage: () => total };
+    expect(() => findBudgetOverrun(usage, APK, directoryless('acme-x'))).toThrow(
       expect.objectContaining({ code: 'INDEX_COST_UNKNOWN' }),
     );
   });
