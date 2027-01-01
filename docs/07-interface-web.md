@@ -48,7 +48,12 @@ liste de contrôle avant livraison : `docs/12` §12.
 `Layout`, `Nav`, `Table` (tri/pagination), `Pager`, `Badge` (état/sévérité), `FindingList`,
 `DecisionForm`, `ConfirmDialog` (fragment), `Flash`, `JobProgress` (SSE via extension htmx sse
 vendorisée), `CodeBlock` (snippets copiables), `SecretOnce`, `Time`, `EmptyState`, `Skeleton`,
-`SeverityBadge`, `StateBadge`, `IconButton`. Spécification de chacun : `docs/12` §6.
+`SeverityBadge`, `StateBadge`, `IconButton`, `Button`, `Icon`, `Field`, `Form`, `ErrorSummary`,
+`CopyAction`, `ThemeToggle`. Spécification de chacun : `docs/12` §6. Restent à écrire avec les pages qui
+s'en servent : `FindingList`, `DecisionForm`, `JobProgress`, `Tabs`, `Menu`.
+
+Le HTML sort par `renderDocument` (page) ou `renderFragment` (échange htmx) de `src/web/render.ts`.
+`Nav` reçoit les permissions du compte en propriété et ne montre que les entrées utiles.
 
 ## Réactivité locale (Alpine.js build CSP, ADR-0011)
 
@@ -65,12 +70,34 @@ Répartition : **htmx** pour tout ce qui lit ou modifie l'état serveur (fragmen
 | `formValidation` | tous les formulaires | validation à la sortie du champ, récapitulatif d'erreurs focalisé |
 | `confirmDialog` | actions destructrices | `<dialog>` modal, focus piégé et restitué, saisie de confirmation |
 | `copyButton` | `CodeBlock`, empreintes, `requestId` | copie dans le presse-papiers, retour « Copié » annoncé |
-| `secretOnce` | jetons, identifiants clients | impose la case « J'ai enregistré ce secret » avant fermeture |
 | `themeToggle` | `/me`, en-tête | clair/sombre/système (cookie `lockmaster_theme`, non sensible) |
 | `flashQueue` | `Layout` | file de notifications, pause au survol/focus, erreurs persistantes |
 | `relativeTime` | `Time` | met à jour « il y a 3 min » sans requête |
 
+`SecretOnce` n'a pas de composant Alpine : la case « J'ai enregistré ce secret » est un champ `required`,
+donc exigée par le navigateur même sans JavaScript. Écrits à ce jour : `navDisclosure`, `formValidation`,
+`confirmDialog`, `copyButton`, `themeToggle`, `flashQueue` ; les autres viennent avec leur page.
+
 Chaque composant est une fabrique typée testée en unitaire (vitest, happy-dom si besoin) **avant**
 d'être écrite (TDD), puis couverte par un parcours Playwright quand elle intervient dans un flux
 critique. Le TSX ne référence que des noms (`x-data="bulkSelect"`, `x-on:click="toggleAll"`) ; la
-liste des noms valides est un type (`AlpineComponentName`).
+liste des noms valides est un type (`AlpineComponentName`, `src/web/contracts/alpine.types.ts`) : un
+`x-data` inconnu ne compile pas.
+
+## Fichiers du navigateur
+
+| Fichier servi | Origine |
+|---|---|
+| `static/app.css`, `static/fonts/` | écrits à la main, polices du kit |
+| `static/app.js` | `src/web/client/main.ts` (Alpine build CSP et nos composants) compilé par esbuild, ignoré par git. `pnpm build` le produit dans `dist/static/`, sans carte de source. `pnpm dev` le produit au démarrage avec sa carte ; après une modification de `src/web/client/`, relancer `node scripts/build-client.mjs` |
+| `static/vendor/htmx.min.js` | copie non modifiée du paquet de développement `htmx.org` par `node scripts/vendor-htmx.mjs`, avec sa licence ; un test la compare au paquet |
+
+Les licences de htmx et de Phosphor, copiés dans le livrable sans être des dépendances de production, sont
+ajoutées à `THIRD-PARTY-LICENSES.txt` par `scripts/build.mjs`.
+
+**htmx et l'évaluation de code.** `app.js` ne contient ni `eval` ni `new Function`. htmx 2 en contient : les
+filtres entre crochets de `hx-trigger`, `hx-on`, `hx-vars` et les valeurs `js:` de `hx-vals` et `hx-headers`
+évaluent une chaîne. Tous passent par le réglage `allowEval`, que `Layout` met à `false` dans la balise
+`<meta name="htmx-config">` (`src/web/htmx-config.ts`) : ces fonctions sont donc inutilisables ici, et la CSP
+sans `unsafe-eval` les bloquerait de toute façon. Le fichier vendorisé n'est pas modifié pour autant.
+Contrôles : `test/security/SEC-12-*`.

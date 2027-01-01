@@ -184,7 +184,7 @@ Tous dans `src/web/components/`, un fichier par composant, propriétés typées 
 | `Tabs` | motif ARIA « tabs » (flèches, `Home`/`End`), onglet actif dans l'URL (`tabs`) |
 | `Menu`, divulgation | bouton avec `aria-expanded` / `aria-controls`, fermeture par `Échap` et clic extérieur |
 | `CodeBlock` | snippets client (apt/dnf/apk) en `<pre><code>`, bouton « Copier » (`copyButton`) avec retour « Copié » annoncé |
-| `SecretOnce` | secret affiché une seule fois (jeton d'API, identifiant client) : champ en lecture seule, « Copier », case « J'ai enregistré ce secret » requise pour fermer, avertissement explicite |
+| `SecretOnce` | secret affiché une seule fois (jeton d'API, identifiant client) : champ en lecture seule, « Copier », case « J'ai enregistré ce secret » requise pour quitter la page (`required` natif), avertissement explicite |
 | `JobProgress` | SSE ; `role="progressbar"` avec `aria-valuenow` et texte (« 42 / 120 paquets analysés ») ; erreur avec bouton « Réessayer » |
 | `Time` | `<time datetime>` ; date absolue (« 25 oct. 2026, 14:03 ») avec relatif en infobulle, `Intl` `fr-FR` |
 | `Skeleton` | uniquement pour un chargement > 1 s ; espace réservé à la taille finale (pas de saut de mise en page) |
@@ -198,8 +198,9 @@ tronqué à 64 KiB avec mention « tronqué » (ADR-0004, invariant 10).
 - Une seule famille : **Phosphor**, graisse `regular` (MIT), recommandée par le skill. Pas d'emoji
   comme icône, pas d'icône raster.
 - Les SVG d'une **liste blanche** (`src/web/icons/list.ts`) sont extraits du paquet de développement
-  `@phosphor-icons/core` par `scripts/build-icons.mjs` en composants TSX (`src/web/icons/generated.tsx`,
-  commité, régénéré et comparé en CI) : SVG en ligne, aucun sprite externe, aucune requête.
+  `@phosphor-icons/core` par `scripts/build-icons.mjs` en tracés (`src/web/icons/generated.ts`,
+  commité, régénéré et comparé en CI), affichés par le composant `Icon` : SVG en ligne, aucun sprite
+  externe, aucune requête.
 - Tailles en jetons : 16 px (dans le texte, tableaux), 20 px (boutons), 24 px (navigation) ;
   `currentColor`, alignées sur la ligne de base.
 - Sémantique selon l'usage : décorative à côté d'un libellé -> `aria-hidden="true"` ; seule et
