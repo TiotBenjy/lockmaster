@@ -146,6 +146,16 @@ describe('rafraîchissement du catalogue KEV', () => {
   });
 });
 
+describe('constats sans CVE', () => {
+  it('KEV et EPSS restent inconnus (null) sur un avis sans CVE, même flux frais (docs/04 §2.4)', async () => {
+    await refreshKev(deps);
+    await refreshEpss(deps);
+    const ids = ['TEMP-0000000-ABCDEF', 'ALAS-2026-1234', 'FEDORA-2026-0123456789'];
+    const enrichment = enrichVulnerabilities(db, ids, clock.now().getTime());
+    for (const id of ids) expect(enrichment.get(id)).toEqual({ inKev: null, epss: null, epssPercentile: null });
+  });
+});
+
 describe('âge des flux', () => {
   it('un flux non relu depuis plus de FEED_MAX_AGE_MS redevient inconnu (null), KEV comme EPSS', async () => {
     expect(FEED_MAX_AGE_MS).toBe(7 * 86_400_000);

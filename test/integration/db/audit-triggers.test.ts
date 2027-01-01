@@ -269,7 +269,7 @@ describe('migration 0002 sur une base au schéma 1 remplie', () => {
       old
         .prepare("INSERT INTO audit_checkpoint (seq, hash, signature, at) VALUES (1, ?, 'ancienne', 0)")
         .run(first.hash);
-      expect(migrateDatabase(old, NOW)).toEqual(['0002_audit_chain', '0003_package_state']);
+      expect(migrateDatabase(old, NOW)).toEqual(['0002_audit_chain', '0003_package_state', '0004_finding_kev_unknown']);
       expect(old.pragma('integrity_check', { simple: true })).toBe('ok');
       expect(old.pragma('foreign_key_check')).toEqual([]);
       expect(old.prepare('SELECT seq, key_id FROM audit_checkpoint').all()).toEqual([{ seq: 1, key_id: null }]);

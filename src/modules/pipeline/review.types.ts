@@ -3,7 +3,8 @@ import type { Db } from '#db/connection.js';
 import type { PackageState } from '#db/repos/packages.types.js';
 import type { FindingRow } from '#db/repos/review.types.js';
 import type { IdGenerator } from '#domain/id.js';
-import type { Severity, TriggeredRule } from '#domain/policy.types.js';
+import type { Severity } from '#domain/policy.types.js';
+import type { ReviewRule } from './policy-summary.types.js';
 import type { WaiverActor } from './waivers.types.js';
 
 // Types de la file de revue et des décisions humaines (docs/04 §4). Le code est dans review.ts.
@@ -35,8 +36,8 @@ export interface ReviewItem {
   /** Sévérité la plus haute des constats, null sans constat. */
   maxSeverity: Severity | null;
   findings: FindingRow[];
-  /** Règles déclenchées par la dernière évaluation de la politique. */
-  rules: TriggeredRule[];
+  /** Règles déclenchées par la dernière évaluation de la politique ; null si son résumé est absent ou illisible. */
+  rules: ReviewRule[] | null;
   /** Scripts mainteneur inventoriés à la validation ; null si l'inventaire n'est pas disponible. */
   maintainerScripts: string[] | null;
 }

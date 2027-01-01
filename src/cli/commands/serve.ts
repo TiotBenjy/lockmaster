@@ -99,14 +99,16 @@ export async function startServer(config: Config, options: ServeServiceOptions =
   monitor.start();
   try {
     const app = await buildServer(deps, {
-      readinessChecks: [() => monitor.healthy(), () => ping(db)],
+      readinessChecks: [() => monitor.healthy(), () => ping(db), () => services.scanners.clamavReady()],
       access: services.access,
       register: (instance) => registerApiRoutes(instance, services.api),
     });
     await listen(app, config.http.listen);
     deps.logger.info({ event: 'server.listening', ...config.http.listen }, 'lockmaster listening');
     checkpoints.start();
+    services.scanners.start();
     services.jobs.start();
+    services.pipelineJobs.start();
     services.grypeJobs?.start();
     services.startTargetChecks();
     services.startFeedsRefresh();
@@ -124,7 +126,9 @@ export async function startServer(config: Config, options: ServeServiceOptions =
         services.stopTargetChecks();
         services.stopFeedsRefresh();
         services.stopReviewSlaChecks();
+        await services.scanners.stop();
         await services.jobs.stop();
+        await services.pipelineJobs.stop();
         await services.grypeJobs?.stop();
         await services.closeAnalyzer();
         await checkpoints.stop();
@@ -134,7 +138,9 @@ export async function startServer(config: Config, options: ServeServiceOptions =
     };
   } catch (error) {
     stopping.abort();
+    await services.scanners.stop();
     await services.jobs.stop();
+    await services.pipelineJobs.stop();
     await services.grypeJobs?.stop();
     await services.closeAnalyzer();
     await checkpoints.stop();

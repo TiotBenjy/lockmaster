@@ -1,2 +1,6 @@
+# Socket de clamd : tmpfs au compte clamav (uid 100, gid 101) de l'image, partagé avec l'application seule.
 [Volume]
 VolumeName=clamav-sock
+Type=tmpfs
+Device=tmpfs
+Options=uid=100,gid=101,mode=0755
