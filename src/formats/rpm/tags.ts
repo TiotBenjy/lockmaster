@@ -23,8 +23,12 @@ export const REGION = { IMAGE: 61, SIGNATURES: 62, IMMUTABLE: 63, I18NTABLE: 100
 export const SIG = {
   SIZE: 1000,
   MD5: 1004,
+  RSA: 268,
   SHA1: 269,
   LONGSIZE: 270,
+  /** Taille du payload décompressé, sur 64 bits puis sur 32 (lus dans des paquets de rpmbuild 4.16 et 4.19). */
+  LONGARCHIVESIZE: 271,
+  PAYLOADSIZE: 1007,
   SHA256: 273,
 } as const;
 

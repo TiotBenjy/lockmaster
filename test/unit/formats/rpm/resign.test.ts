@@ -1,0 +1,198 @@
+import { createHash } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { rpmFormat } from '#formats/rpm/format.js';
+import { readRpmLayout } from '#formats/rpm/layout.js';
+import { inspectRpm, replaceRpmSignature, verifyResignedRpm } from '#formats/rpm/resign.js';
+import type { InspectedRpm } from '#formats/rpm/resign.types.js';
+import { writeSignatureHeader } from '#formats/rpm/signature-header.js';
+import { buildRpm, type RpmSpec, rpmPayload, TYPE } from '#test/fixtures/builders/rpm.js';
+
+// Re-signature d'un RPM (docs/03 §3.4, SEC-25). La signature est ici un paquet OpenPGP de forme valide, sans
+// valeur : rpm et le vrai signataire sont couverts par test/e2e/publish/resign-rpm.test.ts.
+
+const options = { limits: DEFAULT_LIMITS };
+
+/** Paquet de signature v4, binaire, RSA, SHA-512 : en-tête à longueur sur deux octets puis corps factice. */
+function signaturePacket(body = Buffer.from([4, 0, 1, 10, ...Array.from({ length: 300 }, (_, i) => i % 256)])): Buffer {
+  return Buffer.concat([Buffer.from([0x89, body.length >> 8, body.length & 0xff]), body]);
+}
+
+/** Paquet d'origine portant toutes les signatures qu'un RPM peut avoir (format_v4.md, format_v6.md de rpm). */
+const OLD_SIGNATURES = [
+  { tag: 267, type: TYPE.BIN, value: Buffer.from('ANCIENNE-DSA') },
+  { tag: 268, type: TYPE.BIN, value: Buffer.from('ANCIENNE-RSA') },
+  { tag: 274, type: TYPE.STRING_ARRAY, value: ['ANCIENNE-IMA'] },
+  { tag: 275, type: TYPE.INT32, value: 113 },
+  { tag: 276, type: TYPE.STRING_ARRAY, value: ['ANCIENNE-VERITY'] },
+  { tag: 277, type: TYPE.INT32, value: 1 },
+  { tag: 278, type: TYPE.STRING_ARRAY, value: ['ANCIENNE-OPENPGP'] },
+  { tag: 1002, type: TYPE.BIN, value: Buffer.from('ANCIENNE-PGP') },
+  { tag: 1005, type: TYPE.BIN, value: Buffer.from('ANCIENNE-GPG') },
+  { tag: 1008, type: TYPE.BIN, value: Buffer.from('ANCIENNE-RESERVE') },
+];
+
+async function resign(spec: RpmSpec = { signatureTags: OLD_SIGNATURES }) {
+  const original = buildRpm(spec);
+  const inspected = await inspectRpm(new BufferSource(original), options);
+  const signature = signaturePacket();
+  const { head, copyFrom, size } = replaceRpmSignature(inspected, signature);
+  const resigned = Buffer.concat([head, original.subarray(copyFrom)]);
+  return { original, inspected, signature, resigned, size };
+}
+
+const verify = ({ original, resigned, inspected, signature }: Awaited<ReturnType<typeof resign>>) =>
+  verifyResignedRpm(
+    { original: new BufferSource(original), resigned: new BufferSource(resigned) },
+    inspected,
+    signature,
+    options,
+  );
+
+async function codeOf(action: () => unknown): Promise<string> {
+  try {
+    await action();
+    return 'aucune erreur';
+  } catch (error) {
+    return (error as { code?: string }).code ?? String(error);
+  }
+}
+
+describe('re-signature d un RPM', () => {
+  it('reprend l en-tête principal et le payload, et retire toutes les anciennes signatures', async () => {
+    const { original, resigned, signature, size } = await resign();
+    const before = await readRpmLayout(new BufferSource(original), options);
+    const after = await readRpmLayout(new BufferSource(resigned), options);
+    expect(resigned.length).toBe(size);
+    expect(Buffer.from(resigned.subarray(after.headerStart)).equals(original.subarray(before.headerStart))).toBe(true);
+    expect(resigned.includes('ANCIENNE')).toBe(false);
+    expect(resigned.includes(signature)).toBe(true);
+    for (const { tag } of OLD_SIGNATURES) expect([tag, after.signature.has(tag)]).toEqual([tag, tag === 268]);
+  });
+
+  it('écrit les empreintes et les tailles attendues par rpm', async () => {
+    const { resigned } = await resign();
+    const { signature, headerStart, header } = await readRpmLayout(new BufferSource(resigned), options);
+    const hash = (algorithm: string, data: Uint8Array) => createHash(algorithm).update(data).digest('hex');
+    expect(signature.string(269)).toBe(hash('sha1', header.bytes));
+    expect(signature.string(273)).toBe(hash('sha256', header.bytes));
+    expect(signature.uint32(1000)).toEqual([resigned.length - headerStart]);
+    expect(signature.uint32(1007)).toEqual([rpmPayload().plain.length]);
+    expect(resigned.includes(Buffer.from(hash('md5', resigned.subarray(headerStart)), 'hex'))).toBe(true);
+    expect(headerStart % 8).toBe(0);
+  });
+
+  it('réécrit le lead, que rien ne signe', async () => {
+    const original = buildRpm();
+    original.set(Buffer.from('OCTETS-CACHES'), 80);
+    original.set(Buffer.from('FAUX-NOM'), 10);
+    const inspected = await inspectRpm(new BufferSource(original), options);
+    const lead = Buffer.from(replaceRpmSignature(inspected, signaturePacket()).head.subarray(0, 96));
+    expect(lead.toString('latin1', 10, 76).replace(/\0+$/, '')).toBe('hello-2.10-3.el9');
+    expect(lead.subarray(0, 10).toString('hex')).toBe('edabeedb030000000000');
+    expect(lead.subarray(76).toString('hex')).toBe(`00010005${'00'.repeat(16)}`);
+  });
+
+  it('un nom de paquet long est coupé à 65 octets dans le lead, terminé par un octet nul', async () => {
+    const inspected = await inspectRpm(new BufferSource(buildRpm({ name: 'x'.repeat(100) })), options);
+    const { head } = replaceRpmSignature(inspected, signaturePacket());
+    expect(Buffer.from(head.subarray(10, 76)).toString('latin1')).toBe(`${'x'.repeat(65)}\0`);
+  });
+
+  it('est déterministe et stable : re-signer le paquet re-signé rend les mêmes octets', async () => {
+    const { resigned, signature } = await resign();
+    const again = replaceRpmSignature(await inspectRpm(new BufferSource(resigned), options), signature);
+    expect(Buffer.concat([again.head, resigned.subarray(again.copyFrom)]).equals(resigned)).toBe(true);
+    expect((await rpmFormat.parse(new BufferSource(resigned), options)).name).toBe('hello');
+  });
+
+  it('tailles sur 64 bits, toutes les deux, dès que l une dépasse 32 bits', async () => {
+    const facts = { headerSha1: 'a'.repeat(40), headerSha256: 'b'.repeat(64), md5: 'c'.repeat(32) };
+    const tags = (bytes: Buffer) =>
+      Array.from({ length: bytes.readUInt32BE(8) }, (_, index) => bytes.readUInt32BE(16 + 16 * index));
+    const small = writeSignatureHeader({ ...facts, size: 10, payloadSize: 20 }, signaturePacket());
+    expect(tags(small)).toEqual([62, 268, 269, 273, 1000, 1004, 1007]);
+    const large = writeSignatureHeader({ ...facts, size: 10, payloadSize: 2 ** 32 }, signaturePacket());
+    expect(tags(large)).toEqual([62, 268, 269, 270, 271, 273, 1004]);
+    const offset = 16 + 16 * tags(large).length + large.readUInt32BE(16 + 16 * 4 + 8);
+    expect(large.readBigUInt64BE(offset)).toBe(2n ** 32n);
+  });
+});
+
+describe('inspection exigée avant la signature', () => {
+  it('refuse un objet qui ne vient pas d inspectRpm, même copié', async () => {
+    const { inspected, signature } = await resign();
+    const forged = { ...inspected } as InspectedRpm;
+    expect(await codeOf(() => replaceRpmSignature(forged, signature))).toBe('FORMAT_INVALID');
+  });
+
+  it.each<[string, RpmSpec]>([
+    [
+      'empreinte du payload décompressé fausse',
+      { tags: [{ tag: 5097, type: TYPE.STRING_ARRAY, value: ['a'.repeat(64)] }] },
+    ],
+    ['octets après le payload compressé', { compression: 'zstd', payloadTail: Buffer.from('caché') }],
+    ['payload compressé deux fois', { payload: rpmPayload().stored }],
+  ])('ne rend rien à signer : %s', async (_label, spec) => {
+    expect(await codeOf(() => inspectRpm(new BufferSource(buildRpm(spec)), options))).toMatch(
+      /^FORMAT_(INVALID|CORRUPT_STREAM)$/,
+    );
+  });
+
+  it.each<[string, Buffer]>([
+    ['vide', Buffer.alloc(0)],
+    ['suivie d octets', Buffer.concat([signaturePacket(), Buffer.from('x')])],
+    ['deux paquets', Buffer.concat([signaturePacket(), signaturePacket()])],
+    ['d un autre type de paquet', Buffer.concat([Buffer.from([0x99]), signaturePacket().subarray(1)])],
+    ['v3', signaturePacket(Buffer.from([3, 0, 1, 10, 0, 0]))],
+    ['Ed25519, que RSAHEADER n admet pas', signaturePacket(Buffer.from([4, 0, 22, 10, 0, 0]))],
+    ['de texte', signaturePacket(Buffer.from([4, 1, 1, 10, 0, 0]))],
+    ['SHA-1', signaturePacket(Buffer.from([4, 0, 1, 2, 0, 0]))],
+    ['en armure', Buffer.from('-----BEGIN PGP SIGNATURE-----')],
+  ])('refuse une signature %s', async (_label, signature) => {
+    const inspected = await inspectRpm(new BufferSource(buildRpm()), options);
+    expect(await codeOf(() => replaceRpmSignature(inspected, signature))).toBe('FORMAT_INVALID');
+  });
+});
+
+describe('identique hors signature (SEC-25)', () => {
+  it('rend les empreintes du paquet re-signé', async () => {
+    const result = await resign();
+    const expected = (await rpmFormat.parse(new BufferSource(result.resigned), options)).digests;
+    expect(await verify(result)).toEqual(expected);
+  });
+
+  it('refuse tout octet changé, où qu il soit', async () => {
+    const result = await resign();
+    const layout = await readRpmLayout(new BufferSource(result.resigned), options);
+    const positions = [0, 9, 12, 90, 100, 130, 400, layout.headerStart - 1, layout.headerStart, layout.headerEnd - 1];
+    for (const position of [...positions, layout.headerEnd, result.resigned.length - 1]) {
+      const resigned = Buffer.from(result.resigned);
+      resigned[position] = (resigned[position] ?? 0) ^ 1;
+      expect([position, await codeOf(() => verify({ ...result, resigned }))]).toEqual([position, 'FORMAT_INVALID']);
+    }
+  });
+
+  it('refuse un paquet tronqué, allongé, ou signé autrement', async () => {
+    const result = await resign();
+    const variants = [
+      { ...result, resigned: result.resigned.subarray(0, -1) },
+      { ...result, resigned: Buffer.concat([result.resigned, Buffer.alloc(1)]) },
+      { ...result, signature: signaturePacket(Buffer.from([4, 0, 1, 10, 9, 9])) },
+      { ...result, resigned: Buffer.from(result.original) },
+    ];
+    for (const variant of variants) expect(await codeOf(() => verify(variant))).toBe('FORMAT_INVALID');
+  });
+
+  it('refuse un original changé depuis l inspection, même repris à l identique dans le paquet re-signé', async () => {
+    const result = await resign();
+    const change = (bytes: Uint8Array) => {
+      const copy = Buffer.from(bytes);
+      copy[copy.length - 1] = (copy[copy.length - 1] ?? 0) ^ 1;
+      return copy;
+    };
+    const both = { ...result, original: change(result.original), resigned: change(result.resigned) };
+    expect(await codeOf(() => verify(both))).toBe('FORMAT_INVALID');
+  });
+});

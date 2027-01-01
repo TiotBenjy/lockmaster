@@ -320,7 +320,17 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
 - **Paquets** : dnf vérifie par défaut la signature de chaque RPM (`gpgcheck=1`). Deux modes,
   par dépôt :
   - `preserve` (défaut pour l'import amont) : conserver la signature d'origine et publier la clé
-    amont dans les instructions client ;
+    amont dans les instructions client. Rien n'est encore codé (import amont : M7). À vérifier avant d'accepter
+    un tel paquet, en plus des contrôles de la réception :
+    - une signature d'en-tête (`RSAHEADER`, `DSAHEADER`, `OPENPGP` de rpm 6) valide sur l'en-tête principal, faite
+      par une clé du trousseau configuré pour la source (invariant 8), ni révoquée ni expirée, en SHA-256 ou
+      plus. `SIGPGP` et `SIGGPG` seuls ne suffisent pas ; un paquet non signé est refusé ;
+    - `PAYLOADDIGEST` présent : sans lui, la signature d'en-tête ne couvre pas le payload ;
+    - l'en-tête de signature n'est pas signé : ses autres tags (signatures de fichiers IMA et fs-verity, réserve)
+      sont publiés tels quels sans preuve d'origine.
+    La clé à publier est celle de ce trousseau, celle qui a vérifié le paquet, jamais une clé trouvée dans le
+    paquet ou téléchargée du serveur de dépôt (SEC-03). Un client qui l'importe accepte tout paquet signé par elle,
+    de n'importe quel dépôt (ADR-0009, risques résiduels) ;
   - `resign` (défaut pour l'upload interne) : ajouter/remplacer la signature d'en-tête
     (`RSAHEADER`/`OPENPGP`, signature v4 sur les octets du header) avec la clé du dépôt.
     La demande `rpm-header` du signataire rend le paquet de signature binaire à y placer. Il couvre l'en-tête
@@ -330,9 +340,19 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     signatures RSA (format_v4.md de rpm) ; le tag d'une signature Ed25519 reste à vérifier.
     Le paquet re-signé est un **nouveau blob** (nouveau sha256) ; l'original est conservé et lié.
     Compatibilité : clés **RSA 4096** par défaut (RHEL 9/10 n'acceptent pas toutes les courbes).
-    Ce mode doit être validé en e2e par `rpm -K` et `dnf install` sur Rocky 9 et Rocky 10.
-    Déjà vérifié sur les deux : un paquet portant la signature du signataire passe `rpmkeys -K` avec sa clé
-    importée (`test/e2e/publish/signer-rpm.test.ts`).
+    `src/formats/rpm/resign.ts` impose l'ordre : `inspectRpm` lit tout le paquet et vérifie ses empreintes, et lui
+    seul rend l'en-tête à signer ; `replaceRpmSignature` rend le début du nouveau fichier et la position d'où
+    copier la suite de l'original, sans charger le payload ; `verifyResignedRpm` relit les deux fichiers et prouve
+    qu'ils ne diffèrent que par ce début (SEC-25).
+    Le lead et l'en-tête de signature sont entièrement réécrits : rien de l'ancien n'est repris, puisque rien ne le
+    signe. Tags écrits : `RSAHEADER`, `SHA1HEADER`, `SHA256HEADER`, `SIZE`, `MD5`, `PAYLOADSIZE` (1007, taille du
+    payload décompressé), ou `LONGSIZE` et `LONGARCHIVESIZE` (271) si une taille dépasse 32 bits. Sont donc
+    retirés les signatures `DSAHEADER`, `PGP`, `GPG` et `OPENPGP`, la réserve `RESERVEDSPACE` (1008, place pour
+    signer un fichier sans le réécrire), et les signatures de fichiers IMA (274, 275) et fs-verity (276, 277) :
+    des paquets de Rocky 10 en portent. Un hôte qui imposerait les signatures IMA de la distribution ne les
+    trouverait plus dans un paquet re-signé (effet non testé) ; `preserve` les garde.
+    Vérifié en e2e sur Rocky 9 et 10 par `rpmkeys -K` et `dnf install` avec `gpgcheck=1`, sur des paquets de
+    rpmbuild et de la distribution (`test/e2e/publish/resign-rpm.test.ts`). Pas encore branché au pipeline.
 
 ### 3.5 Configuration client
 
