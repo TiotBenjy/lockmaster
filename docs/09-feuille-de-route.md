@@ -616,6 +616,11 @@ Reporté de M0 (seconde dérogation) : installer `lockmaster-repo` sur des hôte
 SELinux en mode `Enforcing`, et constater `httpd_sys_content_t` sur `/srv/lockmaster-repo`
 (`ls -Zd`) ; puis cocher le critère de sortie de M0.
 
+Reporté de M5 (arrêt des workers d'analyse) : passer à Node 24.24.1 ou plus dès sa sortie (correctif
+nodejs/node#67507), avec les sommes signées de l'éditeur. Une fois cette version exigée partout (`engines` de
+`package.json`, `packaging/versions.env`, CI), et `test/integration/pipeline/sandbox/stop-worker.test.ts` vert
+sans elle, supprimer la protection `src/modules/pipeline/sandbox/zlib-gate.ts`.
+
 - [ ] Fuzzing long sur tous les parseurs (30 min chacun) sans échec
 - [ ] Revue de sécurité de tout le code sans constat bloquant ; checklist `docs/10-tests.md`
 - [ ] Tests de charge : 100 000 paquets dans un dépôt, publication < 60 s, `apt update` < 2 s

@@ -182,7 +182,10 @@ Promotion par lot (toutes les versions d'un snapshot de `testing`) possible.
   avant la fin d'un flux fait échouer la tâche aussitôt. La file d'attente est bornée (huit tâches par
   worker, puis 503) et l'échéance d'une tâche court à partir de l'obtention d'un worker. Réglages : `[limits]`
   `analysis_workers`, `analysis_heap_mb`, `analysis_timeout` ; les tampons des décodeurs xz, bzip2 et
-  zstd échappent à `resourceLimits` (jusqu'à ~200 Mio par worker). La génération des métadonnées
+  zstd échappent à `resourceLimits` (jusqu'à ~200 Mio par worker). Node abandonne tout le processus si un worker est
+  arrêté pendant la création d'un flux zlib ou zstd (nodejs/node#67485) : `sandbox/zlib-gate.ts` fait attendre la fin
+  de cette création, 5 s au plus, avant `terminate()`, et le worker s'arrête de lui-même s'il lui reste moins de 8 Mio
+  de tas au moment d'en créer un. La génération des métadonnées
   publiées (jusqu'à 100 000 paquets) utilisera le même pool.
 - **Robustesse du processus** (conception « crash-only ») :
   - `uncaughtException` / `unhandledRejection` : journalisation puis arrêt immédiat (code non nul) ;
