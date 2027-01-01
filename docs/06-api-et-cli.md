@@ -147,6 +147,13 @@ architectures, key, files, commands, warnings}`.
 | `/healthz` | public (`ok`) |
 | `/readyz` | public : `ready`/`not ready` seulement ; détail via `/api/v1/system/status` |
 | `/metrics` | jeton ou écoute locale (config) |
+| `POST /login` | public ; formulaire `username`, `password`, `_csrf` ; `security.login_rate_per_minute` par client |
+| `POST /logout` | toute session, second facteur attendu compris ; formulaire `_csrf` |
+
+`POST /login` répond 303 vers `/`, ou vers `/login/mfa` si le second facteur est attendu ; 401 `LOGIN_FAILED`
+pour tout refus, sans motif ; 503 avec `Retry-After` si trop de vérifications sont en cours. `POST /logout`
+répond 303 vers `/login`. Une écriture sans jeton CSRF valide donne 403 `CSRF_INVALID`, une requête d'un autre
+site 403 `CROSS_SITE`, une session qui attend son second facteur 403 `MFA_REQUIRED` (`docs/02` §3.4 et §3.6).
 
 ## 3. Ce que l'application publie pour le serveur de dépôt
 

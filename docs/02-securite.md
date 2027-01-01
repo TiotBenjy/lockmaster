@@ -95,11 +95,32 @@ Rotation : `lockmaster keys rotate-master --new <fichier>` rechiffre tout en une
   **pas** d'assistant web de premier lancement exposé au réseau (piège A5 : fenêtre d'attaque entre
   l'installation et la création de l'admin). Variante conteneur : `lockmaster init` lancé
   via `docker exec`/`podman exec`, ou mot de passe initial lu depuis un secret fichier.
-- Session : identifiant 32 o, rotation à la connexion et à l'élévation MFA, expiration
-  d'inactivité (30 min) et absolue (12 h), révocation de toutes les sessions au changement de
-  mot de passe/rôle, liste des sessions actives visible par l'utilisateur.
-- Messages d'erreur de connexion identiques pour « utilisateur inconnu » et « mauvais mot de passe »,
-  temps de réponse égalisé (hash factice).
+- Session (`src/modules/auth/sessions.ts`) : identifiant 32 o stocké en SHA-256, cookie
+  `__Host-lockmaster_session` (Secure, HttpOnly, SameSite=Strict), rotation à la connexion et à l'élévation
+  MFA, expiration d'inactivité (30 min) et absolue (12 h), révocation de toutes les sessions au changement de
+  mot de passe ou de rôle et à la désactivation, liste des sessions actives visible par l'utilisateur. Compte,
+  désactivation et rôles sont relus en base à chaque requête ; la dernière activité n'est écrite qu'une fois
+  par minute. Le job `sessions.purge` supprime chaque jour les sessions expirées, déjà refusées à la lecture.
+- Second facteur attendu (SEC-10) : la session n'a **aucune** permission et n'atteint que `/login/mfa` et
+  `/logout`, seules URL qui peuvent déclarer `config.mfaPending`. Sont concernés les comptes dont la TOTP est
+  active, ceux qui ont un rôle de `security.mfa_required_roles` et, quel que soit ce réglage, les membres d'un
+  groupe de secours.
+- Connexion locale (`src/modules/auth/local-login.ts`) : même réponse et même coût scrypt pour un compte
+  inconnu, désactivé, verrouillé, d'annuaire ou un mauvais mot de passe ; le motif n'est que dans l'audit.
+  L'identifiant saisi n'y est jamais écrit (il peut être un mot de passe tapé au mauvais endroit, ou un texte
+  que l'audit refuserait) : l'entrée porte le compte visé ou, s'il est inconnu, une empreinte dont la clé
+  change à chaque démarrage. File scrypt pleine : 503 aussitôt, sans compter d'échec (SEC-22).
+- Verrouillage par compte : `login_max_failures` échecs le bloquent pendant `login_lockout`. Les essais reçus
+  pendant ce temps ne le prolongent pas. Un mot de passe juste ne remet pas le compteur à zéro tant que le
+  second facteur est attendu : sinon, qui connaît le mot de passe l'essaierait sans limite.
+  Risque résiduel : un tiers qui connaît le nom d'un compte, de secours compris, peut le reverrouiller à
+  chaque échéance. Chaque verrouillage est audité (`account.lock`) et journalisé, en erreur pour un compte
+  local admin ou maintainer. Un second compte de secours au nom peu prévisible limite ce risque.
+- Limite de débit de `POST /login` : `login_rate_per_minute` par client (IPv4 ou /64 IPv6). Si l'application ne
+  voit qu'une adresse pour tous (proxy absent de `http.trusted_proxies`, réseau de conteneurs), ce quota est
+  commun : un seul client peut l'épuiser et empêcher les autres de se connecter.
+- Connexion d'un compte local admin ou maintainer : entrée d'audit `login.emergency` et journal
+  `auth.emergency_login` distincts à chaque fois (ADR-0010 §4).
 - Réinitialisation de mot de passe : jeton 1 h, usage unique, stocké haché, toutes sessions révoquées.
 - OIDC : flux code + PKCE + `state` + `nonce`, vérification `iss`/`aud`/`exp`, découverte via HTTPS.
 
@@ -155,6 +176,11 @@ Permissions atomiques (`src/modules/auth/permissions.ts`) :
   `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`,
   `Cross-Origin-Resource-Policy: same-origin`. helmet n'émet pas `Permissions-Policy` : l'ajouter
   dans un hook `onSend` (`camera=(), microphone=(), geolocation=(), payment=(), usb=()`).
+- CSRF (`src/http/csrf.ts`) : contrôle global de toute écriture hors `/api/v1`, connexion comprise, qu'une
+  route ne peut ni oublier ni désactiver. Une requête d'un autre site est refusée (`Sec-Fetch-Site`, sinon
+  `Origin`), puis le jeton, champ `_csrf` ou en-tête `X-CSRF-Token`, est comparé en temps constant à celui de
+  la session ou, avant la connexion, à celui du cookie `__Host-lockmaster_login`. `Origin: null` n'est pas un
+  refus : `Referrer-Policy: no-referrer` le fait envoyer par nos propres formulaires.
 - CORS désactivé. `trustProxy` seulement pour `http.trusted_proxies`.
 - Clients lents : en-têtes reçus en 30 s au plus (contrôle à la seconde), corps en 15 s au plus à partir de la fin des en-têtes
   (`src/http/body-deadline.ts`). Ce délai est absolu (un octet de temps en temps ne le repousse pas) et vaut
