@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { isRepositoryName } from '#domain/repository.js';
+import { isRepositoryName, MAX_REPOSITORY_NAME_LENGTH } from '#domain/repository-name.js';
 import { sendError } from '../errors.js';
 import type { ApiServices, RematchPage } from './types.js';
 
@@ -13,7 +13,7 @@ const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
 const reportQuery = z.strictObject({
   // Même règle que la création d'un dépôt : un nom qu'elle admet (« debian-12.5 ») se filtre.
-  repo: z.string().refine(isRepositoryName, 'nom de dépôt invalide').optional(),
+  repo: z.string().max(MAX_REPOSITORY_NAME_LENGTH).refine(isRepositoryName, 'nom de dépôt invalide').optional(),
   limit: z.coerce.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT),
 });
 

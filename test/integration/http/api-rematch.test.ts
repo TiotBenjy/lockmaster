@@ -178,7 +178,9 @@ describe('GET /api/v1/rematch/escalations', () => {
       items: [expect.objectContaining({ packageId: dotted })],
       truncated: false,
     });
-    expect((await escalations(auditor, '?repo=.debian')).statusCode).toBe(400);
+    for (const invalid of ['.debian', 'debian..12', 'a'.repeat(65)]) {
+      expect((await escalations(auditor, `?repo=${invalid}`)).statusCode).toBe(400);
+    }
     expect((await report('failures', auditor, '?repo=debian-12.5')).statusCode).toBe(200);
   });
 
