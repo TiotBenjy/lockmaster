@@ -23,6 +23,11 @@ export const KEY_FINGERPRINT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const REPO_NAME = /^[a-z0-9][a-z0-9.-]{0,62}$/;
 // Origin/Label : ASCII imprimable sans caractère de contrôle (comparé à un champ de Release).
 const ORIGIN_LABEL = /^[\x21-\x7e][\x20-\x7e]{0,127}$/;
+/**
+ * Longueur maximale d'un nom de paquet signé : au-delà, il ne tiendrait plus dans l'entrée du journal du
+ * signataire. L'application s'en sert pour refuser le paquet dès sa lecture.
+ */
+export const MAX_SIGNED_NAME_LENGTH = 128;
 /** Motif de noms de paquets, dont seul `*` est spécial (voir `nameAllowed`). */
 export const NAME_PATTERN = /^[A-Za-z0-9*+._-]{1,128}$/;
 

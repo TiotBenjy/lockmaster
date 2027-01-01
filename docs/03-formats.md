@@ -453,6 +453,10 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   (`publish.index.fields_omitted`) ; apk s'en passe. L'identité et les relations ne sont jamais omises : le
   paquet est refusé dès sa lecture (upload, import), et la publication échoue en le nommant s'il est quand même
   en base.
+- Sont aussi refusés dès la lecture, car le signataire ou la cible refuserait ensuite tout le canal : un nom de
+  paquet ou un `provides` versionné hors espace de noms de plus de 128 caractères, un nom de fichier
+  `<nom>-<version>.apk` de plus de 255 octets. Tout paquet accepté dont les noms suivent les motifs du dépôt est
+  donc publiable (propriété vérifiée par `test/unit/publish/apk-publishable.test.ts`).
 - Rien dans un APKINDEX ne dit son canal ni sa génération : la vérification d'une génération relue contrôle la
   signature, les architectures et l'absence de tout autre fichier, pas le canal.
 - Construction : flux gzip n°1 = tar **sans bloc de fin** contenant

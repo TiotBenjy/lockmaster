@@ -3,7 +3,7 @@ import { clearsign, detachSign } from '#crypto/openpgp.js';
 import { canonicalJson } from '#domain/canonical-json.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { SignRequest } from '#domain/signer-protocol.js';
-import { nameAllowed } from '#domain/signing-key.js';
+import { MAX_SIGNED_NAME_LENGTH, nameAllowed } from '#domain/signing-key.js';
 import { type ApkClaims, readApkIndexArchive } from '#formats/apk/signing-input.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { type ParsedRelease, parseRelease } from '#formats/deb/release.js';
@@ -36,8 +36,6 @@ export interface CheckLimits {
 }
 
 const DAY_MS = 86_400_000;
-/** Longueur maximale d'un nom de paquet signé (au-delà, il ne tiendrait plus dans l'entrée du journal). */
-const MAX_JOURNALED_NAME = 128;
 
 const refuse = (code: string, reason: string) => new LockmasterError(code, reason);
 
@@ -139,7 +137,7 @@ function auditCheckpoint(
 
 /** Nom de paquet signable : conforme aux motifs liés à la clé et assez court pour le journal. */
 function requireAllowedName(name: string, key: KeyRecord): void {
-  if (name.length > MAX_JOURNALED_NAME || !nameAllowed(name, key.identity?.allowedNames ?? [])) {
+  if (name.length > MAX_SIGNED_NAME_LENGTH || !nameAllowed(name, key.identity?.allowedNames ?? [])) {
     throw refuse('SIGNER_CHECK_NAME', 'nom de paquet hors des motifs liés à la clé');
   }
 }

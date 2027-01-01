@@ -8,6 +8,7 @@
 // qui change l'identité ou la résolution du paquet n'est jamais omis, le paquet est refusé.
 
 import { gzipSync } from 'node:zlib';
+import { MAX_SIGNED_NAME_LENGTH } from '#domain/signing-key.js';
 import { FormatError } from '../common/errors.js';
 import { DEFAULT_LIMITS } from '../common/limits.js';
 import { writeCanonicalTar } from '../common/tar-canonical.js';
@@ -15,7 +16,7 @@ import { hasForbiddenCharacter } from '../common/text.js';
 import type { ApkIndexBlock, ApkIndexEntry } from './index-builder.types.js';
 import { APK_ARCH, APK_NAME } from './metadata.js';
 import { parseApkDependencies } from './pkginfo.js';
-import { MAX_DESCRIPTION_BYTES } from './signing-input.js';
+import { claimedNames, MAX_DESCRIPTION_BYTES } from './signing-input.js';
 import { compareApkVersion, isValidApkVersion } from './version.js';
 
 /**
@@ -41,6 +42,9 @@ const MAX_RELATIONS = { depend: 512, provides: 2048, install_if: 64 } as const;
  * (« Segmentation fault »), pas de 256 (mesuré sur les mêmes versions). Maximum officiel : 212.
  */
 const MAX_SINGLE_RELATION_BYTES = 255;
+
+/** Nom d'un fichier sur une cible ; `<nom>-<version>.apk` est le nom qu'apk demande. */
+const MAX_FILE_NAME_BYTES = 255;
 
 const CHECKSUM = /^Q1[A-Za-z0-9+/]{27}=$/;
 const NUMBER = /^\d{1,15}$/;
@@ -72,9 +76,19 @@ function lineBytes(value: string): number {
   return 'X:\n'.length + Buffer.byteLength(value);
 }
 
+/** Le signataire refuserait l'index entier pour un seul de ces noms. */
+function assertSignableNames(names: readonly string[]): void {
+  if (names.every((name) => name.length <= MAX_SIGNED_NAME_LENGTH)) return;
+  throw exceeded(`nom revendiqué de plus de ${MAX_SIGNED_NAME_LENGTH} caractères`);
+}
+
 function requiredLines(entry: ApkIndexEntry): Map<string, string> {
   if (!APK_NAME.test(entry.name)) throw invalid('nom de paquet invalide');
   if (!isValidApkVersion(entry.version)) throw invalid('version invalide');
+  assertSignableNames([entry.name]);
+  if (Buffer.byteLength(`${entry.name}-${entry.version}.apk`) > MAX_FILE_NAME_BYTES) {
+    throw exceeded(`nom de fichier de plus de ${MAX_FILE_NAME_BYTES} octets`);
+  }
   if (!APK_ARCH.test(entry.arch)) throw invalid('architecture invalide');
   if (!CHECKSUM.test(entry.indexChecksum)) throw invalid('identifiant C: invalide');
   if (!Number.isSafeInteger(entry.size) || entry.size <= 0) throw invalid('taille de fichier invalide');
@@ -136,6 +150,7 @@ function addRelations(lines: Map<string, string>, entry: ApkIndexEntry): void {
     assertRelationLimits(key, value);
     const { conflicts } = parseApkDependencies([value]);
     if (key === 'provides' && conflicts.length > 0) throw invalid('provides en conflit');
+    if (key === 'provides') assertSignableNames(claimedNames(value, ''));
     if (!isWritable(value)) throw invalid(`${key} contient « ${TAR_MAGIC} », que le signataire refuse`);
     lines.set(letter, value);
   }
