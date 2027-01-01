@@ -106,6 +106,22 @@ export function describeChannelPublisherContract(make: () => Promise<ChannelPubl
       expect(fixture.publisher.packagePrefix(`${fixture.repo.name}2`).startsWith(prefix)).toBe(false);
     });
 
+    it('ne valide que les chemins de fichiers de paquets de ce dépôt (retrait, invariant 4)', async () => {
+      const { publisher, repo } = fixture;
+      const content = await publisher.buildContent(contentRequest());
+      expect(content.entries.length).toBeGreaterThan(0);
+      for (const entry of content.entries) expect(publisher.assertPackagePath(repo.name, entry.path)).toBe(entry.path);
+      const first = content.entries[0]?.path ?? '';
+      const prefix = publisher.packagePrefix(repo.name);
+      const refused = [
+        first.replace(`/${repo.name}/`, `/${repo.name}-autre/`),
+        `${directoryOf()}/${first.split('/').at(-1) ?? 'paquet'}`,
+        `${prefix}../../autre/${first.split('/').at(-1) ?? 'paquet'}`,
+        prefix.slice(0, -1),
+      ];
+      for (const path of refused) expect(() => publisher.assertPackagePath(repo.name, path)).toThrow();
+    });
+
     it('produit une génération dont les signatures sont valides', async () => {
       const files = await signedFiles();
       await fixture.publisher.verifySignatures(files, fixture.key.publicKey, new Date(), ref());

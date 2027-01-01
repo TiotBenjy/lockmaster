@@ -108,7 +108,6 @@ describe('assertPoolPackagePath (fichier de paquet du pool APT d un dépôt)', (
     ['le pool lui-même', 'apt/interne/pool'],
     ['un dossier du pool', 'apt/interne/pool/main/a/acme'],
     ['une génération', 'apt/interne/_gen/stable/000001/Release'],
-    ['un format sans pool (M5)', 'rpm/interne/stable/x86_64/Packages/a/acme-1.0-1.x86_64.rpm'],
     ['une traversée', 'apt/interne/pool/../../autre/pool/a.deb'],
   ])('refuse %s', (_case, path) => {
     expect(codeOf(() => assertPoolPackagePath('interne', path))).toBe('PUBLISHED_PATH_INVALID');

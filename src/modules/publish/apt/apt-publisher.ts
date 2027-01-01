@@ -1,6 +1,7 @@
 import { publicKeyBinary, verifyClearsigned, verifyDetached } from '#crypto/openpgp.js';
 import { LockmasterError } from '#domain/errors.js';
 import { parseRelease } from '#formats/deb/release.js';
+import { assertPoolPackagePath } from '#storage/paths.js';
 import { generationName, linkTo } from '../layout.js';
 import type {
   ChannelPublisher,
@@ -58,6 +59,10 @@ export class AptPublisher implements ChannelPublisher {
 
   packagePrefix(repoName: string): string {
     return `apt/${repoName}/pool/`;
+  }
+
+  assertPackagePath(repoName: string, path: string): string {
+    return assertPoolPackagePath(repoName, path);
   }
 
   async buildContent(request: ContentRequest): Promise<GenerationContent> {
