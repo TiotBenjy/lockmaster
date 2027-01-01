@@ -4,6 +4,8 @@ dist/
 out/
 coverage/
 *.tsbuildinfo
+src/web/static/app.js
+src/web/static/app.js.map
 
 # Configuration et données locales de développement (base, blobs, clés générées)
 lockmaster.dev.toml

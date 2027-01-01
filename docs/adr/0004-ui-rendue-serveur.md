@@ -20,8 +20,8 @@ mises à jour en direct (progression d'import/scan).
 - L'échappement est automatique (JSX). `dangerouslySetInnerHTML` est **interdit sans exception**
   (règle Biome + hook + test de recherche dans la CI). Le seul HTML non produit par JSX est la
   coque du document (`<!doctype html>`), ajoutée comme chaîne constante par `src/web/render.ts`.
-- **htmx** (fichier vendorisé dans `src/web/static/`, version épinglée, hash SHA-384 vérifié
-  par un test) pour les mises à jour partielles ; **SSE** pour la progression des jobs.
+- **htmx** (fichier vendorisé dans `src/web/static/`, version épinglée par le
+  lockfile, copie comparée octet par octet au paquet npm `htmx.org` par un test) pour les mises à jour partielles ; **SSE** pour la progression des jobs.
 - CSS écrit à la main (un fichier, variables CSS, mode sombre), pas de framework ni de build ;
   polices Inter et JetBrains Mono auto-hébergées (`src/web/static/fonts/`, `docs/12` §3).
 - CSP stricte, sans exception :
