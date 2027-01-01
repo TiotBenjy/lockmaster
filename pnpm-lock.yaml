@@ -166,6 +166,7 @@ overrides:
   fast-uri@^3: ^3.1.9
   fast-uri@^4: ^4.2.3
   semver@^7: ^7.8.6
+  tar@^8: ^8.2.1
   vite@^8: ^8.3.8
 
 importers:
@@ -1269,8 +1270,8 @@ packages:
     resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
     engines: {node: '>=6'}
 
-  tar@8.1.8:
-    resolution: {integrity: sha512-VXHSeNtzzt82VTI7WeGKcCtH1KiYYYcGk6aghfJpVlIlqxzM6TV9oI7cgJede3gEOkUMDHXBQZ8vnvr7ztvSLw==}
+  tar@8.2.1:
+    resolution: {integrity: sha512-UEFA/1FvBZJDftJjqng+aNGmjCOno9kKg2dpKeXDFwn08CwPCfkPOsVj1ChABiMDs/BMPvRMo11KAsKAxh+C5A==}
     engines: {node: '>=22'}
 
   thread-stream@4.2.0:
@@ -2116,7 +2117,7 @@ snapshots:
       nopt: 10.0.1
       proc-log: 7.0.0
       semver: 7.8.6
-      tar: 8.1.8
+      tar: 8.2.1
       tinyglobby: 0.2.17
       undici: 8.12.2
       which: 7.0.0
@@ -2273,7 +2274,7 @@ snapshots:
 
   tapable@2.3.3: {}
 
-  tar@8.1.8: {}
+  tar@8.2.1: {}
 
   thread-stream@4.2.0:
     dependencies:
