@@ -79,7 +79,8 @@ apk-tools `test/version.data`) : copier les fichiers de données de test avec le
    option) : fichiers setuid/setgid, périphériques, fichiers world-writable, capacités et autres
    attributs étendus (hors `user.*` : ACL, label SELinux), propriétaire ou groupe modifiable autre que
    root (hors `/home`, `/srv`, `/tmp`, `/var`), chemins sensibles (ou dossiers qui en contiennent)
-   modifiables par le groupe ou par tous, bit collant ou non, et chemins qui s'exécutent ou se lisent en
+   modifiables par le groupe ou par tous, bit collant ou non, dossiers partagés (`/`, `/usr`, `/etc`, `/var`,
+   `/usr/bin`, `/usr/lib`) livrés sans lecture ni traversée pour tous (un des bits 0555 manque), et chemins qui s'exécutent ou se lisent en
    root sans script mainteneur. La liste de ces chemins est dans `src/formats/common/sensitive-paths.ts`
    : tâches planifiées et exécution à la connexion (`/etc/cron*`, `/etc/periodic/`, `/etc/profile*`,
    `/etc/update-motd.d/`, `/etc/logrotate*`), comptes et élévation (`/etc/passwd`, `/etc/shadow`,
@@ -89,6 +90,11 @@ apk-tools `test/version.data`) : copier les fichiers de données de test avec le
    paquets (`/etc/apt/`, `/var/lib/dpkg/`, `/usr/lib/rpm/`, `/lib/apk/`, `/usr/sbin/policy-rc.d`),
    confiance TLS (`/etc/ssl/`, `/etc/pki/`) et `/usr/local/`. Ce sont des faits de la règle intégrée
    `sensitive-content` (SEC-02, `docs/04`).
+   Effet du mode d'un dossier partagé, constaté le 2027-01-01 : rpm et dnf appliquent celui de `/` (un paquet
+   sans script rend l'hôte illisible hors de root, `test/e2e/formats/rpm-root-mode.test.ts`) et refusent les
+   cinq autres, en conflit avec `filesystem` ; apk applique les cinq autres et garde celui de `/` ; dpkg
+   garde le mode d'un dossier existant. Aucun paquet officiel n'est signalé : 42 603 RPM (corpus de §3.1 et
+   paquets de débogage), 4 500 APK et 4 000 deb tirés au hasard.
    Même inventaire pour les fichiers d'un RPM et le membre données d'un APK. Réalisation : M4
    (décision de la revue de sécurité du parseur deb, 2026-10-26). Le flux interne qui décrit les
    fichiers installés porte l'inventaire (`InnerStream.inventory`), disponible seulement une fois le
