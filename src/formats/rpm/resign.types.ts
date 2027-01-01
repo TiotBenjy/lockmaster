@@ -16,6 +16,22 @@ export interface InspectedRpm {
 }
 
 /**
+ * Inspection réduite à des données simples, pour traverser `postMessage` : l'inspection tourne dans un worker
+ * d'analyse, car elle décompresse du contenu non fiable. N'autorise rien à elle seule.
+ */
+export interface RpmInspectionReport {
+  readonly parsed: ParsedPackage;
+  readonly header: Uint8Array;
+  readonly headerSha256: string;
+  /** Début de l'en-tête principal dans le fichier. */
+  readonly headerStart: number;
+  /** md5 de l'en-tête principal et du payload stocké. */
+  readonly md5: string;
+  /** Taille du payload décompressé. */
+  readonly payloadSize: number;
+}
+
+/**
  * Vrai si `signature` (paquet OpenPGP binaire) est valide sur `header` pour la clé du dépôt ; faux ou une erreur
  * sinon. Construit par l'appelant avec la clé publique du dépôt : formats/ ne dépend pas de crypto/.
  */

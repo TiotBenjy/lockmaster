@@ -128,6 +128,21 @@ module.exports = {
       to: { path: ['^src/infra/(crypto|db|net|signer-client)/', '^src/(config|signer)/'] },
     },
     {
+      name: 'rpm-worker-inspection-only-pool',
+      severity: 'error',
+      comment:
+        "Mode resign : seul le pool d'analyse, qui a validé le message du worker, refait une inspection RPM (docs/03 §3.4).",
+      from: { path: '^src/', pathNot: '^src/modules/pipeline/sandbox/pool\\.ts$' },
+      to: { path: '^src/formats/rpm/inspected-rpm-from-worker\\.ts$' },
+    },
+    {
+      name: 'rpm-inspection-registry-private',
+      severity: 'error',
+      comment: 'Mode resign : hors de formats/rpm/, une inspection RPM ne se fabrique pas (docs/03 §3.4).',
+      from: { path: '^src/', pathNot: '^src/formats/rpm/' },
+      to: { path: '^src/formats/rpm/inspected-rpm\\.ts$' },
+    },
+    {
       name: 'targets-independent',
       severity: 'error',
       comment: 'Les cibles de publication sont indépendantes les unes des autres.',

@@ -9,23 +9,15 @@ import { FormatError } from '../common/errors.js';
 import type { ByteSource } from '../common/source.js';
 import type { ParseOptions } from '../package-format.js';
 import { parseRpmLayout, rpmLayoutStreams } from './format.js';
+import { inspectionOf, registerInspectedRpm, sha256Hex } from './inspected-rpm.js';
 import { type RpmLayout, readRpmLayout } from './layout.js';
 import { readPayloadDigests } from './payload-digests.js';
-import type { InspectedRpm, ResignedRpm, ResignedRpmProof } from './resign.types.js';
+import type { InspectedRpm, ResignedRpm, ResignedRpmProof, RpmInspectionReport } from './resign.types.js';
 import { writeLead, writeSignatureHeader } from './signature-header.js';
 import type { SignatureHeaderFacts } from './signature-header.types.js';
-import { TAG } from './tags.js';
 
-interface InspectionFacts {
-  readonly signature: SignatureHeaderFacts;
-  readonly headerStart: number;
-  readonly headerBytes: number;
-  readonly nameVersionRelease: string;
-  readonly sha256: string;
-}
-
-/** Faits de chaque paquet inspecté, hors de portée d'un objet fabriqué par un appelant. */
-const inspections = new WeakMap<InspectedRpm, InspectionFacts>();
+/** `epoch:` en tête d'une version : le lead porte « nom-version-release », sans elle. */
+const EPOCH_PREFIX = /^\d+:/;
 
 /**
  * Lit tout le paquet avec les contrôles de la réception : payload consommé jusqu'au bout, empreintes stockées et
@@ -43,22 +35,19 @@ export async function inspectRpm(source: ByteSource, options: ParseOptions): Pro
   const md5 = createHash('md5');
   const parsed = await parseRpmLayout(source, layout, options, (chunk) => md5.update(chunk));
   const payloadSize = await decompressedPayloadSize(source, layout, options);
-  // Copie (pas `slice`, qui rend une vue pour un Buffer) : l'appelant peut modifier ce qu'il reçoit.
-  const inspected = { parsed, header: new Uint8Array(header.bytes) } as InspectedRpm;
-  inspections.set(inspected, {
-    signature: {
-      headerSha1: createHash('sha1').update(header.bytes).digest('hex'),
-      headerSha256: createHash('sha256').update(header.bytes).digest('hex'),
-      md5: md5.digest('hex'),
-      size: source.size - headerStart,
-      payloadSize,
-    },
+  return registerInspectedRpm({
+    parsed,
+    header: header.bytes,
+    headerSha256: sha256Hex(header.bytes),
     headerStart,
-    headerBytes: header.byteLength,
-    nameVersionRelease: [TAG.NAME, TAG.VERSION, TAG.RELEASE].map((tag) => header.string(tag)).join('-'),
-    sha256: parsed.digests.sha256,
+    md5: md5.digest('hex'),
+    payloadSize,
   });
-  return inspected;
+}
+
+/** Données à rendre par un worker d'analyse ; le fil principal en refait une inspection à la frontière du pool. */
+export function rpmInspectionReport(inspected: InspectedRpm): RpmInspectionReport {
+  return structuredClone(inspectionOf(inspected));
 }
 
 /** Lit chaque flux interne en entier, ce qui vérifie le payload ; rend la taille du payload décompressé. */
@@ -71,17 +60,24 @@ async function decompressedPayloadSize(source: ByteSource, layout: RpmLayout, op
   return size;
 }
 
-function factsOf(inspected: InspectedRpm): InspectionFacts {
-  const facts = inspections.get(inspected);
-  if (facts === undefined) throw new FormatError('FORMAT_INVALID', 'paquet RPM non inspecté avant sa signature');
-  return facts;
+function signatureFacts(report: RpmInspectionReport): SignatureHeaderFacts {
+  return {
+    headerSha1: createHash('sha1').update(report.header).digest('hex'),
+    headerSha256: report.headerSha256,
+    md5: report.md5,
+    size: report.parsed.size - report.headerStart,
+    payloadSize: report.payloadSize,
+  };
 }
 
 /** Début du paquet re-signé, et position d'où copier la suite ; `signature` : réponse à `rpm-header`. */
 export function replaceRpmSignature(inspected: InspectedRpm, signature: Uint8Array): ResignedRpm {
-  const facts = factsOf(inspected);
-  const head = Buffer.concat([writeLead(facts.nameVersionRelease), writeSignatureHeader(facts.signature, signature)]);
-  return { head, copyFrom: facts.headerStart, size: head.length + facts.signature.size };
+  const report = inspectionOf(inspected);
+  const { name, version } = report.parsed;
+  const lead = writeLead(`${name}-${version.replace(EPOCH_PREFIX, '')}`);
+  const facts = signatureFacts(report);
+  const head = Buffer.concat([lead, writeSignatureHeader(facts, signature)]);
+  return { head, copyFrom: report.headerStart, size: head.length + facts.size };
 }
 
 /**
@@ -95,19 +91,18 @@ export async function verifyResignedRpm(
   options: ParseOptions,
 ): Promise<PackageDigests> {
   const { original, resigned } = files;
-  const facts = factsOf(inspected);
+  const report = inspectionOf(inspected);
   const expected = replaceRpmSignature(inspected, signature);
   if (resigned.size !== expected.size) throw altered('taille inattendue');
   const head = await resigned.read(0, expected.head.length, options.signal);
   if (!Buffer.from(head).equals(expected.head)) throw altered('en-tête de signature inattendu');
   const before = await computeDigestsWithTail(original, expected.copyFrom, options.signal);
-  if (before.digests.sha256 !== facts.sha256) throw altered("original modifié depuis l'inspection");
+  if (before.digests.sha256 !== report.parsed.digests.sha256) throw altered("original modifié depuis l'inspection");
   const after = await computeDigestsWithTail(resigned, expected.head.length, options.signal);
   if (after.tailSha256 !== before.tailSha256) throw altered('en-tête principal ou payload modifié');
   // rpm vérifiera la signature sur l'en-tête de ce fichier : c'est lui qui est présenté, pas celui de l'inspection.
-  const header = await resigned.read(expected.head.length, facts.headerBytes, options.signal);
-  const headerSha256 = createHash('sha256').update(header).digest('hex');
-  if (headerSha256 !== facts.signature.headerSha256) throw altered('en-tête principal modifié');
+  const header = await resigned.read(expected.head.length, report.header.length, options.signal);
+  if (sha256Hex(header) !== report.headerSha256) throw altered('en-tête principal modifié');
   if ((await verifySignature(header, signature)) !== true) throw altered("signature d'en-tête invalide");
   return after.digests;
 }
