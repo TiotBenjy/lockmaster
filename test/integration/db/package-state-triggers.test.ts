@@ -3,9 +3,10 @@ import { type Db, openDatabase } from '#db/connection.js';
 import { APP_MIGRATIONS, migrateDatabase } from '#db/migrations.js';
 import { applyMigrations } from '#system/sqlite-migrations.js';
 
-// Garanties de 0003_package_state tenues par la base même face à une écriture directe (docs/04 §1,
-// S7, S8, SEC-25) : cause de rejet obligatoire et non réécrite, rejet pour malware ou format définitif,
-// approbation subordonnée à une décision de la bonne source.
+// Garanties de 0003_package_state et 0007_package_insert_received tenues par la base même face à une écriture
+// directe (docs/04 §1, S7, S8, SEC-25) : insertion en received seulement (ou rejet définitif sans cause), cause
+// de rejet obligatoire et non réécrite, rejet pour malware ou format définitif, approbation subordonnée à une
+// décision de la bonne source.
 
 const NOW = 1_800_000_000_000;
 let db: Db;
@@ -52,10 +53,15 @@ function decide(verdict: string, source: string, at: number, actor: string | nul
   );
 }
 
-/** Paquet amené dans un état du pipeline par mise à jour (l'insertion n'y est pas permise). */
+/**
+ * Paquet amené dans un état par mise à jour (seule l'insertion en received est permise) ; approved passe par
+ * scanning et une décision de politique allow.
+ */
 function packageIn(state: string, updatedAt = 100): void {
   insertPackage('received', null, 0);
-  if (state === 'pending_review') run("UPDATE package_version SET state = 'scanning' WHERE id = 'p'");
+  const passesThroughScanning = state === 'pending_review' || state === 'approved';
+  if (passesThroughScanning) run("UPDATE package_version SET state = 'scanning' WHERE id = 'p'");
+  if (state === 'approved') decide('allow', 'policy', 1);
   run('UPDATE package_version SET state = ?, updated_at = ? WHERE id = ?', state, updatedAt, 'p');
 }
 
@@ -77,18 +83,32 @@ describe('cause du rejet', () => {
     expect(setState('rejected', null)).toThrow(/rejection cause mismatch/);
   });
 
+  // Une insertion directe en approved (ou en error, reprise par le pipeline) équivaudrait au drapeau de test
+  // de M3 supprimé : un paquet publiable sans analyse.
   it.each([
+    ['approved', null],
     ['approved', 'policy'],
+    ['error', null],
+    ['deleted', null],
+    ['deleted', 'malware'],
     ['rejected', 'policy'],
+    ['rejected', 'malware'],
     ['pending_review', null],
     ['scanning', null],
     ['validating', null],
+    ['received', 'policy'],
   ])('refuse une insertion en %s (cause %s)', (state, cause) => {
-    expect(() => insertPackage(state, cause)).toThrow(/package inserted in a pipeline state/);
+    expect(() => insertPackage(state, cause)).toThrow(/package must be inserted as received/);
+  });
+
+  it('accepte l insertion en received, et en rejected sans cause (rejet définitif)', () => {
+    expect(() => insertPackage('received', null)).not.toThrow();
+    run("DELETE FROM package_version WHERE id = 'p'");
+    expect(() => insertPackage('rejected', null)).not.toThrow();
   });
 
   it('absente hors de rejected et deleted', () => {
-    insertPackage('approved', null);
+    packageIn('approved');
     expect(setState('approved', 'policy')).toThrow(/rejection cause mismatch/);
   });
 
@@ -211,6 +231,7 @@ describe('migration 0003 sur une base au schéma 2 remplie', () => {
         '0004_finding_kev_unknown',
         '0005_repository_apk_sign_mode',
         '0006_generation_files_sha256',
+        '0007_package_insert_received',
       ]);
       expect(old.pragma('integrity_check', { simple: true })).toBe('ok');
       expect(old.pragma('foreign_key_check')).toEqual([]);

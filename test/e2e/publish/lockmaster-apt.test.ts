@@ -1,21 +1,20 @@
-// Parcours de bout en bout de M3 (docs/09) : `serve` reçoit un paquet par l'API (jeton créé par la CLI,
-// drapeau de test de M3 qui approuve sans scan), publie le canal sur la cible locale, et nginx sert
+// Parcours de bout en bout (docs/09 M3 et M4) : `serve` reçoit un paquet par l'API (jeton créé par la CLI),
+// le fait passer par le pipeline de sécurité complet (vrai clamd, vrai Grype), un second compte l'approuve
+// quand la politique le met en revue, puis `serve` publie le canal sur la cible locale et nginx sert
 // l'arborescence aux vrais clients apt de Debian 12 et 13, avec `Signed-By` (clé du dépôt affichée par
 // `repo create`, installée hors bande, SEC-03). Republication pendant un `apt-get update` en boucle sans
 // erreur, puis dépôt toujours servi quand l'application est arrêtée (ADR-0008).
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { readKey } from 'openpgp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type RunningServer, startServer } from '#cli/commands/serve.js';
-import { loadConfig } from '#config/load.js';
 import { buildDeb } from '#test/fixtures/builders/deb.js';
-import { cli, freePort, installation } from '#test/helpers/cli.js';
-import { type InitReady, readyForInit } from '#test/helpers/init.js';
-import { createDebRepository, createUploadToken, grantUploader, waitFor } from '#test/helpers/upload-install.js';
+import { waitFor } from '#test/helpers/upload-install.js';
 import { startAptClient } from '../support/apt-client.js';
 import type { AptClient, AptClientDistribution } from '../support/apt-client.types.js';
+import { startLockmasterInstance } from '../support/lockmaster-instance.js';
+import type { LockmasterInstance } from '../support/lockmaster-instance.types.js';
 import { startRepoServer } from '../support/repo-server.js';
 import type { RepoServer } from '../support/repo-server.types.js';
 
@@ -24,17 +23,12 @@ const REPO = 'interne';
 const PACKAGE = 'acme-outil';
 const DISTRIBUTIONS: readonly AptClientDistribution[] = ['DEBIAN_12', 'DEBIAN_13'];
 
-let install: ReturnType<typeof installation>;
-let ready: InitReady;
+let lockmaster: LockmasterInstance;
 let server: RepoServer;
-let running: RunningServer | undefined;
-let token: string;
 let keyring: Uint8Array;
 const clients = new Map<AptClientDistribution, AptClient>();
 
-const targetRoot = () => join(install.root, 'repo');
-const suiteLink = () => join(targetRoot(), 'public', 'apt', REPO, 'dists', 'stable');
-const config = () => loadConfig({ path: install.config, env: {} });
+const suiteLink = () => join(lockmaster.targetRoot, 'public', 'apt', REPO, 'dists', 'stable');
 
 function deb(version: string): Uint8Array {
   return buildDeb({
@@ -48,15 +42,6 @@ function deb(version: string): Uint8Array {
       Description: 'paquet de test du parcours M3',
     },
   });
-}
-
-async function upload(version: string): Promise<void> {
-  const response = await fetch(`http://127.0.0.1:${config().http.listen.port}/api/v1/repos/${REPO}/packages`, {
-    method: 'PUT',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/octet-stream' },
-    body: Buffer.from(deb(version)),
-  });
-  expect(response.status, await response.text()).toBe(202);
 }
 
 /** Numéro de la génération servie (cible du lien `dists/stable`), 0 si rien n'est publié. */
@@ -77,35 +62,43 @@ async function inReleaseRequests(): Promise<string> {
     .join('\n');
 }
 
+/** Décision d'un second compte, le relecteur : le déposant ne peut pas approuver son paquet (4 yeux). */
+async function approveByReviewer(packageId: string): Promise<void> {
+  const reason = 'paquet interne de test relu : contenu et scripts attendus';
+  const response = await lockmaster.decide(lockmaster.reviewerToken, packageId, 'allow', reason);
+  expect(response.status, await response.clone().text()).toBe(200);
+}
+
+/**
+ * Upload, pipeline de sécurité complet, puis publication. Une version suivante d'un nom connu est approuvée
+ * par la politique, sauf si la base Grype du jour déclare Debian 12 en fin de vie (règle distro-eol) : elle
+ * passe alors par la revue comme la première version.
+ */
 async function uploadAndWaitPublished(version: string): Promise<void> {
   const before = servedGeneration();
-  await upload(version);
+  const { id } = await lockmaster.upload(deb(version));
+  const state = await lockmaster.waitForDecision(id);
+  expect(['approved', 'pending_review'], JSON.stringify(lockmaster.scanRunsOf(id))).toContain(state);
+  if (state === 'pending_review') await approveByReviewer(id);
   await waitFor(() => servedGeneration() > before, 60_000);
 }
 
-/** La cible pointe vers nginx (URL du réseau des conteneurs, injoignable depuis l'hôte : pas de sonde). */
-function pointTargetAtNginx(): void {
-  const text = readFileSync(install.config, 'utf8');
-  writeFileSync(
-    install.config,
-    text.replace('public_url = "http://127.0.0.1:1"', `public_url = "${server.url}"\nverify = false`),
-  );
+/** Première version : nom nouveau pour le dépôt, donc toujours en revue (règle new-name, SEC-02). */
+async function uploadFirstVersion(version: string): Promise<void> {
+  const { id } = await lockmaster.upload(deb(version));
+  expect(await lockmaster.waitForDecision(id)).toBe('pending_review');
+  expect(servedGeneration()).toBe(0);
+  await approveByReviewer(id);
+  await waitFor(() => servedGeneration() > 0, 60_000);
 }
 
 beforeAll(async () => {
-  install = installation(await freePort());
-  ready = await readyForInit(install);
-  mkdirSync(targetRoot(), { mode: 0o755 });
-  chmodSync(install.root, 0o755);
-  expect((await cli(ready.initArgs)).code).toBe(0);
-  const repository = await createDebRepository(install.config, REPO);
-  keyring = (await readKey({ armoredKey: repository.publicKey })).write();
-  grantUploader(install.dataDir);
-  token = await createUploadToken(install.config, REPO);
-  server = await startRepoServer({ root: targetRoot() });
-  pointTargetAtNginx();
-  running = await startServer(config(), { approveWithoutScanForTests: true });
-  await uploadAndWaitPublished('1.0-1');
+  lockmaster = await startLockmasterInstance(REPO);
+  keyring = (await readKey({ armoredKey: lockmaster.publicKey })).write();
+  server = await startRepoServer({ root: lockmaster.targetRoot });
+  lockmaster.serveTargetThrough(server.url);
+  await lockmaster.startServe();
+  await uploadFirstVersion('1.0-1');
   for (const distribution of DISTRIBUTIONS) {
     const client = await startAptClient({
       distribution,
@@ -120,11 +113,10 @@ beforeAll(async () => {
 }, SETUP_TIMEOUT);
 
 afterAll(async () => {
-  await running?.stop();
+  await lockmaster?.stopServe();
   await Promise.all([...clients.values()].map((client) => client.stop()));
   await server?.stop();
-  await ready?.stop();
-  install?.cleanup();
+  await lockmaster?.close();
 }, SETUP_TIMEOUT);
 
 function clientOf(distribution: AptClientDistribution): AptClient {
@@ -171,8 +163,7 @@ describe('dépôt publié par Lockmaster et servi par nginx', () => {
   it(
     "reste servi quand l'application est arrêtée",
     async () => {
-      await running?.stop();
-      running = undefined;
+      await lockmaster.stopServe();
       for (const [distribution, client] of clients) {
         const update = await client.update();
         expect(update.exitCode, `${distribution}\n${update.output}`).toBe(0);

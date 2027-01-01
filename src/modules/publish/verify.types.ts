@@ -29,12 +29,12 @@ export interface TargetEndpoint {
 
 /**
  * Écart constaté sur une cible :
- * - `unavailable` : cible illisible ;
- * - `state` : `.lockmaster-target.json` absent ou différent de la base ;
+ * - `unavailable` : cible illisible, ou sans public/ ou private/ (volume non monté) : aucune resynchronisation ;
+ * - `state` : `.lockmaster-target.json` absent, différent de la base ou remplacé par un lien ;
  * - `link` : lien de génération (`dists/<suite>` pour APT) absent ou qui ne pointe pas vers la génération active ;
  * - `unexpected-entry` : lien ou fichier spécial que l'application n'a pas créé, racine servie remplacée par
  *   un lien ou un fichier, lien de génération remplacé par un fichier ou un dossier ;
- * - `private` : zone privée différente de celle attendue ;
+ * - `private` : zone privée différente de celle attendue, ou contenant un lien ;
  * - `http` : fichier signé (`InRelease` pour APT) servi par nginx absent ou différent de celui du staging.
  */
 export type TargetProblemKind = 'unavailable' | 'state' | 'link' | 'unexpected-entry' | 'private' | 'http';

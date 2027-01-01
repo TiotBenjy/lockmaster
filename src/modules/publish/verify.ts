@@ -69,8 +69,8 @@ function linkKey(path: string, target: string | undefined): string {
 }
 
 /**
- * Lecture sur la cible, ou null si un lien ou un fichier a pris la place d'un dossier (ou l'inverse) : la
- * cible refuse alors de lire ce chemin (TARGET_DRIFT). L'écart est signalé sans interrompre les autres contrôles.
+ * Lecture sur la cible, ou null si un lien, un fichier ou un dossier a pris la place de ce qui est attendu :
+ * la cible refuse alors de lire ce chemin (TARGET_DRIFT). L'écart est signalé sans interrompre les autres contrôles.
  */
 async function readUnlessReplaced<T>(read: () => Promise<T>): Promise<{ value: T } | null> {
   try {
@@ -141,11 +141,15 @@ async function checkTargetFiles(
   unfinished: readonly TargetPublication[],
 ): Promise<TargetProblem[]> {
   const problems: TargetProblem[] = [];
-  if (!sameBytes(await target.readState(), targetState(deps, target))) {
+  const state = await readUnlessReplaced(() => target.readState());
+  if (state === null || !sameBytes(state.value, targetState(deps, target))) {
     problems.push({ kind: 'state', path: '.lockmaster-target.json' });
   }
   problems.push(...(await checkLinks(target, actives, unfinished)));
-  if (!sameFiles(await target.readPrivate(), privateFiles(deps))) problems.push({ kind: 'private', path: null });
+  const actualPrivate = await readUnlessReplaced(() => target.readPrivate());
+  if (actualPrivate === null || !sameFiles(actualPrivate.value, privateFiles(deps))) {
+    problems.push({ kind: 'private', path: null });
+  }
   return problems;
 }
 
