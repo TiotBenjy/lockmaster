@@ -32,8 +32,8 @@ const stagingInvalid = (reason: string) => new LockmasterError('PUBLISH_STAGING_
 const keyUnavailable = (reason: string) => new LockmasterError('PUBLISH_KEY_UNAVAILABLE', reason);
 
 /** apk cherche la clé sous le nom inscrit dans l'index : c'est celui que donnent les instructions client. */
-function signingKeyFile({ name, signingKey }: PublishedRepository, keyId: string): string {
-  if (signingKey?.id !== keyId) throw keyUnavailable(`clé ${keyId} absente du dépôt ${name}`);
+function repositoryKeyFile({ name, signingKey }: PublishedRepository): string {
+  if (signingKey === undefined || signingKey === null) throw keyUnavailable(`dépôt ${name} sans clé`);
   return apkKeyFile({ ...signingKey, repoName: name });
 }
 
@@ -68,7 +68,8 @@ export class ApkPublisher implements ChannelPublisher {
   /** Remplace chaque index par le fichier complet : flux de signature, puis l'index lui-même. */
   async sign({ generation, keyId, files, signer }: SignatureRequest): Promise<Map<string, Uint8Array>> {
     const { repo, channel, number } = generation;
-    const keyFile = signingKeyFile(repo, keyId);
+    if (repo.signingKey?.id !== keyId) throw keyUnavailable(`clé ${keyId} absente du dépôt ${repo.name}`);
+    const keyFile = repositoryKeyFile(repo);
     if (signer.signApkIndex === undefined) throw keyUnavailable('signataire sans signature APKINDEX');
     const signed = new Map<string, Uint8Array>();
     for (const arch of repo.archs) {
@@ -92,7 +93,7 @@ export class ApkPublisher implements ChannelPublisher {
     { repo }: GenerationRef,
   ): Promise<void> {
     if (files.size !== repo.archs.length) throw stagingInvalid('un index par architecture attendu, et rien de plus');
-    const keyFiles = new Set<string>();
+    const expectedKeyFile = repositoryKeyFile(repo);
     for (const arch of repo.archs) {
       const file = files.get(indexFile(arch));
       if (file === undefined) throw stagingInvalid(`index ${arch} absent`);
@@ -100,10 +101,10 @@ export class ApkPublisher implements ChannelPublisher {
       if (!verifyApk(publicKey, index, signature)) {
         throw new LockmasterError('PUBLISH_SIGNATURE_INVALID', `signature de l'index ${arch} invalide`);
       }
-      keyFiles.add(keyFile);
+      // Flux non signé : sous un autre nom, apk ne trouverait pas la clé et refuserait l'index.
+      if (keyFile !== expectedKeyFile) throw stagingInvalid(`index ${arch} signé sous un autre nom de clé`);
       await assertIndexOfArchitecture(index, arch);
     }
-    if (keyFiles.size > 1) throw stagingInvalid('index signés sous plusieurs noms de clé');
   }
 
   /** Un APKINDEX n'a pas de date de péremption. */

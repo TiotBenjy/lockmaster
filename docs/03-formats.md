@@ -458,7 +458,7 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   `<nom>-<version>.apk` de plus de 255 octets. Tout paquet accepté dont les noms suivent les motifs du dépôt est
   donc publiable (propriété vérifiée par `test/unit/publish/apk-publishable.test.ts`).
 - Rien dans un APKINDEX ne dit son canal ni sa génération : la vérification d'une génération relue contrôle la
-  signature, les architectures et l'absence de tout autre fichier, pas le canal.
+  signature, le nom de clé, les architectures et l'absence de tout autre fichier, pas le canal.
 - Construction : flux gzip n°1 = tar **sans bloc de fin** contenant
   `.SIGN.RSA256.<keyname>.rsa.pub` (signature RSA PKCS#1 v1.5 SHA-256 du flux gzip n°2) ;
   ce flux, non signé, est écrit sans compression et relu octet pour octet ;

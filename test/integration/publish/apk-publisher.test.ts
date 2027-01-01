@@ -31,8 +31,8 @@ afterEach(() => {
   for (const fixture of opened.splice(0)) fixture.close();
 });
 
-async function apkFixture(): Promise<ApkPublishFixture> {
-  const fixture = await createApkPublishFixture(signer);
+async function apkFixture(repoName?: string): Promise<ApkPublishFixture> {
+  const fixture = await createApkPublishFixture(signer, repoName);
   opened.push(fixture);
   return fixture;
 }
@@ -113,6 +113,39 @@ describe('publieur APK', () => {
     expect(setup.key.path).toBe(`/etc/apk/keys/${keyFile}`);
   });
 
+  it('refuse un index signé sous un autre nom de clé que celui des clients, même partout le même', async () => {
+    const fx = await apkFixture();
+    await fx.addPackage('acme-outil', '1.0-r0');
+    const files = await signedFiles(fx);
+    const generation = { repo: fx.repo(), channel: 'stable', number: 1 };
+    const verify = (candidate: ReadonlyMap<string, Uint8Array>, repo: GenerationRef['repo'] = fx.repo()) =>
+      fx.publisher.verifySignatures(candidate, activeKey(fx).publicKey, new Date(), { ...generation, repo });
+    await verify(files);
+
+    const renamed = new Map<string, Uint8Array>();
+    for (const [path, data] of files) {
+      const signed = await readSignedApkIndex(data, { limits: DEFAULT_LIMITS });
+      renamed.set(path, signedApkIndex({ ...signed, keyFile: 'autre.rsa.pub' }));
+    }
+    const invalid = { code: 'PUBLISH_STAGING_INVALID' };
+    await expect(verify(renamed)).rejects.toMatchObject(invalid);
+    await expect(verify(new Map(files).set(ARM, renamed.get(ARM) ?? new Uint8Array()))).rejects.toMatchObject(invalid);
+    const { signingKey: _key, ...withoutKey } = fx.repo();
+    await expect(verify(files, withoutKey)).rejects.toMatchObject({ code: 'PUBLISH_KEY_UNAVAILABLE' });
+  });
+
+  it('publie un dépôt au nom le plus long que le signataire accepte', async () => {
+    // L'entrée .SIGN.RSA256.<clé> est limitée à 99 caractères : le nom du dépôt y est tronqué.
+    const fx = await apkFixture(`a${'b'.repeat(62)}`);
+    await fx.addPackage('acme-outil', '1.0-r0');
+    const target = new MemoryTarget('local');
+    const deps = fx.base.deps([target], { publishers: new Map([['apk', fx.publisher]]) });
+    expect((await publishChannel(deps, fx.repoName, 'stable')).targets).toMatchObject([{ status: 'active' }]);
+    const keyFile = [...target.public.keys()].find((path) => path.startsWith('keys/')) ?? '';
+    expect(keyFile).toMatch(/^keys\/lockmaster-ab{47}-\d{8}-[0-9a-f]{8}\.rsa\.pub$/);
+    expect(`.SIGN.RSA256.${keyFile.slice('keys/'.length)}`.length).toBeLessThanOrEqual(99);
+  });
+
   it('refuse de signer avec une autre clé que celle du dépôt, ou sans signataire capable', async () => {
     const fx = await apkFixture();
     const { files } = await build(fx);
@@ -191,7 +224,6 @@ describe('publieur APK', () => {
     await verify(files);
 
     const x86 = files.get(X86) ?? new Uint8Array();
-    const arm = files.get(ARM) ?? new Uint8Array();
     const invalid = { code: 'PUBLISH_STAGING_INVALID' };
     await expect(verify(new Map([[X86, x86]]))).rejects.toMatchObject(invalid);
     await expect(verify(new Map(files).set('README', new Uint8Array([1])))).rejects.toMatchObject(invalid);
@@ -200,11 +232,6 @@ describe('publieur APK', () => {
     await expect(verify(new Map(files).set(X86, Buffer.concat([x86, Buffer.from([0])])))).rejects.toMatchObject({
       code: 'PUBLISH_SIGNATURE_INVALID',
     });
-
-    // Deux noms de clé dans une génération : les clients n'en ont qu'un.
-    const content = await readSignedApkIndex(arm, { limits: DEFAULT_LIMITS });
-    const renamed = signedApkIndex({ ...content, keyFile: 'autre.rsa.pub' });
-    await expect(verify(new Map(files).set(ARM, renamed))).rejects.toMatchObject(invalid);
   });
 
   it('suit tout le protocole de publication, champs omis journalisés et resynchronisation comprises', async () => {

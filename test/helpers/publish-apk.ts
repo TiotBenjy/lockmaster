@@ -103,13 +103,10 @@ function insertApprovedPackage(
   });
 }
 
-export async function createApkPublishFixture(
-  signer: TestSigner,
-  archs: readonly string[] = ['x86_64', 'aarch64'],
-): Promise<ApkPublishFixture> {
+export async function createApkPublishFixture(signer: TestSigner, customName?: string): Promise<ApkPublishFixture> {
   const base = await createPublishFixture(signer);
   const { db } = base;
-  const repoName = `${base.repoName}-apk`;
+  const repoName = customName ?? `${base.repoName}-apk`;
   const now = () => new Date();
   await createRepository(
     {
@@ -127,7 +124,7 @@ export async function createApkPublishFixture(
       distro: 'alpine-3.20',
       codename: null,
       components: ['main'],
-      archs,
+      archs: ['x86_64', 'aarch64'],
       channels: ['stable', 'testing'],
       originLabel: `lockmaster-${repoName}`,
       allowedNames: ['acme-*'],
