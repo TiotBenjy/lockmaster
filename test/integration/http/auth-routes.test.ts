@@ -89,6 +89,17 @@ describe('POST /login', () => {
     expect((await post('/login', { fields: credentials(alice) })).headers.location).toBe('/login/mfa');
   });
 
+  it.each([
+    ['/reviews?page=2', '/reviews?page=2', '/login/mfa?next=%2Freviews%3Fpage%3D2'],
+    ['//evil.example', '/', '/login/mfa'],
+    ['/logout', '/', '/login/mfa'],
+  ])('next=%s : mène à %s, ou le garde pour le second facteur', async (next, direct, throughMfa) => {
+    const fields = { ...credentials(alice), next };
+    expect((await post('/login', { fields })).headers.location).toBe(direct);
+    bench.grant(alice.id, 'admin');
+    expect((await post('/login', { fields })).headers.location).toBe(throughMfa);
+  });
+
   it('répond exactement de même à un compte inconnu et à un mauvais mot de passe', async () => {
     const replies = [
       await post('/login', { fields: { username: 'alice', password: testPassword() } }),
@@ -177,7 +188,16 @@ describe('GET /login : couture du rendu', () => {
   it('rend le formulaire en 401 après un échec, sans motif ni identifiant', async () => {
     const response = await post('/login', { fields: { username: 'alice', password: testPassword() } });
     expect(response.statusCode).toBe(401);
-    expect(view(response)).toEqual({ csrfToken: CSRF, hasFailed: true });
+    expect(view(response)).toEqual({ csrfToken: CSRF, hasFailed: true, next: '/' });
+  });
+
+  it('transmet next au formulaire, à l affichage comme après un échec ; invalide, il devient l accueil', async () => {
+    const shown = async (url: string) => view(await app.inject({ method: 'GET', url })).next;
+    expect(await shown('/login?next=%2Freviews%3Fpage%3D2')).toBe('/reviews?page=2');
+    expect(await shown('/login?next=https%3A%2F%2Fevil.example')).toBe('/');
+    expect(await shown('/login?next=%2Fa&next=%2Fb')).toBe('/');
+    const fields = { username: 'alice', password: testPassword(), next: '/reviews' };
+    expect(view(await post('/login', { fields })).next).toBe('/reviews');
   });
 });
 

@@ -5,17 +5,17 @@ import { expiredCookie, LOGIN_CSRF_COOKIE, readTokenCookie, SESSION_COOKIE, toke
 import type { LoginOutcome } from '#auth/local-login.types.js';
 import { generateSecretToken } from '#crypto/tokens.js';
 import { LockmasterError } from '#domain/errors.js';
+import type { InternalPath } from '#domain/internal-path.types.js';
 import { clientOf, recordedAddress } from '#net/client-address.js';
 import { sendError } from '../errors.js';
 import { registerFormParser } from '../form-parser.js';
+import { nextPath, secondFactorPath } from './next-path.js';
 import type { AuthRouteServices, LoginView } from './types.js';
 
 // Connexion locale et déconnexion (docs/06, « Hors /api/v1 »). Le jeton CSRF est contrôlé par les crochets
 // globaux de src/http/csrf.ts, avant ces gestionnaires.
 
-const HOME = '/';
 const LOGIN = '/login';
-const SECOND_FACTOR = '/login/mfa';
 const RATE_WINDOW_MS = 60_000;
 /** Une vérification scrypt dure moins d'une seconde : la file se vide en quelques secondes. */
 const BUSY_RETRY_SECONDS = 5;
@@ -24,6 +24,12 @@ const loginForm = z.object({
   username: z.string().min(1).max(256),
   password: z.string().min(1).max(1024),
 });
+/** À part du formulaire : un `next` invalide ne fait pas refuser la connexion. */
+const nextField = z.object({ next: z.unknown() });
+
+function requestedPage(source: unknown): InternalPath {
+  return nextPath(nextField.safeParse(source).data?.next);
+}
 
 /**
  * Client compté par la limite de débit. Derrière un proxy absent de `http.trusted_proxies`, tous partagent
@@ -70,20 +76,22 @@ function registerLogin(scope: FastifyInstance, services: AuthRouteServices): voi
     }
     if (!outcome.accepted) return sendRefusal(request, reply, renderLogin);
     reply.header('set-cookie', [tokenCookie(SESSION_COOKIE, outcome.sessionToken), expiredCookie(LOGIN_CSRF_COOKIE)]);
-    return reply.redirect(outcome.mfaPending ? SECOND_FACTOR : HOME, 303);
+    const next = requestedPage(request.body);
+    return reply.redirect(outcome.mfaPending ? secondFactorPath(next) : next, 303);
   });
 
   if (renderLogin === undefined) return;
-  scope.get(LOGIN, { config: { public: true } }, async (request, reply) =>
-    sendLoginPage(reply, renderLogin, { csrfToken: loginCsrfToken(request, reply), hasFailed: false }),
-  );
+  scope.get(LOGIN, { config: { public: true } }, async (request, reply) => {
+    const view = { csrfToken: loginCsrfToken(request, reply), hasFailed: false, next: requestedPage(request.query) };
+    return sendLoginPage(reply, renderLogin, view);
+  });
 }
 
 /** Même réponse pour tout refus : le motif n'est que dans l'audit. */
 function sendRefusal(request: FastifyRequest, reply: FastifyReply, renderLogin: AuthRouteServices['renderLogin']) {
   if (renderLogin === undefined) return sendError(reply, request, 401, 'LOGIN_FAILED');
-  const csrfToken = loginCsrfToken(request, reply);
-  return sendLoginPage(reply.code(401), renderLogin, { csrfToken, hasFailed: true });
+  const view = { csrfToken: loginCsrfToken(request, reply), hasFailed: true, next: requestedPage(request.body) };
+  return sendLoginPage(reply.code(401), renderLogin, view);
 }
 
 function registerLogout(scope: FastifyInstance, services: AuthRouteServices): void {
