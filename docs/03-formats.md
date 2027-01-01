@@ -488,6 +488,21 @@ double dans `/etc/apk/repositories`. apk n'y lit que les fichiers `.list` (véri
   la date est celle de création de la clé en UTC et l'empreinte ses 8 premiers caractères : la date seule
   donnerait le même nom à deux clés créées le même jour. `<repo>` y est coupé à 48 caractères, car l'entrée
   `.SIGN.RSA256.<nom>` de l'APKINDEX doit tenir dans les 99 caractères d'un nom du tar canonique.
+- **Forme de la sous-clé** : la signature croisée (sous-paquet 32, la sous-clé signe la clé primaire) est
+  écrite en zone **non hachée** de la signature de liaison, comme le fait GnuPG. OpenPGP.js la met en zone
+  hachée, qui dépasse alors 255 octets ; rpm 4.16 (Rocky 9) garde cette taille sur un octet
+  (`rpmio/digest.h`, `pgpDigParams_s.hashlen`), calcule un mauvais condensat (`pgpVerifySignature`) et refuse
+  toute la clé : `key 1 import failed`. Limite vérifiée : 255 octets acceptés, 256 refusés, en-tête de
+  signature de 6 octets compris. `src/infra/crypto/openpgp-subkey-binding.ts` refait donc la liaison après
+  `generateKey` et contrôle la clé publique relue avant de la rendre.
+  Sécurité : la signature croisée n'est plus couverte par la liaison, mais elle se vérifie seule (faite par
+  la sous-clé sur les deux clés). La retirer ou l'altérer fait refuser la sous-clé par gpgv, sqv et
+  OpenPGP.js ; cela ne permet pas de rattacher une autre sous-clé. rpm 4.16 ne vérifie pas la signature
+  croisée, où qu'elle soit écrite. Clients vérifiés : `test/e2e/publish/openpgp-key-clients.test.ts`.
+  Une clé créée avant cette correction reste valable pour apt, mais ne s'importe pas sur Rocky 9 : la
+  remplacer par rotation si son dépôt sert des clients RPM. `repo create` refuse de l'adopter pour un
+  dépôt rpm (`REPO_KEY_UNIMPORTABLE`). La limite de 255 octets est aussi imposée, par précaution, aux
+  autocertifications des identités, que rpm 4.16 lit sans les vérifier.
 - Un **certificat de révocation** OpenPGP est généré avec chaque clé et affiché une seule fois pour
   être conservé hors ligne ; il n'est jamais stocké en base (SEC-06).
 - Stockage : **dans le service de signature uniquement** (`lockmaster-signer`, ADR-0009), clé privée chiffrée
@@ -499,6 +514,10 @@ double dans `/etc/apk/repositories`. apk n'y lit que les fichiers `.list` (véri
 - Import d'une clé existante : `lockmaster keys import --openpgp key.asc`. Une clé qui a été stockée sans
   phrase de passe ou montée sur un serveur exposé (piège G4) est considérée comme exposée : on la
   remplace par rotation au lieu de l'importer (SEC-27).
+  Pour un dépôt RPM, l'import (M9) devra contrôler la limite de 255 octets sur chaque liaison et chaque
+  autocertification. `requirePortableSubkey` ne convient pas tel quel : il exige une seule sous-clé, alors
+  qu'une clé importée peut avoir plusieurs sous-clés ou plusieurs liaisons. Une clé hors limite est refusée
+  ou, si sa liaison est refaite, l'opérateur en est averti : jamais de réécriture silencieuse.
 - Rotation d'urgence (paquet malveillant signé, clé compromise) : `lockmaster keys emergency-rotate`
   (SEC-06, runbook M9).
 - Extension future : clés dans un HSM (PKCS#11) / KMS, derrière l'interface `KeyStore` **du signataire**.
