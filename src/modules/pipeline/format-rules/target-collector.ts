@@ -21,6 +21,7 @@ export class TargetCollector {
   readonly #distinct = new Set<string>();
   readonly #packages = new Set<string>();
   readonly #mustBeOwned = new Set<string>();
+  readonly #claimed = new Set<string>();
   readonly #unattributed = new Set<string>();
   readonly #conditions = new Set<string>();
   readonly #anchors = new Set<string>();
@@ -46,6 +47,12 @@ export class TargetCollector {
     this.#add(this.#mustBeOwned, name);
   }
 
+  /** Nom sous lequel le paquet se présente, et qui doit suivre les motifs du dépôt. */
+  addClaimedPackage(name: string): void {
+    this.addPackage(name);
+    this.#add(this.#claimed, name);
+  }
+
   /** Ce que rien ne rattache à un paquet. */
   addUnattributed(name: string): void {
     this.#add(this.#unattributed, name);
@@ -61,6 +68,7 @@ export class TargetCollector {
     return {
       packages: [...this.#packages],
       mustBeOwned: [...this.#mustBeOwned],
+      claimed: [...this.#claimed],
       unattributed: [...this.#unattributed],
       jointConditions: { cited: [...this.#conditions], anchors: [...this.#anchors] },
     };

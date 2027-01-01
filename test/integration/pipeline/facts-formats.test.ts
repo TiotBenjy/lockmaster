@@ -296,6 +296,11 @@ describe('faits d un paquet apk', () => {
     }
   });
 
+  it('signale un nom fourni hors des motifs du dépôt, sans index amont', async () => {
+    expect(await shadows(['provides', 'busybox acme-virtuel'], ['provider_priority', '1000'])).toEqual(['busybox']);
+    expect(await shadows(['provides', 'busybox'])).toEqual(['busybox']);
+  });
+
   it('signale un replaces sur un nom que le dépôt ne possède pas, sans index amont', async () => {
     addParsedPackage(db, repo, await apkPackage([], { pkgname: 'acme-old' }), 'approved');
     expect(await shadows(['replaces', 'busybox acme-old'])).toEqual(['busybox']);

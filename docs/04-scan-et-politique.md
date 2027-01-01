@@ -259,7 +259,8 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #   shadowing        Obsoletes/Replaces/Provides/Conflicts/Breaks/Supplements/Enhances/
   #                    install_if visant un nom protégé ou appartenant à un autre dépôt,
   #                    installation automatique possible sans aucun paquet du dépôt,
-  #                    conflit ou installation automatique lié à une capacité  -> review
+  #                    conflit ou installation automatique lié à une capacité,
+  #                    nom hors des motifs dans un provides apk          -> review
   #   essential        Essential: yes / Protected: yes (deb seulement)         -> review
   #   sensitive-content setuid/setgid, périphérique, cron, apt.conf.d, sudoers.d,
   #                    ld.so.preload, règles udev, unités systemd, profile.d,
@@ -309,6 +310,9 @@ Noms visés (`shadows`) selon le format :
   de `replaces` (apk), l'est sauf s'il nomme un paquet **déjà approuvé** dans le dépôt, qu'un index amont le
   connaisse ou non : `glibc` ferait installer le paquet sur toute la flotte, et `busybox` laisserait écraser ses
   fichiers. Un motif large (`lib*`) ne suffit pas, il couvre aussi `libgcc`.
+- Un nom de paquet dans `provides` (apk) l'est aussi dès qu'il est hors des motifs : avec `provider_priority`, apk
+  installe le paquet à la place du vrai `busybox` (ADR-0009). Un tel nom avec une version est déjà refusé à la
+  réception (`PKG_CLAIM_NOT_ALLOWED`).
 - `install_if` (apk) n'installe un paquet que si **toutes** ses conditions sont remplies (constaté sur apk-tools
   2.14.4 et 2.14.12, `test/e2e/publish/apk-install-if.test.ts`), alors que plusieurs `Supplements` s'additionnent
   en OU. Les conditions d'`install_if` ne sont donc pas signalées si l'une d'elles nomme un paquet du dépôt : le
@@ -333,8 +337,14 @@ Noms visés (`shadows`) selon le format :
   (0,4 %), 1 037 avec un `Supplements` sur un autre nom (8 %), dont 42 seulement sur un paquet de la même source (admis une
   fois ce paquet approuvé) ; Rocky 10, 8 924 paquets, 11, 44, 966 et 40. Alpine 3.22,
   26 388 paquets : aucun conflit sur une capacité, 3 avec un chemin fourni ; 9 447 ont un `install_if`, dont 129
-  (0,5 % des paquets) sans condition sur un autre paquet de la même source.
-- Limites : ne sont pas signalés un `provides` apk sur une étiquette, un conflit sur un nom de paquet qu'aucun index
+  (0,5 % des paquets) sans condition sur un autre paquet de la même source ; 490 (1,9 %) fournissent sans version un
+  nom étranger à leur source, presque toujours avec une priorité (467).
+- Limite des `Provides` rpm et deb : un nom hors des motifs n'est signalé que s'il est protégé ou possédé par un
+  autre dépôt. Sans index amont, `Provides: openssl` passe donc sans revue à ce titre. Le signaler mettrait en revue
+  un paquet sur quatre : 3 160 sur 12 480 dans Rocky 9, 2 857 sur 8 898 dans Rocky 10 (anciens noms, `python-x` et
+  `python3.9-x`, `tex-x`, virtuels comme `MTA` ; BaseOS, AppStream et CRB). Indexer la distribution en amont lève
+  cette limite.
+- Autres limites : ne sont pas signalés un `provides` apk sur une étiquette, un conflit sur un nom de paquet qu'aucun index
   amont ne connaît, ni, dans un dépôt rpm en mode `preserve`, un `Obsoletes` sur un tel nom : le signataire ne voit
   pas ces paquets, et seul un index amont ou un autre dépôt permet de reconnaître le nom.
 
