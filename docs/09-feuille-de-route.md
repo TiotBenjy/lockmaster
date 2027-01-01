@@ -582,6 +582,13 @@ opération du socket ne lève), et fixer le comportement de `backup/restore` fac
 qui diverge à des `seq` déjà signés (points refusés tant que la chaîne n'a pas dépassé le dernier `seq`
 signé).
 
+Reporté de M5 (revue de la re-signature, `docs/04` §2.5), à régler avec la rotation des clés de signature :
+- re-signer un paquet déjà publié le remet en attente, et la base lui refuse alors l'entrée dans un second canal : une
+  promotion demandée pendant ce temps échoue ;
+- un échec définitif de cette nouvelle re-signature met en `error` un paquet déjà publié (par exemple si l'analyseur
+  a été mis à jour depuis son approbation) : il faut décider de son sort, l'ancien artefact restant valable ;
+- une purge physique d'un paquet se heurte au trigger `decision is append-only`.
+
 - [ ] `lockmaster backup/restore` (+ `--verify`), sauvegarde pré-migration automatique
 - [ ] `lockmaster feeds export/import` et bundles de paquets (air-gap)
 - [ ] Cible `rsync` (`publish/targets/rsync.ts`) : `lockmaster targets keygen/trust/check`, rrsync côté
