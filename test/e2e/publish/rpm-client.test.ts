@@ -196,7 +196,7 @@ describe.each(DISTRIBUTIONS)('%s', (distribution) => {
         await client.run('dnf clean all');
         const install = await client.command('install', 'acme-altere');
         expect(install.exitCode, `${label}\n${install.output}`).not.toBe(0);
-        expect(install.output, label).toMatch(/GPG|signature/i);
+        expect(install.output, label).toMatch(/repomd\.xml GPG signature verification error/);
         expect(await client.installedVersion('acme-altere'), label).toBeUndefined();
       });
     }

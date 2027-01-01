@@ -28,6 +28,12 @@ const RPM_REPO = 'outils-rpm';
 
 type Format = 'deb' | 'rpm';
 
+/** Refus de la signature de l'index, et rien d'autre : gpgv (Debian 12) et sqv (Debian 13), puis librepo pour dnf. */
+const SIGNATURE_REFUSED: Record<Format, RegExp> = {
+  deb: /(?:NO_PUBKEY|Missing key) [0-9A-F]{16,40}/,
+  rpm: /repomd\.xml GPG signature verification error/,
+};
+
 const CLIENTS: readonly [AptClientDistribution | DnfClientDistribution, Format][] = [
   ['DEBIAN_12', 'deb'],
   ['DEBIAN_13', 'deb'],
@@ -129,7 +135,7 @@ describe.each(CLIENTS)('SEC-03 : serveur de dépôt hostile, client %s', (distri
 
     const client = await startClient(distribution, setup);
     const refresh = await client.command('refresh');
-    expect(refresh.output).toMatch(/GPG|NO_PUBKEY|signature|Missing key/i);
+    expect(refresh.output).toMatch(SIGNATURE_REFUSED[format]);
     const install = await client.command('install', PACKAGE);
     expect(install.exitCode, install.output).not.toBe(0);
     expect(await client.installedVersion(PACKAGE)).toBeUndefined();
