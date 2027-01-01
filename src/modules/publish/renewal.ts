@@ -54,6 +54,8 @@ async function readExpiry(
   { repo, channel }: PublishedChannel,
   generation: GenerationRecord,
 ): Promise<GenerationExpiry> {
+  const isClockBehind = deps.clock.now().getTime() < generation.createdAt;
+  const unknown: GenerationExpiry = { kind: 'unknown', cause: isClockBehind ? 'clock' : 'staging' };
   const publisher = publisherFor(deps.publishers, repo.format);
   const directory = publisher.generationDirectory(repo.name, channel.name, generation.number);
   let files: Map<string, Uint8Array> | null;
@@ -61,22 +63,27 @@ async function readExpiry(
     files = await readStaged(stagedDirectory(deps.stagingDir, directory));
   } catch (error) {
     const isInvalid = error instanceof LockmasterError && error.code === 'PUBLISH_STAGING_INVALID';
-    if (isInvalid) return { kind: 'unknown', cause: 'staging' };
+    if (isInvalid) return unknown;
     throw error;
   }
-  if (files === null) return { kind: 'unknown', cause: 'staging' };
+  if (files === null) return unknown;
   // Un staging altéré pourrait annoncer une échéance lointaine et empêcher le renouvellement.
   const isIntact = generation.filesSha256 === null || generation.filesSha256 === stagedFilesDigest(files);
-  if (!isIntact) return { kind: 'unknown', cause: 'staging' };
+  if (!isIntact) return unknown;
   const expiresAt = publisher.expiresAt(files);
   if (expiresAt === null) return { kind: 'never' };
+  if (isClockBehind) return unknown;
   return { kind: 'dated', createdAt: generation.createdAt, expiresAt: expiresAt.getTime() };
 }
 
-/** Une échéance inconnue est traitée comme atteinte : mieux vaut republier que laisser le canal expirer. */
+/**
+ * Un staging illisible vaut échéance atteinte : mieux vaut republier que laisser le canal expirer. Pas une
+ * horloge reculée : la nouvelle génération serait signée à une date fausse, et expirerait plus tôt.
+ */
 function isRenewalDue(expiry: GenerationExpiry, now: number): boolean {
   if (expiry.kind === 'never') return false;
-  return expiry.kind === 'unknown' || hasElapsed(expiry, RENEWAL_RATIO, now);
+  if (expiry.kind === 'unknown') return expiry.cause === 'staging';
+  return hasElapsed(expiry, RENEWAL_RATIO, now);
 }
 
 /**

@@ -6,8 +6,11 @@ import type { ValidityWindow } from './validity.types.js';
 /** Échéance d'une génération, lue dans ses fichiers signés. */
 export type GenerationExpiry =
   | { kind: 'never' }
-  /** Staging absent ou altéré : rien ne dit quand les clients refuseront la génération. */
-  | { kind: 'unknown'; cause: 'staging' }
+  /**
+   * Rien ne dit quand les clients refuseront la génération. `staging` : fichiers absents ou altérés. `clock` :
+   * horloge antérieure à la construction, donc reculée, qui ne permet pas de mesurer la part écoulée.
+   */
+  | { kind: 'unknown'; cause: 'staging' | 'clock' }
   | ({ kind: 'dated' } & ValidityWindow);
 
 /**

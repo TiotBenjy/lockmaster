@@ -294,6 +294,27 @@ describe('échéance inconnue', () => {
     expect(unknowns()).toHaveLength(2);
   });
 
+  it('est signalée sans republier quand l horloge est antérieure à la génération', async () => {
+    await publish();
+    offset = -DAY_MS;
+    expect(await check()).toBe(0);
+    expect(queued()).toEqual([]);
+    expect(unknowns()).toMatchObject([{ target: 'local', number: 1, cause: 'clock' }]);
+
+    offset = 0;
+    await check();
+    expect(unknowns()).toHaveLength(1);
+  });
+
+  it('attend aussi l horloge quand le staging manque en plus', async () => {
+    await publish();
+    rmSync(join(fx.stagingDir, `apt/${fx.repoName}/_gen/stable/000001`), { recursive: true });
+    offset = -DAY_MS;
+    expect(await check()).toBe(0);
+    offset = 0;
+    expect(await check()).toBe(1);
+  });
+
   it('ne concerne pas un format sans échéance (rpm, apk)', async () => {
     const publishers: NonNullable<PublishDeps['publishers']> = new Map([['deb', new TwoLinkPublisher()]]);
     await publish({ publishers });
