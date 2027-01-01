@@ -347,7 +347,10 @@ Mise en oeuvre (`src/modules/pipeline/rematch.ts`, `rematch-evaluation.ts`, `rem
   faux ou `[feeds] offline`, ou mise en file de `grype.db_update` en échec), c'est `feeds.refresh` qui le
   fait, à la fin du rafraîchissement, même si un flux a échoué. Une panne d'un flux ne suspend donc pas la
   réévaluation : le flux devient inconnu et ses règles présumées, et `GRYPE_DB_STALE` arrête l'analyse si la
-  base Grype installée est trop vieille. Un seul job attend à la fois (clé `cve.rematch`). Il a son propre
+  base Grype installée est trop vieille. Un seul passage automatique par cycle quotidien : la mise en file est
+  ignorée si un job `cve.rematch` a été mis en file depuis moins de 20 heures (`REMATCH_CYCLE_MS`), quel que
+  soit son état ; les tentatives rejouées d'un job en échec (une cinquantaine sur une dizaine d'heures) ne
+  relancent donc pas l'analyse du catalogue. Un seul job attend à la fois (clé `cve.rematch`). Il a son propre
   exécuteur et partage l'analyseur Grype sériel du pipeline : une seule analyse Grype à la fois, et ni
   publication ni analyse d'envoi n'attendent la fin du passage.
 - SBOM construit par `buildSbom` depuis le nom, la version, l'architecture et le paquet source enregistrés ;
@@ -415,11 +418,18 @@ Mise en oeuvre (`src/modules/pipeline/rematch.ts`, `rematch-evaluation.ts`, `rem
   catalogue. La fin de vie de la distribution (`distro-eol`) tient à un seul indicateur de la base Grype,
   commun à tous les paquets d'une distribution : elle est notifiée (une fois par paquet, comme toute
   aggravation) et jamais retirée.
-- Plafond de retraits par passage (`maxRetirementsPerRun`, défaut `REMATCH_MAX_RETIREMENTS` = 10) : une fois
-  atteint, les aggravations suivantes qui auraient été retirées sont notifiées avec `retireCapped`, journal
-  `event` `cve.rematch.retire_capped`, compte `retireCapped` du bilan. Une vague d'aggravations, vraie ou
-  provoquée par une base altérée, ne vide pas un dépôt en une nuit ; le passage suivant reprend les retraits
-  restants, dix par jour au plus.
+- Plafond des retraits automatiques sur 24 heures glissantes (`maxRetirementsPerDay`, défaut
+  `REMATCH_MAX_RETIREMENTS` = 10), compté en base (`rematch_retirement`, une ligne par retrait, écrite dans la
+  transaction du retrait) : ni les passages répétés, ni un passage rejoué, ni un redémarrage ne le remettent à
+  zéro. Une fois atteint, une aggravation qui aurait été retirée est notifiée avec `retireCapped`, journal
+  `event` `cve.rematch.retire_capped`, compte `retireCapped` du bilan, une seule fois comme toute aggravation
+  (au passage où son couple apparaît) ; le paquet reste en attente de retrait et il est retiré au premier
+  passage où la fenêtre le permet. Une vague d'aggravations, vraie ou provoquée par une base altérée, ne vide
+  pas un dépôt en une nuit : dix retraits par jour au plus.
+- Mise à niveau : les évaluations acceptées avant la migration 0008 n'ont aucun couple enregistré, donc tous
+  leurs couples actuels sont non acceptés (fail closed). Au premier passage, chaque paquet approuvé qui
+  déclenche une règle de revue ou de blocage est notifié, et ceux d'un dépôt sous `retire` sont retirés dans
+  la limite du plafond de 24 heures.
 - Pas de retour en arrière automatique : une CVE qui disparaît (ou un waiver) donne une décision adoucie,
   auditée, et sort le paquet du rapport, sans rien publier ni notifier ; un paquet retiré reste en revue.
 - Échec de l'analyse ou de l'écriture d'un paquet : rien n'est écrit pour lui, son état ne change pas (il reste
