@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ContentInventory } from '#domain/content-inventory.js';
 import type { ParsedPackage } from '#domain/package.js';
+import type { RpmInspectionReport } from '#formats/rpm/resign.types.js';
 import type { WorkerMessage } from './protocol.types.js';
 
 // Messages d'un worker relus par le fil principal : une réponse inattendue (type, code ou forme) fait
@@ -45,12 +46,25 @@ const inventorySchema = z.strictObject({
   truncated: z.boolean(),
 }) satisfies z.ZodType<ContentInventory>;
 
+const byteCount = z.number().int().nonnegative();
+
+/** Rapport d'inspection d'un RPM : sa forme seulement ; ses faits sont comparés au fichier à la frontière du pool. */
+const rpmReportSchema = z.strictObject({
+  parsed: parsedSchema,
+  header: z.instanceof(Uint8Array),
+  headerSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  headerStart: byteCount,
+  md5: z.string().regex(/^[0-9a-f]{32}$/),
+  payloadSize: byteCount,
+}) satisfies z.ZodType<RpmInspectionReport>;
+
 const messageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('parsed'), parsed: parsedSchema }),
   z.object({ type: z.literal('stream'), name: z.string().regex(/^[a-z0-9.-]{1,32}$/) }),
   z.object({ type: z.literal('chunk'), data: z.instanceof(Uint8Array) }),
   z.object({ type: z.literal('stream-end') }),
   z.object({ type: z.literal('inspected'), streams: z.array(z.string()), inventory: inventorySchema }),
+  z.object({ type: z.literal('rpm-inspected'), report: rpmReportSchema }),
   z.object({ type: z.literal('failed'), code: z.enum(FAILURE_CODES), message: z.string().max(512) }),
 ]);
 
