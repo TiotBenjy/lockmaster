@@ -18,6 +18,8 @@ const ACCEPTED = [
   'bind-license',
   'brltty-at-spi2',
   'crypto-policies',
+  // Seul paquet de la distribution à posséder `/` (nom de base vide).
+  'filesystem',
   'fonts-filesystem',
   'fonts-srpm-macros',
   'glibc-langpack-km',
@@ -47,10 +49,9 @@ const ACCEPTED = [
   'urw-base35-fonts',
 ];
 
-/** Refus connus, à tort (docs/03 §3.1) : aucun ne vient de l'UTF-8. */
+/** Refus connus, à tort, en attente de décision (docs/03 §3.1) : aucun ne vient de l'UTF-8. */
 const KNOWN_REFUSALS: Readonly<Record<string, string>> = {
   autofs: 'FORMAT_INVALID : en-tête RPM : table de traductions',
-  filesystem: 'FORMAT_INVALID : en-tête RPM : nom de fichier invalide',
   'ibus-table-chinese-wu': 'FORMAT_INVALID : en-tête RPM : table de traductions',
 };
 

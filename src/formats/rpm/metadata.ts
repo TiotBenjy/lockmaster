@@ -9,6 +9,7 @@ import { FormatError } from '../common/errors.js';
 import type { FormatLimits } from '../common/limits.js';
 import { hasForbiddenCharacter } from '../common/text.js';
 import type { RpmHeader } from './header.js';
+import { DIRECTORY_TYPE, FILE_TYPE_MASK, perFile } from './inventory.js';
 import { readRelations } from './relations.js';
 import { SCRIPTLETS, TAG } from './tags.js';
 import { formatRpmEvr } from './version.js';
@@ -30,6 +31,7 @@ export interface RpmMetadata {
   readonly compression: Compression | undefined;
 }
 
+const ROOT = '/';
 /** Nom d'un paquet, comme l'écrit rpmbuild. */
 export const RPM_NAME = /^[A-Za-z0-9_][A-Za-z0-9._+-]*$/;
 export const RPM_ARCH = /^[A-Za-z0-9_]+$/;
@@ -89,12 +91,28 @@ function files(header: RpmHeader, limits: FormatLimits): string[] {
   }
   if (indexes.length !== basenames.length) throw invalid('liste de fichiers incohérente');
   if (!dirnames.every(isCanonicalDirectory)) throw invalid('dossier non canonique');
-  return basenames.map((basename, position) => {
+  const paths = basenames.map((basename, position) => {
     const directory = dirnames[atNumber(indexes, position)];
     if (directory === undefined) throw invalid('indice de dossier hors limites');
-    if (!isPlainSegment(basename)) throw invalid('nom de fichier invalide');
+    const isRoot = directory === ROOT && basename === '';
+    if (!isRoot && !isPlainSegment(basename)) throw invalid('nom de fichier invalide');
     return `${directory}${basename}`;
   });
+  checkRootDirectory(header, paths);
+  return paths;
+}
+
+/**
+ * `/` s'écrit dossier `/` et nom de base vide (paquet `filesystem` de Rocky 9 et 10), seul nom vide admis.
+ * Un lien ou un fichier à cet endroit, ou deux entrées aux droits différents, n'a pas de sens : refusé.
+ */
+function checkRootDirectory(header: RpmHeader, paths: readonly string[]): void {
+  const position = paths.indexOf(ROOT);
+  if (position === -1) return;
+  if (paths.lastIndexOf(ROOT) !== position) throw invalid('dossier / en double');
+  const modes = perFile(header.uint16(TAG.FILEMODES), paths.length, 'FILEMODES', false);
+  const isDirectory = (atNumber(modes, position) & FILE_TYPE_MASK) === DIRECTORY_TYPE;
+  if (!isDirectory) throw invalid("dossier / d'un autre type");
 }
 
 /**
@@ -103,7 +121,7 @@ function files(header: RpmHeader, limits: FormatLimits): string[] {
  */
 function isCanonicalDirectory(directory: string): boolean {
   if (!directory.startsWith('/') || !directory.endsWith('/')) return false;
-  return directory === '/' || directory.slice(1, -1).split('/').every(isPlainSegment);
+  return directory === ROOT || directory.slice(1, -1).split('/').every(isPlainSegment);
 }
 
 function isPlainSegment(segment: string): boolean {

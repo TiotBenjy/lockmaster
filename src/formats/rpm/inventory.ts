@@ -13,9 +13,10 @@ const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID
 
 /** Bits S_IFMT du mode (sys/stat.h), écrits par rpmbuild dans FILEMODES avec les droits. */
 export const FILE_TYPE_MASK = 0o170000;
+export const DIRECTORY_TYPE = 0o040000;
 const FILE_TYPES: ReadonlyMap<number, InstalledEntryType> = new Map([
   [0o100000, 'file'],
-  [0o040000, 'directory'],
+  [DIRECTORY_TYPE, 'directory'],
   [0o120000, 'symlink'],
   [0o020000, 'character-device'],
   [0o060000, 'block-device'],

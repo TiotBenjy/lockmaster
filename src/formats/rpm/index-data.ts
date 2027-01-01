@@ -7,7 +7,7 @@ import { atNumber } from '../common/bytes.js';
 import { FormatError } from '../common/errors.js';
 import type { FormatLimits } from '../common/limits.js';
 import type { RpmHeader } from './header.js';
-import { FILE_TYPE_MASK, perFile } from './inventory.js';
+import { DIRECTORY_TYPE, FILE_TYPE_MASK, perFile } from './inventory.js';
 import type { RpmLayout } from './layout.js';
 import { readRelations } from './relations.js';
 import type { RawRelation } from './relations.types.js';
@@ -17,8 +17,6 @@ import { removeInvalidXmlCharacters } from './xml.js';
 
 /** Défaut de `createrepo_c --changelog-limit`. */
 const MAX_CHANGELOGS = 10;
-/** Type « dossier » des bits S_IFMT (sys/stat.h). */
-const DIRECTORY_TYPE = 0o040000;
 /** RPMFILE_GHOST (include/rpm/rpmfiles.h). */
 const GHOST_FLAG = 1 << 6;
 /**

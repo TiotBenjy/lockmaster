@@ -72,7 +72,7 @@ ${CHANGELOG}`;
 const SETUP = `set -e
 dnf -y -q install dnf-plugins-core rpm-build createrepo_c >/dev/null
 mkdir -p /reference /build
-dnf -q download --arch x86_64,noarch --destdir /reference bash setup tzdata libzstd passwd iputils >/dev/null
+dnf -q download --arch x86_64,noarch --destdir /reference bash setup filesystem tzdata libzstd passwd iputils >/dev/null
 cat > /build/demo.spec
 rpmbuild -bb --quiet --define '_topdir /build' --define '_changelog_trimage 0' --define '_changelog_trimtime 0' \\
   /build/demo.spec >&2
@@ -182,7 +182,7 @@ describe.each(['ROCKY_9', 'ROCKY_10'])('repodata comparé à createrepo_c et lu 
   it.each(DOCUMENTS)('%s.xml : même racine et mêmes paquets, aux écarts documentés près', (name) => {
     const { ours: mine, reference: theirs } = documents(name);
     expect([mine[0], mine[1]]).toEqual([theirs[0], theirs[1]]);
-    expect(theirs[3].length).toBeGreaterThanOrEqual(7);
+    expect(theirs[3].length).toBeGreaterThanOrEqual(8);
     expect(packagesOf(mine).map(withoutKnownDifferences)).toEqual(packagesOf(theirs).map(withoutKnownDifferences));
   });
 
@@ -221,6 +221,21 @@ describe.each(['ROCKY_9', 'ROCKY_10'])('repodata comparé à createrepo_c et lu 
     expect(listed).toContain('/srv/demo/é.txt');
     const dates = childrenNamed(find('other'), 'changelog').map((entry) => entry[1]['date']);
     expect(new Set(dates).size).toBe(10);
+  });
+
+  it('écrit le dossier / de filesystem comme createrepo_c : dans filelists.xml, pas dans primary.xml', () => {
+    const rootIn = (root: XmlNode, name: DocumentName): XmlNode[] => {
+      const pkg = root[3].find((node) => (node[1]['name'] ?? childNamed(node, 'name')?.[2]) === 'filesystem');
+      if (pkg === undefined) throw new Error('filesystem absent');
+      const files = childrenNamed(name === 'primary' ? childNamed(pkg, 'format') : pkg, 'file');
+      return files.filter((file) => file[2] === '/');
+    };
+    for (const document of [documents('filelists').ours, documents('filelists').reference]) {
+      expect(rootIn(document, 'filelists').map((file) => file[1])).toEqual([{ type: 'dir' }]);
+    }
+    for (const document of [documents('primary').ours, documents('primary').reference]) {
+      expect(rootIn(document, 'primary')).toEqual([]);
+    }
   });
 
   it('dnf lit les deux dépôts de la même façon, et installe depuis le nôtre', async () => {
