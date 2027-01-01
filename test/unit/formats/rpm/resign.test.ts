@@ -80,7 +80,23 @@ describe('re-signature d un RPM', () => {
     expect(signature.uint32(1000)).toEqual([resigned.length - headerStart]);
     expect(signature.uint32(1007)).toEqual([rpmPayload().plain.length]);
     expect(resigned.includes(Buffer.from(hash('md5', resigned.subarray(headerStart)), 'hex'))).toBe(true);
-    expect(headerStart % 8).toBe(0);
+  });
+
+  it('aligne l en-tête principal sur 8 octets, par des octets nuls, quelle que soit la longueur de la signature', async () => {
+    const original = buildRpm();
+    const inspected = await inspectRpm(new BufferSource(original), options);
+    const paddings = Array.from({ length: 8 }, (_, extra) => {
+      const signature = signaturePacket(Buffer.concat([Buffer.from([4, 0, 1, 10]), Buffer.alloc(300 + extra, 7)]));
+      const { head, copyFrom } = replaceRpmSignature(inspected, signature);
+      expect([extra, head.length % 8]).toEqual([extra, 0]);
+      const written = Buffer.from(head.subarray(96));
+      const end = 16 + 16 * written.readUInt32BE(8) + written.readUInt32BE(12);
+      expect(written.subarray(end).every((byte) => byte === 0)).toBe(true);
+      expect(Buffer.from(original.subarray(copyFrom, copyFrom + 4)).toString('hex')).toBe('8eade801');
+      return written.length - end;
+    });
+    // Sans plusieurs bourrages différents, un alignement dû au hasard passerait.
+    expect(new Set(paddings).size).toBeGreaterThan(1);
   });
 
   it('réécrit le lead, que rien ne signe', async () => {
