@@ -9,7 +9,7 @@ import type {
   SetupWarning,
 } from './client-setup.types.js';
 import { LockmasterError } from './errors.js';
-import { aptPinnedNames, dnfPinning } from './name-pinning.js';
+import { aptPinnedNames, dnfPinning, isBroadPattern } from './name-pinning.js';
 import { validateRepositoryDefinition } from './repository.js';
 import { apkKeyFile, aptKeyringFiles, rpmKeyFile } from './repository-keys.js';
 import type { RepoFormat } from './signing-key.js';
@@ -150,7 +150,9 @@ function dnfInstructions(context: SetupContext): FormatInstructions {
   const { repository, channel, baseUrl } = context;
   const { name } = repository;
   const keyPath = `/etc/pki/rpm-gpg/${rpmKeyFile(name)}`;
-  const repoId = `lockmaster-${name}-${channel}`;
+  // `_` est interdit dans un nom de dépôt et de canal : avec un tiret, le canal `b-stable` du dépôt `a` et le
+  // canal `stable` du dépôt `a-b` auraient la même section, et dnf n'en garderait qu'une.
+  const repoId = `lockmaster-${name}_${channel}`;
   const { include, exclude } = dnfPinning(repository.allowedNames);
   const repoLines = [
     `[${repoId}]`,
@@ -246,6 +248,17 @@ function setupWarnings(context: SetupContext): SetupWarning[] {
     warnings.push({
       code: 'PLAIN_HTTP',
       message: 'URL en http : les signatures restent vérifiées, mais le trafic et les identifiants circulent en clair.',
+    });
+  }
+  // apk n'épingle pas par motifs mais par étiquette.
+  const isPinnedByName = context.repository.format !== 'apk';
+  const broadPatterns = context.repository.allowedNames.filter(isBroadPattern);
+  if (isPinnedByName && broadPatterns.length > 0) {
+    warnings.push({
+      code: 'BROAD_NAME_PATTERN',
+      message:
+        `Motifs de noms larges (${broadPatterns.join(', ')}) : le dépôt peut remplacer les paquets de la ` +
+        'distribution qui y correspondent. Préférer un préfixe propre à votre organisation.',
     });
   }
   return warnings;

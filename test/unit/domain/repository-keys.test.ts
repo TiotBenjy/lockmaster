@@ -50,6 +50,13 @@ describe('noms des fichiers de clé', () => {
     expect(parsed.signatures).toEqual([{ algorithm: 'RSA256', keyName }]);
   });
 
+  it('apk : deux dépôts aux noms longs de même début ont deux noms de clé', () => {
+    const prefix = 'a'.repeat(60);
+    const first = apkKey({ repoName: `${prefix}-un` });
+    const second = apkKey({ repoName: `${prefix}-deux`, fingerprint: `5e6f7a8b${'0'.repeat(56)}` });
+    expect(first).not.toBe(second);
+  });
+
   it('apk : refuse une empreinte ou une date invalides', () => {
     const invalid = expect.objectContaining({ code: 'KEY_INVALID' });
     expect(() => apkKey({ fingerprint: '../../etc' })).toThrow(invalid);

@@ -34,7 +34,7 @@ export interface ClientCommand {
   readonly command: string;
 }
 
-export type SetupWarningCode = 'KEY_OUT_OF_BAND' | 'CREDENTIALS_REQUIRED' | 'PLAIN_HTTP';
+export type SetupWarningCode = 'KEY_OUT_OF_BAND' | 'CREDENTIALS_REQUIRED' | 'PLAIN_HTTP' | 'BROAD_NAME_PATTERN';
 
 export interface SetupWarning {
   readonly code: SetupWarningCode;

@@ -14,6 +14,13 @@ const LITERAL_THEN_STAR = /^([^*]+)\*?$/;
 const RPM_ARCH_SUFFIX =
   /\.(noarch|src|nosrc|x86_64(_v[234])?|i[3-6]86|aarch64|armv[5-8]h?n?l|ppc64(le)?|s390x?|riscv64|loongarch64)(-|$)/;
 
+/** Débuts de noms partagés par de nombreux paquets de toute distribution. */
+const GENERIC_PREFIXES: ReadonlySet<string> = new Set([
+  ...['lib', 'libs', 'python', 'python2', 'python3', 'perl', 'ruby', 'rubygem', 'php', 'java', 'golang', 'rust'],
+  ...['node', 'nodejs', 'kernel', 'linux', 'systemd', 'openssl', 'glibc', 'fonts', 'texlive'],
+]);
+const SHORT_PREFIX_LENGTH = 3;
+
 const notPinned = (reason: string) =>
   new LockmasterError('CLIENT_SETUP_NOT_PINNED', `configuration client non épinglée (SEC-02) : ${reason}`);
 
@@ -58,4 +65,15 @@ export function dnfPinning(allowedNames: readonly string[]): DnfPinning {
     }
   }
   return { include: allowedNames, exclude: [...exclude].sort() };
+}
+
+/** Motif valide mais large : début court ou générique, qui admet sans doute des paquets de la distribution. */
+export function isBroadPattern(pattern: string): boolean {
+  const star = pattern.indexOf('*');
+  if (star === -1) return false;
+  const prefix = pattern
+    .slice(0, star)
+    .replace(/[-._+]+$/, '')
+    .toLowerCase();
+  return prefix.length <= SHORT_PREFIX_LENGTH || GENERIC_PREFIXES.has(prefix);
 }

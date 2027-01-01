@@ -319,7 +319,7 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
 
 ```ini
 # /etc/yum.repos.d/lockmaster-rocky-9.repo
-[lockmaster-rocky-9-stable]
+[lockmaster-rocky-9_stable]
 name=lockmaster rocky-9 stable
 baseurl=https://repo.example.com/rpm/rocky-9/stable/$basearch
 enabled=1
@@ -343,6 +343,18 @@ paquets, `openssl.x86_64` montre openssl, et `acme-*` montre le paquet `acme` si
   d'une version (`acme` et `acme-1-*`) : l'écart est du côté sûr.
 
 L'e2e vérifie qu'aucun nom hors motifs n'est visible. dnf 5 n'est pas vérifié.
+
+Un motif au début court ou générique (`lib*`, `python3-*`) est rendu avec l'avertissement
+`BROAD_NAME_PATTERN` : le dépôt peut alors remplacer les paquets de la distribution qui y correspondent.
+
+L'identifiant de section sépare dépôt et canal par `_`, interdit dans les deux noms : avec un tiret, le canal
+`b-stable` du dépôt `a` et le canal `stable` du dépôt `a-b` auraient la même section.
+
+**Risque résiduel : `rpm --import` ajoute la clé au trousseau global de rpm.** `gpgcheck=1` vérifie un paquet
+avec ce trousseau, sans tenir compte du dépôt d'où il vient (lu dans dnf 4.14 et 4.20, `_sig_check_pkg` et
+`checkSig` ; non éprouvé en e2e). Une clé de dépôt valide donc aussi un paquet servi par un autre dépôt du
+client. Ce qui lie une clé à son dépôt est la signature de `repomd.xml` (`repo_gpgcheck=1`), à garder active
+pour tous les dépôts du client.
 
 Ne jamais mettre une URL `https://` dans `gpgkey=` : dnf importe la clé indiquée là lorsqu'il
 rencontre un paquet signé par une clé inconnue (confirmation demandée, sautée avec `-y`), ce qui

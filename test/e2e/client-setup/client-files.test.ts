@@ -220,10 +220,10 @@ print(json.dumps([{"id": r.id, "baseurl": list(r.baseurl), "gpgcheck": r.gpgchec
     const list = await run(container, 'dnf repolist --all');
     expect(list.code).toBe(0);
     expect(list.output).not.toMatch(/warning|error|invalid/i);
-    expect(list.output).toMatch(/^lockmaster-rocky-9-stable\s.*enabled$/m);
+    expect(list.output).toMatch(/^lockmaster-rocky-9_stable\s.*enabled$/m);
     expect(JSON.parse(await container.sh('python3 -', DUMP))).toEqual([
       {
-        id: 'lockmaster-rocky-9-stable',
+        id: 'lockmaster-rocky-9_stable',
         baseurl: [`${PUBLIC_URL}/rpm/rocky-9/stable/x86_64`],
         gpgcheck: true,
         repo_gpgcheck: true,

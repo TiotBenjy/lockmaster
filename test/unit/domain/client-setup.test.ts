@@ -120,7 +120,7 @@ describe('apt', () => {
 
 describe('dnf', () => {
   const repoLines = [
-    '[lockmaster-rocky-9-stable]',
+    '[lockmaster-rocky-9_stable]',
     'name=lockmaster rocky-9 stable',
     'baseurl=https://repo.example.com/rpm/rocky-9/stable/$basearch',
     'enabled=1',
@@ -212,6 +212,43 @@ describe('motifs de noms', () => {
       }
     },
   );
+});
+
+describe('motifs trop larges', () => {
+  it.each(['lib*', 'python3-*', 'PHP-*', 'a*', 'x-*'])('avertit pour %s, en apt et en dnf', (pattern) => {
+    for (const repository of [deb, rpm]) {
+      const setup = buildClientSetup(inputFor({ ...repository, allowedNames: ['acme-*', pattern] }));
+      const warning = setup.warnings.find((entry) => entry.code === 'BROAD_NAME_PATTERN');
+      expect(warning?.message).toContain(pattern);
+      expect(warning?.message).not.toContain('acme-*');
+    }
+  });
+
+  it('avertit pour un motif apt sans début fixe', () => {
+    const setup = buildClientSetup(inputFor({ ...deb, allowedNames: ['*-dev'] }));
+    expect(warningCodes(setup)).toContain('BROAD_NAME_PATTERN');
+  });
+
+  it('ne dit rien pour un nom exact, un préfixe propre, ou apk', () => {
+    const narrow = { allowedNames: ['acme-*', 'python3', 'libacme*'] };
+    for (const repository of [deb, rpm]) {
+      const setup = buildClientSetup(inputFor({ ...repository, ...narrow }));
+      expect(warningCodes(setup)).not.toContain('BROAD_NAME_PATTERN');
+    }
+    const tagged = buildClientSetup(inputFor({ ...apk, allowedNames: ['lib*'] }));
+    expect(warningCodes(tagged)).not.toContain('BROAD_NAME_PATTERN');
+  });
+});
+
+describe('identifiant dnf', () => {
+  it('ne confond pas le canal b-stable du dépôt a et le canal stable du dépôt a-b', () => {
+    const sectionOf = (name: string, channel: string) => {
+      const repository = { ...rpm, name, channels: [channel] };
+      return buildClientSetup(inputFor(repository, { channel })).files.at(-1)?.content.split('\n')[0];
+    };
+    expect(sectionOf('a', 'b-stable')).toBe('[lockmaster-a_b-stable]');
+    expect(sectionOf('a-b', 'stable')).toBe('[lockmaster-a-b_stable]');
+  });
 });
 
 describe('Origin réservée', () => {
