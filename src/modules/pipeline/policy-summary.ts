@@ -8,14 +8,17 @@ import type { ReviewRule } from './policy-summary.types.js';
 // relecteur qu'aucune règle ne s'est déclenchée.
 
 export const MAX_LISTED_VULNS = 1000;
-const MAX_RULES = 64;
+/** Au-delà de ce qu'une évaluation peut déclencher : 256 règles du document, règles intégrées et défaut. */
+const MAX_RULES = 512;
+/** Longueur d'identifiant de vulnérabilité admise à l'analyse (grype-output.ts). */
+const MAX_VULN_ID = 128;
 
 const summarySchema = z.object({
   triggered: z
     .array(
       z.object({
         ruleId: z.string().max(64),
-        vulnIds: z.array(z.string().max(80)).max(MAX_LISTED_VULNS),
+        vulnIds: z.array(z.string().max(MAX_VULN_ID)).max(MAX_LISTED_VULNS),
         vulnCount: z.number().int().nonnegative().optional(),
       }),
     )
