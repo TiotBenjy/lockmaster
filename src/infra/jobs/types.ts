@@ -28,6 +28,12 @@ export interface JobRunnerOptions {
    */
   priorityKinds?: readonly string[];
   /**
+   * Types qu'un arrêt brutal ne doit pas retarder (retrait d'un paquet des cibles) : repris en une minute au plus et
+   * avant les autres jobs dus, quel que soit leur nombre de tentatives. À ne pas donner à un type qui peut lui-même
+   * épuiser la mémoire : son délai croissant freine la boucle d'arrêts.
+   */
+  promptResumeKinds?: readonly string[];
+  /**
    * Condition de prise d'un job, relue avant chaque prise : fausse, les jobs attendent en file sans tentative
    * consommée, jusqu'à la scrutation suivante où elle est vraie (antivirus non prêt, SEC-14).
    */

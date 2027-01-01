@@ -94,6 +94,17 @@ export function bringJobForward(t: Tx, dedupeKey: string, runAfter: number): voi
   run(t, query);
 }
 
+/** Ramène à `latest` au plus tard le job en file de cette clé, même s'il attend le rejeu d'un échec. */
+export function capJobDelay(t: Tx, dedupeKey: string, latest: number): void {
+  const query = qb
+    .updateTable('job')
+    .set({ run_after: latest })
+    .where('dedupe_key', '=', dedupeKey)
+    .where('state', '=', 'queued')
+    .where('run_after', '>', latest);
+  run(t, query);
+}
+
 /** Requête du plus ancien job dû parmi `kinds`. */
 function oldestDueJob(kinds: readonly string[], now: number) {
   return qb
@@ -120,19 +131,29 @@ function nextPriorityJob(t: Tx, kinds: readonly string[], now: number): Selectab
   return first(t, oldestDueJob(kinds, now).where('attempts', '<', PRIORITY_ATTEMPTS));
 }
 
+/** Plus ancien job dû de ces types qu'un arrêt brutal a interrompu à son dernier essai. */
+function nextInterruptedJob(t: Tx, kinds: readonly string[], now: number): Selectable<JobTable> | undefined {
+  if (kinds.length === 0) return undefined;
+  return first(t, oldestDueJob(kinds, now).where('error', '=', INTERRUPTED));
+}
+
 /**
  * Prend un job dû parmi `kinds` et le passe en `running` (dedupe_key mise de côté) : d'abord l'un des premiers essais
- * d'un type de `priorityKinds`, sinon le plus ancien.
+ * d'un type de `priorityKinds`, puis un job interrompu de `promptResumeKinds`, sinon le plus ancien.
  */
 export function claimJob(
   t: Tx,
   kinds: readonly string[],
   now: number,
   priorityKinds: readonly string[] = [],
+  promptResumeKinds: readonly string[] = [],
 ): JobRecord | undefined {
   if (kinds.length === 0) return undefined;
-  const claimablePriorityKinds = priorityKinds.filter((kind) => kinds.includes(kind));
-  const row = nextPriorityJob(t, claimablePriorityKinds, now) ?? first(t, oldestDueJob(kinds, now));
+  const claimable = (candidates: readonly string[]) => candidates.filter((kind) => kinds.includes(kind));
+  const row =
+    nextPriorityJob(t, claimable(priorityKinds), now) ??
+    nextInterruptedJob(t, claimable(promptResumeKinds), now) ??
+    first(t, oldestDueJob(kinds, now));
   if (row === undefined) return undefined;
 
   const attempts = row.attempts + 1;
@@ -197,9 +218,10 @@ export function resumeInterruptedJob(t: Tx, job: JobRecord, now: number, retryAt
   const waiting = waitingJob(t, job.dedupeKey);
   failJob(t, job, INTERRUPTED, now, retryAt);
   if (waiting === undefined || retryAt === null) return;
+  const attempts = Math.max(waiting.attempts, job.attempts);
   const inherit = qb
     .updateTable('job')
-    .set({ attempts: Math.max(waiting.attempts, job.attempts), run_after: Math.max(waiting.run_after, retryAt) })
+    .set({ attempts, run_after: Math.max(waiting.run_after, retryAt), error: INTERRUPTED })
     .where('id', '=', waiting.id);
   run(t, inherit);
 }

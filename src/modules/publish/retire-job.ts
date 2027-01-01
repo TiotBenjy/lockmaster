@@ -8,7 +8,7 @@ import type { ArtifactPublication } from '#db/repos/retirement.types.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { JobHandler } from '#jobs/types.js';
-import { enqueuePublish } from './job.js';
+import { enqueuePublish, hastenPublish } from './job.js';
 import { channelLockKey, targetLockKey } from './locks.js';
 import { publisherFor } from './publishers.js';
 import { removeUnservedStaging } from './purged-staging.js';
@@ -97,6 +97,19 @@ function purgeLateGenerations(
       republished.add(generation.channelId);
       const request = { id: newId(), repo: generation.repoName, channel: generation.channelName, now: at };
       enqueuePublish(t, { ...request, createdBy: null });
+    }
+  });
+}
+
+/**
+ * Une publication interrompue pendant que le retrait était demandé a transmis son délai à celle qu'il a mise en file
+ * (resumeInterruptedJob) : il est borné ici, avant les cibles, dont l'une peut être en panne.
+ */
+function hastenRepublication(deps: PublishDeps, publications: readonly ArtifactPublication[]): void {
+  const now = deps.clock.now().getTime();
+  deps.transaction((t) => {
+    for (const { repoName, channelName } of publications) {
+      hastenPublish(t, { repo: repoName, channel: channelName }, now);
     }
   });
 }
@@ -201,6 +214,7 @@ export async function removeRetiredFiles(
   const paths = retiredPaths(deps, publications);
   if (paths.length === 0) return { paths, targets: [] };
   purgeLateGenerations(deps, newId, packageId, publications);
+  hastenRepublication(deps, publications);
   await removePurgedStaging(deps, publications);
 
   const done: string[] = [];

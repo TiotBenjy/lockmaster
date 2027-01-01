@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
-import { claimJob, enqueueJob, listJobs } from '#db/repos/jobs.js';
+import { claimJob, enqueueJob, failJob, listJobs } from '#db/repos/jobs.js';
 import { tx } from '#db/tx.js';
 import { JobRunner, retryDelay } from '#jobs/runner.js';
 import type { JobHandler, JobRunnerOptions } from '#jobs/types.js';
@@ -126,5 +126,49 @@ describe('reprise après un arrêt brutal', () => {
     const publish: JobHandler = async () => undefined;
     await new JobRunner({ db, clock, logger, handlers: { publish } }).drain();
     expect(listJobs(db, 'publish')[0]).toMatchObject({ state: 'succeeded', dedupeKey: null });
+  });
+});
+
+describe('type à reprendre sans tarder (retrait)', () => {
+  const RETIRE = 'publish.retire';
+  const urgent = { unlimitedRetryKinds: [RETIRE], priorityKinds: [RETIRE], promptResumeKinds: [RETIRE] };
+  const claim = () => tx(db, (t) => claimJob(t, ['publish', RETIRE], now, [RETIRE], [RETIRE]));
+
+  it('reprend en une minute, avant les autres jobs dus, un retrait interrompu à sa neuvième tentative', async () => {
+    enqueue('publish');
+    enqueue(RETIRE);
+    crashDuring(RETIRE, 9);
+    await restart(urgent);
+    expect(listJobs(db, RETIRE)[0]).toMatchObject({ state: 'queued', attempts: 9, runAfter: now + MINUTE });
+    now += MINUTE;
+    expect(claim()).toMatchObject({ kind: RETIRE, attempts: 10 });
+  });
+
+  it('ne lui garde pas cette priorité après un échec ordinaire', async () => {
+    enqueue('publish');
+    enqueue(RETIRE);
+    crashDuring(RETIRE, 9);
+    const [job] = listJobs(db, RETIRE);
+    if (job === undefined) throw new Error('job absent');
+    tx(db, (t) => failJob(t, job, 'RETIRE_TARGET_FAILED', now, now + 1));
+    now += MINUTE;
+    expect(claim()).toMatchObject({ kind: 'publish' });
+  });
+
+  it('transmet priorité et délai court à une demande identique arrivée pendant l exécution', async () => {
+    enqueue('publish');
+    enqueue(RETIRE, 'retire:paquet');
+    crashDuring(RETIRE, 9);
+    enqueue(RETIRE, 'retire:paquet');
+    await restart(urgent);
+    now += MINUTE;
+    expect(claim()).toMatchObject({ kind: RETIRE, attempts: 10 });
+  });
+
+  it('ne change rien pour un type seulement prioritaire', async () => {
+    enqueue('publish');
+    crashDuring('publish', 9);
+    await restart({ priorityKinds: ['publish'] });
+    expect(listJobs(db, 'publish')[0]).toMatchObject({ runAfter: now + retryDelay(9) });
   });
 });

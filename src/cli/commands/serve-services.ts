@@ -226,6 +226,7 @@ export function createServeServices(
   };
   const unlimitedRetryKinds = [RETIRE_JOB_KIND];
   const priorityKinds = [RETIRE_JOB_KIND];
+  const promptResumeKinds = [RETIRE_JOB_KIND];
   const pipelineReady = () => scanners.clamavReady();
   // Même analyseur que le pipeline (SerialVulnScanner) : une seule analyse Grype à la fois.
   const rematch = rematchJobHandler({
@@ -248,6 +249,7 @@ export function createServeServices(
     rematch,
     unlimitedRetryKinds,
     priorityKinds,
+    promptResumeKinds,
   });
   const rematchSchedule = createRematchSchedule({
     db,

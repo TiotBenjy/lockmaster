@@ -25,12 +25,13 @@ function rematchLane(options: JobLanesOptions): JobRunner {
 
 export function createJobLanes(options: JobLanesOptions): JobLanes {
   const { db, clock, logger, main, pipeline, pipelineReady } = options;
-  const { unlimitedRetryKinds = [], priorityKinds = [] } = options;
+  const { unlimitedRetryKinds = [], priorityKinds = [], promptResumeKinds = [] } = options;
+  const mainRetries = { unlimitedRetryKinds, priorityKinds, promptResumeKinds };
   if (PIPELINE_JOB_KIND in main) {
     throw new LockmasterError('JOB_LANE_INVALID', `${PIPELINE_JOB_KIND} a son propre exécuteur`);
   }
   return {
-    jobs: new JobRunner({ db, clock, logger, handlers: main, unlimitedRetryKinds, priorityKinds }),
+    jobs: new JobRunner({ db, clock, logger, handlers: main, ...mainRetries }),
     pipelineJobs: new JobRunner({
       db,
       clock,

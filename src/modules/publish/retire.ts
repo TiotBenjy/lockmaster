@@ -7,7 +7,7 @@ import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import { transitionPackage } from '#pipeline/transition.js';
 import type { TransitionInput } from '#pipeline/transition.types.js';
-import { enqueuePublish } from './job.js';
+import { enqueuePublish, hastenPublish } from './job.js';
 import type { PurgedGeneration, RetireCause, RetireDeps, RetireOutcome, RetireRequest } from './retire.types.js';
 import { enqueueRetireCleanup } from './retire-job.js';
 
@@ -95,6 +95,7 @@ export function retirePackage(t: Tx, deps: RetireDeps, request: RetireRequest): 
   for (const channel of republished) {
     const publish = { id: deps.newId(), repo: channel.repoName, channel: channel.channelName, now: request.now };
     enqueuePublish(t, { ...publish, createdBy: null });
+    hastenPublish(t, publish, request.now);
   }
   // Sans condition : une génération en cours de construction peut encore contenir le paquet (le job la
   // purge après avoir attendu les écrivains des canaux) ; le job est idempotent.

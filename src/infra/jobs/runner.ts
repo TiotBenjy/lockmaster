@@ -17,6 +17,8 @@ import type { JobRunnerOptions } from './types.js';
 
 const BASE_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 15 * 60_000;
+/** Attente au plus d'un job qui relève d'un retrait, quel que soit son nombre de tentatives. */
+export const PROMPT_RETRY_MS = 60_000;
 const DEFAULT_POLL_MS = 1_000;
 const DEFAULT_MAX_ATTEMPTS = 50;
 
@@ -64,12 +66,20 @@ export class JobRunner {
     const interrupted = tx(db, (t) => {
       const jobs = interruptedJobs(t, Object.keys(handlers));
       return jobs.map((job) => {
-        const retryAt = job.attempts <= 1 ? now : this.#retryAt(job, now);
+        const retryAt = this.#resumeAt(job, now);
         resumeInterruptedJob(t, job, now, retryAt);
         return { jobId: job.id, kind: job.kind, attempts: job.attempts, retryAt };
       });
     });
     for (const job of interrupted) logger.warn({ event: 'jobs.interrupted', ...job });
+  }
+
+  #resumeAt(job: JobRecord, now: number): number | null {
+    if (job.attempts <= 1) return now;
+    const retryAt = this.#retryAt(job, now);
+    const isPrompt = this.#options.promptResumeKinds?.includes(job.kind) ?? false;
+    if (retryAt === null || !isPrompt) return retryAt;
+    return Math.min(retryAt, now + PROMPT_RETRY_MS);
   }
 
   /** Demande un passage immédiat (job ajouté). */
@@ -129,10 +139,11 @@ export class JobRunner {
   }
 
   async #runOne(): Promise<boolean> {
-    const { db, clock, logger, handlers, canClaim, priorityKinds } = this.#options;
+    const { db, clock, logger, handlers, canClaim, priorityKinds, promptResumeKinds } = this.#options;
     const isOnHold = canClaim !== undefined && !canClaim();
     if (isOnHold) return false;
-    const job = tx(db, (t) => claimJob(t, Object.keys(handlers), clock.now().getTime(), priorityKinds));
+    const claimedAt = clock.now().getTime();
+    const job = tx(db, (t) => claimJob(t, Object.keys(handlers), claimedAt, priorityKinds, promptResumeKinds));
     if (job === undefined) return false;
     try {
       const handler = handlers[job.kind];
