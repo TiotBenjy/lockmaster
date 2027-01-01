@@ -234,7 +234,9 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #                    protégé ou appartenant à un autre dépôt                 -> review
   #   essential        Essential: yes / Protected: yes                         -> review
   #   sensitive-content setuid/setgid, périphérique, cron, apt.conf.d, sudoers.d,
-  #                    ld.so.preload, règles udev, unités systemd, profile.d   -> review
+  #                    ld.so.preload, règles udev, unités systemd, profile.d,
+  #                    dossier partagé fermé à tous (/, /etc, /usr/bin... ;
+  #                    liste : docs/03 §2.1)                               -> review
   #   version-jump     version > dernière version amont connue du même nom     -> review
   #   maintainer-scripts upload avec scripts mainteneur (ou non inventoriés)   -> review
   #                    seule exception : allow_maintainer_scripts du dépôt (ci-dessous)
@@ -260,7 +262,8 @@ Faits supplémentaires calculés pour les règles intégrées (SEC-02) : `is_new
 (nom présent dans `upstream_package` d'une source indexée pour la même distribution),
 `name_allowed` (motifs `repository.allowed_names`), `epoch_changed`, `shadows` (liste des noms visés
 par `Obsoletes`/`Replaces`/`Provides`/`Conflicts`/`Breaks`/`install_if`), `essential`, `has_setuid`,
-`sensitive_paths` (entrées du contenu sous les chemins listés pour `sensitive-content`),
+`sensitive_paths` (entrées du contenu sous les chemins listés pour `sensitive-content`, et dossiers
+partagés auxquels il manque un des bits 0555),
 `exceeds_upstream_version`, `distro_end_of_life` (`VulnReport.distroEndOfLife`, absent = inconnu). Les paquets importés depuis un amont signé (`origin: import|mirror`)
 sont exemptés de `protected-name`, `version-jump` et `maintainer-scripts` (c'est leur nature) ; une
 origine inconnue n'est jamais exemptée. Les règles intégrées ne lisent ni le document ni les waivers :

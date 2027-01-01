@@ -6,7 +6,7 @@
 
 import type { ContentInventory, InstalledEntry } from '#domain/content-inventory.js';
 import { FormatError } from './errors.js';
-import { containsSensitivePaths, isDataPath, isSensitivePath } from './sensitive-paths.js';
+import { containsSensitivePaths, isDataPath, isSensitivePath, isSharedDirectory } from './sensitive-paths.js';
 import { safeRelativePath } from './tar.js';
 
 /** Entrées gardées par liste ; une seule suffit à déclencher la revue. */
@@ -27,6 +27,8 @@ const SETGID = 0o2000;
 const STICKY = 0o1000;
 const GROUP_WRITE = 0o020;
 const OTHERS_WRITE = 0o002;
+/** Lecture et traversée pour le propriétaire, le groupe et les autres. */
+const READ_AND_TRAVERSE = 0o555;
 /** Bits qu'un lien dur partage avec sa cible (même inode). */
 const SHARED_BITS = SETUID | SETGID | GROUP_WRITE | OTHERS_WRITE;
 
@@ -59,6 +61,12 @@ function isSensitiveWritable(entry: InstalledEntry): boolean {
   if (entry.type === 'file') return isSensitivePath(entry.path);
   if (entry.type === 'directory') return isSensitivePath(entry.path) || containsSensitivePaths(entry.path);
   return false;
+}
+
+/** Dossier système partagé livré sans lecture ou traversée pour tous. */
+function isClosedSharedDirectory(entry: InstalledEntry): boolean {
+  if (entry.type !== 'directory' || !isSharedDirectory(entry.path)) return false;
+  return (entry.mode & READ_AND_TRAVERSE) !== READ_AND_TRAVERSE;
 }
 
 /** Propriétaire non root, ou groupe non root qui peut écrire ; toléré dans les dossiers de données. */
@@ -184,12 +192,13 @@ export class InventoryBuilder {
   }
 
   /**
-   * Sensible : sous un chemin listé (un dossier vide n'exécute rien), lien symbolique vers un tel chemin,
-   * ou entrée placée sous un lien symbolique du même paquet (l'installation suivrait le lien).
+   * Sensible : sous un chemin listé (un dossier vide n'exécute rien), dossier partagé fermé aux autres
+   * comptes, lien symbolique vers un chemin listé, ou entrée placée sous un lien symbolique du même paquet (l'installation suivrait le lien).
    */
   #isSensitive(entry: InstalledEntry): boolean {
     const isDirectory = entry.type === 'directory';
     if (!isDirectory && isSensitivePath(entry.path)) return true;
+    if (isClosedSharedDirectory(entry)) return true;
     const linksToSensitive =
       entry.type === 'symlink' &&
       entry.linkTarget !== undefined &&
