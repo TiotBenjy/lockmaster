@@ -83,7 +83,7 @@ export function createApiToken(t: Tx, deps: CreateApiTokenDeps, input: CreateApi
   deps.recorder.record(t, {
     at: now,
     actor: deps.actor,
-    ip: null,
+    ip: deps.ip ?? null,
     action: 'token.create',
     target: id,
     // Ni la valeur ni son début visible : l'audit garde l'identifiant du jeton (cible de l'entrée).
@@ -141,7 +141,7 @@ export function revokeToken(t: Tx, deps: TokenAdministrationDeps, tokenId: strin
   deps.recorder.record(t, {
     at: now,
     actor: deps.actor,
-    ip: null,
+    ip: deps.ip ?? null,
     action: 'token.revoke',
     target: tokenId,
     details: {},

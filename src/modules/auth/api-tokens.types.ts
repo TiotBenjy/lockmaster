@@ -24,6 +24,8 @@ export interface TokenAdministrationDeps {
   recorder: AuditRecorder;
   clock: Clock;
   actor: string;
+  /** Adresse du client ; absente pour la CLI. */
+  ip?: string | null;
 }
 
 export interface CreateApiTokenDeps extends TokenAdministrationDeps {

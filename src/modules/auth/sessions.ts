@@ -95,6 +95,17 @@ export function authenticateSession(
   return { id: hash, userId, authSource, totpEnabled, mfaPassed, csrfToken };
 }
 
+/**
+ * Relit en base une session déjà authentifiée, désignée par son identifiant public ; null si elle a été fermée,
+ * a expiré, appartient à un autre compte, ou si son compte est désactivé. Pour les actions qui exigent une session
+ * encore valable dans leur propre transaction (SEC-08, SEC-18).
+ */
+export function reloadSession(db: Db, ref: SessionRef, policy: SessionPolicy, now: number): StoredSession | null {
+  const session = findSession(db, ref.id);
+  if (session === undefined || session.userId !== ref.userId) return null;
+  return isUsable(session, livenessAt(now, policy)) ? session : null;
+}
+
 /** Sessions vivantes d'un compte, pour son titulaire ou l'administration des comptes. */
 export function listSessions(db: Db, userId: string, policy: SessionPolicy, now: number): SessionSummary[] {
   return listAccountSessions(db, userId, livenessAt(now, policy));

@@ -1,8 +1,8 @@
 import type { PasswordHash } from '#crypto/password.js';
 import type { Db } from '../connection.js';
-import { first, qb, run } from '../query.js';
+import { all, first, qb, run } from '../query.js';
 import type { Tx } from '../tx.js';
-import type { LoginAccount, LoginCounter } from './accounts.types.js';
+import type { AccountPage, AccountRecord, AccountSecurityState, LoginAccount, LoginCounter } from './accounts.types.js';
 
 // Comptes (docs/05). Les droits ne sont jamais portés par le compte : ils viennent de ses groupes
 // (src/infra/db/repos/groups.ts, ADR-0010).
@@ -74,6 +74,68 @@ export function completeLogin(t: Tx, id: string, now: number): void {
 
 export function updatePasswordHash(t: Tx, id: string, passwordHash: PasswordHash): void {
   run(t, qb.updateTable('account').set({ password_hash: passwordHash }).where('id', '=', id));
+}
+
+const accountRecords = qb
+  .selectFrom('account')
+  .select([
+    'id',
+    'username',
+    'display_name as displayName',
+    'email',
+    'auth_source as authSource',
+    'disabled',
+    'totp_enabled as totpEnabled',
+    'locked_until as lockedUntil',
+    'created_at as createdAt',
+    'last_login_at as lastLoginAt',
+    'elevated_at as elevatedAt',
+  ]);
+
+export function findAccountById(db: Db, id: string): AccountRecord | undefined {
+  const row = first(db, accountRecords.where('id', '=', id));
+  if (row === undefined) return undefined;
+  return { ...row, disabled: row.disabled !== 0, totpEnabled: row.totpEnabled !== 0 };
+}
+
+export function listAccounts(db: Db, { after, limit }: AccountPage): AccountRecord[] {
+  let query = accountRecords.orderBy('id').limit(limit);
+  if (after !== undefined) query = query.where('id', '>', after);
+  return all(db, query).map((row) => ({
+    ...row,
+    disabled: row.disabled !== 0,
+    totpEnabled: row.totpEnabled !== 0,
+  }));
+}
+
+export function accountSecurityState(db: Db, id: string): AccountSecurityState | undefined {
+  const query = qb
+    .selectFrom('account')
+    .select(['id', 'username', 'email', 'password_hash as passwordHash', 'auth_source as authSource', 'disabled'])
+    .where('id', '=', id);
+  const row = first(db, query);
+  if (row === undefined) return undefined;
+  return { ...row, disabled: row.disabled !== 0 };
+}
+
+export function updateAccountProfile(t: Tx, id: string, profile: Pick<AccountRecord, 'displayName' | 'email'>): void {
+  const values = { display_name: profile.displayName, email: profile.email };
+  run(t, qb.updateTable('account').set(values).where('id', '=', id));
+}
+
+export function setAccountDisabled(t: Tx, id: string, disabled: boolean): void {
+  run(
+    t,
+    qb
+      .updateTable('account')
+      .set({ disabled: disabled ? 1 : 0 })
+      .where('id', '=', id),
+  );
+}
+
+/** Dernière élévation de rôle (SEC-08) : ouvre la période pendant laquelle le compte ne décide de rien. */
+export function markAccountElevated(t: Tx, id: string, at: number): void {
+  run(t, qb.updateTable('account').set({ elevated_at: at }).where('id', '=', id));
 }
 
 /** Recherche insensible à la casse (colonne COLLATE NOCASE). */

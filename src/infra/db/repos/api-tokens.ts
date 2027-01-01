@@ -90,6 +90,16 @@ export function listApiTokens(db: Db, username?: string): ApiTokenSummary[] {
   return all(db, query).map((row) => ({ ...row, scopes: readScopes(row.scopes) }));
 }
 
+/** Révoque tous les jetons encore actifs du compte ; rend leur nombre. */
+export function revokeApiTokensOf(t: Tx, userId: string, at: number): number {
+  const query = qb
+    .updateTable('api_token')
+    .set({ revoked_at: at })
+    .where('user_id', '=', userId)
+    .where('revoked_at', 'is', null);
+  return run(t, query).changes;
+}
+
 /** Révoque un jeton encore actif ; rend faux s'il est inconnu ou déjà révoqué. */
 export function revokeApiToken(t: Tx, tokenId: string, at: number): boolean {
   const query = qb
