@@ -14,6 +14,7 @@ import { decidePackage } from '#pipeline/review.js';
 import { transitionPackage } from '#pipeline/transition.js';
 import { PUBLISH_JOB_KIND } from '#publish/job.js';
 import { retirePackage } from '#publish/retire.js';
+import { FakeMalwareScanner } from '#test/fakes/malware-scanner.js';
 import { InProcessAnalyzer } from '#test/fakes/package-analyzer.js';
 import { generateRpmKey, ResignFixture } from '#test/helpers/resign.js';
 
@@ -414,6 +415,20 @@ describe('paquet qui change d état pendant l attente', () => {
     expect(fx.package(id)).toMatchObject({ state: 'pending_review', artifact: original });
     expect(fx.published()).toEqual([]);
     expect(fx.blobs.count()).toBe(1);
+  });
+
+  it('malware trouvé dans l artefact pendant un retrait : scan gardé, journal, rejet définitif', async () => {
+    const { id, original } = await fx.approve();
+    fx.signer.before = () => void retire(id);
+    const found = { status: 'found' as const, signature: 'Test.Artefact' };
+    const malware = Object.assign(new FakeMalwareScanner(), { scan: async () => found });
+    expect(await fx.runJob(id, { malware })).toBeNull();
+    expect(fx.package(id)).toMatchObject({ state: 'rejected', rejection: 'malware', artifact: original });
+    const scans = fx.db.prepare("SELECT status FROM scan_run WHERE scanner = 'clamav' AND package_id = ?").all(id);
+    expect(scans).toEqual([{ status: 'fail' }]);
+    expect(fx.logs.lines).toContainEqual(
+      expect.objectContaining({ event: 'resign.malware', packageId: id, state: 'pending_review' }),
+    );
   });
 
   it('CVE bloquante découverte avant le job : revue, sans signature demandée', async () => {

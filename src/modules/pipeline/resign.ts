@@ -20,6 +20,7 @@ import { enterEntryChannel } from './admission.js';
 import type { RepositoryKey, ResignDeps, ResignedArtifact, ResignTask } from './resign.types.js';
 import { buildResignedArtifact, requireUnexpiredKey } from './resign-artifact.js';
 import { isFinalResignFailure, resignErrorCode } from './resign-failures.js';
+import { canTransition } from './state.js';
 import { transitionPackage } from './transition.js';
 
 // Job `package.resign` (docs/04 §2.5, SEC-25) : re-signe un RPM approuvé, puis le fait entrer dans son canal. Jusqu'à
@@ -130,15 +131,14 @@ class PackageResign {
 
   #conclude(task: ResignTask, artifact: ResignedArtifact): void {
     const isPublished = tx(this.#deps.db, (t) => {
+      const { clamav, index } = artifact;
+      if (clamav.kind === 'malware' || index === undefined) {
+        this.#rejectMalware(t, artifact);
+        return false;
+      }
       const pending = pendingResignature(t, this.#packageId);
       if (pending === undefined) return false;
       this.#insertScan(t, artifact);
-      const { clamav, index } = artifact;
-      if (clamav.kind === 'malware' || index === undefined) {
-        const event = { packageId: this.#packageId, event: 'malware_found' as const, actor: ACTOR, now: this.#now() };
-        transitionPackage(t, this.#deps, { ...event, details: { artifact: artifact.blob.sha256 } });
-        return false;
-      }
       if (this.#sendBackToReview(t)) return false;
       // La clé a pu changer depuis le début du job : une signature de l'ancienne ferait échouer la publication.
       if (activeKey(t, task.repo.id).fingerprint !== task.key.fingerprint) {
@@ -148,6 +148,28 @@ class PackageResign {
       return true;
     });
     if (isPublished) this.#deps.notifyJobs();
+  }
+
+  /**
+   * Gardé et journalisé même si le paquet a quitté `approved` pendant le job (retrait, suppression) : un paquet en
+   * revue est alors rejeté lui aussi, sans qu'une décision humaine puisse le lever.
+   */
+  #rejectMalware(t: Tx, artifact: ResignedArtifact): void {
+    const packageId = this.#packageId;
+    const pkg = findPackageById(t, packageId);
+    if (pkg === undefined) return;
+    this.#insertScan(t, artifact);
+    const { state } = pkg;
+    this.#deps.logger.error({ event: 'resign.malware', packageId, state, artifact: artifact.blob.sha256 });
+    if (!canTransition(state, 'malware_found')) return;
+    const details = { artifact: artifact.blob.sha256 };
+    transitionPackage(t, this.#deps, {
+      packageId,
+      event: 'malware_found',
+      actor: ACTOR,
+      now: this.#now(),
+      details,
+    });
   }
 
   #retain(
