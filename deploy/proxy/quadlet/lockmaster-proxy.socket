@@ -1,0 +1,13 @@
+# Unité systemd utilisateur du compte lockmaster (dans ~/.config/systemd/user/, pas avec les quadlets).
+# Le port est celui des directives `listen` de nginx-container.conf.template : les changer ensemble,
+# sans quoi nginx ignore le socket transmis.
+[Unit]
+Description=lockmaster - port du proxy d'administration
+
+[Socket]
+ListenStream=0.0.0.0:9443
+ListenStream=[::]:9443
+BindIPv6Only=ipv6-only
+
+[Install]
+WantedBy=sockets.target

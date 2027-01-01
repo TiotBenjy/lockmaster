@@ -100,6 +100,34 @@ services:
     pids_limit: 128
     restart: unless-stopped
 
+  # Proxy inverse d'administration (facultatif) : `compose --profile proxy up -d`. Il transmet à
+  # l'application l'adresse de chaque client, à condition de la voir lui-même : Podman rootless et Docker
+  # rootless la lui masquent sur un port publié (docs/08 §4, qui dit quoi utiliser à la place).
+  # Préalables : proxy/tls/admin.crt et admin.key ; dans lockmaster.toml,
+  # http.trusted_proxies = ["10.213.77.250"] (son adresse, et elle seule).
+  proxy:
+    profiles: [proxy]
+    image: docker.io/nginxinc/nginx-unprivileged@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8   # nginx-unprivileged:1.28-alpine (versions.env)
+    user: "101:101"
+    ports: ["${ADMIN_HTTPS_PORT:-9443}:9443"]
+    networks:
+      egress:
+        ipv4_address: ${LOCKMASTER_PROXY_ADDRESS:-10.213.77.250}
+    environment:
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+      NGINX_ENVSUBST_FILTER: ^NGINX_LOCAL_
+    volumes:
+      - ./proxy/nginx-main.conf:/etc/nginx/nginx.conf:ro,z
+      - ./proxy/nginx-container.conf.template:/etc/nginx/templates/default.conf.template:ro,z
+      - ./proxy/tls:/etc/nginx/tls:ro,z
+    read_only: true
+    # conf.d : la configuration y est écrite au démarrage, à partir du modèle.
+    tmpfs: [/tmp, /var/cache/nginx, "/etc/nginx/conf.d:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [lockmaster]
+    restart: unless-stopped
+
   repo:                                     # serveur de dépôt : seul service exposé à la flotte
     image: docker.io/nginxinc/nginx-unprivileged@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8   # nginx-unprivileged:1.28-alpine (versions.env)
     user: "101:101"
@@ -119,7 +147,14 @@ services:
 
 networks:
   scan:   { internal: true }                # lockmaster <-> clamav (clamd n'écoute que sur son socket)
-  egress: {}                                # sorties de l'application et port d'administration
+  egress:                                   # sorties de l'application et proxy d'administration
+    ipam:
+      config:
+        # Sous-réseau fixe pour que le proxy ait une adresse fixe. Les autres conteneurs sont servis dans
+        # ip_range, qui l'exclut : aucun ne la reçoit automatiquement. Ne raccorder aucun autre conteneur à
+        # ce réseau : il pourrait demander cette adresse, qui est de confiance.
+        - subnet: ${LOCKMASTER_EGRESS_SUBNET:-10.213.77.0/24}
+          ip_range: ${LOCKMASTER_EGRESS_RANGE:-10.213.77.0/25}
   repo:   {}                                # nginx <-> flotte, sans route vers lockmaster ni clamav
   clamav-update: {}                         # freshclam seul, vers le miroir de signatures
 
