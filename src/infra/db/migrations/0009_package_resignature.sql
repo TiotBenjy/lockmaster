@@ -17,7 +17,12 @@ CREATE TABLE package_resignature (
   CHECK ((resigned IS NULL) = (completed_at IS NULL) AND (key_fingerprint IS NULL) = (completed_at IS NULL))
 );
 
--- Une ligne naît en attente, et INSERT OR REPLACE n'efface pas celle qui existe.
+-- D'un fichier publié à son paquet (ramassage, à chaque bascule), et d'un original à ses fichiers re-signés (retrait) :
+-- sans eux, la première recherche relit tous les paquets pour chaque fichier et bloque le fil principal.
+CREATE INDEX package_version_artifact ON package_version(artifact);
+CREATE INDEX artifact_derived_from ON artifact(derived_from) WHERE derived_from IS NOT NULL;
+
+-- Une ligne naît en attente,et INSERT OR REPLACE n'efface pas celle qui existe.
 CREATE TRIGGER package_resignature_new BEFORE INSERT ON package_resignature
   WHEN NEW.completed_at IS NOT NULL
     OR EXISTS (SELECT 1 FROM package_resignature WHERE package_id = NEW.package_id)
