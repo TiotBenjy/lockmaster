@@ -1,4 +1,5 @@
 import { isPermission, type Permission } from '#auth/permissions.js';
+import { isRepositoryScoped } from '#auth/scope.js';
 import { LockmasterError } from '#domain/errors.js';
 
 // Autorisation refusée par défaut (CONVENTIONS.md, invariant 7) : chaque route déclare `config.perm`
@@ -30,6 +31,11 @@ export interface RouteDeclaration {
    * le délai court de src/http/body-deadline.ts. Écriture sous permission seulement.
    */
   longBody?: true;
+  /**
+   * Route volontairement globale malgré une permission à portée dépôt (création de dépôt) : la permission
+   * doit valoir globalement, un rôle ou un jeton limité à un dépôt ne suffit pas.
+   */
+  globalScope?: true;
 }
 
 interface RouteLike {
@@ -75,6 +81,24 @@ function assertScope(route: RouteLike, config: Record<string, unknown>): void {
     throw reject(route, 'readAlternative doit valoir true ou être absent');
   }
   if (readAlternative === true && !isReadOnly(route)) throw reject(route, 'readAlternative sur une écriture');
+}
+
+/**
+ * SEC-11 : une permission à portée dépôt exige un résolveur de ressource (l'une des clés de `SCOPE_KEYS`) ou la
+ * déclaration explicite `globalScope`, qui n'a de sens que pour elle.
+ */
+export function assertRepositoryScope(route: RouteLike): void {
+  const config = (route.config ?? {}) as Record<string, unknown>;
+  const { perm, globalScope } = config;
+  const needsRepository = isPermission(perm) && isRepositoryScoped(perm);
+  const resolver = SCOPE_KEYS.find((key) => config[key] !== undefined);
+  if (globalScope === undefined) {
+    if (!needsRepository || resolver !== undefined) return;
+    throw reject(route, `${perm} est à portée dépôt : ${SCOPE_KEYS.join(', ')} ou globalScope obligatoire`);
+  }
+  if (globalScope !== true) throw reject(route, 'globalScope doit valoir true ou être absent');
+  if (!needsRepository) throw reject(route, 'globalScope sans permission à portée dépôt');
+  if (resolver !== undefined) throw reject(route, `globalScope et ${resolver} sont exclusifs`);
 }
 
 function assertLongBody(route: RouteLike, config: Record<string, unknown>): void {
