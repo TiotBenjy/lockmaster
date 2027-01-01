@@ -40,7 +40,8 @@ export interface TestSigner {
   stop(): Promise<void>;
 }
 
-export async function startTestSigner(clock: Clock): Promise<TestSigner> {
+/** `generators` : ceux de production (RSA 4096) quand un vrai client vérifie les signatures. */
+export async function startTestSigner(clock: Clock, generators: KeyGenerators = fastGenerators): Promise<TestSigner> {
   const install = signerInstallation();
   const init = await signerCli(['init', '--config', install.config]);
   if (init.code !== 0) {
@@ -51,7 +52,7 @@ export async function startTestSigner(clock: Clock): Promise<TestSigner> {
   const running = await startSigner(loadSignerConfig({ path: install.config, env: {} }), {
     logDestination: logs,
     clock,
-    generators: fastGenerators,
+    generators,
   });
   return {
     client: createSignerClient({ socketPath: install.socket, timeoutMs: 10_000 }),
