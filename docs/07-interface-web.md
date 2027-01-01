@@ -40,6 +40,11 @@ liste de contrôle avant livraison : `docs/12` §12.
 - Messages flash via cookie signé de courte durée.
 - Accessibilité : WCAG 2.2 AA (`docs/12`), vérifiée par axe en Playwright sur chaque page.
 - Langue : français (chaînes dans `src/web/i18n/fr.ts`, structure prête pour `en`).
+- Liens, actions de formulaire et redirections : type `InternalPath` (`src/domain/internal-path.ts`), obtenu
+  par `internalPath()` pour un chemin composé par l'application, par `parseInternalPath()` pour une valeur
+  reçue (`next`, `HX-Redirect`). Une URL d'une autre origine ou `javascript:` est refusée.
+- Globales du navigateur (`document`, `location`, `name`...) : permises dans `src/web/client/` seulement
+  (`biome.browser-globals.json`).
 - Aucun contenu de paquet (description, changelog, scripts) n'est rendu autrement qu'en texte
   échappé, dans des `<pre>` pour les scripts, tronqué au-delà de 64 KiB.
 
@@ -49,7 +54,7 @@ liste de contrôle avant livraison : `docs/12` §12.
 `DecisionForm`, `ConfirmDialog` (fragment), `Flash`, `JobProgress` (SSE via extension htmx sse
 vendorisée), `CodeBlock` (snippets copiables), `SecretOnce`, `Time`, `EmptyState`, `Skeleton`,
 `SeverityBadge`, `StateBadge`, `IconButton`, `Button`, `Icon`, `Field`, `Form`, `ErrorSummary`,
-`CopyAction`, `ThemeToggle`. Spécification de chacun : `docs/12` §6. Restent à écrire avec les pages qui
+`CopyAction`, `ThemeToggle`, `VisibleText`. Spécification de chacun : `docs/12` §6. Restent à écrire avec les pages qui
 s'en servent : `FindingList`, `DecisionForm`, `JobProgress`, `Tabs`, `Menu`.
 
 Le HTML sort par `renderDocument` (page) ou `renderFragment` (échange htmx) de `src/web/render.ts`.
@@ -93,11 +98,15 @@ liste des noms valides est un type (`AlpineComponentName`, `src/web/contracts/al
 | `static/vendor/htmx.min.js` | copie non modifiée du paquet de développement `htmx.org` par `node scripts/vendor-htmx.mjs`, avec sa licence ; un test la compare au paquet |
 
 Les licences de htmx et de Phosphor, copiés dans le livrable sans être des dépendances de production, sont
-ajoutées à `THIRD-PARTY-LICENSES.txt` par `scripts/build.mjs`.
+ajoutées à `THIRD-PARTY-LICENSES.txt` par `scripts/build.mjs`. Le paquet `@alpinejs/csp` déclare la licence MIT
+sans en livrer le texte : `src/web/client/LICENSE-alpine.txt` le fournit.
 
 **htmx et l'évaluation de code.** `app.js` ne contient ni `eval` ni `new Function`. htmx 2 en contient : les
 filtres entre crochets de `hx-trigger`, `hx-on`, `hx-vars` et les valeurs `js:` de `hx-vals` et `hx-headers`
 évaluent une chaîne. Tous passent par le réglage `allowEval`, que `Layout` met à `false` dans la balise
-`<meta name="htmx-config">` (`src/web/htmx-config.ts`) : ces fonctions sont donc inutilisables ici, et la CSP
-sans `unsafe-eval` les bloquerait de toute façon. Le fichier vendorisé n'est pas modifié pour autant.
-Contrôles : `test/security/SEC-12-*`.
+`<meta name="htmx-config">` (`src/web/htmx-config.ts`) : aucune chaîne n'est évaluée, et la CSP sans
+`unsafe-eval` l'interdirait de toute façon. `hx-on`, `hx-vars` et `js:` restent alors sans effet. Un filtre
+`hx-trigger="click[...]"`, lui, n'est pas ignoré : htmx le remplace par « toujours vrai », et la requête part
+à chaque événement. Ne jamais écrire de filtre ; un test refuse cette syntaxe dans `src/web`.
+Le fichier vendorisé n'est pas modifié. Contrôles : `test/security/SEC-12-*`, dont l'exécution du vrai
+`app.js` sous un drapeau de V8 qui refuse toute évaluation de chaîne.
