@@ -1,10 +1,11 @@
-import { addChannelEntry } from '#db/repos/packages.js';
-import { listChannels } from '#db/repos/repositories.js';
+import { addChannelEntry, findPackageDescription } from '#db/repos/packages.js';
+import { findRepository, listChannels } from '#db/repos/repositories.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { IdGenerator } from '#domain/id.js';
 import { enqueuePublish } from '#publish/job.js';
 import type { AdmissionInput } from './admission.types.js';
+import { FORMAT_RULES } from './format-rules/registry.js';
 
 // Entrée d'un paquet approuvé dans son canal d'entrée (docs/04 §1) : le premier canal du dépôt (celui
 // qui n'est promu depuis aucun autre), puis une publication de ce canal mise en file. À appeler dans la
@@ -17,8 +18,21 @@ export function entryChannel(t: Tx, repoId: string): { id: string; name: string 
   return channel;
 }
 
+/**
+ * La réception a déjà refusé ce que le signataire refuserait ; revérifié ici, dernier passage commun à toutes les
+ * voies (pipeline, approbation humaine, import), car un seul de ces paquets bloquerait tout le canal.
+ */
+function assertSignable(t: Tx, input: AdmissionInput): void {
+  const repo = findRepository(t, input.repoName);
+  if (repo === undefined) throw new LockmasterError('REPO_NOT_FOUND', 'dépôt inconnu');
+  const pkg = findPackageDescription(t, input.packageId);
+  if (pkg === undefined) throw new LockmasterError('PKG_NOT_FOUND', 'paquet inconnu');
+  FORMAT_RULES[repo.format].assertSignable(repo, pkg);
+}
+
 /** Ajoute le paquet à son canal d'entrée et met en file sa publication ; rend le nom du canal. */
 export function admitToEntryChannel(t: Tx, newId: IdGenerator, input: AdmissionInput): string {
+  assertSignable(t, input);
   const channel = entryChannel(t, input.repoId);
   addChannelEntry(t, channel.id, input.packageId, input.by, input.now);
   enqueuePublish(t, {
