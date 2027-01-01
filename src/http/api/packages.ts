@@ -87,8 +87,9 @@ async function upload(services: ApiServices, slots: KeyedSlots, request: Fastify
     if (!(error instanceof LockmasterError)) throw error;
     const status = UPLOAD_ERRORS[error.code];
     if (status === undefined) throw error;
-    // Trace d'enquête : jeton, dépôt et adresse, jamais le contenu ni le nom de fichier envoyé.
-    const context = { tokenId: principal.tokenId, repo: repoName, ip: request.ip };
+    // Trace d'enquête : jeton, dépôt et adresse, jamais le contenu ni le nom de fichier envoyé. L'adresse est celle lue
+    // à l'arrivée : un corps abandonné en route a détaché la connexion, et `request.ip` échouerait derrière un proxy.
+    const context = { tokenId: principal.tokenId, repo: repoName, ip: input.uploader.ip };
     request.log.info({ event: 'pkg.upload_rejected', code: error.code, ...context }, 'upload rejected');
     return sendError(reply, request, status, error.code);
   } finally {
