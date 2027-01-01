@@ -56,8 +56,13 @@ function gainsDecisionPower(before: Standing, after: Standing): boolean {
 
 const isAdmin = ({ grants }: Standing) => grants.some((grant) => grant.role === 'admin');
 
-/** Un jeton créé avant l'élévation vaudrait soudain bien plus que ce que son titulaire lui a confié. */
-function revokeTokens(step: IdentityStep, userId: string): void {
+/**
+ * Point unique de remise à zéro d'un compte qui accède à admin, maintainer ou au secours, à l'application du
+ * changement : ce qui ouvrait le compte avant n'ouvre pas le compte élevé. Les jetons y sont révoqués : créés avant
+ * l'élévation, ils vaudraient soudain bien plus que ce que leur titulaire leur a confié. Le second facteur, les codes de
+ * récupération, l'inscription et les réinitialisations en cours s'effaceront ici aussi (docs/02 §3.5).
+ */
+function resetElevatedAccount(step: IdentityStep, userId: string): void {
   const count = revokeApiTokensOf(step.t, userId, step.now);
   if (count > 0) recordChange(step, 'token.revoke_all', userId, { reason: 'privilege_gain', count });
 }
@@ -65,7 +70,7 @@ function revokeTokens(step: IdentityStep, userId: string): void {
 function applyRoleEffects(step: IdentityStep, userId: string, before: Standing): void {
   const { t, deps, now, actor, ip } = step;
   const after = standingOf(t, userId);
-  if (gainsDecisionPower(before, after)) revokeTokens(step, userId);
+  if (gainsDecisionPower(before, after)) resetElevatedAccount(step, userId);
   if (isAdmin(before) && !isAdmin(after)) closeRequestsOf(step, userId);
   if (grantKeys(before.grants) === grantKeys(after.grants)) return;
   const administration = { recorder: deps.recorder, clock: deps.clock, actor, ip };

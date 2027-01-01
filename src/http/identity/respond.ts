@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { BlockingAccountsError } from '#auth/identity/holder-control.js';
 import type { ChangeOutcome, IdentityCaller } from '#auth/identity/identity.types.js';
 import { LockmasterError } from '#domain/errors.js';
 import { sendError } from '../errors.js';
@@ -11,6 +12,7 @@ const IDENTITY_ERRORS: Readonly<Record<string, number>> = {
   ACCESS_DENIED: 403,
   ACCESS_FOUR_EYES: 403,
   ACCESS_APPROVER_RECENT: 403,
+  ACCESS_APPROVER_CONTROLLER: 403,
   ACCOUNT_PRIVILEGED: 403,
   TOKEN_SCOPE_DENIED: 403,
   TOKEN_BREAK_GLASS: 403,
@@ -69,7 +71,8 @@ export function identityHandler(handler: Handler) {
       const status = IDENTITY_ERRORS[error.code];
       if (status === undefined) throw error;
       request.log.info({ event: 'identity.request_rejected', code: error.code, ip: request.ip }, 'request rejected');
-      return sendError(reply, request, status, error.code);
+      const accounts = error instanceof BlockingAccountsError ? error.accounts : undefined;
+      return sendError(reply, request, status, error.code, accounts);
     }
   };
 }

@@ -6,7 +6,7 @@ import { cli, freePort, installation } from '#test/helpers/cli.js';
 import { type InitReady, readyForInit } from '#test/helpers/init.js';
 import { testPassword } from '#test/helpers/secrets.js';
 
-// `lockmaster user add|passwd|disable|enable|list` (docs/06 §4) : même service que l'API, mot de passe jamais en argument.
+// `lockmaster user add|passwd|disable|enable|release|list` (docs/06 §4) : même service que l'API, mot de passe jamais en argument.
 
 let install: ReturnType<typeof installation>;
 let ready: InitReady;
@@ -94,11 +94,33 @@ describe('lockmaster user', () => {
   });
 
   it('note l auteur de chaque compte : init et la CLI ne laissent aucun mot de passe connu d un admin', () => {
-    const rows = read<{ username: string; created_by: string; password_set_by: null }>(
-      'SELECT username, created_by, password_set_by FROM account ORDER BY id',
-    );
-    expect(rows[0]).toEqual({ username: 'admin', created_by: 'cli:init', password_set_by: null });
-    expect(rows.slice(1).every((row) => /^cli:/.test(row.created_by) && row.password_set_by === null)).toBe(true);
+    const rows = read<{ username: string; created_by: string }>('SELECT username, created_by FROM account ORDER BY id');
+    expect(rows[0]).toEqual({ username: 'admin', created_by: 'cli:init' });
+    expect(rows.slice(1).every((row) => /^cli:/.test(row.created_by))).toBe(true);
+    expect(read('SELECT * FROM account_controller')).toEqual([]);
+  });
+
+  it('release : l hôte lève le contrôle d un admin, nomme cet admin et rappelle l adresse', async () => {
+    const args = ['--name', 'frank', '--email', 'frank@example.org', '--password-file', passwordFile];
+    expect((await user('add', ...args)).code).toBe(0);
+    expect((await user('release', '--name', 'frank')).stderr).toContain('aucun admin');
+    const db = openDatabase(join(install.dataDir, 'lockmaster.db'), { create: false });
+    db.prepare(
+      `INSERT INTO account_controller (account_id, admin_id, reason, at)
+       SELECT f.id, a.id, 'email', 0 FROM account f, account a WHERE f.username = 'frank' AND a.username = 'admin'`,
+    ).run();
+    db.close();
+
+    const released = await user('release', '--name', 'frank');
+    expect(released).toMatchObject({ code: 0, stderr: '' });
+    expect(released.stdout).toMatch(/frank.*admin.*frank@example\.org/);
+    expect(read('SELECT admin_id, reason FROM account_controller ORDER BY seq DESC LIMIT 1')).toEqual([
+      { admin_id: null, reason: 'lifted' },
+    ]);
+    expect(read('SELECT action, actor FROM audit_event ORDER BY seq DESC LIMIT 1')).toEqual([
+      { action: 'account.release', actor: expect.stringMatching(/^cli:/) },
+    ]);
+    expect((await user('release', '--name', 'frank')).code).toBe(1);
   });
 
   it.each([

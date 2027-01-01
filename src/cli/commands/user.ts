@@ -12,10 +12,11 @@ import { type CommandContext, loadContextConfig } from '../context.js';
 import { cliActor, optionText, requiredOptionText } from '../options.js';
 import { processTerminal, readAdminPassword } from '../prompt.js';
 
-// `lockmaster user add|passwd|disable|enable|list` (docs/06 §4) : même service que l'API. Le mot de passe est lu dans
-// un fichier ou saisi sans écho, jamais en argument. Aucune commande ne donne de rôle : ils viennent des groupes, et
-// admin et maintainer exigent les 4 yeux (SEC-18), que la CLI ne peut pas fournir. Ce sont aussi les recours de
-// l'hôte : `passwd` arrête un admin compromis, même le dernier ; `enable` rend la main à celui qu'il a écarté.
+// `lockmaster user add|passwd|disable|enable|release|list` (docs/06 §4) : même service que l'API. Le mot de passe est
+// lu dans un fichier ou saisi sans écho, jamais en argument. Aucune commande ne donne de rôle : ils viennent des
+// groupes, et admin et maintainer exigent les 4 yeux (SEC-18), que la CLI ne peut pas fournir. Ce sont aussi les
+// recours de l'hôte : `passwd` arrête un admin compromis, même le dernier ; `enable` rend la main à celui qu'il a
+// écarté ; `release` atteste qu'un compte créé ou modifié par un admin n'est plus qu'aux mains de son titulaire.
 
 const DEFAULT_THREAD_POOL = 4;
 const PAGE = 200;
@@ -100,6 +101,17 @@ export async function userEnableCommand(ctx: CommandContext): Promise<number> {
   return withIdentity(ctx, async ({ identity, caller, accountId }) => {
     identity.submit(caller, { kind: 'account.enable', accountId: accountId(username) });
     return `compte réactivé : ${username} (avec les rôles de ses groupes)`;
+  });
+}
+
+export async function userReleaseCommand(ctx: CommandContext): Promise<number> {
+  const username = requiredOptionText(ctx, 'name');
+  return withIdentity(ctx, async ({ identity, caller, accountId }) => {
+    const id = accountId(username);
+    const admins = new Set(identity.releaseAccount(caller, id).map((controller) => controller.username));
+    const { email } = identity.account(id);
+    const address = email === '' ? 'aucune adresse' : `adresse ${email}`;
+    return `contrôle levé : ${username} (tenu par ${[...admins].join(', ')}) ; ${address}, à vérifier auprès du titulaire`;
   });
 }
 

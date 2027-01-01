@@ -58,6 +58,7 @@ describe('comptes', () => {
     ['nom déjà pris, casse ignorée', { username: 'CAROL' }, 'ACCOUNT_EXISTS'],
     ['nom non conforme', { username: '../etc' }, 'ACCOUNT_INVALID'],
     ['nom affiché trompeur', { displayName: 'Dave\u202e' }, 'ACCOUNT_INVALID'],
+    ['nom affiché sans dessin', { displayName: '\u3164' }, 'ACCOUNT_INVALID'],
     ['adresse non conforme', { email: 'dave@' }, 'ACCOUNT_INVALID'],
     ['mot de passe court', { password: 'court' }, 'PASSWORD_WEAK'],
     ['mot de passe avec contrôle', { password: `${'x'.repeat(20)}\n` }, 'PASSWORD_INVALID'],

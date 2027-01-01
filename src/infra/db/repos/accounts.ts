@@ -15,8 +15,6 @@ export interface NewLocalAccount {
   now: number;
   /** Identifiant d'un compte, ou `cli:<utilisateur>`. */
   createdBy?: string;
-  /** Admin qui connaît ce premier mot de passe ; absent : posé sur l'hôte. */
-  passwordSetBy?: string | null;
 }
 
 export function createLocalAccount(db: Db, account: NewLocalAccount): void {
@@ -37,7 +35,6 @@ export function createLocalAccount(db: Db, account: NewLocalAccount): void {
       directory_synced_at: null,
       elevated_at: null,
       created_by: account.createdBy ?? null,
-      password_set_by: account.passwordSetBy ?? null,
     }),
   );
 }
@@ -83,11 +80,6 @@ export function updatePasswordHash(t: Tx, id: string, passwordHash: PasswordHash
   run(t, qb.updateTable('account').set({ password_hash: passwordHash }).where('id', '=', id));
 }
 
-/** Admin qui peut ouvrir le compte (mot de passe ou adresse choisis par lui) ; null : le titulaire ou l'hôte. */
-export function setPasswordSetBy(t: Tx, id: string, adminId: string | null): void {
-  run(t, qb.updateTable('account').set({ password_set_by: adminId }).where('id', '=', id));
-}
-
 const accountRecords = qb
   .selectFrom('account')
   .select([
@@ -125,12 +117,7 @@ export function accountSecurityState(db: Db, id: string): AccountSecurityState |
   const query = qb
     .selectFrom('account')
     .select(['id', 'username', 'email', 'password_hash as passwordHash', 'auth_source as authSource', 'disabled'])
-    .select([
-      'totp_enabled as totpEnabled',
-      'totp_secret_enc as totpSecret',
-      'password_set_by as passwordSetBy',
-      'disabled_by_host as disabledByHost',
-    ])
+    .select(['totp_enabled as totpEnabled', 'totp_secret_enc as totpSecret', 'disabled_by_host as disabledByHost'])
     .where('id', '=', id);
   const row = first(db, query);
   if (row === undefined) return undefined;

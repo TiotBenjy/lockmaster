@@ -140,6 +140,7 @@ describe('groupes, rôles et demandes', () => {
     const url = `/admin/groups/${bench.adminGroup()}/members`;
     const refused = await call('POST', url, web, { accountId: created.body.id });
     expect(refused).toMatchObject({ status: 409, body: errorCode('ACCOUNT_PASSWORD_KNOWN') });
+    expect(refused.body).toMatchObject({ error: { accounts: ['dave'] } });
   });
 
   it('se rejette avec un motif, se retire par son auteur', async () => {

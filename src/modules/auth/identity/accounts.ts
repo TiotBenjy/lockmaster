@@ -1,4 +1,6 @@
 import type { Db } from '#db/connection.js';
+import { insertController, markReclaimed } from '#db/repos/account-controllers.js';
+import type { ControlReason } from '#db/repos/account-controllers.types.js';
 import {
   accountSecurityState,
   createLocalAccount,
@@ -6,7 +8,6 @@ import {
   findAccountByUsername,
   listAccounts,
   setLoginCounter,
-  setPasswordSetBy,
   updateAccountProfile,
   updatePasswordHash,
 } from '#db/repos/accounts.js';
@@ -41,8 +42,8 @@ import { requireAdminOrHost, requireAdminTokenOrHost } from './session-guard.js'
 const MAX_DISPLAY_NAME = 128;
 const MAX_EMAIL = 254;
 const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
-/** Contrôle, format, séparateurs de ligne : invisibles ou trompeurs une fois affichés. */
-const NOT_DISPLAYABLE = /[\p{C}\p{Zl}\p{Zp}]/u;
+/** Contrôle, format, séparateurs de ligne, lettres sans dessin : invisibles ou trompeurs une fois affichés. */
+const NOT_DISPLAYABLE = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
 const fail = (code: string, message: string) => new LockmasterError(code, message);
 
@@ -75,11 +76,12 @@ function assertPassword(password: string): void {
 }
 
 /**
- * Admin qui connaît le mot de passe que l'appelant vient de choisir (account.password_set_by) ; null pour la CLI :
- * l'hôte est de confiance, qui le tient lit déjà la base et n'a pas besoin d'un compte.
+ * Note que l'appelant a choisi de quoi ouvrir le compte : lui-même, un mot de passe, ou l'adresse qui reçoit les liens
+ * de réinitialisation. Rien pour la CLI : l'hôte est de confiance, qui le tient lit déjà la base.
  */
-function adminInTheKnow(caller: IdentityCaller): string | null {
-  return caller.kind === 'cli' ? null : caller.accountId;
+function recordControl(step: IdentityStep, caller: IdentityCaller, accountId: string, reason: ControlReason): void {
+  if (caller.kind === 'cli') return;
+  insertController(step.t, { accountId, at: step.now }, { adminId: caller.accountId, reason });
 }
 
 export async function createAccount(
@@ -99,9 +101,10 @@ export async function createAccount(
     if (findAccountByUsername(t, username) !== undefined) throw fail('ACCOUNT_EXISTS', 'nom de compte déjà pris');
     const step = stepOf(t, deps, caller);
     const id = deps.newId();
-    const origin = { createdBy: step.actor, passwordSetBy: adminInTheKnow(caller) };
-    createLocalAccount(t, { id, username, passwordHash, now: step.now, ...origin });
+    createLocalAccount(t, { id, username, passwordHash, now: step.now, createdBy: step.actor });
     updateAccountProfile(t, id, { displayName, email });
+    recordControl(step, caller, id, 'created');
+    if (email !== '') recordControl(step, caller, id, 'email');
     recordChange(step, 'account.create', id, { username: neutralAuditText(username), authSource: 'local' });
     return accountDetail(t, id);
   });
@@ -119,15 +122,6 @@ function requireLocal(account: AccountRecord): void {
 function assertNotPrivileged(step: IdentityStep, caller: IdentityCaller, accountId: string): void {
   if (caller.kind === 'cli' || !isPrivilegedAccount(step.t, accountId)) return;
   throw fail('ACCOUNT_PRIVILEGED', "compte admin, maintainer ou de secours : action réservée à l'hôte");
-}
-
-/**
- * L'adresse reçoit les liens de réinitialisation : la choisir, c'est pouvoir poser le mot de passe. Un admin déjà noté
- * le reste, puisqu'il connaît le mot de passe lui-même.
- */
-function markReachable({ t }: IdentityStep, caller: IdentityCaller, accountId: string): void {
-  const isMarked = (accountSecurityState(t, accountId)?.passwordSetBy ?? null) !== null;
-  if (!isMarked) setPasswordSetBy(t, accountId, adminInTheKnow(caller));
 }
 
 export function updateProfile(
@@ -150,7 +144,7 @@ export function updateProfile(
     if (fields.length === 0) return accountDetail(t, id);
     if (fields.includes('email')) {
       assertNotPrivileged(step, caller, id);
-      markReachable(step, caller, id);
+      recordControl(step, caller, id, 'email');
     }
     updateAccountProfile(t, id, { displayName, email });
     recordChange(step, 'account.update', id, { fields });
@@ -216,7 +210,9 @@ export async function setPassword(
     const step = stepOf(t, deps, caller);
     assertAllowed(step);
     updatePasswordHash(t, id, passwordHash);
-    setPasswordSetBy(t, id, adminInTheKnow(caller));
+    // L'hôte reprend le compte des mains d'un admin, sans lever ce contrôle : il le fait par releaseAccount.
+    if (caller.kind === 'cli') markReclaimed(t, { accountId: id, at: step.now });
+    else recordControl(step, caller, id, 'password');
     setLoginCounter(t, id, { failedLogins: 0, lockedUntil: null });
     closeRequestsOf(step, id);
     const revokedApiAccess = revokeAccess(step, id, 'password_change');

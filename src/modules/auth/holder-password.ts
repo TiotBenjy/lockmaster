@@ -1,11 +1,13 @@
-import { setPasswordSetBy, updatePasswordHash } from '#db/repos/accounts.js';
+import { markReclaimed } from '#db/repos/account-controllers.js';
+import { updatePasswordHash } from '#db/repos/accounts.js';
 import type { Tx } from '#db/tx.js';
 import { recordedAddress } from '#net/client-address.js';
 import type { HolderPassword, HolderPasswordDeps } from './holder-password.types.js';
 import { closeRequestsOf } from './identity/requester-requests.js';
 
-// Mot de passe changé par le titulaire (SEC-18). C'est la seule voie, avec la CLI, qui rend à un compte créé par un
-// admin le droit de recevoir un rôle admin, maintainer ou de secours.
+// Mot de passe changé par le titulaire (SEC-18). C'est la seule voie, avec la CLI, qui permet de proposer de nouveau un
+// compte créé par un admin à un rôle admin, maintainer ou de secours. Elle n'efface aucun contrôleur : cet admin reste
+// écarté de l'approbation (identity/holder-control.ts).
 
 /**
  * Enregistre le nouveau mot de passe dans la transaction `t` et clôt les demandes à 4 yeux que le compte avait
@@ -14,8 +16,9 @@ import { closeRequestsOf } from './identity/requester-requests.js';
 export function setHolderPassword(t: Tx, deps: HolderPasswordDeps, change: HolderPassword): void {
   const { accountId, passwordHash, proof } = change;
   updatePasswordHash(t, accountId, passwordHash);
-  if (proof === 'current_password') setPasswordSetBy(t, accountId, null);
   const { recorder, clock, ip } = deps;
-  const step = { t, deps: { recorder }, now: clock.now().getTime(), actor: accountId, ip: recordedAddress(ip) };
+  const now = clock.now().getTime();
+  if (proof === 'current_password') markReclaimed(t, { accountId, at: now });
+  const step = { t, deps: { recorder }, now, actor: accountId, ip: recordedAddress(ip) };
   closeRequestsOf(step, accountId);
 }

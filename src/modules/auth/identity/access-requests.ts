@@ -17,6 +17,7 @@ import type { ChangeTarget } from './access-change.js';
 import { needsFourEyes, parseChange, readTarget, serializeChange, stateDigest, summarize } from './access-change.js';
 import type { AccessChange } from './access-change.types.js';
 import { applyChange, assertApplicable } from './apply-change.js';
+import { assertApproverIndependent } from './holder-control.js';
 import type {
   AccessRequestSummary,
   AccessRequestView,
@@ -36,7 +37,6 @@ import { canAdminister, requireAdminOrHost, requireAdminSession, requireApprover
 const HOUR_MS = 3600 * 1000;
 const DELAY_MS = 24 * HOUR_MS;
 const LIFETIME_MS = 7 * 24 * HOUR_MS;
-const MAX_BENEFICIARIES = 200;
 
 const fail = (code: string, message: string) => new LockmasterError(code, message);
 
@@ -58,15 +58,6 @@ function isAlone(db: Db, accountId: string): boolean {
   return countedAdmins(db).every((admin) => admin.id === accountId);
 }
 
-/** Un approbateur lit chaque bénéficiaire : une liste trop longue pour être relue se découpe en groupes. */
-function assertReviewable(target: ChangeTarget): void {
-  if (target.members.length <= MAX_BENEFICIARIES) return;
-  throw fail(
-    'ACCESS_TOO_MANY_MEMBERS',
-    `plus de ${MAX_BENEFICIARIES} comptes touchés : à répartir en plusieurs groupes`,
-  );
-}
-
 /** Une seule demande en attente par changement ; celle qui a expiré sans être encore close laisse la place. */
 function assertNotPending(step: IdentityStep, change: string): void {
   const pending = findPendingChange(step.t, change);
@@ -83,7 +74,6 @@ function openRequest(
 ): AccessRequestView {
   const { t, deps, now } = step;
   const text = serializeChange(change);
-  assertReviewable(target);
   assertNotPending(step, text);
   const mode = isAlone(t, requestedBy) ? 'delay' : 'approval';
   const request = {
@@ -151,8 +141,6 @@ function readUnchangedTarget(t: Tx, request: AccessRequestRecord, change: Access
   try {
     const target = readTarget(t, change);
     assertApplicable(t, change, target);
-    // Un groupe d'annuaire a pu grossir depuis la demande : ses membres ne sont pas dans l'empreinte.
-    assertReviewable(target);
     return stateDigest(t, change, target) === request.stateDigest ? target : null;
   } catch (error) {
     if (error instanceof LockmasterError) return null;
@@ -168,6 +156,7 @@ function applyRequest(step: IdentityStep, request: AccessRequestRecord, decidedB
     closeWithoutDecision(step, request, 'stale');
     return false;
   }
+  if (decidedBy !== null) assertApproverIndependent(step.t, change, target, decidedBy);
   applyChange({ ...step, requestId: request.id }, change, target);
   closeAccessRequest(step.t, request.id, { state: 'applied', decidedBy, decidedAt: step.now, reason: null });
   const action = decidedBy === null ? 'access.apply_delayed' : 'access.approve';

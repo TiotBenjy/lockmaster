@@ -318,8 +318,15 @@ export interface AccountTable {
   directory_synced_at: number | null;
   elevated_at: number | null;
   created_by: string | null;
-  password_set_by: string | null;
   disabled_by_host: Generated<Bit>;
+}
+
+export interface AccountControllerTable {
+  seq: Generated<number>;
+  account_id: string;
+  admin_id: string | null;
+  reason: 'created' | 'password' | 'email' | 'reclaimed' | 'lifted';
+  at: number;
 }
 
 export interface RecoveryCodeTable {
@@ -547,4 +554,5 @@ export interface Database {
   rematch_failure: RematchFailureTable;
   rematch_retirement: RematchRetirementTable;
   access_request: AccessRequestTable;
+  account_controller: AccountControllerTable;
 }

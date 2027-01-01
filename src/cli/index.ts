@@ -18,6 +18,7 @@ import {
   userEnableCommand,
   userListCommand,
   userPasswdCommand,
+  userReleaseCommand,
 } from './commands/user.js';
 import type { CliRuntime, CommandContext } from './context.js';
 
@@ -178,6 +179,13 @@ const COMMANDS: readonly Command[] = [
     allowRoot: false,
     summary: 'réactive un compte désactivé',
     run: userEnableCommand,
+  },
+  {
+    words: ['user', 'release'],
+    options: ['config', 'name'],
+    allowRoot: false,
+    summary: "atteste qu'aucun admin ne tient plus un compte",
+    run: userReleaseCommand,
   },
   {
     words: ['user', 'list'],

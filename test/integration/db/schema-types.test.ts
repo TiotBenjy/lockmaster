@@ -147,7 +147,6 @@ const DECLARED = {
     'directory_synced_at',
     'elevated_at',
     'created_by',
-    'password_set_by',
     'disabled_by_host',
   ],
   recovery_code: ['user_id', 'code_hash', 'used_at'],
@@ -225,6 +224,7 @@ const DECLARED = {
   rematch_escalation: ['package_id', 'verdict', 'unaccepted', 'escalated_at'],
   rematch_failure: ['package_id', 'code', 'failed_at'],
   rematch_retirement: ['package_id', 'retired_at'],
+  account_controller: ['seq', 'account_id', 'admin_id', 'reason', 'at'],
   access_request: [
     'id',
     'change',

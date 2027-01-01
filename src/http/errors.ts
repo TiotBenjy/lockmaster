@@ -23,8 +23,15 @@ const STABLE_CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 /**
  * Envoie une erreur au format commun ; le message est toujours l'un des messages génériques ci-dessus.
  * `code` : code stable d'une erreur métier (`PKG_DUPLICATE`), jamais un texte venu du client.
+ * `accounts` : noms des comptes en cause, seulement pour un appelant qui peut lister les comptes.
  */
-export function sendError(reply: FastifyReply, request: FastifyRequest, status: number, code?: string) {
+export function sendError(
+  reply: FastifyReply,
+  request: FastifyRequest,
+  status: number,
+  code?: string,
+  accounts?: readonly string[],
+) {
   const [genericCode, message] =
     CLIENT_ERRORS[status] ?? (status < 500 ? ['BAD_REQUEST', 'requête refusée'] : ['INTERNAL', 'erreur interne']);
   let sentCode = genericCode;
@@ -32,7 +39,7 @@ export function sendError(reply: FastifyReply, request: FastifyRequest, status: 
   return reply
     .code(status)
     .type('application/json')
-    .send({ error: { code: sentCode, message, requestId: request.id } });
+    .send({ error: { code: sentCode, message, requestId: request.id, accounts } });
 }
 
 export function registerErrorHandlers(app: FastifyInstance): void {

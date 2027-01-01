@@ -42,8 +42,31 @@ CREATE TRIGGER access_request_no_delete BEFORE DELETE ON access_request
   BEGIN SELECT RAISE(ABORT, 'access request is append-only'); END;
 -- Qui a créé le compte : identifiant d'un compte, ou `cli:<utilisateur>` ; NULL : inconnu.
 ALTER TABLE account ADD COLUMN created_by TEXT;
--- Admin qui a posé le mot de passe ou l'adresse, et peut donc ouvrir le compte ; NULL : titulaire ou hôte.
--- Tant qu'elle est remplie, le compte n'entre dans aucun rôle admin, maintainer ou de secours.
-ALTER TABLE account ADD COLUMN password_set_by TEXT REFERENCES account(id);
 -- Désactivation faite ou confirmée par la CLI. Sans elle, un admin désactivé compte encore comme second admin.
 ALTER TABLE account ADD COLUMN disabled_by_host INTEGER NOT NULL DEFAULT 0 CHECK (disabled_by_host IN (0,1));
+-- Admins qui ont pu ouvrir le compte d'un autre, en ajout seul (SEC-18).
+-- created, password, email : ce que l'admin `admin_id` a choisi. Il ne décide plus jamais pour ce compte.
+-- reclaimed : mot de passe changé par le titulaire ou l'hôte ; le compte peut de nouveau être proposé à un rôle admin,
+-- maintainer ou de secours, mais ses contrôleurs restent écartés de la décision.
+-- lifted : l'hôte lève l'effet de toutes les lignes précédentes du compte.
+CREATE TABLE account_controller (
+  seq        INTEGER PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account(id),
+  admin_id   TEXT REFERENCES account(id),
+  reason     TEXT NOT NULL CHECK (reason IN ('created','password','email','reclaimed','lifted')),
+  at         INTEGER NOT NULL,
+  CHECK ((reason IN ('created','password','email')) = (admin_id IS NOT NULL)),
+  CHECK (admin_id IS NOT account_id)
+);
+CREATE INDEX account_controller_account ON account_controller(account_id, seq);
+-- Un INSERT OR REPLACE efface sans déclencher le trigger de suppression : le numéro déjà pris est refusé avant.
+CREATE TRIGGER account_controller_replace BEFORE INSERT ON account_controller
+  WHEN EXISTS (SELECT 1 FROM account_controller WHERE seq = NEW.seq)
+  BEGIN SELECT RAISE(ABORT, 'account controller is append-only'); END;
+CREATE TRIGGER account_controller_order AFTER INSERT ON account_controller
+  WHEN NEW.seq <> (SELECT max(seq) FROM account_controller)
+  BEGIN SELECT RAISE(ABORT, 'account controller is append-only'); END;
+CREATE TRIGGER account_controller_no_update BEFORE UPDATE ON account_controller
+  BEGIN SELECT RAISE(ABORT, 'account controller is append-only'); END;
+CREATE TRIGGER account_controller_no_delete BEFORE DELETE ON account_controller
+  BEGIN SELECT RAISE(ABORT, 'account controller is append-only'); END;

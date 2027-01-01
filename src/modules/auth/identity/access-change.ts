@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Db } from '#db/connection.js';
+import { controllersOf, lastControlEvent } from '#db/repos/account-controllers.js';
 import { accountSecurityState, findAccountById } from '#db/repos/accounts.js';
 import type { AccountRecord } from '#db/repos/accounts.types.js';
 import { findGroup, findGroupRole, groupMembers, listGroupRoles } from '#db/repos/group-admin.js';
@@ -15,6 +16,9 @@ import { accountRoles, isPrivilegedAccount, isPrivilegedRole } from './privilege
 
 // Ce que vise un changement de droits, lu en base : groupe, rôles, membres, compte. Le même calcul sert à décider
 // si les 4 yeux s'imposent, à décrire la demande à l'approbateur, et à prouver à l'application que rien n'a bougé.
+
+/** Comptes décrits dans une demande. Une élévation n'en touche jamais plus (apply-change.ts) ; un retrait le peut. */
+export const MAX_SHOWN_MEMBERS = 200;
 
 const id = z.string().min(1).max(64);
 const role = z.enum(['admin', 'maintainer', 'uploader', 'auditor', 'reader']);
@@ -125,10 +129,18 @@ export function needsFourEyes(db: Db, change: AccessChange, target: ChangeTarget
   return target.group !== null && isPrivilegedGroup(target.group, target.groupRoles);
 }
 
+const ELEVATIONS: ReadonlySet<AccessChange['kind']> = new Set(['member.add', 'role.add', 'account.enable']);
+
+/** Vrai si le changement donne (ou rend) admin, maintainer ou un accès de secours ; faux s'il ne fait que retirer. */
+export function isElevation(db: Db, change: AccessChange, target: ChangeTarget): boolean {
+  return ELEVATIONS.has(change.kind) && needsFourEyes(db, change, target);
+}
+
 /**
  * Empreinte de tout ce dont dépend l'effet du changement. Elle couvre, pour chaque compte visé, le mot de passe,
- * l'adresse et le second facteur : sinon le demandeur pourrait en prendre le contrôle entre la demande et l'approbation. Les membres
- * d'un groupe d'annuaire n'y sont pas : l'annuaire les change à chaque synchronisation.
+ * l'adresse, le second facteur et ses contrôleurs : sinon le demandeur pourrait en prendre le contrôle entre la
+ * demande et l'approbation. Les membres d'un groupe d'annuaire n'y sont pas : l'annuaire les change à chaque
+ * synchronisation.
  */
 export function stateDigest(db: Db, change: AccessChange, target: ChangeTarget): string {
   const isDirectoryGroup = target.group?.kind === 'directory';
@@ -136,6 +148,7 @@ export function stateDigest(db: Db, change: AccessChange, target: ChangeTarget):
   if (target.account !== null) accountIds.add(target.account.id);
   const accounts = [...accountIds].sort().map((accountId) => ({
     security: accountSecurityState(db, accountId),
+    control: lastControlEvent(db, accountId) ?? null,
     breakGlass: isBreakGlassMember(db, accountId),
   }));
   const roles = target.groupRoles.map((binding) => [binding.id, binding.role, binding.repoId]);
@@ -148,7 +161,8 @@ function describe(db: Db, accountId: string): Beneficiary {
   const { username, disabled, email, createdAt, totpEnabled, createdBy } = requireAccount(db, accountId);
   const creator = createdBy === null ? undefined : findAccountById(db, createdBy);
   const creatorName = creator?.username ?? createdBy;
-  return { accountId, username, disabled, email, createdAt, totpEnabled, createdBy: creatorName };
+  const controllers = controllersOf(db, accountId);
+  return { accountId, username, disabled, email, createdAt, totpEnabled, createdBy: creatorName, controllers };
 }
 
 export function summarize(db: Db, target: ChangeTarget): AccessRequestSummary {
@@ -162,6 +176,8 @@ export function summarize(db: Db, target: ChangeTarget): AccessRequestSummary {
     currentRoles,
     role: bound && { role: bound.role, repo: bound.repo },
     account: account && describe(db, account.id),
-    members: members.map((member) => describe(db, member.accountId)),
+    members: members.slice(0, MAX_SHOWN_MEMBERS).map((member) => describe(db, member.accountId)),
+    memberCount: members.length,
+    membersTruncated: members.length > MAX_SHOWN_MEMBERS,
   };
 }

@@ -13,6 +13,7 @@ import {
 } from './access-requests.js';
 import { accountDetail, accountList, createAccount, disableAccount, setPassword, updateProfile } from './accounts.js';
 import { createGroup, groupDetail, groupList, updateGroup } from './groups.js';
+import { releaseAccount } from './holder-control.js';
 import type { IdentityDeps, IdentityService } from './identity.types.js';
 import { accountTokens, createOwnToken, ownTokens, revokeAccountToken, revokeOwnToken } from './tokens.js';
 
@@ -30,6 +31,7 @@ export function createIdentityService(deps: IdentityDeps): IdentityService {
     updateProfile: (caller, id, patch) => updateProfile(deps, caller, id, patch),
     disableAccount: (caller, id) => disableAccount(deps, caller, id),
     setPassword: (caller, id, password) => setPassword(deps, caller, id, password),
+    releaseAccount: (caller, id) => releaseAccount(deps, caller, id),
     accountTokens: (id) => accountTokens(db, id),
     revokeAccountToken: (caller, accountId, tokenId) => revokeAccountToken(deps, caller, accountId, tokenId),
 

@@ -2,6 +2,7 @@ import type { AuditRecorder } from '#audit/types.js';
 import type { PasswordHasher } from '#crypto/password.js';
 import type { Db } from '#db/connection.js';
 import type { AccessRequestRecord, AccessRequestState } from '#db/repos/access-requests.types.js';
+import type { AccountController } from '#db/repos/account-controllers.types.js';
 import type { AccountPage, AccountRecord } from '#db/repos/accounts.types.js';
 import type { ApiTokenSummary } from '#db/repos/api-tokens.types.js';
 import type { GroupMember, GroupRecord, GroupRef, GroupRoleRecord } from '#db/repos/group-admin.types.js';
@@ -88,6 +89,8 @@ export type GroupInput = Pick<GroupRecord, 'name' | 'description'>;
 export interface Beneficiary extends GroupMember, Pick<AccountRecord, 'email' | 'createdAt' | 'totpEnabled'> {
   /** Nom du compte qui l'a créé, ou `cli:<utilisateur>` ; null : inconnu. */
   createdBy: string | null;
+  /** Admins qui ont choisi son mot de passe ou son adresse, non levés par l'hôte : aucun d'eux n'approuve. */
+  controllers: AccountController[];
 }
 
 /** Ce que l'approbateur lit : l'état exact au moment de la demande. */
@@ -99,8 +102,12 @@ export interface AccessRequestSummary {
   role: { role: Role; repo: string | null } | null;
   /** Compte ajouté, retiré ou réactivé. */
   account: Beneficiary | null;
-  /** Tous les comptes qui gagnent ou perdent le rôle : au-delà du plafond, la demande est refusée. */
+  /** Comptes qui gagnent ou perdent le rôle : tous pour une élévation, les 200 premiers pour un retrait. */
   members: Beneficiary[];
+  /** Nombre exact de comptes touchés. */
+  memberCount: number;
+  /** Vrai si `members` n'en montre qu'une partie. */
+  membersTruncated: boolean;
 }
 
 export interface AccessRequestView extends Omit<AccessRequestRecord, 'change' | 'summary' | 'stateDigest'> {
@@ -140,6 +147,8 @@ export interface IdentityService {
   disableAccount(caller: IdentityCaller, id: string): void;
   /** Mot de passe posé par un admin ; refusé pour un compte privilégié, sauf par la CLI. */
   setPassword(caller: IdentityCaller, id: string, password: string): Promise<void>;
+  /** L'hôte atteste que seul le titulaire tient le compte ; rend les contrôleurs levés. Refusé hors de la CLI. */
+  releaseAccount(caller: IdentityCaller, id: string): AccountController[];
   accountTokens(id: string): ApiTokenSummary[];
   revokeAccountToken(caller: IdentityCaller, accountId: string, tokenId: string): void;
 

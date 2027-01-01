@@ -36,8 +36,6 @@ export interface AccountSecurityState
     Pick<AccountRecord, 'username' | 'email'> {
   /** Secret TOTP chiffré, en hexadécimal : il change si le second facteur est remplacé. */
   totpSecret: string | null;
-  /** Admin qui a posé le mot de passe ou l'adresse ; null : le titulaire ou l'hôte. */
-  passwordSetBy: string | null;
   disabledByHost: boolean;
 }
 

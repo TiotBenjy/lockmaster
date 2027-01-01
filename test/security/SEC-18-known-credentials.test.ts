@@ -96,7 +96,9 @@ describe('à la demande', () => {
 
 describe('à l application', () => {
   const markKnown = (accountId: string) =>
-    bench.db.prepare('UPDATE account SET password_set_by = ? WHERE id = ?').run(alice, accountId);
+    bench.db
+      .prepare("INSERT INTO account_controller (account_id, admin_id, reason, at) VALUES (?, ?, 'password', 0)")
+      .run(accountId, alice);
 
   it('périme une demande approuvée après coup, et une demande différée', async () => {
     const approved = bench.request(aliceSession, addToAdmins(carol));
@@ -171,10 +173,19 @@ describe('ce que lit l approbateur', () => {
       repoId: null,
     });
     const described = { email: 'marie@example.org', createdAt: bench.now(), totpEnabled: false, disabled: false };
-    expect(bench.service.listRequests('pending').items[0]?.summary.members).toEqual([
-      expect.objectContaining({ username: 'carol', createdBy: null }),
-      { ...described, accountId: marie, username: 'marie', createdBy: 'alice' },
-      { ...described, accountId: paul, username: 'paul', createdBy: 'cli:root' },
+    const byAlice = (reason: string) => ({ adminId: alice, username: 'alice', reason, at: bench.now() });
+    const summary = bench.service.listRequests('pending').items[0]?.summary;
+    expect(summary).toMatchObject({ memberCount: 3, membersTruncated: false });
+    expect(summary?.members).toEqual([
+      expect.objectContaining({ username: 'carol', createdBy: null, controllers: [] }),
+      {
+        ...described,
+        accountId: marie,
+        username: 'marie',
+        createdBy: 'alice',
+        controllers: [byAlice('created'), byAlice('email')],
+      },
+      { ...described, accountId: paul, username: 'paul', createdBy: 'cli:root', controllers: [] },
     ]);
   });
 
@@ -183,33 +194,6 @@ describe('ce que lit l approbateur', () => {
     bench.request(aliceSession, { kind: 'account.enable', accountId: bob });
     const [request] = bench.service.listRequests('pending').items;
     expect(request?.summary.account).toMatchObject({ username: 'bob', email: '', createdBy: null, totpEnabled: false });
-  });
-
-  it('au-delà de 200 bénéficiaires, la demande est refusée : rien n est coupé en silence', () => {
-    const groupId = plainGroup();
-    const addMembers = (from: number, to: number) => {
-      for (let index = from; index <= to; index += 1) {
-        const id = `membre-${String(index).padStart(3, '0')}`;
-        bench.db
-          .prepare(
-            "INSERT INTO account (id, username, password_hash, auth_source, created_at) VALUES (?, ?, 'x', 'local', 0)",
-          )
-          .run(id, id);
-        bench.db.prepare("INSERT INTO local_group_member VALUES (?, ?, 'system', 0)").run(groupId, id);
-      }
-    };
-    const change = {
-      kind: 'role.add',
-      group: { kind: 'local', id: groupId },
-      role: 'maintainer',
-      repoId: null,
-    } as const;
-    addMembers(1, 200);
-    const id = bench.request(aliceSession, change);
-    expect(bench.service.listRequests('pending').items[0]?.summary.members).toHaveLength(200);
-    bench.service.cancel(aliceSession, id);
-    addMembers(201, 201);
-    expect(() => bench.service.submit(aliceSession, change)).toThrow(code('ACCESS_TOO_MANY_MEMBERS'));
   });
 
   it('un groupe d annuaire qui dépasse le plafond avant l approbation périme la demande', () => {

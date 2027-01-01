@@ -122,8 +122,8 @@ it("s'applique sur une base au schéma précédent déjà remplie", () => {
       )
       .run();
     migrateDatabase(old, 0);
-    expect(old.prepare('SELECT id, created_by, password_set_by, disabled_by_host FROM account').all()).toEqual([
-      { id: 'a', created_by: null, password_set_by: null, disabled_by_host: 0 },
+    expect(old.prepare('SELECT id, created_by, disabled_by_host FROM account').all()).toEqual([
+      { id: 'a', created_by: null, disabled_by_host: 0 },
     ]);
     expect(old.pragma('foreign_key_check')).toEqual([]);
     expect(old.pragma('integrity_check', { simple: true })).toBe('ok');

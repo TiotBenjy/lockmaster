@@ -1,5 +1,6 @@
 import type { Db } from '#db/connection.js';
-import { accountSecurityState, findAccountById } from '#db/repos/accounts.js';
+import { isControllerOf } from '#db/repos/account-controllers.js';
+import { findAccountById } from '#db/repos/accounts.js';
 import type { DecisionIndependence, DecisionParties } from './decision-independence.types.js';
 import { isRecentlyElevated } from './recent-elevation.js';
 
@@ -11,10 +12,6 @@ export function mayDecideFor(db: Db, { deciderId, authorId }: DecisionParties, n
   const decider = findAccountById(db, deciderId);
   const author = findAccountById(db, authorId);
   if (decider === undefined || decider.disabled || author === undefined) return 'unknown_account';
-  const controlsAuthor =
-    deciderId === authorId ||
-    author.createdBy === deciderId ||
-    accountSecurityState(db, authorId)?.passwordSetBy === deciderId;
-  if (controlsAuthor) return 'author_controlled';
+  if (deciderId === authorId || isControllerOf(db, deciderId, authorId)) return 'author_controlled';
   return isRecentlyElevated(decider, now) ? 'recently_elevated' : 'allowed';
 }

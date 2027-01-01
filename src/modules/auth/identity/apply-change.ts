@@ -10,7 +10,7 @@ import {
 import { addGroupMember, effectiveRoles } from '#db/repos/groups.js';
 import { neutralAuditText } from '#domain/audit.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { ChangeTarget } from './access-change.js';
+import { type ChangeTarget, isElevation, MAX_SHOWN_MEMBERS } from './access-change.js';
 import type { AccessChange } from './access-change.types.js';
 import { assertHoldersInControl } from './holder-control.js';
 import type { IdentityStep } from './identity.types.js';
@@ -48,6 +48,16 @@ function assertNewRole(change: NewRole, target: ChangeTarget): void {
   if (exists) throw fail('GROUP_ROLE_EXISTS', 'le groupe porte déjà ce rôle');
 }
 
+/**
+ * L'approbateur d'une élévation lit chaque bénéficiaire : une liste trop longue pour être relue se découpe en groupes.
+ * Un retrait n'a pas de plafond : il ne doit jamais être empêché par la taille du groupe.
+ */
+function assertReviewable(target: ChangeTarget): void {
+  if (target.members.length <= MAX_SHOWN_MEMBERS) return;
+  const message = `plus de ${MAX_SHOWN_MEMBERS} comptes élevés : à répartir en plusieurs groupes`;
+  throw fail('ACCESS_TOO_MANY_MEMBERS', message);
+}
+
 /** Règles valables pour tout auteur ; lève une erreur au code stable. */
 export function assertApplicable(db: Db, change: AccessChange, target: ChangeTarget): void {
   const isBreakGlass = target.group?.breakGlass === true;
@@ -70,7 +80,9 @@ export function assertApplicable(db: Db, change: AccessChange, target: ChangeTar
     case 'account.enable':
       if (target.account?.disabled !== true) throw fail('ACCOUNT_NOT_DISABLED', "le compte n'est pas désactivé");
   }
-  assertHoldersInControl(db, change, target);
+  if (!isElevation(db, change, target)) return;
+  assertReviewable(target);
+  assertHoldersInControl(db, target);
 }
 
 /** Écriture d'un changement et entrée d'audit qui l'accompagne. */

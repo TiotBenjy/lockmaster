@@ -46,6 +46,9 @@ describe('mayDecideFor', () => {
     expect(decision(bob, dave.id)).toBe('author_controlled');
     await bench.service.setPassword(HOST, dave.id, testPassword());
     expect(decision(alice, dave.id)).toBe('author_controlled');
+    expect(decision(bob, dave.id)).toBe('author_controlled');
+    bench.service.releaseAccount(HOST, dave.id);
+    expect(decision(alice, dave.id)).toBe('allowed');
     expect(decision(bob, dave.id)).toBe('allowed');
   });
 
