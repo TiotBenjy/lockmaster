@@ -278,7 +278,9 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
    traduction choisie selon la locale du client : nom, version ou scriptlet différents d'un hôte à
    l'autre), doublons refusés ; `HEADERI18NTABLE` à plusieurs locales admise si la première est `C`, et seuls
    `SUMMARY`, `DESCRIPTION` et `GROUP` ont alors plusieurs textes, au plus un par locale : seul le premier
-   est lu, comme par createrepo_c sous la locale `C` ; U+FEFF en tête de valeur gardé, donc refusé dans
+   est lu, comme par createrepo_c sous la locale `C`, mais tous obéissent aux mêmes bornes et caractères
+   interdits (`rpm -qi` affiche celui de la locale du client) ; locales uniques, de forme
+   `[A-Za-z0-9_.@-]+` ; U+FEFF en tête de valeur gardé, donc refusé dans
    l'identité ; texte republié sans C0, DEL, C1, U+FFFE ni U+FFFF (XML 1.0) ; dossiers absolus et
    canoniques, noms de fichiers sans `/`, `.` ni `..`, non vides sauf pour `/` lui-même (dossier `/`, nom
    vide), admis une seule fois et de type dossier ; numéros de tags dans

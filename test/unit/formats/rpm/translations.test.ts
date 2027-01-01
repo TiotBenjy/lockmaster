@@ -64,6 +64,46 @@ describe("textes traduits d'un en-tête rpm", () => {
     });
   });
 
+  // `rpm -qi` affiche la traduction de la locale du client : elle obéit aux mêmes règles que le premier texte.
+  it.each<[string, RpmTag]>([
+    ['ESC dans le résumé', translated(1004, 'tool', 'outil \u001b[2J')],
+    ['saut de ligne dans le résumé', translated(1004, 'tool', 'outil\nfaux champ')],
+    ['ESC dans la description', translated(1005, 'A tool.', 'Un outil.\u001b[2J')],
+    ['C1 dans le groupe', translated(1016, 'System', 'Système\u009b2J')],
+    ['dernier texte seulement', translated(1004, 'tool', 'outil', 'Werk\u0007zeug')],
+  ])('refuse un caractère interdit dans une traduction : %s', async (_label, tag) => {
+    await expect(parse([locales('C', 'fr', 'de'), tag])).rejects.toMatchObject({ code: 'FORMAT_INVALID' });
+  });
+
+  it('borne chaque traduction comme le premier texte', async () => {
+    const withText = (length: number) => parse([locales('C', 'fr'), translated(1005, 'A tool.', 'a'.repeat(length))]);
+    await expect(withText(65_536)).resolves.toBeDefined();
+    await expect(withText(65_537)).rejects.toMatchObject({ code: 'FORMAT_LIMIT_EXCEEDED' });
+  });
+
+  it('admet saut de ligne et tabulation dans une description traduite', async () => {
+    await expect(parse([locales('C', 'fr'), translated(1005, 'A tool.', 'Un\n\toutil.')])).resolves.toBeDefined();
+  });
+
+  it('admet les formes de locales relevées dans les dépôts officiels', async () => {
+    const tags = [locales('C', 'zh_CN', 'fr.UTF8', 'pl.UTF-8', 'sr@latin'), translated(1004, 'tool')];
+    await expect(parse(tags)).resolves.toBeDefined();
+  });
+
+  it.each([
+    ['en double', ['C', 'fr', 'fr']],
+    ['C en double', ['C', 'C']],
+    ['vide', ['C', '']],
+    ['avec ESC', ['C', 'fr\u001b[2J']],
+    ['avec espace', ['C', 'fr FR']],
+    ['avec barre oblique', ['C', '../fr']],
+  ])('refuse une locale %s', async (_label, value) => {
+    await expect(parse([locales(...value), translated(1004, 'tool')])).rejects.toMatchObject({
+      code: 'FORMAT_INVALID',
+      message: expect.stringMatching(/table de traductions/),
+    });
+  });
+
   it('refuse plusieurs textes sans table de traductions', async () => {
     await expect(parse([translated(1004, 'un', 'deux')], [100])).rejects.toThrowError(/plusieurs langues/);
   });

@@ -7,6 +7,7 @@
 import { at } from '../common/bytes.js';
 import { FormatError } from '../common/errors.js';
 import type { FormatLimits } from '../common/limits.js';
+import { hasForbiddenCharacter, type TextRules } from '../common/text.js';
 import { MAIN_TYPES, REGION, RPM_TYPE, TAG } from './tags.js';
 
 export type HeaderKind = 'signature' | 'main';
@@ -39,7 +40,13 @@ const ENTRY_BYTES = 16;
 const TYPE_SIZES = Uint8Array.of(0, 1, 1, 2, 4, 8, 0, 1);
 const STRING_CLASS = new Set<number>([RPM_TYPE.STRING, RPM_TYPE.STRING_ARRAY, RPM_TYPE.I18NSTRING]);
 /** Textes que rpmbuild traduit (`Summary(fr)`, `%description -l fr`, `Group(fr)`) ; aucun ne sert à une décision. */
-const TRANSLATED_TEXTS = new Set<number>([TAG.SUMMARY, TAG.DESCRIPTION, TAG.GROUP]);
+const TRANSLATED_TEXTS = new Map<number, TextRules>([
+  [TAG.SUMMARY, {}],
+  [TAG.DESCRIPTION, { newline: true, tab: true }],
+  [TAG.GROUP, {}],
+]);
+/** Formes relevées dans les dépôts officiels : `fr`, `zh_CN`, `fr.UTF8` ; `@` pour `sr@latin`. */
+const LOCALE = /^[A-Za-z0-9_.@-]+$/;
 /** HEADER_ARRAY_MAX de lib/header.c. */
 const ARRAY_MAX = 0xfffff;
 /** U+FEFF en tête gardé : rpm le lit, le retirer montrerait un autre nom que celui du client. */
@@ -108,6 +115,7 @@ export function parseRpmHeader(bytes: Uint8Array, kind: HeaderKind, limits: Form
     entries.set(entry.tag, { type: entry.type, count: entry.count, data: value, strings });
   }
   checkTranslations(entries, kind);
+  if (kind === 'main') checkTranslatedTexts(entries, limits);
   return accessors(bytes.subarray(0, length), entries);
 }
 
@@ -168,13 +176,29 @@ function checkTranslations(entries: ReadonlyMap<number, Entry>, kind: HeaderKind
   const table = entries.get(REGION.I18NTABLE);
   const locales = table?.strings ?? [];
   const isUsableTable = locales.length === 1 || (kind === 'main' && locales[0] === 'C');
-  if (table !== undefined && (table.type !== RPM_TYPE.STRING_ARRAY || !isUsableTable)) {
+  const areDistinctLocales = new Set(locales).size === locales.length && locales.every((name) => LOCALE.test(name));
+  if (table !== undefined && (table.type !== RPM_TYPE.STRING_ARRAY || !isUsableTable || !areDistinctLocales)) {
     throw invalid('table de traductions');
   }
   for (const [tag, entry] of entries) {
     if (entry.type !== RPM_TYPE.I18NSTRING || entry.count === 1) continue;
     if (!TRANSLATED_TEXTS.has(tag) || entry.count > locales.length) {
       throw invalid('chaîne traduite en plusieurs langues');
+    }
+  }
+}
+
+/**
+ * Chaque traduction obéit aux règles du premier texte : `rpm -qi` affiche celle de la locale du client, et
+ * un caractère d'échappement y agirait sur son terminal sans avoir été vu à l'analyse.
+ */
+function checkTranslatedTexts(entries: ReadonlyMap<number, Entry>, limits: FormatLimits): void {
+  for (const [tag, rules] of TRANSLATED_TEXTS) {
+    for (const text of entries.get(tag)?.strings ?? []) {
+      if (Buffer.byteLength(text) > limits.maxFieldBytes) {
+        throw new FormatError('FORMAT_LIMIT_EXCEEDED', `en-tête RPM : tag ${tag} trop long`);
+      }
+      if (hasForbiddenCharacter(text, rules)) throw invalid(`caractère interdit dans le tag ${tag}`);
     }
   }
 }
