@@ -60,7 +60,11 @@ export async function* apkInnerStreams(source: ByteSource, options: ParseOptions
     requireBoundedDirectoryPath(entry);
     check.add(entry);
   });
-  yield { name: 'data.tar', data: checkedAtEnd(installed.data, check), inventory: installed.inventory };
+  yield {
+    name: 'data.tar',
+    data: checkedAtEnd(installed.data, check),
+    inventory: () => ({ ...installed.inventory(), writesDirectoryLine: check.hasDirectoryLine }),
+  };
 }
 
 /** L'erreur sort du flux lui-même, comme une erreur de structure : l'inspection ne peut pas l'ignorer. */

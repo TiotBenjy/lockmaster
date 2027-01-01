@@ -234,6 +234,7 @@ const DECLARED = {
     'last_error',
     'failures',
   ],
+  package_index_cost: ['package_id', 'kind', 'cost'],
 } as const satisfies DeclaredColumns;
 
 /** Colonnes des types absentes de la liste : doit rester vide (vérifié par `pnpm check`). */

@@ -51,7 +51,7 @@ export interface ResignTask {
   /** sha256 et taille du contenu reçu. */
   readonly original: string;
   readonly originalSize: number;
-  readonly repo: Pick<RepositoryRecord, 'id' | 'name'>;
+  readonly repo: Pick<RepositoryRecord, 'id' | 'name' | 'format'>;
   readonly key: RepositoryKey;
 }
 

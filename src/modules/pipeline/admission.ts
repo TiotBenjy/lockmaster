@@ -48,7 +48,11 @@ export function enterEntryChannel(t: Tx, newId: IdGenerator, input: AdmissionInp
   return channel.name;
 }
 
-/** Admet un paquet approuvé : entrée dans le canal, ou demande de re-signature qui l'y mènera. Rend ce canal. */
+/**
+ * Admet un paquet approuvé : entrée dans le canal, ou demande de re-signature qui l'y mènera. Rend ce canal. L'appelant
+ * contrôle les budgets du canal dans la même transaction (channel-budget.ts) : un dépassement mène en revue par la
+ * politique, et refuse une approbation humaine.
+ */
 export function admitToEntryChannel(t: Tx, newId: IdGenerator, input: AdmissionInput): string {
   assertSignable(t, input);
   if (!needsResignature(t, input)) return enterEntryChannel(t, newId, input);

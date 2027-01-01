@@ -11,6 +11,8 @@ import { DEFAULT_LIMITS, type FormatLimits } from '#formats/common/limits.js';
 import { parseDailyTime } from '#jobs/daily.js';
 import { JobRunner } from '#jobs/runner.js';
 import { createOutboundHttp } from '#net/client.js';
+import { failAbandonedRun } from '#pipeline/abandoned-run.js';
+import { indexCostJobHandler } from '#pipeline/index-cost-job.js';
 import type { IngestDeps } from '#pipeline/ingest.types.js';
 import { BlobClaims, UploadQuota } from '#pipeline/limits.js';
 import { createRematchSchedule, rematchJobHandler } from '#pipeline/rematch.js';
@@ -234,6 +236,7 @@ export function createServeServices(
   };
   const unlimitedRetryKinds = [RETIRE_JOB_KIND];
   const priorityKinds = [RETIRE_JOB_KIND];
+  const promptResumeKinds = [RETIRE_JOB_KIND];
   const pipelineReady = () => scanners.clamavReady();
   // Même analyseur que le pipeline (SerialVulnScanner) : une seule analyse Grype à la fois.
   const rematch = rematchJobHandler({
@@ -252,11 +255,14 @@ export function createServeServices(
     logger,
     main,
     pipeline,
+    pipelineAbandoned: failAbandonedRun({ recorder, newId }),
     resign,
+    indexCosts: indexCostJobHandler(analysisDeps),
     pipelineReady,
     rematch,
     unlimitedRetryKinds,
     priorityKinds,
+    promptResumeKinds,
   });
   const rematchSchedule = createRematchSchedule({
     db,

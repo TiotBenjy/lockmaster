@@ -25,7 +25,8 @@ let clamd: ClamdServer;
 let signer: TestSigner;
 let fx: PublishFixture;
 const UPLOADER = uploader('01KDH0000000000000000000DP', `token:${'01KDH0000000000000000000T1'}`);
-const CONTROL = { ...DEFAULT_CONTROL, Package: 'acme-app', Source: 'acme-app', Version: '1.0' };
+const { Conflicts: _c, Breaks: _b, Replaces: _r, ...BASE_CONTROL } = DEFAULT_CONTROL;
+const CONTROL = { ...BASE_CONTROL, Package: 'acme-app', Source: 'acme-app', Version: '1.0' };
 
 beforeAll(async () => {
   clamd = await startClamd();

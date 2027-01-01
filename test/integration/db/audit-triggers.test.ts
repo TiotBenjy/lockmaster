@@ -278,6 +278,7 @@ describe('migration 0002 sur une base au schéma 1 remplie', () => {
         '0007_package_insert_received',
         '0008_rematch',
         '0009_package_resignature',
+        '0010_package_index_cost',
       ]);
       expect(old.pragma('integrity_check', { simple: true })).toBe('ok');
       expect(old.pragma('foreign_key_check')).toEqual([]);

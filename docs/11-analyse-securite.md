@@ -148,7 +148,8 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   3. **Revue obligatoire** (règles de politique non désactivables, `docs/04`) pour : scripts mainteneur
      sur un upload, premier upload d'un nom, changement d'epoch, `Obsoletes`/`Replaces`/`Provides`/
      `Conflicts`/`Supplements`/`Enhances`/`install_if`/`Breaks` visant un nom protégé ou un nom d'un autre
-     dépôt, dépendances riches comprises (détail par format : `docs/04` §3), `Essential`/
+     dépôt, dépendances riches comprises, remplacement, casse ou exclusion d'un nom hors des motifs du dépôt même
+     sans index amont (détail par format et limite de `Provides` : `docs/04` §3), `Essential`/
      `Protected`, fichiers setuid/setgid, dossier système partagé fermé aux autres comptes (`/`, `/etc`,
      `/lib`... ; liste : `docs/03` §2.1), saut de version anormal (version > dernière connue amont + marge).
      Seule exception : `overrides.repos.<dépôt>.allow_maintainer_scripts` lève la revue des scripts

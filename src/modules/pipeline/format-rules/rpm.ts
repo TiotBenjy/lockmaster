@@ -1,8 +1,11 @@
+import type { ContentInventory } from '#domain/content-inventory.js';
 import { LockmasterError } from '#domain/errors.js';
+import type { IndexBudget, IndexCosts } from '#domain/index-budget.types.js';
 import type { ParsedPackage } from '#domain/package.js';
 import type { PackageIndex, RpmIndex, RpmIndexRelation } from '#domain/package-index.types.js';
 import { MAX_SIGNED_CONTENT_BYTES } from '#domain/signer-protocol.js';
 import { FormatError } from '#formats/common/errors.js';
+import { rpmIndexBytes } from '#formats/rpm/index-bytes.js';
 import { RPM_NAME } from '#formats/rpm/metadata.js';
 import { richDependencyNames } from '#formats/rpm/rich-dependency.js';
 import { assertSignableRpmClaims } from '#formats/rpm/signing-input.js';
@@ -10,7 +13,8 @@ import { compareRpmEvr, parseRpmEvr } from '#formats/rpm/version.js';
 import { assertPublishedPath } from '#storage/paths.js';
 import { isTooLongForPackage } from './cited-name.js';
 import { assertSignedNames } from './signed-names.js';
-import type { FormatRules, RelationTargets, SignableCheck } from './types.js';
+import { TargetCollector } from './target-collector.js';
+import type { FormatRules, IndexedPackage, RelationTargets, SignableCheck } from './types.js';
 
 // Règles RPM (docs/03 §3).
 
@@ -26,8 +30,11 @@ function requireIndex(index: PackageIndex | undefined): RpmIndex {
 }
 
 /** Noms et capacités cités, dépendances riches comprises. */
-function citedNames(relations: readonly RpmIndexRelation[]): string[] {
-  return relations.flatMap(({ name }) => (name.startsWith('(') ? richDependencyNames(name) : [name]));
+function* citedNames(relations: readonly RpmIndexRelation[]): Generator<string> {
+  for (const { name } of relations) {
+    if (name.startsWith('(')) yield* richDependencyNames(name);
+    else yield name;
+  }
 }
 
 /**
@@ -51,33 +58,40 @@ function packageNameOf(cited: string): string | undefined {
   return RPM_NAME.test(name) && !isSoname(name) ? name : undefined;
 }
 
-function packageNames(cited: readonly string[]): string[] {
-  return cited.map(packageNameOf).filter((name) => name !== undefined);
-}
-
 /**
  * Supplements fait installer le paquet dès que sa condition est présente, Conflicts et Obsoletes en évincent un
  * autre : une capacité y est toujours signalée, car elle peut désigner n'importe quel paquet installé. Dans
  * Provides, rpmbuild en écrit dans presque tout paquet ; seul un chemin (`/bin/sh`), qu'il n'écrit jamais, l'est.
  * Enhances n'a pas d'effet à lui seul.
+ *
+ * Plusieurs Supplements s'additionnent en OU : chaque nom doit appartenir au dépôt, même dans une dépendance riche
+ * `(a and b)`.
  */
 function relationTargets(parsed: ParsedPackage): RelationTargets {
   const { relations } = requireIndex(parsed.index);
-  const provided = citedNames(relations.provides);
-  const supplemented = citedNames(relations.supplements);
-  const evicted = citedNames([...relations.conflicts, ...relations.obsoletes]);
-  const installConditions = packageNames(supplemented);
-  const others = packageNames([...evicted, ...citedNames(relations.enhances)]);
-  return {
-    packages: [...packageNames(provided), ...installConditions, ...others],
-    mustBeOwned: installConditions,
-    unattributed: [
-      ...provided.filter((name) => name.startsWith('/')),
-      ...[...supplemented, ...evicted].filter((name) => packageNameOf(name) === undefined),
-    ],
-    // Plusieurs Supplements s'additionnent en OU. Une dépendance riche `(a and b)` garde la revue de chaque nom.
-    jointConditions: { cited: [], anchors: [] },
-  };
+  const collector = new TargetCollector();
+  for (const cited of collector.read(citedNames(relations.provides))) {
+    const name = packageNameOf(cited);
+    if (name !== undefined) collector.addPackage(name);
+    else if (cited.startsWith('/')) collector.addUnattributed(cited);
+  }
+  for (const cited of collector.read(citedNames(relations.supplements))) {
+    const name = packageNameOf(cited);
+    if (name === undefined) collector.addUnattributed(cited);
+    else collector.addOwnedPackage(name);
+  }
+  for (const evicting of [relations.conflicts, relations.obsoletes]) {
+    for (const cited of collector.read(citedNames(evicting))) {
+      const name = packageNameOf(cited);
+      if (name === undefined) collector.addUnattributed(cited);
+      else collector.addPatternBoundPackage(name);
+    }
+  }
+  for (const cited of collector.read(citedNames(relations.enhances))) {
+    const name = packageNameOf(cited);
+    if (name !== undefined) collector.addPackage(name);
+  }
+  return collector.targets();
 }
 
 const assertSignable: SignableCheck = (repo, { name, version, arch, index }) => {
@@ -105,6 +119,24 @@ const assertSignable: SignableCheck = (repo, { name, version, arch, index }) => 
   assertSignedNames([name, ...obsoletes], repo.allowedNames);
 };
 
+/**
+ * 512 Mio décompressés par architecture : dnf de Rocky 9 met de 12 s (348 Mo) à 41 s (698 Mo) à les relire après
+ * chaque publication (docs/03 §3.3).
+ */
+const INDEX_BUDGETS: readonly IndexBudget[] = [{ kind: 'rpm-index-bytes', limit: 512 * 1024 * 1024, counting: 'sum' }];
+
+async function indexCosts(
+  { name, version, arch, control, index, files, digests, size }: IndexedPackage,
+  _inventory: ContentInventory | undefined,
+  signal?: AbortSignal,
+): Promise<IndexCosts> {
+  if (files === undefined) throw new LockmasterError('INDEX_COST_UNKNOWN', 'paquet RPM sans sa liste de fichiers');
+  // Chemin d'au moins la longueur de celui qui sera publié : le dossier y porte le début de l'empreinte.
+  const href = `Packages/${digests.sha256}/${name}-${version.replace(EPOCH_PREFIX, '')}.${arch}.rpm`;
+  const entry = { control, index: requireIndex(index), files, digests, size, href };
+  return { 'rpm-index-bytes': await rpmIndexBytes(entry, signal) };
+}
+
 export const rpmRules: FormatRules = {
   format: 'rpm',
   anyArch: 'noarch',
@@ -120,5 +152,8 @@ export const rpmRules: FormatRules = {
   // /etc/dnf/protected.d/, relevés par la règle `sensitive-content`.
   isEssential: () => false,
   isIndexable: ({ index }) => index?.format === 'rpm',
+  indexBudgets: INDEX_BUDGETS,
+  indexCosts,
+  indexCostsNeedInventory: false,
   assertSignable,
 };

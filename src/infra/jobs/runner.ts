@@ -1,21 +1,25 @@
-import { claimJob, completeJob, failJob, requeueRunningJobs } from '#db/repos/jobs.js';
+import { claimJob, completeJob, failJob, INTERRUPTED, interruptedJobs, resumeInterruptedJob } from '#db/repos/jobs.js';
 import type { JobRecord } from '#db/repos/jobs.types.js';
-import { tx } from '#db/tx.js';
+import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { JobRunnerOptions } from './types.js';
 
 // Exécution des jobs persistants (docs/01 §4) : un job à la fois par exécuteur. Un exécuteur ne traite que
 // les types de ses gestionnaires : un job long (mise à jour de la base Grype) a son propre exécuteur et ne
-// retarde pas les autres. Reprise au démarrage (running -> queued), pour ces seuls types. Un échec est
+// retarde pas les autres. Reprise au démarrage (running -> queued), pour ces seuls types, avec le délai d'un échec
+// dès la deuxième tentative interrompue. Un échec est
 // rejoué avec un délai croissant (30 s, 1 min, 2 min... plafonné à 15 min) : une cible en panne est
 // retentée sans bloquer la file. Après le maximum de tentatives, le job est abandonné, sauf pour un type
 // déclaré sans plafond (`unlimitedRetryKinds`). Seul le code d'erreur stable est enregistré. L'arrêt
 // annule le job en cours par AbortSignal ; il est repris au démarrage suivant. Un exécuteur peut être mis
 // en attente (`canClaim`) : ses jobs restent en file, sans tentative consommée. Les jobs dus sont pris du plus
-// ancien au plus récent, après les premiers essais des types prioritaires (`priorityKinds`).
+// ancien au plus récent, après les premiers essais des types prioritaires (`priorityKinds`), qui peuvent laisser un tour
+// régulier à d'autres types (`reservedTurn`).
 
 const BASE_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 15 * 60_000;
+/** Attente au plus d'un job qui relève d'un retrait, quel que soit son nombre de tentatives. */
+export const PROMPT_RETRY_MS = 60_000;
 const DEFAULT_POLL_MS = 1_000;
 const DEFAULT_MAX_ATTEMPTS = 50;
 
@@ -39,6 +43,8 @@ export class JobRunner {
   #timer: NodeJS.Timeout | undefined;
   #running: Promise<void> | undefined;
   #wakeRequested = false;
+  /** Jobs exécutés depuis le dernier d'un type à tour réservé (`reservedTurn`). */
+  #sinceReservedTurn = 0;
 
   constructor(options: JobRunnerOptions) {
     this.#options = options;
@@ -48,10 +54,40 @@ export class JobRunner {
   }
 
   start(): void {
-    const { db, clock, logger, handlers } = this.#options;
-    const requeued = tx(db, (t) => requeueRunningJobs(t, Object.keys(handlers), clock.now().getTime()));
-    if (requeued > 0) logger.info({ event: 'jobs.requeued', count: requeued });
+    this.#resumeInterrupted();
     this.#schedule(0);
+  }
+
+  /**
+   * Jobs que l'arrêt brutal du processus a interrompus. Le premier arrêt est sans doute celui de la machine : reprise
+   * immédiate. Ensuite, c'est peut-être le job qui arrête le processus (mémoire épuisée) : il attend comme après un
+   * échec, pour laisser passer les autres.
+   */
+  #resumeInterrupted(): void {
+    const { db, clock, logger, handlers } = this.#options;
+    const now = clock.now().getTime();
+    const interrupted = tx(db, (t) => {
+      const jobs = interruptedJobs(t, Object.keys(handlers));
+      return jobs.map((job) => {
+        const retryAt = this.#resumeAt(job, now);
+        resumeInterruptedJob(t, job, now, retryAt);
+        if (retryAt === null) this.#concludeAbandoned(t, job, INTERRUPTED, now);
+        return { jobId: job.id, kind: job.kind, attempts: job.attempts, retryAt };
+      });
+    });
+    for (const job of interrupted) logger.warn({ event: 'jobs.interrupted', ...job });
+  }
+
+  #resumeAt(job: JobRecord, now: number): number | null {
+    if (job.attempts <= 1) return now;
+    const retryAt = this.#retryAt(job, now);
+    const isPrompt = this.#options.promptResumeKinds?.includes(job.kind) ?? false;
+    if (retryAt === null || !isPrompt) return retryAt;
+    return Math.min(retryAt, now + PROMPT_RETRY_MS);
+  }
+
+  #concludeAbandoned(t: Tx, job: JobRecord, code: string, now: number): void {
+    this.#options.onAbandoned?.[job.kind]?.(t, job, code, now);
   }
 
   /** Demande un passage immédiat (job ajouté). */
@@ -110,12 +146,31 @@ export class JobRunner {
     return now + retryDelay(job.attempts);
   }
 
+  /** Prochain job à exécuter : celui du tour réservé quand il est venu, sinon selon les priorités. */
+  #claim(t: Tx, now: number): JobRecord | undefined {
+    const { handlers, priorityKinds, promptResumeKinds, reservedTurn } = this.#options;
+    const handled = Object.keys(handlers);
+    if (reservedTurn !== undefined && this.#sinceReservedTurn >= reservedTurn.after) {
+      const reserved = handled.filter((kind) => reservedTurn.kinds.includes(kind));
+      const job = claimJob(t, reserved, now);
+      if (job !== undefined) return job;
+    }
+    return claimJob(t, handled, now, priorityKinds, promptResumeKinds);
+  }
+
+  #countTurn({ kind }: JobRecord): void {
+    const isReserved = this.#options.reservedTurn?.kinds.includes(kind) ?? false;
+    this.#sinceReservedTurn = isReserved ? 0 : this.#sinceReservedTurn + 1;
+  }
+
   async #runOne(): Promise<boolean> {
-    const { db, clock, logger, handlers, canClaim, priorityKinds } = this.#options;
+    const { db, clock, logger, handlers, canClaim } = this.#options;
     const isOnHold = canClaim !== undefined && !canClaim();
     if (isOnHold) return false;
-    const job = tx(db, (t) => claimJob(t, Object.keys(handlers), clock.now().getTime(), priorityKinds));
+    const claimedAt = clock.now().getTime();
+    const job = tx(db, (t) => this.#claim(t, claimedAt));
     if (job === undefined) return false;
+    this.#countTurn(job);
     try {
       const handler = handlers[job.kind];
       if (handler === undefined) throw new LockmasterError('JOB_UNKNOWN_KIND', `type de job inconnu : ${job.kind}`);
@@ -126,7 +181,10 @@ export class JobRunner {
       const code = errorCodeOf(error);
       const now = clock.now().getTime();
       const retryAt = this.#retryAt(job, now);
-      tx(db, (t) => failJob(t, job, code, now, retryAt));
+      tx(db, (t) => {
+        failJob(t, job, code, now, retryAt);
+        if (retryAt === null) this.#concludeAbandoned(t, job, code, now);
+      });
       logger.warn({ event: 'jobs.failed', jobId: job.id, kind: job.kind, attempts: job.attempts, code, retryAt });
     }
     return true;

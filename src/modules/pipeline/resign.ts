@@ -17,6 +17,8 @@ import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { JobHandler } from '#jobs/types.js';
 import { enterEntryChannel } from './admission.js';
+import { overrunReview } from './channel-budget.js';
+import { prepareIndexCosts } from './index-cost-job.js';
 import type { RepositoryKey, ResignDeps, ResignedArtifact, ResignTask } from './resign.types.js';
 import { buildResignedArtifact, requireUnexpiredKey } from './resign-artifact.js';
 import { countFailures, isFinalResignFailure, resignErrorCode } from './resign-failures.js';
@@ -80,6 +82,7 @@ class PackageResign {
     try {
       await this.#discardCandidate(pending.resignature.candidate);
       const task = this.#task(pending);
+      if (!(await this.#canEnter(task))) return;
       const artifact = await buildResignedArtifact(
         this.#deps,
         task,
@@ -113,6 +116,19 @@ class PackageResign {
     return { packageId: pkg.id, approved, original: resignature.original, originalSize, repo, key };
   }
 
+  /**
+   * Premier contrôle du budget, avant de faire signer : rejoué sans plafond, un canal plein ou un coût inconnu
+   * demanderait sinon une signature à chaque essai. La transaction finale le refait, car le canal a pu se remplir.
+   */
+  async #canEnter({ repo }: ResignTask): Promise<boolean> {
+    await prepareIndexCosts(this.#deps, repo, this.#signal);
+    return tx(this.#deps.db, (t) => {
+      // Le paquet a pu être retiré pendant le calcul des coûts.
+      if (pendingResignature(t, this.#packageId) === undefined) return false;
+      return !this.#sendBackIfFull(t, repo.id);
+    });
+  }
+
   /** L'aggravation est relue à chaque essai et dans la transaction finale ; vrai si le paquet part en revue. */
   #sendBackToReview(t: Tx): boolean {
     const verdict = escalationSinceApproval(t, this.#packageId);
@@ -126,6 +142,21 @@ class PackageResign {
       decision: { verdict, reason },
       details: { resign: 'escalated' },
     });
+    return true;
+  }
+
+  /**
+   * Budget du canal, déjà contrôlé à l'approbation : il a pu se remplir depuis. Seuls les paquets entrés comptent ici,
+   * sinon deux paquets en attente pourraient se renvoyer en revue l'un l'autre. Vrai si le paquet part en revue.
+   */
+  #sendBackIfFull(t: Tx, repoId: string): boolean {
+    const packageId = this.#packageId;
+    const decision = overrunReview(t, { packageId, repoId }, 'listed');
+    if (decision === null) return false;
+    const details = { resign: 'channel_full' };
+    const now = this.#now();
+    transitionPackage(t, this.#deps, { packageId, event: 'rematch_retire', actor: ACTOR, now, decision, details });
+    this.#deps.logger.warn({ event: 'resign.channel_full', packageId });
     return true;
   }
 
@@ -144,6 +175,7 @@ class PackageResign {
       if (activeKey(t, task.repo.id).fingerprint !== task.key.fingerprint) {
         throw new LockmasterError('RESIGN_KEY_CHANGED', 'clé du dépôt remplacée pendant la re-signature');
       }
+      if (this.#sendBackIfFull(t, task.repo.id)) return false;
       this.#retain(t, task, { blob: artifact.blob, index }, pending.resignature.requestedBy);
       return true;
     });

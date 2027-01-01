@@ -44,6 +44,7 @@ const inventorySchema = z.strictObject({
   sensitiveWritable: paths,
   nonRootOwned: paths,
   truncated: z.boolean(),
+  writesDirectoryLine: z.boolean().exactOptional(),
 }) satisfies z.ZodType<ContentInventory>;
 
 const byteCount = z.number().int().nonnegative();

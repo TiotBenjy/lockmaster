@@ -1,4 +1,5 @@
 import type { Generated } from 'kysely';
+import type { IndexCostKind } from '#domain/index-budget.types.js';
 
 // Types Kysely des tables de 0001_init.sql (docs/05). `Generated` : colonne avec valeur par défaut
 // (facultative à l'insertion). JSON stocké en TEXT (validé par json_valid et par zod à la lecture),
@@ -144,6 +145,13 @@ export interface PackageResignatureTable {
   completed_at: number | null;
   last_error: string | null;
   failures: Generated<number>;
+}
+
+/** Coût d'un paquet pour l'index qui le liste ; une ligne absente est un coût inconnu (0010_package_index_cost). */
+export interface PackageIndexCostTable {
+  package_id: string;
+  kind: IndexCostKind;
+  cost: number;
 }
 
 export interface FindingTable {
@@ -541,4 +549,5 @@ export interface Database {
   rematch_failure: RematchFailureTable;
   rematch_retirement: RematchRetirementTable;
   package_resignature: PackageResignatureTable;
+  package_index_cost: PackageIndexCostTable;
 }
