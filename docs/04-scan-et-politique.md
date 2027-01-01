@@ -382,7 +382,9 @@ chemin qu'elle ne connaît pas est supprimé quand même (fail closed).
 Il n'attend pas la nouvelle génération : la précédente, encore servie, n'a plus de fichier à livrer. Une
 cible en échec n'arrête pas les autres ; l'échec est audité (`publish.retire.failed`), journalisé (`event`
 `publish.retire.target_failed`) et lève `RETIRE_TARGET_FAILED`, et la file rejoue le job sans jamais
-l'abandonner (`unlimitedRetryKinds`). Un paquet redevenu `approved` entre-temps n'est plus touché.
+l'abandonner (`unlimitedRetryKinds`). Son premier essai passe avant tout autre job dû de la publication
+(`priorityKinds`) ; un rejeu reprend l'ordre normal, pour qu'une cible en panne ne bloque pas les autres
+jobs. Un paquet redevenu `approved` entre-temps n'est plus touché.
 
 Le retrait ne prend aucun verrou de publication : une publication en vol relit donc la base
 (`retire-guards.ts`). L'enregistrement d'une génération est refusé si l'un de ses paquets n'est plus

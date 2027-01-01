@@ -23,6 +23,11 @@ export interface JobRunnerOptions {
    */
   unlimitedRetryKinds?: readonly string[];
   /**
+   * Types dont le premier essai, une fois dû, passe avant les autres jobs dus : ceux qui ne doivent pas attendre
+   * la fin d'un lot (retrait d'un paquet des cibles). Un rejeu reprend l'ordre normal.
+   */
+  priorityKinds?: readonly string[];
+  /**
    * Condition de prise d'un job, relue avant chaque prise : fausse, les jobs attendent en file sans tentative
    * consommée, jusqu'à la scrutation suivante où elle est vraie (antivirus non prêt, SEC-14).
    */

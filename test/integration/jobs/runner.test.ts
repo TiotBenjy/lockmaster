@@ -204,3 +204,71 @@ describe('file de jobs', () => {
     expect(retryDelay(20)).toBe(15 * 60_000);
   });
 });
+
+describe('types prioritaires', () => {
+  /** Ordre d'exécution ; `onRetire` décide du sort de chaque retrait. */
+  function prioritized(onRetire: () => Promise<void>) {
+    const order: string[] = [];
+    const record: JobHandler = async (job) => void order.push(job.id);
+    const jobs = new JobRunner({
+      db,
+      clock,
+      logger,
+      handlers: {
+        publish: record,
+        'publish.resync': record,
+        'publish.retire': async (job) => {
+          order.push(job.id);
+          await onRetire();
+        },
+      },
+      unlimitedRetryKinds: ['publish.retire'],
+      priorityKinds: ['publish.retire'],
+    });
+    return { jobs, order };
+  }
+  function add(id: string, kind: string, runAfter: number): void {
+    tx(db, (t) => enqueueJob(t, { id, kind, payload: {}, dedupeKey: null, runAfter, createdBy: null }));
+  }
+
+  it('prend un retrait avant les publications et resynchronisations dues plus tôt, puis garde leur ordre', async () => {
+    add('publish-2', 'publish', now - 2000);
+    add('publish-1', 'publish', now - 4000);
+    add('resync-1', 'publish.resync', now - 3000);
+    add('retire-1', 'publish.retire', now);
+    const { jobs, order } = prioritized(async () => undefined);
+    await jobs.drain();
+    expect(order).toEqual(['retire-1', 'publish-1', 'resync-1', 'publish-2']);
+  });
+
+  it('ne prend pas un retrait avant son heure', async () => {
+    add('publish-1', 'publish', now);
+    add('retire-1', 'publish.retire', now + 1);
+    const { jobs, order } = prioritized(async () => undefined);
+    await jobs.drain();
+    expect(order).toEqual(['publish-1']);
+  });
+
+  it('des retraits lents, rejoués sans fin, n affament pas les autres jobs', async () => {
+    // Un tour complet (20 min) dépasse le délai de rejeu plafonné (15 min) : il y a toujours un retrait dû.
+    const RETIRES = 20;
+    for (let i = 0; i < RETIRES; i++) add(`retire-${i}`, 'publish.retire', now);
+    add('publish-1', 'publish', now);
+    let published = false;
+    const { jobs, order } = prioritized(async () => {
+      now += 60_000;
+      published = order.includes('publish-1');
+      // Arrêt du test : sans lui, la file ne se viderait jamais.
+      if (published || order.length > 10 * RETIRES) void jobs.stop();
+      throw new LockmasterError('RETIRE_TARGET_FAILED', 'cible en panne');
+    });
+    await jobs.drain();
+    expect(published).toBe(true);
+    expect(order.indexOf('publish-1')).toBe(RETIRES);
+  });
+
+  it('ne prend pas un type prioritaire sans gestionnaire', () => {
+    add('retire-1', 'publish.retire', now);
+    expect(tx(db, (t) => claimJob(t, ['publish'], now, ['publish.retire']))).toBeUndefined();
+  });
+});
