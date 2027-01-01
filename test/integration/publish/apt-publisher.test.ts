@@ -44,7 +44,15 @@ async function aptFixture(): Promise<ChannelPublisherFixture> {
 describeChannelPublisherContract(aptFixture);
 
 describe('publieur APT', () => {
-  const repo = { name: 'interne', codename: null, components: ['main'], archs: ['amd64'], originLabel: 'interne' };
+  const repo = {
+    name: 'interne',
+    codename: null,
+    components: ['main'],
+    archs: ['amd64'],
+    originLabel: 'interne',
+    allowedNames: [],
+    signingKey: null,
+  };
   const generation = { repo, channel: 'stable', number: 43 };
 
   it('vérifie que les fichiers sont exactement ceux que Release liste, by-hash compris', async () => {
@@ -126,7 +134,7 @@ describe('registre des publieurs', () => {
   it('refuse un format sans publieur', () => {
     expect(publisherFor(undefined, 'deb').format).toBe('deb');
     for (const format of ['rpm', 'apk'] as const) {
-      expect(() => publisherFor(undefined, format)).toThrow(
+      expect(() => publisherFor(new Map(), format)).toThrow(
         expect.objectContaining({ code: 'PUBLISH_FORMAT_UNSUPPORTED' }),
       );
     }

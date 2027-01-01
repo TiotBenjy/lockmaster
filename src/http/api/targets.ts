@@ -12,8 +12,9 @@ const paramsSchema = z.strictObject({ name: z.string().regex(/^[a-z0-9][a-z0-9-]
 export function registerTargetRoutes(app: FastifyInstance, services: ApiServices): void {
   app.get('/api/v1/targets', { config: { perm: 'system:read' } }, async () => ({ items: services.listTargets() }));
 
-  // repo:manage sans repoParam : permission globale, une portée limitée à un dépôt ne suffit pas.
-  app.post('/api/v1/targets/:name/resync', { config: { perm: 'repo:manage' } }, async (request, reply) => {
+  // Une cible reçoit tous les dépôts : permission globale, une portée limitée à un dépôt ne suffit pas.
+  const resync = { perm: 'repo:manage', globalScope: true } as const;
+  app.post('/api/v1/targets/:name/resync', { config: resync }, async (request, reply) => {
     const params = paramsSchema.safeParse(request.params);
     const principal = request.principal;
     if (!params.success || principal === null) return sendError(reply, request, 404);

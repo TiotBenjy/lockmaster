@@ -3,9 +3,12 @@ import helmet from '@fastify/helmet';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import type { Deps } from '#app';
 import type { ApiAccess } from '#auth/api-access.types.js';
+import type { WebAccess } from '#auth/web-access.types.js';
 import { registerAuthorization } from './authorize.js';
+import { BodyDeadlines } from './body-deadline.js';
+import { ConnectionLimiter } from './connection-limit.js';
 import { registerErrorHandlers, sendError } from './errors.js';
-import { assertRouteDeclared, type RouteDeclaration } from './route-guard.js';
+import { assertRepositoryScope, assertRouteDeclared, type RouteDeclaration } from './route-guard.js';
 import { applyBaselineHeaders, applyCommonHeaders, CSP_DIRECTIVES } from './security-headers.js';
 
 // Serveur HTTP de l'application (API, UI d'administration, sondes). Il ne sert aucun fichier de
@@ -20,13 +23,19 @@ export interface ServerOptions {
   readinessChecks?: ReadonlyArray<() => boolean>;
   /** Contrôle d'accès de l'API ; absent, toute route non publique répond 401. */
   access?: ApiAccess;
+  /** Contrôle d'accès de l'interface web (hors /api/v1) ; absent, toute route non publique répond 401. */
+  webAccess?: WebAccess;
   /** Enregistrement de routes supplémentaires (après les plugins de sécurité). */
   register?: (instance: FastifyInstance) => void | Promise<void>;
 }
 
 const DEFAULT_BODY_LIMIT = 1024 * 1024;
 const MAX_CONNECTIONS = 1024;
+/** Un huitième du total : plusieurs postes derrière une même adresse (NAT) passent, un seul ne sature pas. */
+const MAX_CONNECTIONS_PER_CLIENT = 128;
 const HEADERS_TIMEOUT_MS = 30_000;
+/** Node ne contrôle ses délais qu'à cet intervalle : avec ses 30 s par défaut, les en-têtes tiendraient 60 s. */
+const TIMEOUT_CHECK_INTERVAL_MS = 1_000;
 
 function createFastify(deps: Deps, hsts: boolean): FastifyInstance {
   const { http } = deps.config;
@@ -37,6 +46,7 @@ function createFastify(deps: Deps, hsts: boolean): FastifyInstance {
     requestIdHeader: false,
     trustProxy: http.trusted_proxies.length > 0 ? [...http.trusted_proxies] : false,
     bodyLimit: DEFAULT_BODY_LIMIT,
+    http: { connectionsCheckingInterval: TIMEOUT_CHECK_INTERVAL_MS },
     requestTimeout: http.request_timeout,
     connectionTimeout: http.request_timeout,
     keepAliveTimeout: 5_000,
@@ -50,7 +60,22 @@ function createFastify(deps: Deps, hsts: boolean): FastifyInstance {
   });
   app.server.maxConnections = MAX_CONNECTIONS;
   app.server.headersTimeout = HEADERS_TIMEOUT_MS;
+  const connections = new ConnectionLimiter({
+    maxPerClient: MAX_CONNECTIONS_PER_CLIENT,
+    trustedProxies: http.trusted_proxies,
+    logger: deps.logger,
+  });
+  connections.watch(app.server);
   return app;
+}
+
+/** Délai court sur chaque corps ; enregistré après l'autorisation, le crochet ne voit que les requêtes admises. */
+function registerBodyDeadlines(app: FastifyInstance, deps: Deps): void {
+  const deadlines = new BodyDeadlines(deps.logger);
+  deadlines.watch(app.server);
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.routeOptions.config.longBody === true) deadlines.lift(request.raw, reply.raw);
+  });
 }
 
 function registerProbes(app: FastifyInstance, checks: ReadonlyArray<() => boolean>): void {
@@ -77,7 +102,10 @@ export async function buildServer(deps: Deps, options: ServerOptions = {}): Prom
   const app = createFastify(deps, hsts);
 
   // Doit précéder tout enregistrement de route : une route non déclarée bloque le démarrage.
-  app.addHook('onRoute', (route) => assertRouteDeclared(route));
+  app.addHook('onRoute', (route) => {
+    assertRouteDeclared(route);
+    assertRepositoryScope(route);
+  });
   await app.register(helmet, {
     contentSecurityPolicy: { useDefaults: false, directives: CSP_DIRECTIVES },
     referrerPolicy: { policy: 'no-referrer' },
@@ -85,7 +113,8 @@ export async function buildServer(deps: Deps, options: ServerOptions = {}): Prom
     crossOriginResourcePolicy: { policy: 'same-origin' },
     hsts: hsts ? { maxAge: 31_536_000, includeSubDomains: true } : false,
   });
-  registerAuthorization(app, options.access);
+  registerAuthorization(app, { api: options.access, web: options.webAccess });
+  registerBodyDeadlines(app, deps);
   app.addHook('onSend', async (request, reply) => applyCommonHeaders(request, reply));
   registerErrorHandlers(app);
   registerProbes(app, options.readinessChecks ?? []);

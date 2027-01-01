@@ -2,6 +2,9 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { LockmasterError } from '#domain/errors.js';
 import {
+  apkIndexPath,
+  apkPackagePath,
+  assertApkPackagePath,
   assertPoolPackagePath,
   assertPublishedPath,
   assertSha256,
@@ -171,6 +174,83 @@ describe('debPoolPath (docs/03 §2.2)', () => {
         expect(file.slice(0, -'.deb'.length).split('_')).toEqual([fields.name, fields.version, fields.arch]);
       }),
     );
+  });
+});
+
+describe('apkPackagePath et apkIndexPath (docs/03 §4.2)', () => {
+  const base = { repo: 'interne', channel: 'stable', arch: 'x86_64', name: 'acme-outil', version: '1.0_rc1-r0' };
+
+  it("range paquets et index dans le dossier de l'architecture du canal", () => {
+    expect(apkPackagePath(base)).toBe('apk/interne/stable/x86_64/acme-outil-1.0_rc1-r0.apk');
+    expect(apkPackagePath({ ...base, arch: 'noarch' })).toBe('apk/interne/stable/noarch/acme-outil-1.0_rc1-r0.apk');
+    expect(apkIndexPath(base)).toBe('apk/interne/stable/x86_64/APKINDEX.tar.gz');
+  });
+
+  it.each([
+    ['traversée dans le nom', { name: '../x' }],
+    ['« / » dans le nom', { name: 'a/b' }],
+    ['traversée dans la version', { version: '1/../../x' }],
+    ['version qui ne commence pas par un chiffre (découpage ambigu avec le nom)', { version: 'b-1.0-r0' }],
+    ['tiret de trop dans la version', { version: '1.0-2-r0' }],
+    ['architecture', { arch: '..' }],
+    ['canal réservé aux générations', { channel: '_gen' }],
+    ['dépôt caché', { repo: '.x' }],
+  ])('refuse un champ dangereux : %s', (_label, change) => {
+    expect(codeOf(() => apkPackagePath({ ...base, ...change }))).toBe('PUBLISHED_PATH_INVALID');
+  });
+
+  it('deux paquets distincts du même dossier ont deux chemins (propriété)', () => {
+    const name = fc.stringMatching(/^[a-z0-9][a-z0-9.-]{0,5}$/);
+    const version = fc.stringMatching(/^[0-9][0-9.]{0,3}(-r[0-9])?$/);
+    const pkg = fc.record({ name, version });
+    fc.assert(
+      fc.property(pkg, pkg, (a, b) => {
+        fc.pre(a.name !== b.name || a.version !== b.version);
+        // `a-1` en 2 et `a` en `1-2` : la seconde version est refusée, jamais confondue. Reste `a` en `1-r2`
+        // et `a-1` en `r2`, refusée aussi.
+        expect(apkPackagePath({ ...base, ...a })).not.toBe(apkPackagePath({ ...base, ...b }));
+      }),
+    );
+  });
+});
+
+describe('assertApkPackagePath (suppression sur une cible : fichiers de paquets du dépôt seulement)', () => {
+  it.each([
+    'apk/interne/stable/x86_64/acme-outil-1.0-r0.apk',
+    'apk/interne/stable/noarch/acme-doc-2.0_rc1-r1.apk',
+    'apk/interne/2027-q1/aarch64/libstdc++-14.2.0.apk',
+  ])('accepte %s', (path) => {
+    expect(assertApkPackagePath('interne', path)).toBe(path);
+  });
+
+  it.each([
+    ['autre dépôt', 'apk/autre/stable/x86_64/acme-1.0-r0.apk'],
+    ['dépôt dont le nom commence pareil', 'apk/interne2/stable/x86_64/acme-1.0-r0.apk'],
+    ['autre format', 'apt/interne/stable/x86_64/acme-1.0-r0.apk'],
+    ['dossier de génération', 'apk/interne/_gen/stable/acme-1.0-r0.apk'],
+    ['index dans une génération', 'apk/interne/_gen/stable/000001/x86_64/APKINDEX.tar.gz'],
+    ['index', 'apk/interne/stable/x86_64/APKINDEX.tar.gz'],
+    ['dossier du dépôt', 'apk/interne'],
+    ['dossier du canal', 'apk/interne/stable'],
+    ["dossier d'architecture", 'apk/interne/stable/x86_64'],
+    ['dossier au nom de paquet', 'apk/interne/stable/acme-1.0-r0.apk'],
+    ['dossier de trop', 'apk/interne/stable/x86_64/x/acme-1.0-r0.apk'],
+    ['fichier sans version', 'apk/interne/stable/x86_64/acme.apk'],
+    ['fichier sans nom', 'apk/interne/stable/x86_64/1.0-r0.apk'],
+    ['autre extension', 'apk/interne/stable/x86_64/acme-1.0-r0.apk.tmp'],
+    ['traversée', 'apk/interne/stable/../acme-1.0-r0.apk'],
+    ['saut de ligne final', 'apk/interne/stable/x86_64/acme-1.0-r0.apk\n'],
+    ['chemin absolu', '/apk/interne/stable/x86_64/acme-1.0-r0.apk'],
+    ['chemin vide', ''],
+  ])('refuse : %s', (_label, path) => {
+    expect(codeOf(() => assertApkPackagePath('interne', path))).toBe('PUBLISHED_PATH_INVALID');
+  });
+
+  it('refuse un nom de dépôt qui contiendrait plusieurs segments', () => {
+    const path = 'apk/interne/stable/x86_64/acme-1.0-r0.apk';
+    for (const repo of ['interne/stable', '', '.']) {
+      expect(codeOf(() => assertApkPackagePath(repo, path))).toBe('PUBLISHED_PATH_INVALID');
+    }
   });
 });
 

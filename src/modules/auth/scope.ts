@@ -40,6 +40,11 @@ const REPO_SCOPED: ReadonlySet<Permission> = new Set([
   'waiver:manage',
 ]);
 
+/** Vrai si la permission porte sur un dépôt : une route qui la déclare doit dire lequel (SEC-11). */
+export function isRepositoryScoped(permission: Permission): boolean {
+  return REPO_SCOPED.has(permission);
+}
+
 function grantAllows(grant: RoleGrant, permission: Permission, repoId: string | null): boolean {
   if (!ROLE_PERMISSIONS[grant.role].includes(permission)) return false;
   if (grant.repoId === null) return true;

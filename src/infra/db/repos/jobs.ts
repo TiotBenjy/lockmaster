@@ -176,10 +176,18 @@ export function unfinishedJobs(db: Db, kind: string): JobRecord[] {
   return all(db, query).map(toRecord);
 }
 
-/** Vrai si un job de ce type a été mis en file (ou reporté) à `since` ou après, quel que soit son état. */
-export function hasJobSince(db: Db, kind: string, since: number): boolean {
-  const query = qb.selectFrom('job').select('id').where('kind', '=', kind).where('run_after', '>=', since).limit(1);
-  return first(db, query) !== undefined;
+/**
+ * Charges utiles des jobs de ce type mis en file (ou reportés) entre `from` et `to` inclus, quel que soit leur
+ * état. La borne haute écarte les jobs datés du futur par une horloge revenue en arrière.
+ */
+export function jobPayloadsBetween(db: Db, kind: string, from: number, to: number): Record<string, unknown>[] {
+  const query = qb
+    .selectFrom('job')
+    .select('payload')
+    .where('kind', '=', kind)
+    .where('run_after', '>=', from)
+    .where('run_after', '<=', to);
+  return all(db, query).map((row) => readPayload(row.payload));
 }
 
 export function listJobs(db: Db, kind: string, limit = 50): JobRecord[] {

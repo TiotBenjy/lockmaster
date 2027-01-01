@@ -126,6 +126,23 @@ describe('inspection RPM reçue d un worker d analyse', () => {
     }
   });
 
+  it.each<[string, { start: number; end: number }]>([
+    ['son début', { start: 1, end: 0 }],
+    ['sa fin', { start: 0, end: 1 }],
+  ])('refuse une plage d en-tête fausse par %s seulement', async (_label, shift) => {
+    const valid = await report();
+    const { start = 0, end = 0 } = valid.parsed.headerRange ?? {};
+    const headerRange = { start: start + shift.start, end: end + shift.end };
+    expect(await codeOf(() => receive({ ...valid, parsed: { ...valid.parsed, headerRange } }))).toBe('FORMAT_INVALID');
+  });
+
+  it('refuse un original qui s arrête à la fin de l en-tête principal', async () => {
+    const valid = await report();
+    const size = valid.headerStart + valid.header.length;
+    const message = { ...valid, parsed: { ...valid.parsed, size } };
+    expect(await codeOf(() => receive(message, original.subarray(0, size)))).toBe('FORMAT_INVALID');
+  });
+
   it('refuse un paquet plus long ou plus court que le fichier', async () => {
     const valid = await report();
     for (const size of [original.length + 1, original.length - 1]) {

@@ -128,7 +128,8 @@ export function registerPackageRoutes(app: FastifyInstance, services: ApiService
   // Le corps reste un flux : la limite de taille est appliquée par l'écriture du blob.
   app.addContentTypeParser(PACKAGE_TYPES, (_request, payload, done) => done(null, payload));
   const slots = new UploadSlots(services.uploadsPerPrincipal);
-  const config = { perm: 'pkg:upload' as const, repoParam: 'repo' };
+  // Corps long : http.request_timeout remplace le délai court des requêtes ordinaires (docs/02 §3.6).
+  const config = { perm: 'pkg:upload', repoParam: 'repo', longBody: true } as const;
   const handler = (request: FastifyRequest, reply: FastifyReply) => upload(services, slots, request, reply);
   app.put('/api/v1/repos/:repo/packages', { config }, handler);
   app.post('/api/v1/repos/:repo/packages', { config }, handler);
