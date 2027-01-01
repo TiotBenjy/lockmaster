@@ -80,15 +80,15 @@ describe('apt', () => {
     );
   });
 
-  it('épingle le dépôt à 100 et ses noms à 500', () => {
+  it('épingle sur l Origin et le Label du dépôt, à 100 puis à 500 pour ses noms', () => {
     expect(fileAt(setup, '/etc/apt/preferences.d/lockmaster-debian-12.5.pref')?.content).toBe(
       [
         'Package: *',
-        'Pin: release o=acme-debian',
+        'Pin: release o=acme-debian,l=acme-debian *',
         'Pin-Priority: 100',
         '',
         'Package: acme-* libacme1',
-        'Pin: release o=acme-debian',
+        'Pin: release o=acme-debian,l=acme-debian *',
         'Pin-Priority: 500',
         '',
       ].join('\n'),
@@ -211,6 +211,14 @@ describe('motifs de noms', () => {
       }
     },
   );
+});
+
+describe('Origin réservée', () => {
+  it('refuse l Origin d une distribution, même pour un dépôt déjà en base', () => {
+    expect(() => buildClientSetup(inputFor({ ...deb, originLabel: 'Debian' }))).toThrow(
+      codeError('REPO_ORIGIN_RESERVED'),
+    );
+  });
 });
 
 describe('valeurs insérées', () => {

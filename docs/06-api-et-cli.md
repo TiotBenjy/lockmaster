@@ -102,7 +102,7 @@ architectures, key, files, commands, warnings}`.
 - Erreurs : 400 requête mal formée ; 404 `CHANNEL_NOT_FOUND` ou `TARGET_NOT_FOUND` ; 409
   `CLIENT_SETUP_KEY_UNAVAILABLE` (clé absente ou non active), `CLIENT_SETUP_NOT_PINNED` (motifs de noms
   absents ou qui couvrent tout, apt et dnf), `CLIENT_SETUP_URL_INVALID` (`public_url` inutilisable),
-  `CLIENT_SETUP_NO_TARGET` ou `REPO_DISTRO_UNSUPPORTED` ; 422 `CLIENT_SETUP_CLIENT_MISMATCH` (client
+  `CLIENT_SETUP_NO_TARGET`, `REPO_ORIGIN_RESERVED` ou `REPO_DISTRO_UNSUPPORTED` ; 422 `CLIENT_SETUP_CLIENT_MISMATCH` (client
   d'un autre format). Un dépôt inconnu donne 403, comme un dépôt hors portée.
 - La variante `dockerfile` de `docs/07` arrive avec l'interface (M6).
 
@@ -195,7 +195,8 @@ lockmaster repo create --name N --format deb|rpm|apk --distro D --arch A[,A...] 
                                     clé du dépôt générée par le signataire avec son identité (SEC-05),
                                     clé publique et certificat de révocation affichés une seule fois (SEC-06) ;
                                     canaux dans l'ordre de promotion (le premier reçoit les uploads) ; Origin
-                                    par défaut lockmaster-<nom> ; dépôt public par défaut jusqu'à M6 ;
+                                    par défaut lockmaster-<nom>, celle d'une distribution est refusée
+                                    (REPO_ORIGIN_RESERVED) ; dépôt public par défaut jusqu'à M6 ;
                                     --distro <nom>-<version numérique> d'une distribution couverte par
                                     l'analyse CVE pour le format (docs/04 §2.4), sinon refus
                                     REPO_DISTRO_UNSUPPORTED (debian-sid, alpine-edge, centos-stream-9, openSUSE)

@@ -197,11 +197,11 @@ Signed-By: /usr/share/keyrings/lockmaster-debian-bookworm-archive-keyring.asc   
 
 # /etc/apt/preferences.d/lockmaster-debian-bookworm.pref   (épinglage, SEC-02)
 Package: *
-Pin: release o=<Origin du dépôt>
+Pin: release o=<Origin du dépôt>,l=<Origin du dépôt> *
 Pin-Priority: 100
 
 Package: <motifs repository.allowed_names, séparés par des espaces>
-Pin: release o=<Origin du dépôt>
+Pin: release o=<Origin du dépôt>,l=<Origin du dépôt> *
 Pin-Priority: 500
 ```
 
@@ -211,6 +211,11 @@ Détails vérifiés sur apt 2.6 (Debian 12) et 3.0 (Debian 13) :
 - **L'extension `.pref` est obligatoire.** apt ignore les fichiers de `preferences.d` qui ont une autre
   extension. `lockmaster-debian-12.5` en aurait une (`.5`), et le dépôt resterait à la priorité 500 pour tous
   ses paquets.
+- **L'épinglage porte sur l'Origin et sur le Label** (`<Origin> <canal>`, §2.4). L'Origin seule toucherait
+  aussi une distribution de même Origin : avec `o=Debian` à 100, les paquets de Debian y tombent aussi, et un
+  paquet du dépôt de version plus haute devient candidat. L'étoile du Label couvre tous les canaux : si le
+  serveur sert le `Release` signé d'un autre canal, les priorités restent 100 et 500. L'Origin d'une
+  distribution connue est en outre refusée à la création du dépôt (`REPO_ORIGIN_RESERVED`).
 - La clé est rendue en armure (`.asc`) : c'est du texte, que `Signed-By` accepte d'après l'extension.
 - Les motifs de `allowed_names` n'ont que `*` de spécial pour apt comme pour dnf : les autres caractères
   spéciaux (`?`, `[`, `/regex/`, la virgule) sont refusés à la création du dépôt.

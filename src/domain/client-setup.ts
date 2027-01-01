@@ -119,7 +119,10 @@ function aptInstructions(context: SetupContext): FormatInstructions {
     const content = lines(`machine ${url}/`, `login ${LOGIN_MARKER}`, `password ${SECRET_MARKER}`);
     files.push({ purpose: 'credentials', path: `/etc/apt/auth.conf.d/lockmaster-${name}.conf`, mode: '0600', content });
   }
-  const pin = `Pin: release o=${originLabel}`;
+  // Label publié : « <Origin> <canal> » (docs/03 §2.4). L'étoile couvre tous les canaux : si le serveur sert le
+  // Release signé d'un autre canal, l'épinglage tient encore, alors qu'un Label exact ne correspondrait plus et
+  // laisserait tout à 500. Une distribution de même Origin n'est pas touchée : son Label n'a pas cette forme.
+  const pin = `Pin: release o=${originLabel},l=${originLabel} *`;
   files.push(
     {
       purpose: 'pinning',

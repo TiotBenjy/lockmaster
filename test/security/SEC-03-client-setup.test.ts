@@ -116,7 +116,9 @@ describe.each(CASES)('SEC-03 configuration client %s (%s, public : %s)', (format
     const setup = setupOf(format, client, isPublic);
     if (client === 'apt') {
       const [general, owned] = contentOf(setup, 'pinning').split('\n\n');
-      expect(general).toBe(`Package: *\nPin: release o=lockmaster-${setup.repo}\nPin-Priority: 100`);
+      expect(general).toBe(
+        `Package: *\nPin: release o=lockmaster-${setup.repo},l=lockmaster-${setup.repo} *\nPin-Priority: 100`,
+      );
       expect(owned).toContain('Package: acme-* libacme1\n');
       // apt ignore sans erreur un fichier de préférences d'une autre extension.
       expect(setup.files.find((file) => file.purpose === 'pinning')?.path).toMatch(/\.pref$/);

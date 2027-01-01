@@ -38,6 +38,14 @@ function setupFor(repository: RepositoryDefinition, key: SetupKeySource): Client
   return buildClientSetup({ repository, channel: 'stable', key, publicUrl: PUBLIC_URL });
 }
 
+interface AptIndex {
+  readonly directory: string;
+  readonly origin: string;
+  readonly label: string;
+  /** Version de chaque paquet. */
+  readonly packages: Readonly<Record<string, string>>;
+}
+
 /** Écrit les fichiers comme le demandent les instructions ; `localRoot` remplace l'URL publique dans la source. */
 async function applyFiles(container: Container, setup: ClientSetup, localRoot?: string): Promise<void> {
   for (const file of setup.files) {
@@ -70,13 +78,13 @@ describe.each(['DEBIAN_12', 'DEBIAN_13'])('apt (%s)', (image) => {
   }, SETUP_TIMEOUT);
   afterAll(() => container?.stop());
 
-  /** Index local signé : un nom possédé par le dépôt (acme-outil) et un nom qui ne l'est pas. */
-  async function writeSignedIndex(): Promise<void> {
-    const packages = ['acme-outil', 'autre-outil']
-      .map((name) =>
+  /** Index local signé, lu par apt sous `file:<directory>`. */
+  async function writeSignedIndex(index: AptIndex): Promise<void> {
+    const packages = Object.entries(index.packages)
+      .map(([name, version]) =>
         [
           `Package: ${name}`,
-          'Version: 1.0-1',
+          `Version: ${version}`,
           'Architecture: all',
           'Maintainer: Equipe Test <test@example.org>',
           `Filename: pool/${name}.deb`,
@@ -88,24 +96,37 @@ describe.each(['DEBIAN_12', 'DEBIAN_13'])('apt (%s)', (image) => {
       )
       .join('\n');
     const hash = createHash('sha256').update(packages).digest('hex');
-    const indexes = repository.archs.map((arch) => `main/binary-${arch}/Packages`);
+    const paths = repository.archs.map((arch) => `main/binary-${arch}/Packages`);
     const release = [
-      `Origin: ${repository.originLabel}`,
+      `Origin: ${index.origin}`,
+      `Label: ${index.label}`,
       'Suite: stable',
       'Codename: bookworm',
       `Date: ${new Date().toUTCString()}`,
       `Architectures: ${repository.archs.join(' ')}`,
       'Components: main',
       'SHA256:',
-      ...indexes.map((path) => ` ${hash} ${packages.length} ${path}`),
+      ...paths.map((path) => ` ${hash} ${packages.length} ${path}`),
       '',
     ].join('\n');
-    const dist = `${LOCAL_ROOT}/apt/${repository.name}/dists/stable`;
-    for (const path of indexes) {
+    const dist = `${index.directory}/dists/stable`;
+    for (const path of paths) {
       await container.sh(`mkdir -p "$(dirname '${dist}/${path}')" && cat > '${dist}/${path}'`, packages);
     }
     await container.sh(`cat > '${dist}/InRelease'`, await clearsign(key.privateKey, release, new Date()));
   }
+
+  const repositoryDirectory = `${LOCAL_ROOT}/apt/${repository.name}`;
+  const ownPackages = { 'acme-outil': '1.0-1', 'autre-outil': '99.0-1' };
+
+  async function updateWithoutMessage(): Promise<void> {
+    // Chaque cas change l'Origin ou le Label du même dépôt : apt exige alors un accord explicite, hors du sujet ici.
+    const update = await run(container, 'apt-get update --allow-releaseinfo-change');
+    expect(update.output).not.toMatch(/^[EW]: /m);
+    expect(update.code).toBe(0);
+  }
+
+  const policyOf = async (name: string) => (await run(container, `apt-cache policy ${name}`)).output;
 
   it('lit la source, les préférences et les identifiants sans message', async () => {
     await applyFiles(container, setupFor({ ...repository, public: false }, key.source));
@@ -119,14 +140,43 @@ describe.each(['DEBIAN_12', 'DEBIAN_13'])('apt (%s)', (image) => {
     }
   });
 
-  it('accepte la clé en armure et applique les deux priorités', async () => {
-    await writeSignedIndex();
+  // Le canal du Label ne change rien : un Release signé d'un autre canal reste épinglé.
+  it.each(['stable', 'testing'])('applique les deux priorités (Label du canal %s)', async (channel) => {
+    const { originLabel: origin } = repository;
+    const label = `${origin} ${channel}`;
+    await writeSignedIndex({ directory: repositoryDirectory, origin, label, packages: ownPackages });
     await applyFiles(container, setupFor(repository, key.source), `file:${LOCAL_ROOT}`);
-    const update = await run(container, 'apt-get update');
-    expect(update.output).not.toMatch(/^[EW]: /m);
-    expect(update.code).toBe(0);
-    expect((await run(container, 'apt-cache policy acme-outil')).output).toMatch(/^ +1\.0-1 500$/m);
-    expect((await run(container, 'apt-cache policy autre-outil')).output).toMatch(/^ +1\.0-1 100$/m);
+    await updateWithoutMessage();
+    expect(await policyOf('acme-outil')).toMatch(/^ +1\.0-1 500$/m);
+    expect(await policyOf('autre-outil')).toMatch(/^ +99\.0-1 100$/m);
+  });
+
+  it("n'abaisse pas une distribution de même Origin", async () => {
+    // buildClientSetup refuse cette Origin : elle est mise à la main dans le fichier rendu, pour éprouver le Label.
+    const origin = 'Debian';
+    const setup = setupFor(repository, key.source);
+    const files = setup.files.map((file) => {
+      if (file.purpose !== 'pinning') return file;
+      return { ...file, content: file.content.replaceAll(repository.originLabel, origin) };
+    });
+    await writeSignedIndex({
+      directory: repositoryDirectory,
+      origin,
+      label: `${origin} stable`,
+      packages: ownPackages,
+    });
+    await applyFiles(container, { ...setup, files }, `file:${LOCAL_ROOT}`);
+    const directory = `${LOCAL_ROOT}/distribution`;
+    await writeSignedIndex({ directory, origin, label: origin, packages: { 'autre-outil': '3.0-1' } });
+    await container.sh(
+      'cat > /etc/apt/sources.list.d/distribution.sources',
+      `Types: deb\nURIs: file:${directory}\nSuites: stable\nComponents: main\nSigned-By: ${setup.key.path}\n`,
+    );
+    await updateWithoutMessage();
+    const policy = await policyOf('autre-outil');
+    expect(policy).toMatch(/^ +3\.0-1 500$/m);
+    expect(policy).toMatch(/^ +99\.0-1 100$/m);
+    expect(policy).toContain('Candidate: 3.0-1');
   });
 });
 
