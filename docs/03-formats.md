@@ -243,15 +243,16 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
    l'en-tête, entrées croissantes sans chevauchement, types, alignements, nombres, chaînes terminées
    avant le trailer, tags connus au type **exact** (rpm tolère un autre type chaîne, mais lit alors une
    traduction choisie selon la locale du client : nom, version ou scriptlet différents d'un hôte à
-   l'autre), table `HEADERI18NTABLE` à une seule locale et chaînes traduites à un seul élément,
-   doublons refusés ; texte republié sans C0, DEL, C1, U+FFFE ni U+FFFF (XML 1.0) ; dossiers
+   l'autre), doublons refusés ; `HEADERI18NTABLE` à plusieurs locales admise si la première est `C`, et seuls
+   `SUMMARY`, `DESCRIPTION` et `GROUP` ont alors plusieurs textes, au plus un par locale : seul le premier
+   est lu, comme par createrepo_c sous la locale `C` ; texte republié sans C0, DEL, C1, U+FFFE ni U+FFFF (XML 1.0) ; dossiers
    absolus et canoniques, noms de fichiers sans `/`, `.` ni `..`, non vides sauf pour `/` lui-même
    (dossier `/`, nom vide), admis une seule fois et de type dossier ; numéros de tags dans
    `src/formats/rpm/tags.ts` avec leur source. Scriptlets signalés (SEC-02) par leur corps ou leur
    seul interpréteur (`%post -p`) : `%pretrans`, `%pre`, `%post`, `%preun`, `%postun`, `%posttrans`,
    `%preuntrans`, `%postuntrans`, `%verifyscript`, déclencheurs (`%triggers`, `%filetriggers`,
    `%transfiletriggers`).
-7. Corpus réel, relevé le 2027-01-01, avant l'admission du dossier `/` : en-têtes (lead, signature et
+7. Corpus réel, relevé le 2027-01-01, avant l'admission du dossier `/` et des textes traduits : en-têtes (lead, signature et
    en-tête principal, lus par plage d'octets grâce au `header-range` de `primary.xml`) de **tous** les
    paquets x86_64, i686 et noarch de BaseOS, AppStream, CRB et extras, plus 4000 paquets tirés au hasard
    dans EPEL pour chaque version. Le payload n'a pas été téléchargé : son empreinte et sa décompression ne
@@ -266,14 +267,11 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
 
    L'UTF-8 strict ne refuse aucun paquet, tous tags chaîne confondus (changelogs compris) : il reste tel
    quel. Les autres refus :
-   - **table de traductions** (`HEADERI18NTABLE` à plusieurs locales, `FORMAT_INVALID`) : refus à tort, connu et
-     en attente de décision : un test existant fixe ce refus.
-     `ant*`, `autofs`, `ibus-table-chinese*`, `php-pecl-zip`, `usb_modeswitch*`, `libEMF*`... portent une
-     traduction de `SUMMARY` (1004) ou de `DESCRIPTION` (1005) ; `GROUP` (1016) n'en a jamais. La première
-     locale est `C` dans les 88 cas. Proposition : admettre plusieurs locales si la première
-     est `C` et si seuls ces trois tags ont plusieurs éléments (au plus un par locale), et ne lire que le
-     premier, celui que lit createrepo_c sous la locale `C`. L'identité, les relations et les scriptlets
-     restent au type exact, donc identiques quelle que soit la locale du client ;
+   - **table de traductions** (`HEADERI18NTABLE` à plusieurs locales) : refus à tort, corrigé depuis
+     (point 6). `ant*`, `autofs`, `ibus-table-chinese*`, `php-pecl-zip`, `usb_modeswitch*`, `libEMF*`...
+     portent une traduction de `SUMMARY` (1004) ou de `DESCRIPTION` (1005) ; `GROUP` (1016) n'en a jamais.
+     La première locale est `C` dans les 88 cas. L'identité, les relations et les scriptlets restent au type
+     exact, donc identiques quelle que soit la locale du client ;
    - **nom de fichier vide** : refus à tort de `filesystem`, qui possède `/`, corrigé depuis (point 6). `/`
      entre dans l'inventaire de sécurité comme tout dossier : modifiable par d'autres que root ou d'un
      autre propriétaire, il envoie le paquet en revue. Il est écrit dans `filelists.xml` (`type="dir"`) et
@@ -282,7 +280,7 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
      refus voulu (`maxPackageBytes`, réglable par `http.max_upload_bytes`).
 
    `test/e2e/formats/rpm-corpus.test.ts` garde un échantillon stable d'une trentaine de paquets à risque
-   par version, refus connus compris.
+   par version, tous acceptés.
 
 ### 3.2 Arborescence publiée
 

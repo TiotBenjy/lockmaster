@@ -7,7 +7,7 @@
 import { at } from '../common/bytes.js';
 import { FormatError } from '../common/errors.js';
 import type { FormatLimits } from '../common/limits.js';
-import { MAIN_TYPES, REGION, RPM_TYPE } from './tags.js';
+import { MAIN_TYPES, REGION, RPM_TYPE, TAG } from './tags.js';
 
 export type HeaderKind = 'signature' | 'main';
 
@@ -24,7 +24,7 @@ export interface RpmHeader {
   readonly bytes: Uint8Array;
   readonly byteLength: number;
   has(tag: number): boolean;
-  /** Chaîne simple, ou chaîne traduite (une seule traduction admise). */
+  /** Chaîne simple, ou premier texte d'une chaîne traduite (celui de la locale C). */
   string(tag: number): string | undefined;
   /** Tableau de chaînes (type STRING_ARRAY exact). */
   strings(tag: number): string[];
@@ -38,6 +38,8 @@ const ENTRY_BYTES = 16;
 /** typeSizes de lib/header.c, indexé par type (les chaînes sont mesurées à part). */
 const TYPE_SIZES = Uint8Array.of(0, 1, 1, 2, 4, 8, 0, 1);
 const STRING_CLASS = new Set<number>([RPM_TYPE.STRING, RPM_TYPE.STRING_ARRAY, RPM_TYPE.I18NSTRING]);
+/** Textes que rpmbuild traduit (`Summary(fr)`, `%description -l fr`, `Group(fr)`) ; aucun ne sert à une décision. */
+const TRANSLATED_TEXTS = new Set<number>([TAG.SUMMARY, TAG.DESCRIPTION, TAG.GROUP]);
 /** HEADER_ARRAY_MAX de lib/header.c. */
 const ARRAY_MAX = 0xfffff;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -104,6 +106,7 @@ export function parseRpmHeader(bytes: Uint8Array, kind: HeaderKind, limits: Form
     const strings = STRING_CLASS.has(entry.type) ? decode(value).split('\0').slice(0, entry.count) : [];
     entries.set(entry.tag, { type: entry.type, count: entry.count, data: value, strings });
   }
+  checkTranslations(entries, kind);
   return accessors(bytes.subarray(0, length), entries);
 }
 
@@ -153,9 +156,25 @@ function checkEntry(entry: Info, dl: number, kind: HeaderKind): void {
   if (expected !== undefined && expected !== entry.type && !tolerated) {
     throw invalid(`tag ${entry.tag} de type ${entry.type} au lieu de ${expected}`);
   }
-  if (entry.type === RPM_TYPE.I18NSTRING && entry.count !== 1) throw invalid('chaîne traduite en plusieurs langues');
-  if (entry.tag === REGION.I18NTABLE && (entry.type !== RPM_TYPE.STRING_ARRAY || entry.count !== 1)) {
+}
+
+/**
+ * Plusieurs locales sont admises pour les seuls textes informatifs, si `C` est la première : le premier
+ * texte, seul lu ici, est aussi celui que rpm rend sans correspondance (copyI18NEntry, lib/header.c). Tout
+ * autre champ garde une valeur unique, la même quelle que soit la locale du client.
+ */
+function checkTranslations(entries: ReadonlyMap<number, Entry>, kind: HeaderKind): void {
+  const table = entries.get(REGION.I18NTABLE);
+  const locales = table?.strings ?? [];
+  const isUsableTable = locales.length === 1 || (kind === 'main' && locales[0] === 'C');
+  if (table !== undefined && (table.type !== RPM_TYPE.STRING_ARRAY || !isUsableTable)) {
     throw invalid('table de traductions');
+  }
+  for (const [tag, entry] of entries) {
+    if (entry.type !== RPM_TYPE.I18NSTRING || entry.count === 1) continue;
+    if (!TRANSLATED_TEXTS.has(tag) || entry.count > locales.length) {
+      throw invalid('chaîne traduite en plusieurs langues');
+    }
   }
 }
 
