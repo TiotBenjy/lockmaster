@@ -95,3 +95,34 @@ describe('chemins installés', () => {
     expect(await codeOf(shared(4000, 100_000))).toBe(LIMIT);
   });
 });
+
+describe('textes et nombre de relations', () => {
+  it.each([
+    ['SUMMARY', 1004, TYPE.I18N],
+    ['DESCRIPTION', 1005, TYPE.I18N],
+    ['BUILDHOST', 1007, TYPE.STRING],
+    ['VENDOR', 1011, TYPE.STRING],
+    ['LICENSE', 1014, TYPE.STRING],
+    ['PACKAGER', 1015, TYPE.STRING],
+    ['GROUP', 1016, TYPE.I18N],
+    ['URL', 1020, TYPE.STRING],
+  ])('borne %s à maxFieldBytes', async (_label, tag, type) => {
+    const field = (bytes: number): RpmTag[] => {
+      const text = 'a'.repeat(bytes);
+      return [{ tag, type, value: type === TYPE.I18N ? [text] : text }];
+    };
+    expect(await codeOf({ tags: field(65_536) })).toBe('aucune erreur');
+    expect(await codeOf({ tags: field(65_537) })).toBe(LIMIT);
+  });
+
+  it('borne le total des relations du paquet, relations faibles comprises', async () => {
+    // Paquet par défaut : 2 provides, 3 requires, 1 conflicts, 1 obsoletes ; plus 2 suggests.
+    const tags: RpmTag[] = [
+      { tag: 5049, type: TYPE.STRING_ARRAY, value: ['a', 'b'] },
+      { tag: 5050, type: TYPE.STRING_ARRAY, value: ['', ''] },
+      { tag: 5051, type: TYPE.INT32, value: [0, 0] },
+    ];
+    expect(await codeOf({ tags }, { ...DEFAULT_LIMITS, rpmMaxRelations: 9 })).toBe('aucune erreur');
+    expect(await codeOf({ tags }, { ...DEFAULT_LIMITS, rpmMaxRelations: 8 })).toBe(LIMIT);
+  });
+});

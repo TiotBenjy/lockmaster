@@ -128,10 +128,10 @@ describe("parseRpm : données d'index", () => {
   });
 
   it('coupe un changelog trop long et en retire les caractères interdits en XML, sans refuser le paquet', async () => {
-    const limits = { ...DEFAULT_LIMITS, maxFieldBytes: 32 };
-    const tags = changelogTags([1], ['a\u0001b'], [`${'x'.repeat(31)}é`]);
+    const limits = { ...DEFAULT_LIMITS, maxFieldBytes: 64 };
+    const tags = changelogTags([1], ['a\u0001b'], [`${'x'.repeat(63)}é`]);
     const { changelogs } = await indexOf({ tags }, limits);
-    expect(changelogs).toEqual([{ author: 'ab', time: 1, text: 'x'.repeat(31) }]);
+    expect(changelogs).toEqual([{ author: 'ab', time: 1, text: 'x'.repeat(63) }]);
   });
 
   const weakExcept = (tag: number): RpmTag[] => WEAK_TAGS.filter((entry) => entry.tag !== tag);

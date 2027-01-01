@@ -7,10 +7,10 @@ import { atNumber } from '../common/bytes.js';
 import { asCompression, type Compression } from '../common/decompress.js';
 import { FormatError } from '../common/errors.js';
 import type { FormatLimits } from '../common/limits.js';
-import { hasForbiddenCharacter } from '../common/text.js';
+import { hasForbiddenCharacter, type TextRules } from '../common/text.js';
 import type { RpmHeader } from './header.js';
 import { DIRECTORY_TYPE, FILE_TYPE_MASK, perFile } from './inventory.js';
-import { readRelations } from './relations.js';
+import { checkRelationCount, readRelations } from './relations.js';
 import { SCRIPTLETS, TAG } from './tags.js';
 import { formatRpmEvr } from './version.js';
 
@@ -60,6 +60,7 @@ export function readRpmMetadata(header: RpmHeader, limits: FormatLimits): RpmMet
   const epoch = epochs[0];
   const source = SOURCE_RPM.exec(required(header, TAG.SOURCERPM, /^.+$/, maxBytes));
   if (source === null) throw invalid('SOURCERPM');
+  checkRelationCount(header, limits);
   return {
     name,
     version: formatRpmEvr({ epoch, version, release }),
@@ -74,7 +75,7 @@ export function readRpmMetadata(header: RpmHeader, limits: FormatLimits): RpmMet
     maintainerScripts: SCRIPTLETS.filter(([, body, prog]) => header.has(body) || header.has(prog)).map(
       ([label]) => label,
     ),
-    control: control(header, { name, epoch, version, release, arch }),
+    control: control(header, { name, epoch, version, release, arch }, limits),
     compression: payloadCompression(header),
   };
 }
@@ -164,21 +165,30 @@ function isPlainSegment(segment: string): boolean {
 function control(
   header: RpmHeader,
   identity: { name: string; epoch: number | undefined; version: string; release: string; arch: string },
+  limits: FormatLimits,
 ): Record<string, string> {
+  /** Texte informatif d'un tag, sur une ligne sauf la description, borné comme un champ de contrôle deb. */
+  const textOf = (tag: number, rules: TextRules = {}): string | undefined => {
+    const value = header.string(tag);
+    if (value === undefined) return undefined;
+    requireLength(value, limits.maxFieldBytes, `tag ${tag}`);
+    if (hasForbiddenCharacter(value, rules)) throw invalid(`caractère interdit dans le tag ${tag}`);
+    return value;
+  };
   const fields: [string, string | undefined][] = [
     ['Name', identity.name],
     ['Epoch', identity.epoch === undefined ? undefined : String(identity.epoch)],
     ['Version', identity.version],
     ['Release', identity.release],
     ['Arch', identity.arch],
-    ['Summary', singleLine(header.string(TAG.SUMMARY))],
-    ['Description', text(header.string(TAG.DESCRIPTION))],
-    ['License', singleLine(header.string(TAG.LICENSE))],
-    ['Group', singleLine(header.string(TAG.GROUP))],
-    ['Url', singleLine(header.string(TAG.URL))],
-    ['Vendor', singleLine(header.string(TAG.VENDOR))],
-    ['Packager', singleLine(header.string(TAG.PACKAGER))],
-    ['BuildHost', singleLine(header.string(TAG.BUILDHOST))],
+    ['Summary', textOf(TAG.SUMMARY)],
+    ['Description', textOf(TAG.DESCRIPTION, { newline: true, tab: true })],
+    ['License', textOf(TAG.LICENSE)],
+    ['Group', textOf(TAG.GROUP)],
+    ['Url', textOf(TAG.URL)],
+    ['Vendor', textOf(TAG.VENDOR)],
+    ['Packager', textOf(TAG.PACKAGER)],
+    ['BuildHost', textOf(TAG.BUILDHOST)],
     ['BuildTime', header.uint32(TAG.BUILDTIME)[0]?.toString()],
     ['SourceRpm', header.string(TAG.SOURCERPM)],
     ['InstalledSize', (header.uint64(TAG.LONGSIZE)[0] ?? header.uint32(TAG.SIZE)[0])?.toString()],
@@ -191,14 +201,4 @@ function payloadCompression(header: RpmHeader): Compression | undefined {
   if (format !== undefined && format !== 'cpio') throw invalid('format de payload autre que cpio');
   const name = header.string(TAG.PAYLOADCOMPRESSOR);
   return name === undefined ? undefined : asCompression(COMPRESSORS[name] ?? `non admis : ${name.length}`);
-}
-
-function singleLine(value: string | undefined): string | undefined {
-  if (value !== undefined && hasForbiddenCharacter(value)) throw invalid('texte sur une ligne');
-  return value;
-}
-
-function text(value: string | undefined): string | undefined {
-  if (value !== undefined && hasForbiddenCharacter(value, { newline: true, tab: true })) throw invalid('texte');
-  return value;
 }

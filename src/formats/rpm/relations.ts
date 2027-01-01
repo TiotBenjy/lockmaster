@@ -40,6 +40,15 @@ const SENSE_MASK = 15;
 
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM : ${reason}`);
 
+/** Total des huit listes : bornée seule, chaque liste laisserait un paquet en porter huit fois plus. */
+export function checkRelationCount(header: RpmHeader, limits: FormatLimits): void {
+  let total = 0;
+  for (const tags of Object.values(RELATION_TAGS)) total += header.strings(tags.name).length;
+  if (total > limits.rpmMaxRelations) {
+    throw new FormatError('FORMAT_LIMIT_EXCEEDED', `paquet RPM de plus de ${limits.rpmMaxRelations} relations`);
+  }
+}
+
 /** Noms, drapeaux et versions de même longueur ; opérateur et version présents ensemble. */
 export function readRelations(header: RpmHeader, kind: RpmRelationKind, limits: FormatLimits): RawRelation[] {
   const tags = RELATION_TAGS[kind];
@@ -47,9 +56,6 @@ export function readRelations(header: RpmHeader, kind: RpmRelationKind, limits: 
   const flags = header.uint32(tags.flags);
   const versions = header.strings(tags.version);
   if (names.length === 0) return [];
-  if (names.length > limits.rpmMaxRelations) {
-    throw new FormatError('FORMAT_LIMIT_EXCEEDED', `paquet RPM de plus de ${limits.rpmMaxRelations} relations`);
-  }
   if (flags.length !== names.length || versions.length !== names.length) throw invalid('relations incohérentes');
   return names.map((name, index) => {
     if (name === '' || Buffer.byteLength(name) > limits.maxFieldBytes || hasForbiddenCharacter(name)) {

@@ -28,7 +28,7 @@ export interface FormatLimits {
   readonly rpmMaxIndexEntries: number;
   /** En-tête RPM : taille maximale de la zone de données. */
   readonly rpmMaxStoreBytes: number;
-  /** En-tête RPM : nombre maximal d'entrées d'une liste de relations (13 770 dans le noyau de Rocky 10). */
+  /** En-tête RPM : nombre maximal de relations, les huit listes ensemble (13 788 dans le noyau de Rocky 10). */
   readonly rpmMaxRelations: number;
   /**
    * RPM : nom du fichier publié (`<nom>-<version>-<release>.<arch>.rpm`) et SOURCERPM. 255 octets est la
