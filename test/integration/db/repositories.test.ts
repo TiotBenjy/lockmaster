@@ -61,7 +61,12 @@ describe('dépôts', () => {
       archs: ['amd64', 'arm64'],
       allowedNames: ['acme-*'],
       public: true,
-      signingKey: { id: '01JKEY00000000000000000001', fingerprint: 'b'.repeat(40), state: 'active' },
+      signingKey: {
+        id: '01JKEY00000000000000000001',
+        fingerprint: 'b'.repeat(40),
+        state: 'active',
+        createdAt: NOW,
+      },
     });
     const channels = listChannels(db, '01JREPO0000000000000000001');
     expect(channels.map((c) => [c.name, c.promoteFrom])).toEqual([

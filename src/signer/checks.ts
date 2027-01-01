@@ -71,6 +71,7 @@ function aptRelease(
   const release = parsed(request.content);
   const origin = key.identity?.originLabel ?? '';
   // Label = identité suivie du canal (docs/03 §2.4, SEC-05 : unique par dépôt et par canal).
+  // Contrôle nécessaire à l'épinglage SEC-02 : les clients apt désignent le dépôt par `l=<Origin> *`.
   const labelOk = release.label === `${origin} ${release.suite}`;
   const signedByOk = release.signedBy === undefined || release.signedBy.toLowerCase() === key.fingerprint;
   const contextOk = request.context.repo === key.identity?.repoName && request.context.channel === release.suite;

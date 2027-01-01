@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
+import { basename } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { publishablePackages } from '#db/repos/publication.js';
 import { findRepository } from '#db/repos/repositories.js';
+import { buildClientSetup } from '#domain/client-setup.js';
 import { AptPublisher } from '#publish/apt/apt-publisher.js';
 import { publisherFor } from '#publish/publishers.js';
 import {
@@ -85,6 +87,26 @@ describe('publieur APT', () => {
 
     const renamed = new Map(files).set(`main/binary-amd64/by-hash/SHA512/${'a'.repeat(128)}`, new Uint8Array([1]));
     await expect(verify(renamed)).rejects.toMatchObject(invalid);
+  });
+
+  it('publie la clé sous le nom que la configuration client désigne', async () => {
+    const fx = await createPublishFixture(signer);
+    opened.push(fx);
+    const published = findRepository(fx.db, fx.repoName);
+    if (!published?.signingKey) throw new Error('dépôt ou clé absents');
+    const key = published.signingKey;
+    const files = await new AptPublisher().keyFiles(published.name, key);
+    const base = `keys/lockmaster-${published.name}-archive-keyring`;
+    expect([...files.keys()]).toEqual([`${base}.gpg`, `${base}.asc`]);
+
+    const setup = buildClientSetup({
+      repository: { ...published, channels: ['stable'] },
+      channel: 'stable',
+      key,
+      publicUrl: 'https://repo.example.com',
+    });
+    const publishedKey = files.get(`keys/${basename(setup.key.path)}`);
+    expect(Buffer.from(publishedKey ?? []).toString()).toBe(setup.files[0]?.content);
   });
 
   it('garde les chemins publiés depuis M3', () => {

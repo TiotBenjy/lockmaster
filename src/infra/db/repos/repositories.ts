@@ -2,11 +2,11 @@ import type { InferResult } from 'kysely';
 import { z } from 'zod';
 import { LockmasterError } from '#domain/errors.js';
 import { type RepositoryDefinition, validateRepositoryDefinition } from '#domain/repository.js';
-import type { KeyKind, KeyState } from '#domain/signing-key.js';
+import type { KeyKind } from '#domain/signing-key.js';
 import type { Db } from '../connection.js';
 import { all, first, qb, run } from '../query.js';
 import type { Tx } from '../tx.js';
-import { insertSigningKey } from './signing-keys.js';
+import { insertSigningKey, type SigningKeyRecord } from './signing-keys.js';
 
 // Dépôts, architectures et canaux (docs/05). Un dépôt naît avec sa clé de signature (une par dépôt,
 // SEC-05) dans la même transaction que son entrée d'audit (l'appelant l'écrit avec `t`). Les canaux
@@ -31,7 +31,7 @@ export interface RepositoryRecord extends Omit<RepositoryDefinition, 'channels'>
   id: string;
   createdAt: number;
   /** Clé de signature du dépôt (partie publique) ; null seulement si la ligne a été altérée. */
-  signingKey: { id: string; fingerprint: string; publicKey: string; state: KeyState } | null;
+  signingKey: Pick<SigningKeyRecord, 'id' | 'fingerprint' | 'publicKey' | 'state' | 'createdAt'> | null;
 }
 
 export interface ChannelRecord {
@@ -116,6 +116,7 @@ const repositoryQuery = qb
     'signing_key.fingerprint as key_fingerprint',
     'signing_key.public_key as key_public',
     'signing_key.state as key_state',
+    'signing_key.created_at as key_created_at',
   ]);
 
 type RepositoryRow = InferResult<typeof repositoryQuery>[number];
@@ -126,11 +127,15 @@ function archsOf(db: Db, repoId: string): string[] {
   );
 }
 
+/** Colonnes de la clé, toutes nulles si la jointure n'a rien trouvé. */
+function signingKeyOf(row: RepositoryRow): RepositoryRecord['signingKey'] {
+  const { key_id: id, key_fingerprint: fingerprint, key_public: publicKey, key_state: state } = row;
+  const createdAt = row.key_created_at;
+  if (id === null || fingerprint === null || publicKey === null || state === null || createdAt === null) return null;
+  return { id, fingerprint, publicKey, state, createdAt };
+}
+
 function toRecord(db: Db, row: RepositoryRow): RepositoryRecord {
-  const key =
-    row.key_id === null || row.key_fingerprint === null || row.key_public === null || row.key_state === null
-      ? null
-      : { id: row.key_id, fingerprint: row.key_fingerprint, publicKey: row.key_public, state: row.key_state };
   return {
     id: row.id,
     name: row.name,
@@ -143,7 +148,7 @@ function toRecord(db: Db, row: RepositoryRow): RepositoryRecord {
     allowedNames: parseList(row.allowed_names),
     public: row.require_auth === 0,
     createdAt: row.created_at,
-    signingKey: key,
+    signingKey: signingKeyOf(row),
   };
 }
 

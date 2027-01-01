@@ -191,25 +191,46 @@ Types: deb
 URIs: https://repo.example.com/apt/debian-bookworm
 Suites: stable
 Components: main
-Signed-By: /usr/share/keyrings/lockmaster-debian-bookworm.gpg      # déposé par la gestion de configuration
+Signed-By: /usr/share/keyrings/lockmaster-debian-bookworm-archive-keyring.asc   # déposé par la gestion de configuration
 # Empreinte attendue : affichée par l'UI ; vérifier avec
-#   gpg --show-keys --with-fingerprint /usr/share/keyrings/lockmaster-debian-bookworm.gpg
+#   gpg --show-keys --with-fingerprint /usr/share/keyrings/lockmaster-debian-bookworm-archive-keyring.asc
 
-# /etc/apt/preferences.d/lockmaster-debian-bookworm   (épinglage, SEC-02)
+# /etc/apt/preferences.d/lockmaster-debian-bookworm.pref   (épinglage, SEC-02)
 Package: *
-Pin: release o=<Origin du dépôt>
+Pin: release o=<Origin du dépôt>,l=<Origin du dépôt> *
 Pin-Priority: 100
 
 Package: <motifs repository.allowed_names, séparés par des espaces>
-Pin: release o=<Origin du dépôt>
+Pin: release o=<Origin du dépôt>,l=<Origin du dépôt> *
 Pin-Priority: 500
 ```
 
 Ne jamais configurer `Check-Valid-Until=no` ni `trusted=yes`.
 
-Avec authentification de dépôt (nginx `auth_basic`, ADR-0008) : `/etc/apt/auth.conf.d/lockmaster.conf`
-(`machine repo.example.com/apt/<repo> login ... password ...`, mode 0600). dnf : `username=`/`password=`
-dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`https://user:secret@...`).
+Détails vérifiés sur apt 2.6 (Debian 12) et 3.0 (Debian 13) :
+- **L'extension `.pref` est obligatoire.** apt ignore les fichiers de `preferences.d` qui ont une autre
+  extension. `lockmaster-debian-12.5` en aurait une (`.5`), et le dépôt resterait à la priorité 500 pour tous
+  ses paquets.
+- **L'épinglage porte sur l'Origin et sur le Label** (`<Origin> <canal>`, §2.4). L'Origin seule toucherait
+  aussi une distribution de même Origin : avec `o=Debian` à 100, les paquets de Debian y tombent aussi, et un
+  paquet du dépôt de version plus haute devient candidat. L'étoile du Label couvre tous les canaux : si le
+  serveur sert le `Release` signé d'un autre canal, les priorités restent 100 et 500. L'Origin d'une
+  distribution connue est en outre refusée à la création du dépôt (`REPO_ORIGIN_RESERVED`).
+- La clé est rendue en armure (`.asc`) : c'est du texte, que `Signed-By` accepte d'après l'extension.
+- Les motifs de `allowed_names` n'ont que `*` de spécial : les autres caractères spéciaux d'apt et de dnf
+  (`?`, `[`, `/regex/`, la virgule) sont refusés à la création du dépôt. apt ne compare un motif qu'au nom
+  du paquet ; dnf le compare aussi à la version et à l'architecture (§3.5).
+
+**Motifs absents, qui couvrent tout (`*`), ou que dnf lirait trop largement (§3.5)** : aucune configuration
+apt ou dnf n'est rendue (erreur `CLIENT_SETUP_NOT_PINNED`). Un `includepkgs=` vide signifie « tous les
+paquets » pour dnf, et un champ `Package` vide fait échouer la lecture des préférences apt. Un dépôt apk
+reste épinglé par son étiquette.
+
+Avec authentification de dépôt (nginx `auth_basic`, ADR-0008) : `/etc/apt/auth.conf.d/lockmaster-<repo>.conf`
+(`machine https://repo.example.com/apt/<repo>/`, `login ...`, `password ...`, mode 0600). Le protocole est
+écrit, car sans lui apt n'envoie pas les identifiants en http. La barre finale compte aussi : apt compare des
+débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `username=`/`password=` dans le
+`.repo`, en mode 0600 ; apk : identifiants dans l'URL du dépôt (`https://user:secret@...`), fichier en 0600.
 
 ---
 
@@ -261,7 +282,7 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
   repodata/<sha256>-other.xml.gz
   Packages/<n>/<name>-<version>-<release>.<arch>.rpm  fichier immuable
   repodata/ -> lien vers _gen/<N>/ (bascule atomique)
-/keys/RPM-GPG-KEY-lockmaster
+/keys/RPM-GPG-KEY-lockmaster-<repo>
 ```
 
 `noarch` est inclus dans chaque `<basearch>`. Option : `primary.xml.zst` (dnf5) en plus de gzip.
@@ -297,8 +318,8 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
 ### 3.5 Configuration client
 
 ```ini
-# /etc/yum.repos.d/lockmaster.repo
-[lockmaster-rocky-9-stable]
+# /etc/yum.repos.d/lockmaster-rocky-9.repo
+[lockmaster-rocky-9_stable]
 name=lockmaster rocky-9 stable
 baseurl=https://repo.example.com/rpm/rocky-9/stable/$basearch
 enabled=1
@@ -306,8 +327,47 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-lockmaster-rocky-9     # déposé hors bande (SEC-03) ; importé par rpm --import
 includepkgs=<motifs repository.allowed_names>                # épinglage : ce dépôt ne fournit que ses paquets (SEC-02)
+excludepkgs=<noms raccourcis, voir ci-dessous>
 # username= / password= si le dépôt exige une authentification
 ```
+
+**Motifs et dnf** (`src/domain/name-pinning.ts`, vérifié sur dnf 4.14 et 4.20) : dnf compare `includepkgs` au
+nom, mais aussi à `nom.arch` et `nom-version-release.arch`. `*.*` ou `*.x86_64` montrent donc tous les
+paquets, `openssl.x86_64` montre openssl, et `acme-*` montre le paquet `acme` si le dépôt n'a aucun
+`acme-...`. Deux règles ferment ces lectures :
+- un motif est un nom exact ou un début de nom suivi d'une seule étoile finale, sans `.<arch>` ni début
+  d'architecture avant l'étoile. `acme-*-dev` est refusé (`CLIENT_SETUP_NOT_PINNED`), `acme.n*` aussi : dnf
+  essaie l'architecture avant le nom, et un paquet `acme` en `noarch` lui ferait cacher `acme.net` ;
+- `excludepkgs` retire du dépôt les noms plus courts que dnf accepterait : `acme` pour `acme-*`, `openssl`
+  pour `openssl-3*`, sauf s'ils sont eux-mêmes admis. Il l'emporte sur `includepkgs` et ne vaut que pour ce
+  dépôt.
+
+Une exclusion porte elle aussi sur `nom-version` : avec les motifs `acme` et `acme-17-*`, exclure `acme-17`
+cacherait acme en version 17, donc peut-être un correctif. La configuration est alors refusée
+(`CLIENT_SETUP_NOT_PINNED`), et le message nomme le motif à ajouter (`acme-17`) pour lever le refus.
+
+L'e2e vérifie sur dnf 4 qu'aucun nom hors motifs n'est visible. dnf5 (5.2.18) n'est vérifié que
+partiellement, hors e2e.
+
+**Limites qu'aucun filtre du client ne ferme** :
+- `includepkgs` ne regarde que l'identité du paquet. Un paquet au nom admis peut déclarer `Obsoletes` ou
+  `Provides` sur un nom de la distribution, et donc remplacer ce paquet ou satisfaire une dépendance à sa
+  place. Le contrôle est côté serveur : règles d'intégrité de la flotte (SEC-02) ;
+- un `modules.yaml` référencé par `repomd.xml` peut masquer des paquets de la distribution par filtrage
+  modulaire. Le signataire devra refuser un `repomd.xml` qui liste autre chose que `primary`, `filelists` et
+  `other`.
+
+Un motif au début court ou générique (`lib*`, `python3-*`) est rendu avec l'avertissement
+`BROAD_NAME_PATTERN` : le dépôt peut alors remplacer les paquets de la distribution qui y correspondent.
+
+L'identifiant de section sépare dépôt et canal par `_`, interdit dans les deux noms : avec un tiret, le canal
+`b-stable` du dépôt `a` et le canal `stable` du dépôt `a-b` auraient la même section.
+
+**Risque résiduel : `rpm --import` ajoute la clé au trousseau global de rpm.** `gpgcheck=1` vérifie un paquet
+avec ce trousseau, sans tenir compte du dépôt d'où il vient (lu dans dnf 4.14 et 4.20, `_sig_check_pkg` et
+`checkSig` ; non éprouvé en e2e). Une clé de dépôt valide donc aussi un paquet servi par un autre dépôt du
+client. Ce qui lie une clé à son dépôt est la signature de `repomd.xml` (`repo_gpgcheck=1`), à garder active
+pour tous les dépôts du client.
 
 Ne jamais mettre une URL `https://` dans `gpgkey=` : dnf importe la clé indiquée là lorsqu'il
 rencontre un paquet signé par une clé inconnue (confirmation demandée, sautée avec `-y`), ce qui
@@ -409,21 +469,33 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
 ```sh
 # Le nom du fichier doit être EXACTEMENT <keyname>.rsa.pub (celui de .SIGN.RSA256.<keyname>.rsa.pub),
 # sinon apk répond « UNTRUSTED signature ».
-# Clé déposée hors bande (SEC-03) dans /etc/apk/keys/<keyname>.rsa.pub : empreinte affichée par l'UI.
+# Clé déposée hors bande (SEC-03) dans /etc/apk/keys/<keyname>.rsa.pub : empreinte affichée par l'UI, à
+# comparer avec (SHA-256 de la clé publique en SPKI DER, outils de busybox) :
+grep -v '^-----' /etc/apk/keys/<keyname>.rsa.pub | base64 -d | sha256sum
 # Dépôt ÉTIQUETÉ (SEC-02) : ses paquets ne sont installés que s'ils sont demandés avec @<repo>.
-echo "@<repo> https://repo.example.com/apk/<repo>/stable" >> /etc/apk/repositories
+echo "@<repo> https://repo.example.com/apk/<repo>/stable" > /etc/apk/repositories.d/lockmaster-<repo>.list
 apk update && apk add monpaquet@<repo>
 ```
+
+Le dépôt a son propre fichier sous `/etc/apk/repositories.d/` : il se remplace en entier, sans ligne en
+double dans `/etc/apk/repositories`. apk n'y lit que les fichiers `.list` (vérifié sur apk-tools 2.14.4 et
+2.14.12).
 
 ---
 
 ## 5. Clés de signature
 
 - **Une clé par dépôt par défaut** (SEC-05) : OpenPGP RSA 4096 avec sous-clé de signature,
-  expiration 2 ans, pour APT/RPM ; RSA 4096 (PKCS#8) pour APK, nommée `lockmaster-<repo>-<date>`. Le
+  expiration 2 ans, pour APT/RPM ; RSA 4096 (PKCS#8) pour APK. Le
   cloisonnement empêche de substituer les métadonnées signées d'un dépôt ou d'un canal à un autre et
   limite l'impact d'une compromission. Une clé **distincte** (`purpose = 'audit'`) signe les points de
   contrôle d'audit ; elle n'est jamais publiée aux clients.
+- **Noms des fichiers de clé publique** (`src/domain/repository-keys.ts`, source unique), identiques sous
+  `/keys/` et sur les clients : `lockmaster-<repo>-archive-keyring.{gpg,asc}` (APT),
+  `RPM-GPG-KEY-lockmaster-<repo>` (RPM), `lockmaster-<repo>-<AAAAMMJJ>-<empreinte>.rsa.pub` (APK). Pour APK,
+  la date est celle de création de la clé en UTC et l'empreinte ses 8 premiers caractères : la date seule
+  donnerait le même nom à deux clés créées le même jour. `<repo>` y est coupé à 48 caractères, car l'entrée
+  `.SIGN.RSA256.<nom>` de l'APKINDEX doit tenir dans les 99 caractères d'un nom du tar canonique.
 - **Forme de la sous-clé** : la signature croisée (sous-paquet 32, la sous-clé signe la clé primaire) est
   écrite en zone **non hachée** de la signature de liaison, comme le fait GnuPG. OpenPGP.js la met en zone
   hachée, qui dépasse alors 255 octets ; rpm 4.16 (Rocky 9) garde cette taille sur un octet
