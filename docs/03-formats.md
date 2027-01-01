@@ -278,21 +278,32 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
 - `other.xml` : changelogs (limiter aux N derniers, défaut 10).
 - `repomd.xml` : `<revision>` (timestamp), une `<data type="primary|filelists|other">` par fichier
   avec `checksum` (compressé), `open-checksum`, `location`, `timestamp`, `size`, `open-size`.
+  Une seule forme est écrite et signée (`src/formats/rpm/repomd.ts`), celle de createrepo_c : `primary`,
+  `filelists`, `other` dans cet ordre, `location` = `repodata/<sha256 compressé>-<type>.xml.gz`. Le signataire
+  refuse tout autre document et une `revision` éloignée de son horloge (ADR-0009, précision du 2027-01-01).
 - Échappement XML strict (attributs et texte), suppression des caractères de contrôle invalides
   en XML 1.0 (sinon dnf refuse le fichier).
 
 ### 3.4 Signatures
 
-- **Métadonnées** : `repomd.xml.asc` (OpenPGP détachée, armurée). Clients : `repo_gpgcheck=1`.
+- **Métadonnées** : `repomd.xml.asc` (OpenPGP détachée, armurée), demande `rpm-repomd` du signataire.
+  Clients : `repo_gpgcheck=1`.
 - **Paquets** : dnf vérifie par défaut la signature de chaque RPM (`gpgcheck=1`). Deux modes,
   par dépôt :
   - `preserve` (défaut pour l'import amont) : conserver la signature d'origine et publier la clé
     amont dans les instructions client ;
   - `resign` (défaut pour l'upload interne) : ajouter/remplacer la signature d'en-tête
     (`RSAHEADER`/`OPENPGP`, signature v4 sur les octets du header) avec la clé du dépôt.
+    La demande `rpm-header` du signataire rend le paquet de signature binaire à y placer. Il couvre l'en-tête
+    principal entier, magie de 8 octets comprise, comme `SHA256HEADER`. L'en-tête doit porter `PAYLOADDIGEST` en
+    SHA-256 et faire au plus 11,25 Mio ; son nom et ses `Obsoletes` doivent être conformes aux motifs de la clé
+    (ADR-0009, précision du 2027-01-01). `RSAHEADER` est réservé aux signatures RSA (format_v4.md de rpm) ; le
+    tag d'une signature Ed25519 reste à vérifier.
     Le paquet re-signé est un **nouveau blob** (nouveau sha256) ; l'original est conservé et lié.
     Compatibilité : clés **RSA 4096** par défaut (RHEL 9/10 n'acceptent pas toutes les courbes).
     Ce mode est validé en e2e par `rpm -K` et `dnf install` sur Rocky 9 et Rocky 10.
+    Reste à régler : `rpmkeys --import` de rpm 4.16 (Rocky 9) refuse les clés à sous-clé de signature écrites
+    par OpenPGP.js (ADR-0009, même précision).
 
 ### 3.5 Configuration client
 

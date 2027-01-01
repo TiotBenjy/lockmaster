@@ -3,8 +3,8 @@
 - Statut : accepté (décision du porteur, 2026-10-24), résout SEC-07 de `docs/11`
 - Amende : ADR-0001 (deux processus : l'application et le signataire), ADR-0007 (livraison)
 - Amendé par : ADR-0017 (type de demande `apk-package` retiré, les paquets APK ne sont pas signés) ;
-  amendement du 2026-12-19 (demandes `rpm-repomd` et `rpm-header` reportées en M5) ; ADR-0018
-  (initialisation du signataire)
+  amendement du 2026-12-19 (demandes `rpm-repomd` et `rpm-header` reportées en M5, faites depuis : précision
+  du 2027-01-01) ; ADR-0018 (initialisation du signataire)
 
 ## Contexte
 
@@ -225,3 +225,71 @@ Conséquences :
   et la procédure de restauration devra le traiter ;
 - une application compromise peut encore faire signer un `seq` très grand et bloquer les points
   suivants : c'est un déni de service, visible au journal, de la même classe que le retrait d'une clé.
+
+## Précision (2027-01-01) : contrôles des demandes RPM
+
+Les types `rpm-repomd` et `rpm-header` sont en place. Comme pour `apk-index`, l'analyse est du code pur
+(`src/formats/rpm/repomd.ts`, `src/formats/rpm/signing-input.ts`) et le contrôle est court
+(`src/signer/checks.ts`). Les deux exigent une clé OpenPGP de dépôt au format `rpm` (`SIGNER_KEY_PURPOSE`) et un
+contexte dont `repo` est le dépôt de l'identité (`SIGNER_CHECK_IDENTITY`).
+
+**`rpm-repomd`** : contexte `{repo, channel, generation, arch}`, journalisé tel quel ; réponse : signature
+détachée en armure.
+- Le document doit être égal, octet à octet, à celui que le signataire réécrit à partir des valeurs lues
+  (`SIGNER_CHECK_FORMAT`) : même principe que le tar canonique. Ni DOCTYPE, ni entité, ni commentaire, ni
+  attribut ou élément en plus. Les types de `data` forment une liste fermée (`primary`, `filelists`, `other`,
+  dans cet ordre) et chaque adresse est `repodata/<sha256 compressé>-<type>.xml.gz`. La forme est celle de
+  createrepo_c 0.20 et 1.1, vérifiée en e2e.
+- `revision` est à au plus `max_clock_skew` de l'horloge du signataire (`SIGNER_CHECK_DATE`).
+
+**`rpm-header`** : contexte `{repo}` ; réponse : un paquet de signature OpenPGP v4 binaire, en base64, sans
+armure. Le nom, la version et l'architecture journalisés sont lus dans l'en-tête, jamais déclarés par la demande
+(128, 256 et 32 caractères au plus, refus au-delà).
+- **Octets couverts** : l'en-tête principal entier, magie de 8 octets, compteurs, index et données compris ; ni
+  le lead, ni l'en-tête de signature, ni le payload. Vérifié en e2e sur Rocky 9 et 10 : la signature
+  `RSAHEADER` posée par `rpmsign` est valide pour gpg sur ces octets et invalide sans la magie. L'empreinte
+  signée est SHA-256 ou plus (SHA-512 avec les réglages actuels d'OpenPGP.js).
+- Les octets forment exactement un en-tête, lu avec les limites et les contrôles de la réception des paquets
+  (`SIGNER_CHECK_FORMAT`). Un paquet source est refusé (`SOURCEPACKAGE` présent ou `SOURCERPM` absent).
+- `PAYLOADDIGEST` en SHA-256 est obligatoire : c'est le seul lien entre la signature et le payload.
+- `NAME` et chaque nom visé par `Obsoletes`, versionné ou non, sont conformes aux motifs liés à la clé
+  (`SIGNER_CHECK_NAME`).
+
+**Pas de confusion entre types** : un repomd.xml accepté commence par `<?xml`, un en-tête par les octets
+`8E AD E8 01`. Aucun contenu ne passe les deux contrôles, et `apt-release` exige une clé de dépôt `deb`.
+
+**Obsoletes contrôlés, Provides non** (essais avec dnf sur Rocky 9 et 10) :
+- `dnf upgrade` installe de lui-même un paquet qui porte `Obsoletes: victime` sur tout hôte où la victime est
+  installée, même avec `includepkgs=` limité aux motifs du dépôt. C'est l'équivalent d'un nom revendiqué, comme
+  `r:` et `p:` versionné pour APK. Conséquence : un paquet renommé depuis un nom hors motifs n'est pas signé
+  tant que l'ancien nom ne fait pas partie des motifs de la clé.
+- Un `Provides: victime = 99` ne remplace rien sur un hôte où la victime est installée. Le refuser écarterait des
+  paquets légitimes : environ un quart des paquets de Rocky 9 et 10 portent un Provides versionné, sans
+  parenthèses, d'un autre nom que le leur (`python-foo` pour `python3-foo`, `tex-*` pour `texlive-*`).
+
+**Taille** : une trame fait 16 Mio au plus et le base64 y est limité à 15 Mio, soit un en-tête de 11,25 Mio,
+alors que `docs/03` en admet 64 à la lecture. Le client refuse au-delà avec `SIGNER_CONTENT_TOO_LARGE`, sans
+envoyer la demande. Un tel paquet ne peut pas être publié en mode `resign` ; la limite n'est pas relevée.
+
+**Risques résiduels** :
+- **`primary.xml` n'est pas vu par le signataire**, qui n'en signe que l'empreinte. Or dnf 4 résout sur
+  `primary.xml` et ne le compare pas à l'en-tête du paquet. Constaté sur Rocky 9 et 10 : avec un `primary.xml`
+  mensonger, un `acme-agent` est installé par `dnf upgrade` à la place d'un paquet `victime` (nom et version
+  falsifiés), ou parce que `primary.xml` lui prête un `Obsoletes`, malgré `includepkgs` dans ce second cas (essais sans
+  `gpgcheck`, qui ne changerait rien : le paquet installé est bien signé par la clé du dépôt). Une
+  application compromise peut donc faire arriver un paquet aux motifs autorisés sur des hôtes qui ne l'ont pas
+  demandé. Le contrôle des noms garantit le contenu des en-têtes signés, pas la résolution. Seule la comparaison
+  du journal avec les générations révèle un tel repomd.xml. L'empêcher demanderait de présenter `primary.xml` au
+  signataire, ce qui est une autre décision.
+- **Provides et dépendances faibles** : si la victime n'est pas installée, un paquet qui la requiert peut faire
+  choisir le nôtre (Provides de version supérieure), et `Supplements` l'ajoute à l'installation de la victime.
+  La revue SEC-02 (`shadowing`) couvre les Provides d'un paquet envoyé normalement, pas une application
+  compromise, qui contourne la revue.
+- **Rejeu et canal** : ni repomd.xml ni l'en-tête ne portent de canal ; le contexte journalisé est déclaré par
+  l'application (SEC-05).
+- **Import de la clé par rpm 4.16 (Rocky 9), à régler avant `rpm -K`** : `rpmkeys --import` y refuse les clés
+  générées aujourd'hui. OpenPGP.js écrit la signature croisée de la sous-clé (sous-paquet 32) dans la zone
+  hachée ; rpm 4.16 ne l'accepte que dans la zone non hachée, où gpg l'écrit. Constaté par comparaison de clés ne
+  différant que par ce point ; une clé sans sous-clé est acceptée. rpm 4.19 (Rocky 10) accepte les deux.
+
+**Taille du code** : `src/signer/` passe de 1 981 à 2 046 lignes, au-delà de l'objectif de 2 000.
