@@ -191,11 +191,11 @@ Types: deb
 URIs: https://repo.example.com/apt/debian-bookworm
 Suites: stable
 Components: main
-Signed-By: /usr/share/keyrings/lockmaster-debian-bookworm.gpg      # déposé par la gestion de configuration
+Signed-By: /usr/share/keyrings/lockmaster-debian-bookworm-archive-keyring.asc   # déposé par la gestion de configuration
 # Empreinte attendue : affichée par l'UI ; vérifier avec
-#   gpg --show-keys --with-fingerprint /usr/share/keyrings/lockmaster-debian-bookworm.gpg
+#   gpg --show-keys --with-fingerprint /usr/share/keyrings/lockmaster-debian-bookworm-archive-keyring.asc
 
-# /etc/apt/preferences.d/lockmaster-debian-bookworm   (épinglage, SEC-02)
+# /etc/apt/preferences.d/lockmaster-debian-bookworm.pref   (épinglage, SEC-02)
 Package: *
 Pin: release o=<Origin du dépôt>
 Pin-Priority: 100
@@ -207,9 +207,23 @@ Pin-Priority: 500
 
 Ne jamais configurer `Check-Valid-Until=no` ni `trusted=yes`.
 
-Avec authentification de dépôt (nginx `auth_basic`, ADR-0008) : `/etc/apt/auth.conf.d/lockmaster.conf`
-(`machine repo.example.com/apt/<repo> login ... password ...`, mode 0600). dnf : `username=`/`password=`
-dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`https://user:secret@...`).
+Détails vérifiés sur apt 2.6 (Debian 12) et 3.0 (Debian 13) :
+- **L'extension `.pref` est obligatoire.** apt ignore les fichiers de `preferences.d` qui ont une autre
+  extension. `lockmaster-debian-12.5` en aurait une (`.5`), et le dépôt resterait à la priorité 500 pour tous
+  ses paquets.
+- La clé est rendue en armure (`.asc`) : c'est du texte, que `Signed-By` accepte d'après l'extension.
+- Les motifs de `allowed_names` n'ont que `*` de spécial pour apt comme pour dnf : les autres caractères
+  spéciaux (`?`, `[`, `/regex/`, la virgule) sont refusés à la création du dépôt.
+
+**Motifs absents, ou qui couvrent tout (`*`)** : aucune configuration apt ou dnf n'est rendue (erreur
+`CLIENT_SETUP_NOT_PINNED`). Un `includepkgs=` vide signifie « tous les paquets » pour dnf, et un champ
+`Package` vide fait échouer la lecture des préférences apt. Un dépôt apk reste épinglé par son étiquette.
+
+Avec authentification de dépôt (nginx `auth_basic`, ADR-0008) : `/etc/apt/auth.conf.d/lockmaster-<repo>.conf`
+(`machine https://repo.example.com/apt/<repo>/`, `login ...`, `password ...`, mode 0600). Le protocole est
+écrit, car sans lui apt n'envoie pas les identifiants en http. La barre finale compte aussi : apt compare des
+débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `username=`/`password=` dans le
+`.repo`, en mode 0600 ; apk : identifiants dans l'URL du dépôt (`https://user:secret@...`), fichier en 0600.
 
 ---
 
@@ -261,7 +275,7 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
   repodata/<sha256>-other.xml.gz
   Packages/<n>/<name>-<version>-<release>.<arch>.rpm  fichier immuable
   repodata/ -> lien vers _gen/<N>/ (bascule atomique)
-/keys/RPM-GPG-KEY-lockmaster
+/keys/RPM-GPG-KEY-lockmaster-<repo>
 ```
 
 `noarch` est inclus dans chaque `<basearch>`. Option : `primary.xml.zst` (dnf5) en plus de gzip.
@@ -297,7 +311,7 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
 ### 3.5 Configuration client
 
 ```ini
-# /etc/yum.repos.d/lockmaster.repo
+# /etc/yum.repos.d/lockmaster-rocky-9.repo
 [lockmaster-rocky-9-stable]
 name=lockmaster rocky-9 stable
 baseurl=https://repo.example.com/rpm/rocky-9/stable/$basearch
@@ -312,6 +326,11 @@ includepkgs=<motifs repository.allowed_names>                # épinglage : ce d
 Ne jamais mettre une URL `https://` dans `gpgkey=` : dnf importe la clé indiquée là lorsqu'il
 rencontre un paquet signé par une clé inconnue (confirmation demandée, sautée avec `-y`), ce qui
 permettrait à un serveur de dépôt compromis d'imposer sa clé.
+
+**Écart connu, à corriger avant la publication RPM** : rpm 4.16 (Rocky 9) refuse d'importer une clé du
+signataire (`key 1 import failed`), en RSA 4096 comme en Ed25519 ; rpm 4.19 (Rocky 10) l'accepte. Le refus
+vient de la sous-clé de signature créée par OpenPGP.js : la même clé sans sous-clé est acceptée, une clé de
+GnuPG avec une sous-clé de signature aussi. L'e2e `test/e2e/client-setup/` garde la trace de cet écart.
 
 ---
 
@@ -409,21 +428,33 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
 ```sh
 # Le nom du fichier doit être EXACTEMENT <keyname>.rsa.pub (celui de .SIGN.RSA256.<keyname>.rsa.pub),
 # sinon apk répond « UNTRUSTED signature ».
-# Clé déposée hors bande (SEC-03) dans /etc/apk/keys/<keyname>.rsa.pub : empreinte affichée par l'UI.
+# Clé déposée hors bande (SEC-03) dans /etc/apk/keys/<keyname>.rsa.pub : empreinte affichée par l'UI, à
+# comparer avec (SHA-256 de la clé publique en SPKI DER, outils de busybox) :
+grep -v '^-----' /etc/apk/keys/<keyname>.rsa.pub | base64 -d | sha256sum
 # Dépôt ÉTIQUETÉ (SEC-02) : ses paquets ne sont installés que s'ils sont demandés avec @<repo>.
-echo "@<repo> https://repo.example.com/apk/<repo>/stable" >> /etc/apk/repositories
+echo "@<repo> https://repo.example.com/apk/<repo>/stable" > /etc/apk/repositories.d/lockmaster-<repo>.list
 apk update && apk add monpaquet@<repo>
 ```
+
+Le dépôt a son propre fichier sous `/etc/apk/repositories.d/` : il se remplace en entier, sans ligne en
+double dans `/etc/apk/repositories`. apk n'y lit que les fichiers `.list` (vérifié sur apk-tools 2.14.4 et
+2.14.12).
 
 ---
 
 ## 5. Clés de signature
 
 - **Une clé par dépôt par défaut** (SEC-05) : OpenPGP RSA 4096 avec sous-clé de signature,
-  expiration 2 ans, pour APT/RPM ; RSA 4096 (PKCS#8) pour APK, nommée `lockmaster-<repo>-<date>`. Le
+  expiration 2 ans, pour APT/RPM ; RSA 4096 (PKCS#8) pour APK. Le
   cloisonnement empêche de substituer les métadonnées signées d'un dépôt ou d'un canal à un autre et
   limite l'impact d'une compromission. Une clé **distincte** (`purpose = 'audit'`) signe les points de
   contrôle d'audit ; elle n'est jamais publiée aux clients.
+- **Noms des fichiers de clé publique** (`src/domain/repository-keys.ts`, source unique), identiques sous
+  `/keys/` et sur les clients : `lockmaster-<repo>-archive-keyring.{gpg,asc}` (APT),
+  `RPM-GPG-KEY-lockmaster-<repo>` (RPM), `lockmaster-<repo>-<AAAAMMJJ>-<empreinte>.rsa.pub` (APK). Pour APK,
+  la date est celle de création de la clé en UTC et l'empreinte ses 8 premiers caractères : la date seule
+  donnerait le même nom à deux clés créées le même jour. `<repo>` y est coupé à 48 caractères, car l'entrée
+  `.SIGN.RSA256.<nom>` de l'APKINDEX doit tenir dans les 99 caractères d'un nom du tar canonique.
 - Un **certificat de révocation** OpenPGP est généré avec chaque clé et affiché une seule fois pour
   être conservé hors ligne ; il n'est jamais stocké en base (SEC-06).
 - Stockage : **dans le service de signature uniquement** (`lockmaster-signer`, ADR-0009), clé privée chiffrée
