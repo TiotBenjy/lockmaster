@@ -4,6 +4,7 @@ import { publishablePackages } from '#db/repos/publication.js';
 import type { PublishablePackage } from '#db/repos/publication.types.js';
 import { readSignedApkIndex, signedApkIndex } from '#formats/apk/index-signature.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { ApkPublisher } from '#publish/apk/apk-publisher.js';
 import type { GenerationRef } from '#publish/publisher.types.js';
 import { publishChannel, resyncTarget } from '#publish/service.js';
 import {
@@ -64,7 +65,7 @@ describeChannelPublisherContract(async (): Promise<ChannelPublisherFixture> => {
   const fx = await apkFixture();
   await fx.addPackage('acme-outil', '1.0-r0');
   return {
-    publisher: fx.publisher,
+    publisher: new ApkPublisher(fx.publisherOptions),
     repo: fx.repo(),
     key: activeKey(fx),
     signer: signer.client,

@@ -34,6 +34,7 @@ export interface ApkPackageOptions {
 export interface ApkPublishFixture {
   base: PublishFixture;
   publisher: ApkPublisher;
+  publisherOptions: ApkPublisherOptions;
   repoName: string;
   repo(): RepositoryRecord;
   channel(name?: string): ChannelRecord;
@@ -118,7 +119,7 @@ export async function createApkPublishFixture(
   );
 
   const checksums = new Map<string, string>();
-  const options: ApkPublisherOptions = {
+  const publisherOptions: ApkPublisherOptions = {
     indexChecksum: (pkg) => checksums.get(pkg.sha256),
     keyFileName: (name, key) => `lockmaster-${name}-${key.fingerprint.slice(0, 8)}.rsa.pub`,
   };
@@ -155,5 +156,6 @@ export async function createApkPublishFixture(
     return bytes;
   }
 
-  return { base, publisher: new ApkPublisher(options), repoName, repo, channel, addPackage, close: base.close };
+  const publisher = new ApkPublisher(publisherOptions);
+  return { base, publisher, publisherOptions, repoName, repo, channel, addPackage, close: base.close };
 }
