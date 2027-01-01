@@ -1,5 +1,6 @@
 import { LockmasterError } from './errors.js';
 import { compileNamePatterns } from './name-patterns.js';
+import { isRepositoryName } from './repository-name.js';
 
 // Clés de signature (docs/03 §5, docs/05 signing_key et base du signataire) : types et validation de
 // l'identité liée à une lignée de clés, partagés par le signataire (qui la fixe et l'applique) et par
@@ -20,8 +21,6 @@ export interface KeyIdentity {
 
 export const KEY_ID = /^[0-9A-Za-z_-]{1,64}$/;
 export const KEY_FINGERPRINT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
-// Même règle que les noms de dépôts de l'application (docs/05 §Notes), « .. » refusé à part.
-const REPO_NAME = /^[a-z0-9][a-z0-9.-]{0,62}$/;
 // Origin/Label : ASCII imprimable sans caractère de contrôle (comparé à un champ de Release).
 const ORIGIN_LABEL = /^[\x21-\x7e][\x20-\x7e]{0,127}$/;
 /** Motif de noms de paquets, dont seul `*` est spécial (voir `nameAllowed`). */
@@ -29,8 +28,7 @@ export const NAME_PATTERN = /^[A-Za-z0-9*+._-]{1,128}$/;
 
 function identityValid(identity: KeyIdentity, kind: KeyKind): boolean {
   return (
-    REPO_NAME.test(identity.repoName) &&
-    !identity.repoName.includes('..') &&
+    isRepositoryName(identity.repoName) &&
     ['deb', 'rpm', 'apk'].includes(identity.repoFormat) &&
     (kind === 'apk-rsa') === (identity.repoFormat === 'apk') &&
     ORIGIN_LABEL.test(identity.originLabel) &&

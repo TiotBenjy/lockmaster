@@ -79,6 +79,25 @@ describe('exécuteurs de serve', () => {
     await Promise.all([lanes.jobs.stop(), lanes.pipelineJobs.stop(), lanes.rematchJobs.stop()]);
   });
 
+  it('l exécuteur principal prend d abord les types déclarés prioritaires', async () => {
+    const order: string[] = [];
+    const record = async (job: { id: string }) => void order.push(job.id);
+    const lanes = createJobLanes({
+      db,
+      clock,
+      logger,
+      main: { [PUBLISH_JOB_KIND]: record, 'publish.retire': record },
+      pipeline: async () => {},
+      pipelineReady: () => true,
+      rematch: async () => {},
+      priorityKinds: ['publish.retire'],
+    });
+    enqueue('a-publication', PUBLISH_JOB_KIND);
+    enqueue('b-retrait', 'publish.retire');
+    await lanes.jobs.drain();
+    expect(order).toEqual(['b-retrait', 'a-publication']);
+  });
+
   it('l exécuteur principal rejoue sans plafond les types déclarés comme tels', async () => {
     const lanes = createJobLanes({
       db,
