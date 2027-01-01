@@ -21,13 +21,13 @@ export function shadowedNames(db: Db, subject: FactsSubject): string[] {
   const { cited, anchors } = jointConditions;
   const isForeign = foreignNameMatcher(db, subject, [...packages, ...anchors]);
   const isOwnName = compileNamePatterns(repo.allowedNames);
-  const notOwned = new Set(mustBeOwned.filter((name) => !isOwnName(name)));
-  const shadowed = packages.filter((name) => notOwned.has(name) || isForeign(name));
-
   // Être dans les motifs ne suffit pas : un motif large (`lib*`) couvre aussi des paquets de la distribution.
-  const approved = approvedNamesAmong(db, repo.id, anchors);
-  const isAnchored = anchors.some((name) => approved.has(name) && isOwnName(name) && !isForeign(name));
-  const conditions = isAnchored ? [] : cited;
+  const approved = approvedNamesAmong(db, repo.id, [...mustBeOwned, ...anchors]);
+  const isOwned = (name: string) => approved.has(name) && isOwnName(name) && !isForeign(name);
+
+  const notOwned = new Set(mustBeOwned.filter((name) => !isOwned(name)));
+  const shadowed = packages.filter((name) => notOwned.has(name) || isForeign(name));
+  const conditions = anchors.some(isOwned) ? [] : cited;
 
   const reported = new Set([...shadowed, ...unattributed, ...conditions]);
   reported.delete(parsed.name);

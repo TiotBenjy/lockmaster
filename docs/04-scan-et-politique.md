@@ -306,8 +306,9 @@ Noms visés (`shadows`) selon le format :
 - apk : `provides`, `replaces`, conflits (`!nom` dans `depend`) et chaque condition d'`install_if`, négations
   comprises.
 - Un nom visé est signalé s'il est protégé ou possédé par un autre dépôt. Une condition de `Supplements`, ou un nom
-  de `replaces` (apk), l'est dès qu'il est hors des motifs du dépôt, qu'un index amont le connaisse ou non : `glibc`
-  ferait installer le paquet sur toute la flotte, et `busybox` laisserait écraser ses fichiers.
+  de `replaces` (apk), l'est sauf s'il nomme un paquet **déjà approuvé** dans le dépôt, qu'un index amont le
+  connaisse ou non : `glibc` ferait installer le paquet sur toute la flotte, et `busybox` laisserait écraser ses
+  fichiers. Un motif large (`lib*`) ne suffit pas, il couvre aussi `libgcc`.
 - `install_if` (apk) n'installe un paquet que si **toutes** ses conditions sont remplies (constaté sur apk-tools
   2.14.4 et 2.14.12, `test/e2e/publish/apk-install-if.test.ts`), alors que plusieurs `Supplements` s'additionnent
   en OU. Les conditions d'`install_if` ne sont donc pas signalées si l'une d'elles nomme un paquet du dépôt : le
@@ -329,7 +330,8 @@ Noms visés (`shadows`) selon le format :
   avec les répétitions et les capacités (13 772 au plus), reste en `error` (`PKG_TOO_MANY_RELATIONS`, échec
   permanent). La lecture s'arrête au plafond.
 - Mesure (index du 2027-01-01) : Rocky 9, 12 542 paquets, aucun conflit sur une capacité, 52 avec un chemin fourni
-  (0,4 %), 1 037 avec un `Supplements` sur un autre nom (8 %) ; Rocky 10, 8 924 paquets, 11, 44 et 966. Alpine 3.22,
+  (0,4 %), 1 037 avec un `Supplements` sur un autre nom (8 %), dont 42 seulement sur un paquet de la même source (admis une
+  fois ce paquet approuvé) ; Rocky 10, 8 924 paquets, 11, 44, 966 et 40. Alpine 3.22,
   26 388 paquets : aucun conflit sur une capacité, 3 avec un chemin fourni ; 9 447 ont un `install_if`, dont 129
   (0,5 % des paquets) sans condition sur un autre paquet de la même source.
 - Limites : ne sont pas signalés un `provides` apk sur une étiquette, un conflit sur un nom de paquet qu'aucun index

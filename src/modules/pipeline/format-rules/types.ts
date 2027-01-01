@@ -17,8 +17,8 @@ export interface RelationTargets {
   readonly packages: readonly string[];
   /**
    * Ceux de `packages` dont chacun suffit à installer le paquet (`Supplements`), ou dont apk laisse écraser les
-   * fichiers (`replaces`) : signalés dès que le dépôt ne les possède pas, même si aucun index amont ne les connaît.
-   * `glibc` ou `busybox` désigne toute la flotte.
+   * fichiers (`replaces`) : signalés sauf s'ils nomment un paquet déjà approuvé dans le dépôt, même si aucun index
+   * amont ne les connaît. `glibc` ou `busybox` désigne toute la flotte.
    */
   readonly mustBeOwned: readonly string[];
   /**
