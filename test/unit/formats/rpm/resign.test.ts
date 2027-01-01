@@ -6,7 +6,7 @@ import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource, type ByteSource } from '#formats/common/source.js';
 import { rpmFormat } from '#formats/rpm/format.js';
 import { readRpmLayout } from '#formats/rpm/layout.js';
-import { inspectRpm, replaceRpmSignature, verifyResignedRpm } from '#formats/rpm/resign.js';
+import { inspectRpm, replaceRpmSignature, rpmInspectionReport, verifyResignedRpm } from '#formats/rpm/resign.js';
 import type { InspectedRpm, RpmSignatureVerifier } from '#formats/rpm/resign.types.js';
 import { writeSignatureHeader } from '#formats/rpm/signature-header.js';
 import { buildCpio, buildRpm, type RpmSpec, rpmPayload, TYPE } from '#test/fixtures/builders/rpm.js';
@@ -112,6 +112,25 @@ describe('re-signature d un RPM', () => {
     expect(lead.toString('latin1', 10, 76).replace(/\0+$/, '')).toBe('hello-2.10-3.el9');
     expect(lead.subarray(0, 10).toString('hex')).toBe('edabeedb030000000000');
     expect(lead.subarray(76).toString('hex')).toBe(`00010005${'00'.repeat(16)}`);
+  });
+
+  it('le lead ne porte pas l epoch', async () => {
+    const inspected = await inspectRpm(new BufferSource(buildRpm({ epoch: 3 })), options);
+    expect(inspected.parsed.version).toBe('3:2.10-3.el9');
+    const lead = Buffer.from(replaceRpmSignature(inspected, signaturePacket()).head.subarray(0, 96));
+    expect(lead.toString('latin1', 10, 76).replace(/\0+$/, '')).toBe('hello-2.10-3.el9');
+  });
+
+  it('modifier les métadonnées rendues par l inspection ne change pas le paquet re-signé', async () => {
+    const inspected = await inspectRpm(new BufferSource(buildRpm()), options);
+    const before = replaceRpmSignature(inspected, signaturePacket());
+    const exposed = inspected.parsed as { name: string; version: string; digests: { sha256: string } };
+    exposed.name = 'autre';
+    exposed.version = '9-9';
+    exposed.digests.sha256 = '0'.repeat(64);
+    expect(replaceRpmSignature(inspected, signaturePacket())).toEqual(before);
+    expect(rpmInspectionReport(inspected).parsed).toMatchObject({ name: 'hello', version: '2.10-3.el9' });
+    expect(rpmInspectionReport(inspected).parsed.digests.sha256).not.toBe('0'.repeat(64));
   });
 
   it('un nom de paquet long est coupé à 65 octets dans le lead, terminé par un octet nul', async () => {
