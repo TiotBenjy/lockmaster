@@ -16,6 +16,8 @@ import type {
   WorkerScript,
 } from './types.js';
 import { defaultWorkerScript } from './worker-script.js';
+import { createZlibGate, terminateOutsideCreation } from './zlib-gate.js';
+import type { AnalysisWorkerData } from './zlib-gate.types.js';
 
 // Pool de worker_threads pour l'analyse des paquets non fiables (docs/01 §4). Chaque worker a un tas
 // borné (`resourceLimits`) et chaque tâche une échéance : un paquet qui épuise la mémoire ou boucle
@@ -138,6 +140,8 @@ class AnalysisSlot {
   readonly #script: WorkerScript;
   readonly #heapMb: number;
   #worker: Worker | undefined;
+  /** Celle du worker en place : chaque worker a la sienne. */
+  #zlibGate = createZlibGate();
 
   constructor(script: WorkerScript, heapMb: number) {
     this.#script = script;
@@ -172,14 +176,16 @@ class AnalysisSlot {
   async terminate(): Promise<void> {
     const worker = this.#worker;
     this.#worker = undefined;
-    await worker?.terminate();
+    if (worker !== undefined) await terminateOutsideCreation(worker, this.#zlibGate);
   }
 
   /** Aucun environnement transmis : le worker n'hérite d'aucune variable (secrets éventuels compris). */
   #spawn(): Worker {
+    this.#zlibGate = createZlibGate();
     const worker = new Worker(this.#script.url, {
       execArgv: [...this.#script.execArgv],
       env: {},
+      workerData: { zlibGate: this.#zlibGate } satisfies AnalysisWorkerData,
       resourceLimits: {
         maxOldGenerationSizeMb: this.#heapMb,
         maxYoungGenerationSizeMb: YOUNG_GENERATION_MB,

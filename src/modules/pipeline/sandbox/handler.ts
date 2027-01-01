@@ -8,6 +8,7 @@ import { FileByteSource } from '#storage/file-source.js';
 import type { TaskMessage, WorkerFailureCode, WorkerMessage } from './protocol.types.js';
 import { CHUNK_WINDOW, MAX_CHUNK_BYTES } from './protocol-limits.js';
 import type { AnalysisTarget } from './types.js';
+import { guardZlibInWorker } from './zlib-gate.js';
 
 // Ce qui tourne dans un worker d'analyse (docs/01 §4) : lecture du blob, parsing, décompression des
 // flux internes. Aucun accès à la base, aux secrets ni au réseau (dependency-cruiser,
@@ -20,6 +21,7 @@ export interface WorkerPort {
 }
 
 export function startAnalysisWorker(port: WorkerPort): void {
+  guardZlibInWorker();
   const credits = new Credits();
   port.on('message', (message) => {
     if (message.type === 'credit') {
