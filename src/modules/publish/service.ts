@@ -121,6 +121,48 @@ function recordActivation(deps: PublishDeps, built: BuiltGeneration): void {
   });
 }
 
+/**
+ * Staging falsifié ou corrompu : audité, car le job de resynchronisation finit en succès (il demande une
+ * nouvelle publication) et un journal seul passerait inaperçu.
+ */
+function recordInvalidStaging(
+  deps: PublishDeps,
+  generation: { repo: string; channel: string; number: number },
+  error: unknown,
+): void {
+  const { repo, channel, number } = generation;
+  const code = errorCode(error, 'PUBLISH_STAGING_INVALID');
+  const at = deps.clock.now().getTime();
+  deps.transaction((t) =>
+    deps.recorder.record(t, {
+      at,
+      actor: deps.actor,
+      ip: null,
+      action: 'publish.staging.invalid',
+      target: `${repo}/${channel}`,
+      details: { number, code },
+    }),
+  );
+  deps.logger.warn({ event: 'publish.staging.invalid', repo, channel, number, code, ...errorKind(error) });
+}
+
+/** Fichiers en staging, ou null s'ils n'y sont pas ; une entrée inattendue (un lien) est auditée. */
+async function readStagedGeneration(
+  deps: PublishDeps,
+  repo: string,
+  channel: string,
+  number: number,
+  directory: string,
+): Promise<Map<string, Uint8Array> | null> {
+  try {
+    return await readStaged(stagedDirectory(deps.stagingDir, directory));
+  } catch (error) {
+    const isInvalid = error instanceof LockmasterError && error.code === 'PUBLISH_STAGING_INVALID';
+    if (isInvalid) recordInvalidStaging(deps, { repo, channel, number }, error);
+    throw error;
+  }
+}
+
 /** Génération déjà construite, relue en staging : jamais reconstruite pour une resynchronisation. */
 async function stagedGeneration(
   deps: PublishDeps,
@@ -131,7 +173,7 @@ async function stagedGeneration(
 ): Promise<BuiltGeneration> {
   const publisher = publisherFor(deps.publishers, repo.format);
   const paths = generationPaths(publisher, { repo, channel: channel.name, number });
-  const files = await readStaged(stagedDirectory(deps.stagingDir, paths.directory));
+  const files = await readStagedGeneration(deps, repo.name, channel.name, number, paths.directory);
   if (files === null) {
     throw new LockmasterError('PUBLISH_STAGING_MISSING', `génération ${number} absente du staging : republier`);
   }
@@ -160,13 +202,7 @@ async function assertStillPublishable(deps: PublishDeps, built: BuiltGeneration)
   try {
     await built.publisher.verifySignatures(built.files, built.key.publicKey, now);
   } catch (error) {
-    deps.logger.warn({
-      event: 'publish.staging.invalid',
-      repo: built.repoName,
-      number: built.number,
-      code: errorCode(error, 'PUBLISH_STAGING_INVALID'),
-      ...errorKind(error),
-    });
+    recordInvalidStaging(deps, { repo: built.repoName, channel: built.suite, number: built.number }, error);
     throw new LockmasterError('PUBLISH_STAGING_INVALID', `génération ${built.number} invalide en staging : republier`);
   }
   const expiresAt = built.publisher.expiresAt(built.files);
