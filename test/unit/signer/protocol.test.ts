@@ -93,6 +93,14 @@ describe('requêtes et réponses', () => {
       content: 'H4sIAAAAAAAAAw==',
       context: { repo: 'alpine-3', channel: 'stable', generation: 4, arch: 'x86_64' },
     },
+    {
+      op: 'sign',
+      keyId: '01JKEY',
+      kind: 'rpm-repomd',
+      content: '<?xml version="1.0" encoding="UTF-8"?>',
+      context: { repo: 'rocky-9', channel: 'stable', generation: 4, arch: 'x86_64' },
+    },
+    { op: 'sign', keyId: '01JKEY', kind: 'rpm-header', content: 'jq3oAQ==', context: { repo: 'rocky-9' } },
   ];
 
   const apk = { repo: 'alpine-3' };
@@ -130,6 +138,22 @@ describe('requêtes et réponses', () => {
     ['apk-package retiré (ADR-0017)', { op: 'sign', keyId: 'k', kind: 'apk-package', content: 'H4sI', context: apk }],
     ['APK en base64 non canonique', { op: 'sign', keyId: 'k', kind: 'apk-index', content: 'H4sJ=', context: apkIndex }],
     ['APK hors alphabet base64', { op: 'sign', keyId: 'k', kind: 'apk-index', content: 'H4s*', context: apkIndex }],
+    [
+      'repomd.xml sans architecture',
+      {
+        op: 'sign',
+        keyId: 'k',
+        kind: 'rpm-repomd',
+        content: '<repomd/>',
+        context: { repo: 'r', channel: 'c', generation: 1 },
+      },
+    ],
+    [
+      'repomd.xml démesuré',
+      { op: 'sign', keyId: 'k', kind: 'rpm-repomd', content: 'x'.repeat(64 * 1024 + 1), context: apkIndex },
+    ],
+    ['en-tête RPM sans dépôt', { op: 'sign', keyId: 'k', kind: 'rpm-header', content: 'jq3oAQ==', context: {} }],
+    ['en-tête RPM en clair', { op: 'sign', keyId: 'k', kind: 'rpm-header', content: 'en-tête', context: apk }],
     ['APK vide', { op: 'sign', keyId: 'k', kind: 'apk-index', content: '', context: apkIndex }],
     [
       'APKINDEX sans architecture',

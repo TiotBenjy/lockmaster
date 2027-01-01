@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   clearsign,
   detachSign,
+  detachSignBinary,
   type GeneratedOpenPgpKey,
   generateOpenPgpKey,
   OPENPGP_KEY_VALIDITY_DAYS,
@@ -309,5 +310,23 @@ describe("signature détachée datée d'une clé désignée (points de contrôle
     expect(await codeOf(() => verifyDetachedSignedAt(revoked, ed.fingerprint, DATA, signature))).toBe(
       'OPENPGP_SIGNATURE_INVALID',
     );
+  });
+});
+
+describe('signature détachée binaire (en-tête RPM, docs/03 §3.4)', () => {
+  it.each(['rsa', 'ed'] as const)('%s : un seul paquet v4 sans armure, SHA-256 ou plus, vérifiable', async (name) => {
+    const key = { rsa, ed }[name];
+    const bytes = await detachSignBinary(key.privateKey, DATA, DATE);
+    const signature = await openpgp.readSignature({ binarySignature: bytes });
+    expect(signature.packets).toHaveLength(1);
+    const [packet] = signature.packets;
+    expect(packet?.version).toBe(4);
+    const { sha256, sha384, sha512 } = openpgp.enums.hash;
+    expect([sha256, sha384, sha512]).toContain(packet?.hashAlgorithm);
+    await verifyDetached(key.publicKey, DATA, signature.armor(), DATE);
+  });
+
+  it('refuse de signer avec une clé expirée', async () => {
+    expect(await codeOf(() => detachSignBinary(expired.privateKey, DATA, LATER))).toBe('OPENPGP_SIGN_FAILED');
   });
 });

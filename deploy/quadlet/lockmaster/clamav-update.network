@@ -1,0 +1,4 @@
+# Réseau de freshclam : sortie vers le miroir de signatures, aucune route vers l'application, clamd ni le
+# serveur de dépôt (SEC-14).
+[Network]
+NetworkName=lockmaster-clamav-update

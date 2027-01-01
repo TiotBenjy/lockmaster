@@ -16,11 +16,18 @@ const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
 const name = z.string().min(1).max(63);
 
 const keyId = z.string().regex(/^[0-9A-Za-z_-]{1,64}$/);
-/** Base64 canonique (réencodage identique), non vide ; la trame plafonne déjà le tout à 16 Mio. */
+/** Base64 d'un contenu à signer : la place qui reste dans une trame de 16 Mio, contexte compris. */
+const MAX_BASE64_LENGTH = 15 * 1024 * 1024;
+/**
+ * Plus grand contenu signable passé en base64 (11,25 Mio). Un en-tête RPM plus grand, admis jusqu'à 64 Mio à
+ * la lecture (docs/03 §3.1), ne peut pas être re-signé (ADR-0009, précision du 2027-01-01).
+ */
+export const MAX_SIGNED_CONTENT_BYTES = (MAX_BASE64_LENGTH / 4) * 3;
+/** Base64 canonique (réencodage identique), non vide. */
 const base64 = z
   .string()
   .min(4)
-  .max(15 * 1024 * 1024)
+  .max(MAX_BASE64_LENGTH)
   .refine((value) => Buffer.from(value, 'base64').toString('base64') === value);
 const identitySchema = z.strictObject({
   repoName: z.string().max(63),
@@ -29,9 +36,17 @@ const identitySchema = z.strictObject({
   allowedNames: z.array(z.string().max(128)).max(256),
 });
 
+/** Contexte d'un index publié par architecture (APKINDEX, repomd.xml). */
+const archIndexContext = z.strictObject({
+  repo: name,
+  channel: name,
+  generation: z.number().int().min(0),
+  arch: z.string().regex(/^[a-z0-9_]{1,32}$/),
+});
+
 // Demandes de signature (ADR-0009) : chaque type a ses contrôles côté signataire. `context` est le
 // contexte déclaré, journalisé avec la signature. Union discriminée par `kind` : seul le schéma du type
-// demandé est évalué (le base64 d'un contenu APK n'est décodé qu'une fois).
+// demandé est évalué (le base64 d'un contenu n'est décodé qu'une fois).
 const signRequestSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     op: z.literal('sign'),
@@ -57,12 +72,27 @@ const signRequestSchema = z.discriminatedUnion('kind', [
     keyId,
     kind: z.literal('apk-index'),
     content: base64,
-    context: z.strictObject({
-      repo: name,
-      channel: name,
-      generation: z.number().int().min(0),
-      arch: z.string().regex(/^[a-z0-9_]{1,32}$/),
-    }),
+    context: archIndexContext,
+  }),
+  // Texte de repomd.xml, même plafond que son lecteur (MAX_REPOMD_LENGTH, src/formats/rpm/repomd.ts).
+  z.strictObject({
+    op: z.literal('sign'),
+    keyId,
+    kind: z.literal('rpm-repomd'),
+    content: z
+      .string()
+      .min(1)
+      .max(64 * 1024),
+    context: archIndexContext,
+  }),
+  // En-tête principal d'un RPM, magie comprise, en base64. Nom, version et architecture ne sont pas déclarés :
+  // le signataire les lit dans l'en-tête.
+  z.strictObject({
+    op: z.literal('sign'),
+    keyId,
+    kind: z.literal('rpm-header'),
+    content: base64,
+    context: z.strictObject({ repo: name }),
   }),
 ]);
 
@@ -138,6 +168,17 @@ export const checkpointSignatureSchema = z.strictObject({
 
 /** apk-index : signature RSA PKCS#1 v1.5 SHA-256 en base64 (contenu de `.SIGN.RSA256.<clé>`). */
 export const apkSignatureSchema = z.strictObject({ signature: z.string().max(2048) });
+
+/** rpm-repomd : signature détachée en armure (contenu de `repomd.xml.asc`). */
+export const rpmRepomdSignatureSchema = z.strictObject({
+  signature: z
+    .string()
+    .startsWith('-----BEGIN PGP SIGNATURE-----')
+    .max(64 * 1024),
+});
+
+/** rpm-header : paquet de signature OpenPGP v4 en base64 (valeur de `RSAHEADER`). */
+export const rpmHeaderSignatureSchema = z.strictObject({ signature: base64.max(4096) });
 
 export const logSchema = z.strictObject({
   entries: z.array(

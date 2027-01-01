@@ -256,8 +256,14 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
 4. Le **payload** (cpio compressé) n'est décompressé que pour l'antivirus (SEC-01), jamais extrait.
    `SHA256HEADER` est **obligatoire** et doit correspondre à l'en-tête lu ; `SHA1HEADER`, `SIZE` /
    `LONGSIZE` et `PAYLOADDIGEST` (avec `PAYLOADDIGESTALGO` = 8, SHA-256) sont vérifiés s'ils sont
-   présents. Compresseur absent = gzip (comme `rpmte.c`) ; `lzma` refusé (ADR-0015) ; payload autre
-   que cpio refusé ; paquet source (lead de type 1) refusé.
+   présents, comme les autres empreintes du payload : `PAYLOADDIGESTALT` (5097), SHA-512 et SHA3-256 de rpm 6
+   (5121 à 5124). Celles du payload décompressé (ALT) ne sont comparées qu'à la fin du flux `payload.cpio` :
+   en mode `resign`, la signature ne doit être demandée qu'après la lecture complète de ses flux (ADR-0009).
+   Le payload décompressé doit commencer par une magie cpio lue par rpm (`070701`, `070702`, `07070X`) : rpm
+   compare les empreintes ALT au payload stocké, donc un payload compressé deux fois donnerait un second paquet
+   valable pour le même en-tête signé, et l'antivirus recevrait un bloc compressé (ADR-0009).
+   Compresseur absent = gzip (comme `rpmte.c`) ; `lzma` refusé (ADR-0015) ; payload autre que cpio refusé ;
+   paquet source (lead de type 1) refusé.
 5. Calculer `headerStart`/`headerEnd` (octets) : requis par `<rpm:header-range>` dans `primary.xml`
    (`ParsedPackage.headerRange`).
 6. Contrôles de structure repris de `lib/header.c` (rpm 4.19.1) : région et trailer couvrant tout
@@ -375,21 +381,32 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
   ci-dessus près. L'empreinte y était reprise de l'index officiel, le payload n'ayant pas été téléchargé.
 - `repomd.xml` : `<revision>` (timestamp), une `<data type="primary|filelists|other">` par fichier
   avec `checksum` (compressé), `open-checksum`, `location`, `timestamp`, `size`, `open-size`.
+  Une seule forme est écrite et signée (`src/formats/rpm/repomd.ts`), celle de createrepo_c : `primary`,
+  `filelists`, `other` dans cet ordre, `location` = `repodata/<sha256 compressé>-<type>.xml.gz`. Le signataire
+  refuse tout autre document et une `revision` éloignée de son horloge (ADR-0009, précision du 2027-01-01).
 - Échappement XML strict (attributs et texte), suppression des caractères de contrôle invalides
   en XML 1.0 (sinon dnf refuse le fichier).
 
 ### 3.4 Signatures
 
-- **Métadonnées** : `repomd.xml.asc` (OpenPGP détachée, armurée). Clients : `repo_gpgcheck=1`.
+- **Métadonnées** : `repomd.xml.asc` (OpenPGP détachée, armurée), demande `rpm-repomd` du signataire.
+  Clients : `repo_gpgcheck=1`.
 - **Paquets** : dnf vérifie par défaut la signature de chaque RPM (`gpgcheck=1`). Deux modes,
   par dépôt :
   - `preserve` (défaut pour l'import amont) : conserver la signature d'origine et publier la clé
     amont dans les instructions client ;
   - `resign` (défaut pour l'upload interne) : ajouter/remplacer la signature d'en-tête
     (`RSAHEADER`/`OPENPGP`, signature v4 sur les octets du header) avec la clé du dépôt.
+    La demande `rpm-header` du signataire rend le paquet de signature binaire à y placer. Il couvre l'en-tête
+    principal entier, magie de 8 octets comprise, comme `SHA256HEADER`. L'en-tête doit porter `PAYLOADDIGEST` en
+    SHA-256 et faire au plus 11,25 Mio ; son nom et ses `Obsoletes` (1 000 au plus) doivent être conformes
+    aux motifs de la clé (ADR-0009, précision du 2027-01-01). `RSAHEADER` est réservé aux
+    signatures RSA (format_v4.md de rpm) ; le tag d'une signature Ed25519 reste à vérifier.
     Le paquet re-signé est un **nouveau blob** (nouveau sha256) ; l'original est conservé et lié.
     Compatibilité : clés **RSA 4096** par défaut (RHEL 9/10 n'acceptent pas toutes les courbes).
-    Ce mode est validé en e2e par `rpm -K` et `dnf install` sur Rocky 9 et Rocky 10.
+    Ce mode doit être validé en e2e par `rpm -K` et `dnf install` sur Rocky 9 et Rocky 10.
+    Déjà vérifié sur les deux : un paquet portant la signature du signataire passe `rpmkeys -K` avec sa clé
+    importée (`test/e2e/publish/signer-rpm.test.ts`).
 
 ### 3.5 Configuration client
 
