@@ -93,6 +93,17 @@ const VENDORED = [
   { name: '@phosphor-icons/core', license: 'MIT', file: 'src/web/icons/LICENSE-phosphor.txt' },
 ];
 
+// Paquet qui déclare sa licence sans en livrer le texte.
+const MISSING_TEXTS = { '@alpinejs/csp': 'src/web/client/LICENSE-alpine.txt' };
+
+/** Texte livré par le paquet, sinon celui du dépôt. */
+function licenseText(name, license, dir) {
+  const shipped = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'license'].map((file) => join(dir, file)).find(existsSync);
+  if (shipped) return readFileSync(shipped, 'utf8').trim();
+  if (MISSING_TEXTS[name]) return readFileSync(join(root, MISSING_TEXTS[name]), 'utf8').trim();
+  return `(texte de licence non fourni par le paquet ; ${license})`;
+}
+
 function vendoredLicenses() {
   return VENDORED.map(({ name, license, file }) => {
     const { version } = JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8'));
@@ -107,11 +118,7 @@ function thirdPartyLicenses() {
   const sections = vendoredLicenses();
   for (const [license, packages] of Object.entries(report)) {
     for (const pkg of packages) {
-      const dir = pkg.paths?.[0];
-      const file = dir && ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'license'].map((f) => join(dir, f)).find(existsSync);
-      const text = file
-        ? readFileSync(file, 'utf8').trim()
-        : `(texte de licence non fourni par le paquet ; ${license})`;
+      const text = licenseText(pkg.name, license, pkg.paths?.[0] ?? '');
       sections.push(`${pkg.name} ${pkg.versions.join(', ')} : ${license}\n\n${text}\n`);
     }
   }

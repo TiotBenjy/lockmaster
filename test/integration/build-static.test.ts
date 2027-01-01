@@ -16,6 +16,23 @@ beforeAll(() => {
 }, 120_000);
 afterAll(() => tree.cleanup());
 
+/** Paquets dont du code est dans app.js, d'après la carte de source du même build. Alpine embarque lui-même
+ * du code de Vue : les commentaires `// node_modules/...` de son fichier le disent. */
+function bundledPackages(): string[] {
+  const appJs = join(tree.root, 'app.js');
+  const result = runScript('scripts/build-client.mjs', [`--out=${appJs}`]);
+  if (result.status !== 0) throw new Error(result.stderr);
+  const { sources, sourcesContent } = JSON.parse(readFileSync(`${appJs}.map`, 'utf8')) as {
+    sources: string[];
+    sourcesContent: string[];
+  };
+  const embedded = sourcesContent.flatMap((content) => content.match(/^\/\/ node_modules\/.+$/gm) ?? []);
+  const names = [...sources, ...embedded].flatMap(
+    (source) => /.*node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(source)?.[1] ?? [],
+  );
+  return [...new Set(names)].sort();
+}
+
 describe('scripts/build.mjs, fichiers du navigateur', () => {
   it('livre app.js, sans carte de source ni référence à une carte', () => {
     expect(read('static/app.js')).toContain('navDisclosure');
@@ -39,5 +56,16 @@ describe('scripts/build.mjs, fichiers du navigateur', () => {
     expect(licenses).toContain(`@phosphor-icons/core ${devDependencies['@phosphor-icons/core']} : MIT`);
     expect(licenses).toContain('Phosphor Icons');
     for (const name of ['preact ', 'preact-render-to-string ', '@alpinejs/csp ']) expect(licenses).toContain(name);
+  });
+
+  it('joint le texte de licence de chaque paquet inclus dans app.js', () => {
+    const packages = bundledPackages();
+    expect(packages).toEqual(['@alpinejs/csp', '@vue/reactivity', '@vue/shared']);
+    const sections = read('THIRD-PARTY-LICENSES.txt').split(`\n${'-'.repeat(72)}\n`);
+    for (const name of packages) {
+      const section = sections.find((text) => `\n${text}`.includes(`\n${name} `)) ?? '';
+      expect(section, name).toContain('Permission is hereby granted, free of charge');
+      expect(section, name).not.toContain('non fourni par le paquet ;');
+    }
   });
 });
