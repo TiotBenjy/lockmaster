@@ -141,7 +141,8 @@ Après chaque bascule, puis toutes les `publish.verify_interval`, `serve` vérif
 d'état comparé à la base, liens `dists/<suite>` vers la génération active, zone `private/` identique à
 celle attendue, et `InRelease` servi par nginx (`public_url`, si `verify = true`) identique à celui
 signé. Un écart de ce type fait mettre en file une resynchronisation. Un lien ou un fichier spécial que
-l'application n'a pas créé est signalé (journal, audit `publish.target.drift`) mais jamais supprimé.
+l'application n'a pas créé est signalé (journal, audit `publish.target.drift`) mais jamais supprimé, de même
+qu'une racine servie (`apt/`, `rpm/`...) remplacée par un lien ou un fichier ; les autres contrôles continuent.
 Une cible en échec est reprise par un job rejoué (30 s, doublé à chaque essai, au plus 15 min) sans
 bloquer les autres cibles. Une génération relue en staging n'est renvoyée que si
 ses fichiers ont l'empreinte enregistrée à sa construction, si ses signatures se vérifient et si son
