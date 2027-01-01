@@ -191,3 +191,25 @@ describe('quadlets : proxy activé par socket', () => {
     expect(values(socket(), 'BindIPv6Only')).toEqual(['ipv6-only']);
   });
 });
+
+describe("pare-feu : limite de connexions sur le port d'administration", () => {
+  const rules = () => code('deploy/proxy/lockmaster-admin.nft');
+
+  it("ne limite que les connexions destinées à l'hôte, pas celles qu'il route", () => {
+    const limits = rules()
+      .split('\n')
+      .filter((line) => line.includes('ct count'));
+
+    expect(limits).toHaveLength(2);
+    for (const limit of limits) {
+      expect(limit.trim()).toMatch(/^fib daddr type local tcp dport \$admin_port /);
+    }
+  });
+
+  it('se recharge sans doubler les règles', () => {
+    // La déclaration vide rend la suppression possible au premier chargement.
+    expect(rules()).toMatch(
+      /^table inet lockmaster_admin \{\}\ndelete table inet lockmaster_admin\n+table inet lockmaster_admin \{$/m,
+    );
+  });
+});
