@@ -2,7 +2,7 @@ import type { ContentInventory } from '#domain/content-inventory.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { IndexBudget, IndexCosts } from '#domain/index-budget.types.js';
 import type { ParsedPackage } from '#domain/package.js';
-import { APK_INDEX_CHECKSUM, buildApkIndexBlock } from '#formats/apk/index-builder.js';
+import { APK_INDEX_CHECKSUM, buildApkIndexBlock, MAX_INDEX_RESOLUTION_COST } from '#formats/apk/index-builder.js';
 import { parseDependency } from '#formats/apk/pkginfo.js';
 import { claimedNames } from '#formats/apk/signing-input.js';
 import { compareApkVersion } from '#formats/apk/version.js';
@@ -58,11 +58,11 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
 }
 
 /**
- * Par index : 4 194 304 paires, soit environ 0,6 s par commande apk (731 437 pour le plus gros index officiel), et 16
- * noms sans dossier. Au pire mesuré, 23 tronquent la base du client ; 16 laisse de la place à ses autres dépôts.
+ * 16 noms sans dossier par index : au pire mesuré, 23 tronquent la base du client ; 16 laisse de la place à ses autres
+ * dépôts.
  */
 const INDEX_BUDGETS: readonly IndexBudget[] = [
-  { kind: 'apk-resolution', limit: 4_194_304, counting: 'sum' },
+  { kind: 'apk-resolution', limit: MAX_INDEX_RESOLUTION_COST, counting: 'sum' },
   { kind: 'apk-directoryless', limit: 16, counting: 'distinct-names' },
 ];
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IndexCosts } from '#domain/index-budget.types.js';
+import { MAX_INDEX_RESOLUTION_COST } from '#formats/apk/index-builder.js';
+import { FORMAT_RULES } from '#pipeline/format-rules/registry.js';
 import { assertWithinBudgets, findBudgetOverrun } from '#pipeline/index-budget.js';
 import type { ChannelIndexUsage, IndexCandidate, TargetChannel } from '#pipeline/index-budget.types.js';
 import { describeChannelIndexUsageContract } from '#test/contracts/channel-index-usage.contract.js';
@@ -65,6 +67,12 @@ describe('budgets additionnés', () => {
     const usage = usageOf(APK, [apk('acme-a', { 'apk-resolution': 4_194_000 })]);
     expect(findBudgetOverrun(usage, APK, apk('acme-b', { 'apk-resolution': 304 }))).toBeNull();
     expect(findBudgetOverrun(usage, APK, apk('acme-b', { 'apk-resolution': 305 }))?.budget.kind).toBe('apk-resolution');
+  });
+
+  it('borne la résolution apk au seuil que la publication signale', () => {
+    const limits = FORMAT_RULES.apk.indexBudgets.filter(({ kind }) => kind === 'apk-resolution');
+    expect(limits).toEqual([{ kind: 'apk-resolution', limit: MAX_INDEX_RESOLUTION_COST, counting: 'sum' }]);
+    expect(MAX_INDEX_RESOLUTION_COST).toBe(4_194_304);
   });
 
   it('borne l index rpm à 512 Mio par architecture', () => {

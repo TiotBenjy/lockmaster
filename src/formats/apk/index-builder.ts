@@ -20,6 +20,11 @@ import { claimedNames, MAX_DESCRIPTION_BYTES } from './signing-input.js';
 import { compareApkVersion, isValidApkVersion } from './version.js';
 
 /**
+ * Somme admise des `D:` x `p:` des paquets d'un index : environ 0,6 s par commande apk. Le plus gros index officiel
+ * (community d'Alpine 3.22, 20 741 paquets) totalise 731 437. Budget de l'admission et seuil d'alerte de la publication.
+ */
+export const MAX_INDEX_RESOLUTION_COST = 4_194_304;
+/**
  * Lignes d'un bloc hors relations : apk les réécrit dans un tampon de 2048 octets en installant le paquet et
  * échoue au-delà (« Metadata for package ... is too long », seuil mesuré sur 2.14.4 et 2.14.12).
  */
