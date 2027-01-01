@@ -14,7 +14,7 @@ import { channelLockKey, targetLockKey } from './locks.js';
 import type { PublishedKey } from './publisher.types.js';
 import { publisherFor } from './publishers.js';
 import { errorCode, errorKind, finishOnTarget, pushUntilSwitch } from './push.js';
-import { readStaged, removeStaged, stagedDirectory } from './staging.js';
+import { readStaged, removeStaged, stagedDirectory, stagedFilesDigest } from './staging.js';
 import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from './types.js';
 
 // Publication d'un canal (ADR-0003) : une génération construite une fois, puis envoyée sur chaque cible.
@@ -192,23 +192,44 @@ async function stagedGeneration(
 }
 
 /**
- * Une génération relue en staging est revérifiée avant d'être basculée (G3) : signatures valides avec la clé
- * du dépôt, index intacts et du bon canal (sinon PUBLISH_STAGING_INVALID), péremption éventuelle (`Valid-Until`) assez loin
- * pour que les clients ne la refusent pas aussitôt (sinon PUBLISH_GENERATION_STALE). Dans les deux cas,
- * l'appelant demande une nouvelle publication au lieu de pousser.
+ * Erreur à auditer pour un staging qui n'a pas l'empreinte enregistrée : celle de la vérification des
+ * signatures si elle échoue aussi, plus précise. Une ancienne génération du canal, valide, n'en donne aucune.
+ */
+async function alterationCause(verifySignatures: () => Promise<void>): Promise<unknown> {
+  try {
+    await verifySignatures();
+  } catch (error) {
+    return error;
+  }
+  return new LockmasterError('PUBLISH_STAGING_INVALID', 'empreinte du staging différente de celle enregistrée');
+}
+
+/**
+ * Une génération relue en staging est revérifiée avant d'être basculée (G3) : fichiers identiques à ceux
+ * construits (empreinte enregistrée), signatures valides avec la clé du dépôt, index intacts et du bon canal
+ * (sinon PUBLISH_STAGING_INVALID), péremption éventuelle (`Valid-Until`) assez loin pour que les clients ne la
+ * refusent pas aussitôt (sinon PUBLISH_GENERATION_STALE). Dans les deux cas, l'appelant demande une nouvelle
+ * publication au lieu de pousser.
  */
 async function assertStillPublishable(
   deps: PublishDeps,
   repo: RepositoryRecord,
   built: BuiltGeneration,
+  filesSha256: string,
 ): Promise<void> {
   const now = deps.clock.now();
   const generation = { repo, channel: built.suite, number: built.number };
-  try {
-    await built.publisher.verifySignatures(built.files, built.key.publicKey, now, generation);
-  } catch (error) {
+  const refuse = (error: unknown): never => {
     recordInvalidStaging(deps, { repo: built.repoName, channel: built.suite, number: built.number }, error);
     throw new LockmasterError('PUBLISH_STAGING_INVALID', `génération ${built.number} invalide en staging : republier`);
+  };
+  const verifySignatures = () => built.publisher.verifySignatures(built.files, built.key.publicKey, now, generation);
+  const isIntact = stagedFilesDigest(built.files) === filesSha256;
+  if (!isIntact) refuse(await alterationCause(verifySignatures));
+  try {
+    await verifySignatures();
+  } catch (error) {
+    refuse(error);
   }
   const expiresAt = built.publisher.expiresAt(built.files);
   if (expiresAt === null) return;
@@ -246,8 +267,12 @@ export async function resyncTarget(
     if (!signedByActiveKey) {
       throw new LockmasterError('PUBLISH_GENERATION_STALE', `génération ${latest.number} signée par une clé inactive`);
     }
+    // Construite avant que l'empreinte existe : rien ne prouve que le staging est le sien, ni qu'il est altéré.
+    if (latest.filesSha256 === null) {
+      throw new LockmasterError('PUBLISH_GENERATION_STALE', `génération ${latest.number} sans empreinte enregistrée`);
+    }
     const built = await stagedGeneration(deps, repo, channel, latest.number, key);
-    await assertStillPublishable(deps, repo, built);
+    await assertStillPublishable(deps, repo, built, latest.filesSha256);
     const outcome = await pushToTarget(deps, target, built);
     const isNewlyCurrent = outcome.status === 'active' && channel.currentGeneration !== latest.number;
     if (isNewlyCurrent) recordActivation(deps, built);

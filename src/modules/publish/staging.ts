@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -68,6 +68,19 @@ async function readFileNoFollow(path: string): Promise<Uint8Array> {
   } finally {
     await handle.close();
   }
+}
+
+const sha256Hex = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+/**
+ * Empreinte de l'ensemble des fichiers d'une génération, quel que soit le format du dépôt. Chemins triés par
+ * unité de code (ordre fixe, sans locale) ; le JSON délimite chaque champ, donc deux listes différentes ne
+ * donnent jamais le même texte.
+ */
+export function stagedFilesDigest(files: ReadonlyMap<string, Uint8Array>): string {
+  const paths = [...files.keys()].sort();
+  const digests = paths.map((path) => [path, sha256Hex(files.get(path) ?? new Uint8Array())]);
+  return sha256Hex(JSON.stringify(digests));
 }
 
 /** Relit un fichier d'une génération en staging (`InRelease`) ; null s'il n'y est pas. */

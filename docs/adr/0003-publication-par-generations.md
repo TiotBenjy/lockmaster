@@ -125,7 +125,11 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
   génération qui vient de basculer n'est jamais ramassée, même si de plus récentes sont sur la cible.
 - La vérification parcourt toutes les racines que nginx sert (`apt/`, `rpm/`, `apk/`, `snapshots/`, `keys/`),
   même celles où rien n'est encore publié ; une racine absente de la cible n'est pas un écart.
-- Une génération relue en staging est entièrement revérifiée avant un renvoi : signatures, puis chaque index
+- L'empreinte des fichiers signés d'une génération est enregistrée avec elle (`generation.files_sha256`) et
+  comparée à la relecture du staging, pour tous les formats : une ancienne génération du même canal, copiée à
+  la place de la dernière, a des signatures valides. Une génération sans empreinte (antérieure à la migration
+  0006) est reconstruite.
+- Une génération relue en staging est entièrement revérifiée avant un renvoi : empreinte, signatures, puis chaque index
   contre les empreintes que le fichier signé liste (`Release`, `repomd.xml`). En APT, `Suite` et `Label`
   doivent être ceux du canal : la clé est commune aux canaux du dépôt. Corrompue, d'un autre canal, absente ou périmée,
   elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée.

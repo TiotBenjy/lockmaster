@@ -96,6 +96,12 @@ describe("schéma de la base de l'application", () => {
     expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0005_repository_apk_sign_mode')));
   });
 
+  it('0006_generation_files_sha256.sql est identique à son bloc de docs/05', () => {
+    const migration = APP_MIGRATIONS[5];
+    expect(migration?.name).toBe('generation_files_sha256');
+    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0006_generation_files_sha256')));
+  });
+
   it('une base neuve est intègre et sans référence pendante', () => {
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(db.pragma('foreign_key_check')).toEqual([]);

@@ -143,9 +143,10 @@ celle attendue, et `InRelease` servi par nginx (`public_url`, si `verify = true`
 signé. Un écart de ce type fait mettre en file une resynchronisation. Un lien ou un fichier spécial que
 l'application n'a pas créé est signalé (journal, audit `publish.target.drift`) mais jamais supprimé.
 Une cible en échec est reprise par un job rejoué (30 s, doublé à chaque essai, au plus 15 min) sans
-bloquer les autres cibles. Une génération relue en staging n'est renvoyée qu'après revérification de
-ses signatures, et si son `Valid-Until` est à plus d'un jour ; sinon le canal est republié. Un
-staging altéré est en plus audité (`publish.staging.invalid`).
+bloquer les autres cibles. Une génération relue en staging n'est renvoyée que si
+ses fichiers ont l'empreinte enregistrée à sa construction, si ses signatures se vérifient et si son
+`Valid-Until` est à plus d'un jour ; sinon le canal est republié. Un staging altéré est en plus audité
+(`publish.staging.invalid`).
 
 ## 4. CLI `lockmaster`
 
