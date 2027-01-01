@@ -183,3 +183,42 @@ describe('retrait pendant un renouvellement différé', () => {
     expect(runAfter()).toEqual([now + 60_000]);
   });
 });
+
+describe('renouvellement après un retrait', () => {
+  /** Générations envoyées à la cible depuis l'appel, dans l'ordre. */
+  function recordSentGenerations(): string[] {
+    const sent: string[] = [];
+    const putGeneration = target.putGeneration.bind(target);
+    target.putGeneration = async (directory, files) => {
+      sent.push(directory);
+      await putGeneration(directory, files);
+    };
+    return sent;
+  }
+  const generation = (number: number) => `apt/${fx.repoName}/_gen/stable/${String(number).padStart(6, '0')}`;
+
+  it.each([
+    ['à jour', null],
+    ['en panne pendant le retrait', 'prepare' as const],
+  ])('ne renvoie aucune génération purgée et publie sans le paquet, cible %s', async (_case, failure) => {
+    await fx.addPackage('acme-sain', '1.0-1');
+    await publish();
+    const retired = await fx.addPackage('acme-outil', '1.0-1');
+    await publish();
+    const sent = recordSentGenerations();
+
+    retire(retired);
+    target.failNext = failure;
+    await runJobs();
+    offset = 4 * DAY_MS;
+    await check();
+    await runJobs();
+
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent).not.toContain(generation(1));
+    expect(sent).not.toContain(generation(2));
+    expect(await servedPackages()).toContain('acme-sain');
+    expect(await servedPackages()).not.toContain('acme-outil');
+    expect(await check()).toBe(0);
+  });
+});
