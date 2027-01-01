@@ -126,6 +126,24 @@ describe('génération relue en staging (G3)', () => {
     ]);
   });
 
+  it('renvoie une génération fraîche avec la plus courte validité acceptée, sans nouvelle publication', async () => {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    broken.failNext = 'prepare';
+    const shortest = { validUntilDays: 1 };
+    await publishChannel(fx.deps([broken], shortest), fx.repoName, 'stable');
+    const resync = job(RESYNC_JOB_KIND, { target: 'panne', repo: fx.repoName, channel: 'stable' });
+    await resyncJobHandler(fx.deps([broken], shortest), ids)(resync, new AbortController().signal);
+    expect(broken.public.has(inRelease(1))).toBe(true);
+    expect(listJobs(fx.db, 'publish')).toEqual([]);
+
+    const inHours = (hours: number) => ({ now: () => new Date(Date.now() + hours * 3_600_000) });
+    const resyncAt = (hours: number) =>
+      resyncTarget(fx.deps([broken], { ...shortest, clock: inHours(hours) }), 'panne', fx.repoName, 'stable');
+    expect(await resyncAt(13)).toMatchObject({ status: 'active', number: 1 });
+    await expect(resyncAt(19)).rejects.toMatchObject({ code: 'PUBLISH_GENERATION_STALE' });
+  });
+
   it('ne renvoie pas une génération dont le staging a été altéré', async () => {
     await fx.addPackage('acme-outil', '1.0-1');
     const broken = new MemoryTarget('panne');

@@ -6,7 +6,11 @@ import type { ValidityWindow } from './validity.types.js';
 /** Part écoulée à partir de laquelle la génération est renouvelée (docs/03 §2.4). */
 export const RENEWAL_RATIO = 0.5;
 
-/** Part écoulée à partir de laquelle une génération encore servie est signalée : le renouvellement a échoué. */
+/**
+ * Part écoulée à partir de laquelle une génération n'est plus renvoyée (elle est reconstruite), et est signalée
+ * si elle est encore servie. Plus grande que RENEWAL_RATIO : une génération pas encore à renouveler est toujours
+ * renvoyable.
+ */
 export const LATE_RATIO = 0.75;
 
 export function hasElapsed(window: ValidityWindow, ratio: number, now: number): boolean {
