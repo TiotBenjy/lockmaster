@@ -4,7 +4,7 @@ L'application et le service de signature tournent sous **deux comptes Linux dist
 son Podman rootless. Ils ne partagent qu'un dossier hôte contenant le socket de signature.
 
 ```
-compte lockmaster          : lockmaster.container, clamav.container, clamav-update.container, repo.container, lockmaster.network, *.volume
+compte lockmaster          : lockmaster.container, clamav.container, clamav-update.container, repo.container, lockmaster.network, clamav-update.network, *.volume
 compte lockmaster-signer   : lockmaster-signer.container, lockmaster-signer-keys.volume
 partagé               : /run/lockmaster-sign/sign.sock (groupe hôte lockmaster-sign)
 ```
@@ -74,7 +74,13 @@ sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --use
 | Réseau | oui (admin, amont, cibles) | **aucun** (`Network=none`) |
 | Clés de signature privées | **non** | oui (volume + secret propres) |
 | Socket `/run/lockmaster-sign/sign.sock` | se connecte (groupe `lockmaster-sign`) | l'écoute |
-| Évasion de son conteneur | donne le compte hôte `lockmaster`, qui ne peut pas lire les fichiers ni le stockage Podman de `lockmaster-signer` | - |
+| Évasion de son conteneur | donne le compte hôte `lockmaster` (application seulement : clamd, freshclam et nginx tournent sous des subuid), qui ne peut pas lire les fichiers ni le stockage Podman de `lockmaster-signer` | - |
+
+Certificat du serveur de dépôt : `%h/nginx/tls/repo.key` est lu par nginx, qui n'est pas le compte hôte (subuid).
+Le mettre en **0640 au groupe `lockmaster`** (nginx le lit par le groupe projeté) :
+`chgrp lockmaster ~lockmaster/nginx/tls/repo.key && chmod 0640 ~lockmaster/nginx/tls/repo.key`, ou
+`sudo -u lockmaster podman unshare chown 102 ~lockmaster/nginx/tls/repo.key` (UID 101 du conteneur). Jamais `chmod 0644` :
+la clé serait lisible par tous les comptes de l'hôte.
 
 Le port 443 n'est pas accessible à un compte non privilégié : `repo.container` publie 8443/8081
 (8080 est pris par l'application sur 127.0.0.1) ;

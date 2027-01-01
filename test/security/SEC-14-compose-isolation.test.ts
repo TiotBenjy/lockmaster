@@ -15,7 +15,7 @@ const code = (path: string) =>
     .join('\n');
 const compose = read('deploy/compose.yaml');
 const quadlet = (file: string) => code(`deploy/quadlet/lockmaster/${file}`);
-const SERVICES = ['signer', 'lockmaster', 'clamav', 'repo'];
+const SERVICES = ['signer', 'lockmaster', 'clamav', 'clamav-update', 'repo'];
 
 function block(name: string): string {
   const found = new RegExp(`^ {2}${name}:.*\\n((?: {4}.*\\n|\\s*\\n)+)`, 'm').exec(compose)?.[1];
@@ -60,6 +60,23 @@ describe('SEC-14 compose : séparation du signataire (ADR-0009)', () => {
       './nginx/lockmaster-repo.container.conf:/etc/nginx/conf.d/default.conf:ro,z',
       './tls:/etc/nginx/tls:ro,z',
     ]);
+  });
+});
+
+describe('SEC-14 compose : freshclam (clamav-update)', () => {
+  it("ne monte que la base de signatures et sa configuration : ni socket ni secret de l'application", () => {
+    expect(mounts('clamav-update')).toEqual([
+      'clamav-db:/var/lib/clamav',
+      './clamav/freshclam.conf:/etc/clamav/freshclam.conf:ro,z',
+    ]);
+  });
+
+  it("aucun réseau commun avec l'application, clamd, le signataire ni le serveur de dépôt", () => {
+    const own = networks('clamav-update');
+    expect(own).toEqual(['clamav-update']);
+    for (const other of ['lockmaster', 'clamav', 'signer', 'repo']) {
+      expect(networks(other).filter((network) => own.includes(network))).toEqual([]);
+    }
   });
 });
 
@@ -135,6 +152,27 @@ describe('SEC-14 : clamd joignable seulement par son socket', () => {
     const clamav = quadlet('clamav.container');
     expect(clamav).not.toMatch(/^PublishPort=/m);
     expect([...clamav.matchAll(/^Network=(\S+)$/gm)].map(([, network]) => network)).toEqual(['lockmaster.network']);
+  });
+});
+
+describe('SEC-14 quadlet clamav-update (freshclam)', () => {
+  const update = quadlet('clamav-update.container');
+  const networksOfUnit = (file: string) =>
+    [...quadlet(file).matchAll(/^Network=(\S+)$/gm)].map(([, network]) => network);
+
+  it('ne monte que la base de signatures et sa configuration', () => {
+    expect([...update.matchAll(/^Volume=(\S+)$/gm)].map(([, volume]) => volume)).toEqual([
+      'clamav-db.volume:/var/lib/clamav',
+      '%h/.config/containers/systemd/freshclam.conf:/etc/clamav/freshclam.conf:ro,z',
+    ]);
+  });
+
+  it("aucun réseau commun avec l'application, clamd ni le serveur de dépôt", () => {
+    const own = networksOfUnit('clamav-update.container');
+    expect(own).toEqual(['clamav-update.network']);
+    for (const other of ['lockmaster.container', 'clamav.container', 'repo.container']) {
+      expect(networksOfUnit(other).filter((network) => own.includes(network))).toEqual([]);
+    }
   });
 });
 

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eicar } from '#test/helpers/malware-samples.js';
@@ -19,6 +19,7 @@ const suffix = randomBytes(4).toString('hex');
 const work = mkdtempSync(join(tmpdir(), 'lockmaster-clamav-hardened-'));
 const isPodman = engine === 'podman';
 const APP_GROUP_OF_SOCKET = '10103';
+const CLAMD_UID = '10003';
 
 const HARDENING = ['--read-only', '--tmpfs', '/tmp', '--cap-drop=ALL', '--security-opt', 'no-new-privileges:true'];
 const volumes: string[] = [];
@@ -105,44 +106,83 @@ afterAll(async () => {
   rmSync(work, { recursive: true, force: true });
 }, 120_000);
 
+/** Met à jour la base du volume avec freshclam durci (options de clamav-update) : rend la sortie de freshclam. */
+async function updateDatabase(db: string): Promise<string> {
+  copyFileSync(join(ROOT, 'deploy/clamav/freshclam.conf'), join(work, 'freshclam.conf'));
+  return engineRun([
+    'run',
+    '--rm',
+    ...HARDENING,
+    '--user',
+    '100:101',
+    '-v',
+    `${db}:/var/lib/clamav`,
+    '-v',
+    `${join(work, 'freshclam.conf')}:/etc/clamav/freshclam.conf:ro,z`,
+    '--entrypoint',
+    '/usr/bin/freshclam',
+    CLAMAV,
+    '--foreground',
+    '--stdout',
+  ]);
+}
+
+const listDatabase = (db: string) =>
+  engineRun(['run', '--rm', '-v', `${db}:/db`, '--entrypoint', 'ls', CLAMAV, '-1', '/db']);
+
 describe('freshclam durci (service clamav-update)', () => {
   it('met à jour la base dans le volume avec un système en lecture seule, sans capacité, sous le compte clamav', async () => {
     const db = await createVolume('db-update');
-    copyFileSync(join(ROOT, 'deploy/clamav/freshclam.conf'), join(work, 'freshclam.conf'));
-    const output = await engineRun([
-      'run',
-      '--rm',
-      ...HARDENING,
-      '--user',
-      '100:101',
-      '-v',
-      `${db}:/var/lib/clamav`,
-      '-v',
-      `${join(work, 'freshclam.conf')}:/etc/clamav/freshclam.conf:ro,z`,
-      '--entrypoint',
-      '/usr/bin/freshclam',
-      CLAMAV,
-      '--foreground',
-      '--stdout',
-    ]);
+    const output = await updateDatabase(db);
     expect(output).toMatch(/daily\.c[lv]d (updated|database available)|daily\.c[lv]d database is up-to-date/);
-    const listing = await engineRun(['run', '--rm', '-v', `${db}:/db`, '--entrypoint', 'ls', CLAMAV, '-1', '/db']);
+    const listing = await listDatabase(db);
     expect(listing).toContain('freshclam.dat');
     expect(listing).toMatch(/^main\.c[lv]d$/m);
   }, 600_000);
 });
 
-describe('clamd durci, compose : compte 100:10103, socket du groupe 10103', () => {
+describe('clamd durci, compose : compte 10003:10103, socket du groupe 10103', () => {
   const APPLICATION = ['--user', '10001:10101', '--group-add', APP_GROUP_OF_SOCKET];
   let sock: string;
   let clamd: string;
+  let updatedListing = '';
+  let database = '';
 
   beforeAll(async () => {
+    // Base mise à jour par freshclam (fichiers .cld des mises à jour différentielles) : OfficialDatabaseOnly
+    // de clamd.conf doit la charger.
     const db = await createVolume('db');
-    sock = await createVolume('sock', ['type=tmpfs', 'device=tmpfs', `o=uid=100,gid=${APP_GROUP_OF_SOCKET},mode=0750`]);
-    clamd = await startClamd(['--user', `100:${APP_GROUP_OF_SOCKET}`, '--pids-limit', '512'], db, sock);
+    await updateDatabase(db);
+    database = db;
+    updatedListing = await listDatabase(db);
+    sock = await createVolume('sock', [
+      'type=tmpfs',
+      'device=tmpfs',
+      `o=uid=${CLAMD_UID},gid=${APP_GROUP_OF_SOCKET},mode=0750`,
+    ]);
+    clamd = await startClamd(['--user', `${CLAMD_UID}:${APP_GROUP_OF_SOCKET}`, '--pids-limit', '512'], db, sock);
     await waitUntilAnswering(sock, APPLICATION, clamd);
   }, 300_000);
+
+  it('charge la base mise à jour par freshclam (.cld) malgré OfficialDatabaseOnly', async () => {
+    expect(updatedListing).toMatch(/^daily\.cld$/m);
+    const info = await engineRun([
+      'run',
+      '--rm',
+      '-v',
+      `${database}:/db:ro`,
+      '--entrypoint',
+      'sigtool',
+      CLAMAV,
+      '--info=/db/daily.cld',
+    ]);
+    const fileVersion = /Version: (\d+)/.exec(info)?.[1];
+    const daemonVersion = /^ClamAV [^/]+\/(\d+)\//m.exec(
+      await clamdscan(sock, APPLICATION, 'clamdscan --version -c /client.conf'),
+    )?.[1];
+    expect(fileVersion).toBeDefined();
+    expect(daemonVersion).toBe(fileVersion);
+  });
 
   it("l'application (groupe ajouté) obtient FOUND sur EICAR par le socket", async () => {
     expect(await clamdscan(sock, APPLICATION, SCAN_STDIN, eicar())).toMatch(/FOUND[\s\S]*exit=1/);
@@ -152,7 +192,7 @@ describe('clamd durci, compose : compte 100:10103, socket du groupe 10103', () =
   });
 
   it('le socket est en 660 au compte clamav et au groupe 10103 ; un compte hors groupe est refusé', async () => {
-    expect(await clamdscan(sock, APPLICATION, LIST_SOCKET)).toMatch(/^srw-rw----\s+1\s+100\s+10103\s.*clamd\.sock$/m);
+    expect(await clamdscan(sock, APPLICATION, LIST_SOCKET)).toMatch(/^srw-rw----\s+1\s+10003\s+10103\s.*clamd\.sock$/m);
     const outsider = ['--user', '10001:10101'];
     expect(await clamdscan(sock, outsider, PING)).toBe('down\n');
     expect(await clamdscan(sock, ['--user', '10002:10100'], PING)).toBe('down\n');
@@ -164,29 +204,54 @@ describe('clamd durci, compose : compte 100:10103, socket du groupe 10103', () =
     const write = await engineRun(['exec', clamd, 'sh', '-c', 'touch /etc/x 2>&1; touch /var/lib/clamav/x 2>&1; true']);
     expect(write).toMatch(/Read-only file system[\s\S]*Read-only file system/);
     const user = await engineRun(['exec', clamd, 'id', '-u']);
-    expect(user.trim()).toBe('100');
+    expect(user.trim()).toBe(CLAMD_UID);
   });
 });
 
-describe.skipIf(!isPodman)("clamd durci, quadlet : même UserNS que l'application (keep-id)", () => {
-  const KEEP_ID = ['--userns', 'keep-id:uid=10001,gid=10101'];
+// Identifiants du quadlet repo et du quadlet clamav : UID de subuid, seul le groupe hôte du compte est projeté.
+const SUBUID_MAP = [
+  '--uidmap',
+  '0:1:65536',
+  '--gidmap',
+  '0:1:10101',
+  '--gidmap',
+  '10101:0:1',
+  '--gidmap',
+  '10102:10102:55434',
+];
+
+describe.skipIf(!isPodman)("clamd durci, quadlet : subuid et groupe hôte de l'application seulement", () => {
+  const APPLICATION = ['--userns', 'keep-id:uid=10001,gid=10101'];
   let sock: string;
+  let clamd: string;
 
   beforeAll(async () => {
     const db = await createVolume('db-quadlet');
-    sock = await createVolume('sock-quadlet', ['type=tmpfs', 'device=tmpfs', 'o=mode=0750']);
-    const clamd = await startClamd(KEEP_ID, db, sock);
-    await waitUntilAnswering(sock, KEEP_ID, clamd);
+    sock = await createVolume('sock-quadlet', ['type=tmpfs', 'device=tmpfs', 'o=uid=101,gid=0,mode=0750']);
+    clamd = await startClamd(['--user', '100:10101', ...SUBUID_MAP], db, sock);
+    await waitUntilAnswering(sock, APPLICATION, clamd);
   }, 300_000);
 
-  it("l'application (même UserNS) obtient FOUND ; le socket appartient à son compte en 660", async () => {
-    expect(await clamdscan(sock, KEEP_ID, SCAN_STDIN, eicar())).toMatch(/FOUND[\s\S]*exit=1/);
-    expect(await clamdscan(sock, KEEP_ID, LIST_SOCKET)).toMatch(/^srw-rw----\s+1\s+10001\s+10101\s.*clamd\.sock$/m);
+  it("l'application (keep-id, groupe hôte 10101) obtient FOUND ; le socket est en 660 au groupe 10101", async () => {
+    expect(await clamdscan(sock, APPLICATION, SCAN_STDIN, eicar())).toMatch(/FOUND[\s\S]*exit=1/);
+    expect(await clamdscan(sock, APPLICATION, LIST_SOCKET)).toMatch(/^srw-rw----\s+1\s+\d+\s+10101\s.*clamd\.sock$/m);
   });
 
-  it("un conteneur d'un autre UserNS (nginx, freshclam) ne peut pas s'y connecter", async () => {
+  it('clamd ne tourne pas sous le compte hôte qui lance les quadlets', async () => {
+    const hostUid = String(process.getuid?.());
+    const top = (await engineRun(['top', clamd, 'huser']))
+      .split('\n')
+      .slice(1)
+      .map((line) => line.trim());
+    expect(top.filter((line) => line !== '')).not.toHaveLength(0);
+    expect(top).not.toContain(hostUid);
+    expect(top).not.toContain(userInfo().username);
+    expect(top).not.toContain('root');
+  });
+
+  it("un conteneur d'un autre espace de noms (freshclam, nginx) ne peut pas s'y connecter", async () => {
     expect(await clamdscan(sock, ['--user', '100:101'], PING)).toBe('down\n');
-    expect(await clamdscan(sock, ['--user', '101:101'], PING)).toBe('down\n');
+    expect(await clamdscan(sock, ['--user', '150:150'], PING)).toBe('down\n');
   });
 });
 
@@ -211,18 +276,7 @@ describe.skipIf(!isPodman)('quadlet repo : nginx en subuid, seul le groupe du co
       '--entrypoint',
       'sh',
     ];
-    const mapped = [
-      '--uidmap',
-      '0:1:65536',
-      '--gidmap',
-      '0:1:10101',
-      '--gidmap',
-      '10101:0:1',
-      '--gidmap',
-      '10102:10102:55434',
-      '--group-add',
-      '10101',
-    ];
+    const mapped = [...SUBUID_MAP, '--group-add', '10101'];
     const read = 'id -u; cat /data/fichier';
     expect(await engineRun([...reader, ...mapped, NGINX, '-c', read])).toBe('101\npublie\n');
     const withoutGroup = await engineRun([...reader, NGINX, '-c', `${read} 2>&1; true`]);

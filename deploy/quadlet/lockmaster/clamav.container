@@ -11,9 +11,16 @@ Image=docker.io/clamav/clamav@sha256:3bba6dd5ac6663d55b80f86a3126e146612d93b593c
 # sortie réseau. clamd démarre directement, sans aucune capacité.
 Entrypoint=/usr/sbin/clamd
 Exec=--foreground
-# Même UserNS que l'application : clamd tourne sous le compte hôte lockmaster, propriétaire du socket
-# (mode 660, dossier 0750). Aucun autre compte, ni dans un autre conteneur, ne peut s'y connecter.
-UserNS=keep-id:uid=10001,gid=10101
+# clamd lit le contenu le plus hostile : il tourne sous un subuid (pas le compte hôte lockmaster), comme nginx. Seul
+# le groupe hôte de lockmaster lui est projeté, sous le numéro 10101 (GIDMap), et c'est son groupe principal :
+# le socket (mode 660, dossier 0750) appartient à ce groupe, que l'application a aussi. Autres plages 0:1:10101
+# et 10102:10102:55434 : exigent 65536 subuid et subgid pour le compte (README).
+User=100
+Group=10101
+UIDMap=0:1:65536
+GIDMap=0:1:10101
+GIDMap=10101:0:1
+GIDMap=10102:10102:55434
 Network=lockmaster.network
 # Base en lecture seule : clamav-update est le seul à l'écrire ; clamd la recharge seul (SelfCheck, 600 s).
 Volume=clamav-db.volume:/var/lib/clamav:ro

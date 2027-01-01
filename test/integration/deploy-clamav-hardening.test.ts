@@ -43,7 +43,7 @@ describe.each([['clamav'], ['clamav-update']])('compose : service %s durci', (na
 
   it("ne passe pas par le script d'init de l'image, qui exige root (chown, install)", () => {
     expect(block).toMatch(/^ {4}entrypoint: \["\/usr\/(s)?bin\/(clamd|freshclam)"\]$/m);
-    expect(block).toMatch(/^ {4}user: "100:\d+"$/m);
+    expect(block).toMatch(/^ {4}user: "\d+:\d+"$/m);
   });
 });
 
@@ -58,9 +58,9 @@ describe('compose : clamd', () => {
   });
 
   it("socket du groupe 10103, que l'application rejoint par group_add", () => {
-    expect(block).toMatch(/^ {4}user: "100:10103"$/m);
+    expect(block).toMatch(/^ {4}user: "10003:10103"$/m);
     expect(compose).toMatch(/^ {4}group_add: \["10100", "10103"\]$/m);
-    expect(compose).toMatch(/^ {4}driver_opts: \{ type: tmpfs, device: tmpfs, o: "uid=100,gid=10103,mode=0750" \}$/m);
+    expect(compose).toMatch(/^ {4}driver_opts: \{ type: tmpfs, device: tmpfs, o: "uid=10003,gid=10103,mode=0750" \}$/m);
   });
 
   it('démarre après freshclam, qui initialise le volume de la base', () => {
@@ -71,12 +71,43 @@ describe('compose : clamd', () => {
 describe('compose : freshclam', () => {
   const block = serviceBlock('clamav-update');
 
-  it("seul à écrire la base ; réseau de sortie, sans socket ni accès à l'application", () => {
-    expect(block).toMatch(/^ {4}networks: \[egress\]$/m);
+  it("seul à écrire la base ; son propre réseau de sortie, sans socket ni accès à l'application", () => {
+    expect(block).toMatch(/^ {4}networks: \[clamav-update\]$/m);
+    expect(block).toMatch(/^ {4}user: "100:101"$/m);
+    expect(block).toMatch(/^ {4}pids_limit: \d+$/m);
     expect(block).toContain('- clamav-db:/var/lib/clamav');
     expect(block).not.toContain('clamav-db:/var/lib/clamav:ro');
     expect(block).not.toContain('clamav-sock');
     expect(block).toContain('./clamav/freshclam.conf:/etc/clamav/freshclam.conf:ro,z');
+  });
+});
+
+describe('réseaux : freshclam ne partage aucun réseau avec lockmaster, clamd ni repo', () => {
+  const networksOf = (name: string) =>
+    (/^ {4}networks: \[([^\]]*)\]/m.exec(serviceBlock(name))?.[1] ?? '').split(',').map((item) => item.trim());
+
+  it('compose : clamav-update seul sur son réseau', () => {
+    const own = networksOf('clamav-update');
+    expect(own).toEqual(['clamav-update']);
+    for (const other of ['lockmaster', 'clamav', 'repo', 'signer']) {
+      expect(networksOf(other).filter((network) => own.includes(network))).toEqual([]);
+    }
+    expect(compose).toMatch(/^ {2}clamav-update: \{\}/m);
+  });
+
+  it('quadlets : clamav-update seul sur son réseau, distinct de ceux des autres conteneurs', () => {
+    const networksOfUnit = (unit: string) =>
+      [
+        ...codeLines(quadlet(unit))
+          .join('\n')
+          .matchAll(/^Network=(\S+)$/gm),
+      ].map(([, network]) => network);
+    const own = networksOfUnit('clamav-update.container');
+    expect(own).toEqual(['clamav-update.network']);
+    for (const other of ['lockmaster.container', 'clamav.container', 'repo.container']) {
+      expect(networksOfUnit(other).filter((network) => own.includes(network))).toEqual([]);
+    }
+    expect(quadlet('clamav-update.network')).not.toMatch(/^Internal=/m);
   });
 });
 
@@ -87,6 +118,10 @@ describe('configuration de clamd : socket du groupe seulement, rien à écrire h
     expect(conf).toMatch(/^LocalSocketMode 660$/m);
     expect(conf).not.toMatch(/^LogFile /m);
     expect(conf).not.toMatch(/^User /m);
+  });
+
+  it('ne charge que la base officielle : un freshclam compromis ne peut pas ajouter de signature non signée', () => {
+    expect(conf).toMatch(/^OfficialDatabaseOnly yes$/m);
   });
 });
 
@@ -107,17 +142,22 @@ describe('quadlets : clamav et clamav-update', () => {
     expect(unit).toMatch(/^Entrypoint=\/usr\/(s)?bin\/(clamd|freshclam)$/m);
   });
 
-  it("clamd tourne sous le compte hôte de l'application (même UserNS) : socket en 660, inaccessible aux autres", () => {
-    expect(clamd).toMatch(/^UserNS=keep-id:uid=10001,gid=10101$/m);
+  it("clamd tourne sous un subuid, avec le seul groupe hôte de l'application (10101) : socket en 660", () => {
+    expect(clamd).not.toMatch(/^UserNS=/m);
+    expect(clamd).toMatch(/^User=100$/m);
+    expect(clamd).toMatch(/^Group=10101$/m);
+    expect(clamd).toMatch(/^UIDMap=0:1:65536$/m);
+    expect(clamd).toMatch(/^GIDMap=10101:0:1$/m);
+    expect(clamd).not.toMatch(/^UIDMap=\d+:0:/m);
     expect(clamd).toContain('Volume=clamav-db.volume:/var/lib/clamav:ro');
     expect(clamd).toMatch(/^Network=lockmaster\.network$/m);
     expect(clamd).toMatch(/^Requires=clamav-update\.service$/m);
-    expect(quadlet('clamav-sock.volume')).toMatch(/^Options=mode=0750$/m);
+    expect(quadlet('clamav-sock.volume')).toMatch(/^Options=uid=101,gid=0,mode=0750$/m);
   });
 
   it("freshclam écrit la base sous le compte clamav de l'image, sans socket, avec la sortie", () => {
     expect(update).toMatch(/^User=100$/m);
-    expect(update).toMatch(/^Network=lockmaster-egress\.network$/m);
+    expect(update).toMatch(/^PidsLimit=\d+$/m);
     expect(update).toContain('Volume=clamav-db.volume:/var/lib/clamav');
     expect(update).not.toContain('clamav-sock');
     expect(update).not.toContain('clamav-db.volume:/var/lib/clamav:ro');

@@ -7,7 +7,8 @@ Exec=--daemon --foreground --stdout --checks=12
 # Compte clamav de l'image (UserNS par défaut), propriétaire des fichiers de la base ; clamd les lit (0644).
 User=100
 Group=101
-Network=lockmaster-egress.network
+# Réseau à lui : aucune route vers l'application, clamd ni le serveur de dépôt.
+Network=clamav-update.network
 Volume=clamav-db.volume:/var/lib/clamav
 # Copier deploy/clamav/freshclam.conf dans le dossier des quadlets du compte lockmaster.
 Volume=%h/.config/containers/systemd/freshclam.conf:/etc/clamav/freshclam.conf:ro,z
@@ -15,6 +16,7 @@ ReadOnly=true
 Tmpfs=/tmp
 DropCapability=ALL
 NoNewPrivileges=true
+PidsLimit=128
 
 [Service]
 Restart=on-failure
