@@ -1,7 +1,9 @@
 import { join } from 'node:path';
 import type { Deps } from '#app';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { ClamavHealth } from '#scan/clamav-health.js';
 import { createClamdScanner } from '#scan/clamd.js';
+import { GatedMalwareScanner } from '#scan/gated-scanner.js';
 import { createGrypeScanner } from '#scan/grype.js';
 import { currentDatabaseDir } from '#scan/grype-database.js';
 import { SerialVulnScanner } from '#scan/serial-vuln-scanner.js';
@@ -40,6 +42,7 @@ export function createServeScanners(deps: Deps, options: ServeServiceOptions): S
     malware,
     {
       maxStreamBytes: clamav.max_stream_bytes,
+      maxFiles: DEFAULT_LIMITS.maxInstalledFiles,
       maxSignatureAgeMs: clamav.max_signature_age,
       checkIntervalMs: clamav.canary_interval,
     },
@@ -47,7 +50,8 @@ export function createServeScanners(deps: Deps, options: ServeServiceOptions): S
     logger,
   );
   return {
-    malware,
+    // La sonde parle à clamd directement ; le pipeline passe par la borne de la taille éprouvée.
+    malware: new GatedMalwareScanner(malware, health),
     vulns: new SerialVulnScanner(vulns),
     clamavReady: () => health.limitsVerified(),
     start: () => health.start(),

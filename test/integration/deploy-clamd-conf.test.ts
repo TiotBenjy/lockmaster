@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { configSchema } from '#config/schema.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 
 // docs/04 §2.3 : au-delà de ses limites, clamd répond « OK » sans tout analyser, sauf avec AlertExceedsMax.
 // La configuration livrée garde des limites au moins égales à scanners.clamav.max_stream_bytes par défaut,
@@ -30,6 +31,12 @@ describe('configuration de clamd livrée (deploy/clamav/clamd.conf)', () => {
 
   it.each(['StreamMaxLength', 'MaxScanSize', 'MaxFileSize'])('%s au moins égal à max_stream_bytes', (name) => {
     expect(sizeInBytes(directive(conf, name))).toBeGreaterThanOrEqual(maxStreamBytes);
+  });
+
+  it('analyse plus de fichiers qu un paquet admis n en contient, et laisse trancher le délai du client', () => {
+    expect(Number(directive(conf, 'MaxFiles'))).toBeGreaterThan(DEFAULT_LIMITS.maxInstalledFiles);
+    expect(Number(directive(conf, 'MaxRecursion'))).toBeGreaterThanOrEqual(17);
+    expect(Number(directive(conf, 'MaxScanTime'))).toBeGreaterThanOrEqual(3_600_000);
   });
 
   it('alerte au-delà des limites, socket Unix seul, sans TCP', () => {

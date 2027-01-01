@@ -6,6 +6,7 @@ import { ingestPackage } from '#pipeline/ingest.js';
 import { runPipeline } from '#pipeline/run.js';
 import { createClamdScanner } from '#scan/clamd.js';
 import { probeClamdLimits } from '#scan/clamd-probe.js';
+import { GatedMalwareScanner } from '#scan/gated-scanner.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { ingestDeps, uploader } from '#test/helpers/ingest.js';
 import { TEST_MARKER } from '#test/helpers/malware-samples.js';
@@ -51,8 +52,10 @@ async function pipelineOn(bytes: Uint8Array): Promise<{ id: string; outcome: unk
     uploader: UPLOADER,
   });
   const malware = createClamdScanner({ address: clamd.unixAddress, timeoutMs: 30_000, maxStreamBytes: 2 * MIB });
-  const limits = await probeClamdLimits(malware, 2 * MIB);
-  const deps = pipelineDeps(fx, { malware, clamavReady: () => limits.status === 'verified' });
+  const limits = await probeClamdLimits(malware, { maxStreamBytes: 2 * MIB, maxFiles: 1000 });
+  const verified = limits.status === 'verified' ? limits.probedBytes : 0;
+  const gated = new GatedMalwareScanner(malware, { verifiedStreamBytes: () => verified, invalidate: () => {} });
+  const deps = pipelineDeps(fx, { malware: gated, clamavReady: () => verified > 0 });
   return { id: packageId, outcome: await runPipeline(deps, packageId) };
 }
 

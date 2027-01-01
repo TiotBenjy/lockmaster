@@ -35,7 +35,14 @@ StreamMaxLength ${limits.streamMaxLength}
 MaxScanSize ${limits.maxScanSize}
 MaxFileSize ${limits.maxFileSize}
 AlertExceedsMax ${limits.alertExceedsMax ? 'yes' : 'no'}
-`;
+${optionalLimits(limits)}`;
+}
+
+function optionalLimits(limits: ClamdLimits): string {
+  const lines: string[] = [];
+  if (limits.maxRecursion !== undefined) lines.push(`MaxRecursion ${limits.maxRecursion}`);
+  if (limits.maxFiles !== undefined) lines.push(`MaxFiles ${limits.maxFiles}`);
+  return lines.map((line) => `${line}\n`).join('');
 }
 
 async function publishedPort(container: string): Promise<number> {

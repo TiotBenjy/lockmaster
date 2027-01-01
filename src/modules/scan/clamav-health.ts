@@ -1,24 +1,34 @@
+import { LockmasterError } from '#domain/errors.js';
 import type { Clock } from '#domain/ports.js';
 import type { Logger } from '#log';
 import { probeClamdLimits } from './clamd-probe.js';
-import type { ClamavHealthOptions, ClamavHealthState, ClamdLimitsResult } from './clamd-probe.types.js';
+import type {
+  ClamavHealthOptions,
+  ClamavHealthState,
+  ClamdLimitsGate,
+  ClamdLimitsResult,
+} from './clamd-probe.types.js';
 import type { MalwareScanner } from './types.js';
 
 // Surveillance de clamav pour `serve` (docs/04 §2.3) : la sonde des limites passe au démarrage, puis une
-// fois par jour ; tant qu'elle n'a pas réussi, /readyz est en échec et aucun paquet ne passe l'antivirus
-// (fail closed), et elle est retentée à chaque intervalle. L'âge des signatures (zVERSION) est relu à chaque
-// intervalle : au-delà de max_signature_age, état dégradé journalisé (`clamav.signatures_stale`).
+// fois par jour, et à chaque changement de version de clamd ou de sa base (zVERSION) ; tant qu'elle n'a pas
+// réussi, /readyz est en échec et aucun paquet ne passe l'antivirus (fail closed), et elle est retentée.
+// clamd injoignable (redémarré, peut-être avec une autre configuration) : la preuve tombe jusqu'à la sonde
+// suivante. L'âge des signatures est relu à chaque intervalle : au-delà de max_signature_age, état dégradé
+// journalisé (`clamav.signatures_stale`).
 
 const DAY_MS = 24 * 3600 * 1000;
 const RETRY_MS = 30 * 1000;
+const UNVERIFIED: ClamdLimitsResult = { status: 'unverified', probedBytes: 0 };
 
-export class ClamavHealth {
+export class ClamavHealth implements ClamdLimitsGate {
   readonly #scanner: MalwareScanner;
   readonly #options: ClamavHealthOptions;
   readonly #clock: Clock;
   readonly #logger: Logger;
-  #limits: ClamdLimitsResult = { status: 'unverified', probedBytes: 0 };
+  #limits: ClamdLimitsResult = UNVERIFIED;
   #limitsCheckedAt = 0;
+  #version: string | undefined;
   #signaturesStale = true;
   #timer: NodeJS.Timeout | undefined;
   #running: Promise<void> | undefined;
@@ -36,11 +46,24 @@ export class ClamavHealth {
     return this.#limits.status === 'verified';
   }
 
+  verifiedStreamBytes(): number {
+    if (!this.limitsVerified()) return 0;
+    return this.#limits.probedBytes;
+  }
+
+  invalidate(): void {
+    if (this.#limits.status === 'verified') {
+      this.#logger.warn({ event: 'clamav.limits_invalidated' }, 'clamd unreachable: limits to be probed again');
+    }
+    this.#limits = UNVERIFIED;
+    this.#scheduleRetry();
+  }
+
   state(): ClamavHealthState {
     return { limits: this.#limits.status, signaturesStale: this.#signaturesStale };
   }
 
-  /** Un passage : version des signatures, puis sonde si elle n'a pas réussi ou date de plus d'un jour. */
+  /** Un passage : version des signatures, puis sonde si elle n'a pas réussi, date d'un jour, ou clamd a changé. */
   check(): Promise<void> {
     if (this.#stopping.signal.aborted) return Promise.resolve();
     this.#running ??= this.#checkOnce().finally(() => {
@@ -62,20 +85,21 @@ export class ClamavHealth {
   }
 
   async #checkOnce(): Promise<void> {
-    await this.#checkSignatures();
+    const versionChanged = await this.#checkSignatures();
     const now = this.#clock.now().getTime();
-    const isProbeDue = this.#limits.status !== 'verified' || now - this.#limitsCheckedAt >= DAY_MS;
+    const isProbeDue = this.#limits.status !== 'verified' || versionChanged || now - this.#limitsCheckedAt >= DAY_MS;
     if (!isProbeDue) return;
-    const result = await probeClamdLimits(this.#scanner, this.#options.maxStreamBytes, this.#stopping.signal);
+    const result = await probeClamdLimits(this.#scanner, this.#options, this.#stopping.signal);
     if (this.#stopping.signal.aborted) return;
     this.#limits = result;
     this.#limitsCheckedAt = now;
-    const event = { event: 'clamav.limits', status: result.status, probedBytes: result.probedBytes, code: result.code };
-    if (result.status === 'verified') this.#logger.info(event, 'clamd limits verified');
+    const { status, probedBytes, probe, code } = result;
+    const event = { event: 'clamav.limits', status, probedBytes, probe, code };
+    if (status === 'verified') this.#logger.info(event, 'clamd limits verified');
     else this.#logger.error(event, 'clamd limits not verified: malware scans refused');
     // clamd injoignable (démarrage plus lent que l'application, redémarrage) : nouvel essai sans attendre
     // l'intervalle complet, l'application restant non prête jusque-là.
-    if (result.status === 'unverified') this.#scheduleRetry();
+    if (status === 'unverified') this.#scheduleRetry();
   }
 
   #scheduleRetry(): void {
@@ -83,16 +107,24 @@ export class ClamavHealth {
     retry.unref();
   }
 
-  async #checkSignatures(): Promise<void> {
+  /** Relit la version ; vrai si clamd ou sa base a changé depuis la relecture précédente. */
+  async #checkSignatures(): Promise<boolean> {
+    let changed = false;
     try {
       const version = await this.#scanner.signatureVersion(this.#stopping.signal);
+      const key = `${version.engine}/${version.databaseVersion}`;
+      changed = this.#version !== undefined && this.#version !== key;
+      this.#version = key;
       const age = this.#clock.now().getTime() - version.databaseDate.getTime();
       this.#signaturesStale = age > this.#options.maxSignatureAgeMs;
-    } catch {
+    } catch (error) {
       this.#signaturesStale = true;
+      const isUnavailable = error instanceof LockmasterError && error.code === 'CLAMAV_UNAVAILABLE';
+      if (isUnavailable) this.#limits = UNVERIFIED;
     }
     if (this.#signaturesStale) {
       this.#logger.warn({ event: 'clamav.signatures_stale' }, 'clamav signatures too old or unreadable');
     }
+    return changed;
   }
 }

@@ -6,6 +6,9 @@ export interface ClamdLimits {
   readonly maxScanSize: string;
   readonly maxFileSize: string;
   readonly alertExceedsMax: boolean;
+  /** MaxRecursion et MaxFiles ; absents, les valeurs par défaut de clamd (17 et 10 000). */
+  readonly maxRecursion?: number;
+  readonly maxFiles?: number;
 }
 
 export interface ClamdServer {
