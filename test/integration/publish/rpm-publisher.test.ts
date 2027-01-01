@@ -4,13 +4,13 @@ import { gzipSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { generateOpenPgpKey } from '#crypto/openpgp.js';
 import { publishablePackages } from '#db/repos/publication.js';
-import { rpmPublicationSource } from '#db/repos/rpm-publication.js';
 import { buildClientSetup } from '#domain/client-setup.js';
 import { readRepomd, repodataFileName, writeRepomd } from '#formats/rpm/repomd.js';
 import type { Repomd } from '#formats/rpm/repomd.types.js';
 import { createLogger } from '#log';
 import type { PublishSigner } from '#publish/publisher.types.js';
 import { RpmPublisher } from '#publish/rpm/rpm-publisher.js';
+import { rpmPublisherSources } from '#publish/rpm/sources.js';
 import { publishChannel } from '#publish/service.js';
 import type { PublishDeps } from '#publish/types.js';
 import { describeChannelPublisherContract } from '#test/contracts/channel-publisher.contract.js';
@@ -71,7 +71,7 @@ describe('disposition publiée', () => {
     originLabel: 'rocky-9',
   };
   const generation = { repo, channel: 'stable', number: 43 };
-  const publisher = new RpmPublisher({ packageSource: () => undefined });
+  const publisher = new RpmPublisher({ packageSource: () => undefined, isResignedByRepository: async () => false });
 
   it('bascule un lien repodata par architecture', () => {
     expect(publisher.generationDirectory('rocky-9', 'stable', 43)).toBe('rpm/rocky-9/_gen/stable/000043');
@@ -250,6 +250,15 @@ describe("publication d'un canal RPM", () => {
     expect(result.targets).toMatchObject([{ status: 'active' }]);
   });
 
+  it('refuse un paquet re-signé par un autre dépôt, que ses clients refuseraient', async () => {
+    const fx = await open();
+    await fx.addPackage(outil, { resignedBy: await open() });
+    await expect(publishChannel(depsOf(fx, new MemoryTarget('local')), fx.repoName, 'stable')).rejects.toMatchObject({
+      code: 'PUBLISH_PACKAGE_NOT_RESIGNED',
+      message: expect.stringContaining('acme-outil 1.0-1.el9'),
+    });
+  });
+
   it('refuse deux versions qui ne diffèrent que par leur epoch : elles auraient le même fichier', async () => {
     const fx = await open();
     await fx.addPackage(outil);
@@ -262,7 +271,7 @@ describe("publication d'un canal RPM", () => {
   it('journalise un index coûteux, et le publie', async () => {
     const fx = await open();
     await fx.addPackage(outil);
-    const sources = { packageSource: (id: string) => rpmPublicationSource(fx.base.db, id) };
+    const sources = rpmPublisherSources(fx.base);
     const publishers = new Map([['rpm' as const, new RpmPublisher({ ...sources, slowIndexBytes: 1000 })]]);
     const logs = new LogCapture();
     const logger = createLogger(testConfig().log, logs);

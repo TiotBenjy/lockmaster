@@ -99,7 +99,7 @@ export async function buildRpmGeneration(
   const { repo, channel } = generation;
   const reader = new PackageReader(options);
   const current = await reader.read(packages, repo.archs);
-  for (const described of current) assertResigned(described);
+  for (const described of current) await assertResigned(described, options);
   const previous: DescribedRpm[][] = [];
   for (const list of previousPackages()) previous.push(await reader.read(list, repo.archs));
 

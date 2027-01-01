@@ -5,7 +5,6 @@ import { qb, run } from '#db/query.js';
 import { addChannelEntry, insertPackage, removeChannelEntry } from '#db/repos/packages.js';
 import { publishablePackages } from '#db/repos/publication.js';
 import { type ChannelRecord, findRepository, listChannels, type RepositoryRecord } from '#db/repos/repositories.js';
-import { rpmPublicationSource } from '#db/repos/rpm-publication.js';
 import { tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
@@ -13,6 +12,7 @@ import { BufferSource } from '#formats/common/source.js';
 import { parseRpm } from '#formats/rpm/format.js';
 import { inspectRpm, replaceRpmSignature, verifyResignedRpm } from '#formats/rpm/resign.js';
 import { RpmPublisher } from '#publish/rpm/rpm-publisher.js';
+import { rpmPublisherSources } from '#publish/rpm/sources.js';
 import { createRepository } from '#repos/create.js';
 import type { KeyGenerators } from '#signer/operations.js';
 import { FakeRandom } from '#test/fakes/random.js';
@@ -24,7 +24,7 @@ import { fastGenerators, type TestSigner } from '#test/helpers/test-signer.js';
 // Dépôt rpm public (canaux stable et testing) dans la base d'un PublishFixture, et paquets insérés en base
 // sans passer par l'upload, re-signés par le signataire de test comme le fera le pipeline (docs/03 §3.4).
 
-const options = { limits: DEFAULT_LIMITS };
+const parseOptions = { limits: DEFAULT_LIMITS };
 /** Obsoletes du constructeur (`hello-legacy`), hors des motifs du dépôt : le signataire les refuserait. */
 const OBSOLETES = [1090, 1114, 1115];
 const MAX_BLOB_BYTES = 1 << 26;
@@ -69,6 +69,8 @@ export interface RpmPackageOptions {
   channel?: string;
   /** Publie les octets donnés, sans re-signature : cas à refuser en mode `resign`. */
   withoutResign?: boolean;
+  /** Re-signe avec la clé d'un autre dépôt : cas à refuser. */
+  resignedBy?: Pick<RpmPublishFixture, 'resign'>;
 }
 
 export interface RpmPublishFixture {
@@ -140,7 +142,7 @@ export async function createRpmPublishFixture(
 
   async function resign(original: Uint8Array): Promise<Uint8Array> {
     const source = new BufferSource(original);
-    const inspected = await inspectRpm(source, options);
+    const inspected = await inspectRpm(source, parseOptions);
     const signature = await signer.client.signRpmHeader(key().id, inspected.header, { repo: repoName });
     const { head, copyFrom } = replaceRpmSignature(inspected, signature);
     const resigned = Buffer.concat([head, original.subarray(copyFrom)]);
@@ -150,7 +152,7 @@ export async function createRpmPublishFixture(
       return true;
     };
     const files = { original: source, resigned: new BufferSource(resigned) };
-    await verifyResignedRpm(files, { inspected, signature, verifySignature }, options);
+    await verifyResignedRpm(files, { inspected, signature, verifySignature }, parseOptions);
     return resigned;
   }
 
@@ -165,11 +167,12 @@ export async function createRpmPublishFixture(
 
   let counter = 0;
   /** L'original reste un artefact, auquel `derived_from` du paquet re-signé renvoie. */
-  async function addPackage(input: Uint8Array | RpmSpec, { channel: target, withoutResign }: RpmPackageOptions = {}) {
+  async function addPackage(input: Uint8Array | RpmSpec, options: RpmPackageOptions = {}) {
+    const { channel: target, withoutResign, resignedBy = { resign } } = options;
     const original = input instanceof Uint8Array ? input : buildRpm({ omit: OBSOLETES, ...input });
-    const originalParsed = await parseRpm(new BufferSource(original), options);
-    const bytes = withoutResign === true ? original : await resign(original);
-    const parsed = await parseRpm(new BufferSource(bytes), options);
+    const originalParsed = await parseRpm(new BufferSource(original), parseOptions);
+    const bytes = withoutResign === true ? original : await resignedBy.resign(original);
+    const parsed = await parseRpm(new BufferSource(bytes), parseOptions);
     await store(bytes);
     counter++;
     const id = `rpm-${counter}`;
@@ -201,7 +204,7 @@ export async function createRpmPublishFixture(
     tx(db, (t) => run(t, qb.updateTable('repository').set({ sign_mode: mode }).where('name', '=', repoName)));
   }
 
-  const publisher = new RpmPublisher({ packageSource: (id) => rpmPublicationSource(db, id) });
+  const publisher = new RpmPublisher(rpmPublisherSources({ db, blobs: base.blobs }));
   const access = { repo, key, channel };
   return { base, publisher, repoName, ...access, resign, addPackage, removePackage, setSignMode, close: base.close };
 }

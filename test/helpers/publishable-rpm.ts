@@ -13,6 +13,8 @@ import { buildRpm, type RpmSpec } from '#test/fixtures/builders/rpm.js';
 export interface PublishableRpm {
   pkg: PublishablePackage;
   source: RpmPublicationSource;
+  /** Réponse à « ce paquet est-il re-signé par ce dépôt ? ». */
+  resigned: boolean;
 }
 
 export async function parseTestRpm(spec: RpmSpec): Promise<ParsedPackage> {
@@ -20,14 +22,11 @@ export async function parseTestRpm(spec: RpmSpec): Promise<ParsedPackage> {
 }
 
 /** Par défaut, paquet re-signé d'un dépôt en mode `resign`. */
-export function publishableRpm(
-  id: string,
-  parsed: ParsedPackage,
-  source: Partial<RpmPublicationSource> = {},
-): PublishableRpm {
+export function publishableRpm(id: string, parsed: ParsedPackage): PublishableRpm {
   const { name, version, arch, size, digests, sourceName = null } = parsed;
   return {
     pkg: { id, name, version, arch, sourceName, size, ...digests, metadata: serializePackageMetadata(parsed) },
-    source: { files: JSON.stringify(parsed.files), derivedFrom: 'f'.repeat(64), signMode: 'resign', ...source },
+    source: { files: JSON.stringify(parsed.files), signMode: 'resign' },
+    resigned: true,
   };
 }

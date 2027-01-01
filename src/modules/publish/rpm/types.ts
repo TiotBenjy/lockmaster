@@ -8,6 +8,8 @@ import type { Repomd } from '#formats/rpm/repomd.types.js';
 export interface RpmPublisherOptions {
   /** Colonnes lues en base pour un paquet ; undefined si sa ligne n'existe plus. */
   readonly packageSource: (packageId: string) => RpmPublicationSource | undefined;
+  /** Le fichier du paquet a été re-signé pour son dépôt, avec une clé que les clients de ce dépôt acceptent. */
+  readonly isResignedByRepository: (packageId: string) => Promise<boolean>;
   /** Taille décompressée de primary.xml et filelists.xml au-delà de laquelle un index est signalé. */
   readonly slowIndexBytes?: number;
 }

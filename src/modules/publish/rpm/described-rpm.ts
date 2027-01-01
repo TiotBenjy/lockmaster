@@ -44,12 +44,14 @@ export function describeRpm(pkg: PublishablePackage, { packageSource }: RpmPubli
 }
 
 /**
- * Mode `resign` (docs/03 §3.4) : un paquet resté avec la signature de son producteur, ou sans signature, serait
+ * Mode `resign` (docs/03 §3.4) : un paquet sans signature, ou signé par son producteur ou par un autre dépôt, serait
  * refusé par tous les clients (`gpgcheck=1`), et la clé du dépôt n'attesterait de rien.
  */
-export function assertResigned({ pkg, source }: DescribedRpm): void {
-  const isMissingSignature = source.signMode === 'resign' && source.derivedFrom === null;
-  if (!isMissingSignature) return;
+export async function assertResigned(
+  { pkg, source }: DescribedRpm,
+  { isResignedByRepository }: RpmPublisherOptions,
+): Promise<void> {
+  if (source.signMode !== 'resign' || (await isResignedByRepository(pkg.id))) return;
   throw new LockmasterError(
     'PUBLISH_PACKAGE_NOT_RESIGNED',
     `${describePackage(pkg)} : pas re-signé avec la clé du dépôt`,

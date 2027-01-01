@@ -40,7 +40,7 @@ async function publish(parsed: ParsedPackage): Promise<number> {
   const date = new Date();
   const { files, entries } = await buildRpmGeneration(
     { generation: { repo, channel: 'stable', number: 1 }, packages: [pkg], previousPackages: () => [], date },
-    { packageSource: () => source },
+    { packageSource: () => source, isResignedByRepository: async () => true },
   );
   for (const arch of repo.archs) {
     const prefix = `${arch}/repodata/`;

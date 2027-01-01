@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { RpmPublicationSource } from '#db/repos/rpm-publication.types.js';
 import { readRepomd } from '#formats/rpm/repomd.js';
 import type { RepomdDataType } from '#formats/rpm/repomd.types.js';
 import type { ContentRequest } from '#publish/publisher.types.js';
@@ -29,8 +28,7 @@ interface BuildOptions {
 }
 
 function build(packages: readonly PublishableRpm[], { previous = [], slowIndexBytes }: BuildOptions = {}) {
-  const sources = new Map<string, RpmPublicationSource>();
-  for (const { pkg, source } of [...packages, ...previous.flat()]) sources.set(pkg.id, source);
+  const known = new Map([...packages, ...previous.flat()].map((entry) => [entry.pkg.id, entry]));
   const request: ContentRequest = {
     generation: { repo, channel: 'stable', number: 2 },
     packages: packages.map(({ pkg }) => pkg),
@@ -38,7 +36,10 @@ function build(packages: readonly PublishableRpm[], { previous = [], slowIndexBy
     date: DATE,
     validUntil: DATE,
   };
-  const options = { packageSource: (id: string) => sources.get(id) };
+  const options = {
+    packageSource: (id: string) => known.get(id)?.source,
+    isResignedByRepository: async (id: string) => known.get(id)?.resigned === true,
+  };
   return buildRpmGeneration(request, slowIndexBytes === undefined ? options : { ...options, slowIndexBytes });
 }
 
@@ -146,7 +147,7 @@ describe('index des générations précédentes', () => {
   });
 
   it("n'exige pas qu'un ancien paquet soit re-signé : il ne bloquerait que les suivants", async () => {
-    const original = { ...outil, source: { ...outil.source, derivedFrom: null } };
+    const original = { ...outil, resigned: false };
     await expect(build([doc], { previous: [[original]] })).resolves.toBeDefined();
   });
 });
@@ -162,15 +163,15 @@ describe('paquets refusés, toujours nommés', () => {
   };
 
   it('refuse un paquet qui devait être re-signé et ne l a pas été', async () => {
-    const error = await refusal({ ...outil, source: { ...outil.source, derivedFrom: null } });
+    const error = await refusal({ ...outil, resigned: false });
     expect(error).toMatchObject({ code: 'PUBLISH_PACKAGE_NOT_RESIGNED' });
     expect(String(error)).toContain('acme-outil 2:2.10-3.el9');
     expect(String(error)).toContain('p1');
   });
 
   it('publie tel quel un paquet en mode preserve', async () => {
-    const source = { ...outil.source, derivedFrom: null, signMode: 'preserve' as const };
-    expect((await build([{ ...outil, source }])).entries).toHaveLength(1);
+    const source = { ...outil.source, signMode: 'preserve' as const };
+    expect((await build([{ ...outil, source, resigned: false }])).entries).toHaveLength(1);
   });
 
   it.each<[string, () => PublishableRpm]>([
