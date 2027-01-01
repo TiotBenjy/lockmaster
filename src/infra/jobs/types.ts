@@ -1,5 +1,6 @@
 import type { Db } from '#db/connection.js';
 import type { JobRecord } from '#db/repos/jobs.types.js';
+import type { Tx } from '#db/tx.js';
 import type { Clock } from '#domain/ports.js';
 import type { Logger } from '#log';
 
@@ -7,6 +8,13 @@ import type { Logger } from '#log';
 
 /** Traite un job ; une exception le fait rejouer plus tard (code stable seulement en base). */
 export type JobHandler = (job: JobRecord, signal: AbortSignal) => Promise<void>;
+
+/**
+ * Conclut ce qu'un job abandonné laisse en plan, dans la transaction de l'abandon ; `code` est sa dernière erreur. Une
+ * exception annule l'abandon et, à la reprise des jobs interrompus, empêche le démarrage : n'en lever que pour une
+ * panne de la base.
+ */
+export type JobAbandonHandler = (t: Tx, job: JobRecord, code: string, now: number) => void;
 
 export interface JobRunnerOptions {
   db: Db;
@@ -33,6 +41,8 @@ export interface JobRunnerOptions {
    * épuiser la mémoire : son délai croissant freine la boucle d'arrêts.
    */
   promptResumeKinds?: readonly string[];
+  /** Par type de job ; sans objet pour un type jamais abandonné (`unlimitedRetryKinds`). */
+  onAbandoned?: Readonly<Record<string, JobAbandonHandler>>;
   /**
    * Condition de prise d'un job, relue avant chaque prise : fausse, les jobs attendent en file sans tentative
    * consommée, jusqu'à la scrutation suivante où elle est vraie (antivirus non prêt, SEC-14).

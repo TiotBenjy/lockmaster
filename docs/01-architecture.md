@@ -204,6 +204,9 @@ Promotion par lot (toutes les versions d'un snapshot de `testing`) possible.
 - Un retrait n'attend pas derrière ce frein : `publish.retire` interrompu est repris en 1 min au plus et avant les
   autres jobs dus, quel que soit son nombre de tentatives, et la publication qu'un retrait demande attend 1 min au
   plus, même si elle a déjà échoué ou arrêté le processus plusieurs fois.
+- Un type de job peut déclarer ce que son abandon laisse à conclure (`onAbandoned`), écrit dans la transaction de
+  l'abandon. `pipeline.run` abandonné après un arrêt brutal passe ainsi son paquet de `validating` ou `scanning` à
+  `error`, avec son audit (`JOB_INTERRUPTED`) ; une réanalyse reste possible.
 - Au démarrage : jobs `running` -> `queued` (reprise), `tmp/` et `staging/` purgés, comparaison de
   l'état de chaque cible (`.lockmaster-target.json`) avec `target_generation` (sinon republication).
 

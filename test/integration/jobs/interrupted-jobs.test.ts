@@ -172,3 +172,21 @@ describe('type à reprendre sans tarder (retrait)', () => {
     expect(listJobs(db, 'publish')[0]).toMatchObject({ runAfter: now + retryDelay(9) });
   });
 });
+
+describe('abandon', () => {
+  it('prévient le type concerné, avec le code de l erreur, à un arrêt brutal comme à un échec ordinaire', async () => {
+    const abandoned: string[] = [];
+    const onAbandoned = {
+      publish: (_t: unknown, job: { attempts: number }, code: string) => void abandoned.push(`${job.attempts} ${code}`),
+    };
+    enqueue('publish');
+    crashDuring('publish', 3);
+    await restart({ maxAttempts: 3, onAbandoned });
+    expect(abandoned).toEqual(['3 JOB_INTERRUPTED']);
+
+    enqueue('publish');
+    const handlers = { publish: () => Promise.reject(new Error('panne')) };
+    await new JobRunner({ db, clock, logger, handlers, maxAttempts: 1, onAbandoned }).drain();
+    expect(abandoned).toEqual(['3 JOB_INTERRUPTED', '1 JOB_FAILED']);
+  });
+});

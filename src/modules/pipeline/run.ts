@@ -40,7 +40,7 @@ import type { DecisionInput } from './transition.types.js';
 
 export const PIPELINE_JOB_KIND = 'pipeline.run';
 const ACTOR = 'system';
-const payloadSchema = z.strictObject({ packageId: z.string().min(1).max(64) });
+export const payloadSchema = z.strictObject({ packageId: z.string().min(1).max(64) });
 
 /** États d'où le pipeline (re)part ; un paquet décidé ou supprimé n'est plus analysé. */
 const RUNNABLE = new Set<PackageRecord['state']>(['received', 'error', 'validating', 'scanning']);

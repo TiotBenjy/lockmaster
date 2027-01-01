@@ -24,7 +24,7 @@ function rematchLane(options: JobLanesOptions): JobRunner {
 }
 
 export function createJobLanes(options: JobLanesOptions): JobLanes {
-  const { db, clock, logger, main, pipeline, pipelineReady } = options;
+  const { db, clock, logger, main, pipeline, pipelineAbandoned, pipelineReady } = options;
   const { unlimitedRetryKinds = [], priorityKinds = [], promptResumeKinds = [] } = options;
   const mainRetries = { unlimitedRetryKinds, priorityKinds, promptResumeKinds };
   if (PIPELINE_JOB_KIND in main) {
@@ -38,6 +38,7 @@ export function createJobLanes(options: JobLanesOptions): JobLanes {
       logger,
       handlers: { [PIPELINE_JOB_KIND]: pipeline },
       canClaim: pipelineReady,
+      onAbandoned: pipelineAbandoned === undefined ? {} : { [PIPELINE_JOB_KIND]: pipelineAbandoned },
     }),
     rematchJobs: rematchLane(options),
   };

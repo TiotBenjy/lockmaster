@@ -11,6 +11,7 @@ import { DEFAULT_LIMITS, type FormatLimits } from '#formats/common/limits.js';
 import { parseDailyTime } from '#jobs/daily.js';
 import { JobRunner } from '#jobs/runner.js';
 import { createOutboundHttp } from '#net/client.js';
+import { failAbandonedRun } from '#pipeline/abandoned-run.js';
 import type { IngestDeps } from '#pipeline/ingest.types.js';
 import { BlobClaims, UploadQuota } from '#pipeline/limits.js';
 import { createRematchSchedule, rematchJobHandler } from '#pipeline/rematch.js';
@@ -245,6 +246,7 @@ export function createServeServices(
     logger,
     main,
     pipeline,
+    pipelineAbandoned: failAbandonedRun({ recorder, newId }),
     pipelineReady,
     rematch,
     unlimitedRetryKinds,

@@ -1,6 +1,6 @@
-import { claimJob, completeJob, failJob, interruptedJobs, resumeInterruptedJob } from '#db/repos/jobs.js';
+import { claimJob, completeJob, failJob, INTERRUPTED, interruptedJobs, resumeInterruptedJob } from '#db/repos/jobs.js';
 import type { JobRecord } from '#db/repos/jobs.types.js';
-import { tx } from '#db/tx.js';
+import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { JobRunnerOptions } from './types.js';
 
@@ -68,6 +68,7 @@ export class JobRunner {
       return jobs.map((job) => {
         const retryAt = this.#resumeAt(job, now);
         resumeInterruptedJob(t, job, now, retryAt);
+        if (retryAt === null) this.#concludeAbandoned(t, job, INTERRUPTED, now);
         return { jobId: job.id, kind: job.kind, attempts: job.attempts, retryAt };
       });
     });
@@ -80,6 +81,10 @@ export class JobRunner {
     const isPrompt = this.#options.promptResumeKinds?.includes(job.kind) ?? false;
     if (retryAt === null || !isPrompt) return retryAt;
     return Math.min(retryAt, now + PROMPT_RETRY_MS);
+  }
+
+  #concludeAbandoned(t: Tx, job: JobRecord, code: string, now: number): void {
+    this.#options.onAbandoned?.[job.kind]?.(t, job, code, now);
   }
 
   /** Demande un passage immédiat (job ajouté). */
@@ -155,7 +160,10 @@ export class JobRunner {
       const code = errorCodeOf(error);
       const now = clock.now().getTime();
       const retryAt = this.#retryAt(job, now);
-      tx(db, (t) => failJob(t, job, code, now, retryAt));
+      tx(db, (t) => {
+        failJob(t, job, code, now, retryAt);
+        if (retryAt === null) this.#concludeAbandoned(t, job, code, now);
+      });
       logger.warn({ event: 'jobs.failed', jobId: job.id, kind: job.kind, attempts: job.attempts, code, retryAt });
     }
     return true;

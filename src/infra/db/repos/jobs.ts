@@ -12,7 +12,7 @@ import type { JobRecord, NewJob } from './jobs.types.js';
 
 const payloadSchema = z.record(z.string(), z.unknown());
 /** Erreur enregistrée pour un job que l'arrêt brutal du processus a interrompu. */
-const INTERRUPTED = 'JOB_INTERRUPTED';
+export const INTERRUPTED = 'JOB_INTERRUPTED';
 const MAX_ERROR_LENGTH = 128;
 
 /** Charge utile illisible : vide (le gestionnaire du job la refusera). */
