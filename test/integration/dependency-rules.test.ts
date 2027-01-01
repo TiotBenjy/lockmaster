@@ -136,6 +136,22 @@ describe('règles de couches (dependency-cruiser)', () => {
     ],
     ['web-client-no-node', { 'src/web/client/a.ts': "import { join } from 'node:path';\nexport const a = join;\n" }],
     [
+      'rpm-worker-inspection-only-pool',
+      {
+        'src/modules/publish/a.ts':
+          "import { x } from '../../formats/rpm/inspected-rpm-from-worker.js';\nexport const a = x;\n",
+        'src/formats/rpm/inspected-rpm-from-worker.ts': exporting,
+      },
+    ],
+    [
+      'rpm-inspection-registry-private',
+      {
+        'src/modules/pipeline/sandbox/pool.ts':
+          "import { x } from '../../../formats/rpm/inspected-rpm.js';\nexport const a = x;\n",
+        'src/formats/rpm/inspected-rpm.ts': exporting,
+      },
+    ],
+    [
       'sandbox-no-secrets',
       {
         'src/modules/pipeline/sandbox/a.ts': "import { x } from '../../../infra/crypto/b.js';\nexport const a = x;\n",

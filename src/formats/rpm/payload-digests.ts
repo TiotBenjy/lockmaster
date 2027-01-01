@@ -75,6 +75,17 @@ export class PayloadDigestCheck {
   }
 }
 
+/** Laisse passer le payload stocké en calculant ses empreintes ; l'appelant appelle `finish` une fois tout lu. */
+export async function* observed(
+  payload: AsyncIterable<Uint8Array>,
+  check: PayloadDigestCheck,
+): AsyncGenerator<Uint8Array> {
+  for await (const chunk of payload) {
+    check.update(chunk);
+    yield chunk;
+  }
+}
+
 /**
  * Magies cpio lues par rpm : newc, newc avec somme, et l'en-tête réduit des fichiers de plus de 4 Gio et du format
  * 6 (format_v4.md et format_v6.md, documentation de rpm). rpm2archive de rpm 4.16 et 4.19 lit les deux premières
@@ -102,7 +113,7 @@ async function* requireCpio(payload: AsyncIterable<Uint8Array>): AsyncGenerator<
 }
 
 /**
- * Laisse passer le payload décompressé et compare ses empreintes à la fin : comme pour toute erreur de flux,
+ * Laisse passer le payload décompressé et compare ses empreintes à la fin, et celles du payload stocké (`stored`) : comme pour toute erreur de flux,
  * le paquet n'est admis que si le flux est lu en entier. L'archive cpio est exigée parce que rpm compare les
  * empreintes ALT au payload stocké : celle d'un payload compressé deux fois vaudrait pour un second paquet, dont
  * le payload stocké serait notre payload décompressé.
@@ -110,11 +121,13 @@ async function* requireCpio(payload: AsyncIterable<Uint8Array>): AsyncGenerator<
 export async function* checkedPayload(
   payload: AsyncIterable<Uint8Array>,
   digests: PayloadDigests,
+  stored: PayloadDigestCheck,
 ): AsyncGenerator<Uint8Array> {
   const check = new PayloadDigestCheck(digests, 'decompressed');
   for await (const chunk of requireCpio(payload)) {
     check.update(chunk);
     yield chunk;
   }
+  stored.finish();
   check.finish();
 }

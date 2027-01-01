@@ -271,6 +271,8 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
    Le payload décompressé doit commencer par une magie cpio lue par rpm (`070701`, `070702`, `07070X`) : rpm
    compare les empreintes ALT au payload stocké, donc un payload compressé deux fois donnerait un second paquet
    valable pour le même en-tête signé, et l'antivirus recevrait un bloc compressé (ADR-0009).
+   Le payload stocké doit être consommé jusqu'au dernier octet : des octets après la fin du flux compressé seraient
+   signés sans avoir été vus par l'antivirus.
    Compresseur absent = gzip (comme `rpmte.c`) ; `lzma` refusé (ADR-0015) ; payload autre que cpio refusé ;
    paquet source (lead de type 1) refusé.
 5. Calculer `headerStart`/`headerEnd` (octets) : requis par `<rpm:header-range>` dans `primary.xml`
@@ -413,7 +415,17 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
 - **Paquets** : dnf vérifie par défaut la signature de chaque RPM (`gpgcheck=1`). Deux modes,
   par dépôt :
   - `preserve` (défaut pour l'import amont) : conserver la signature d'origine et publier la clé
-    amont dans les instructions client ;
+    amont dans les instructions client. Rien n'est encore codé (import amont : M7). À vérifier avant d'accepter
+    un tel paquet, en plus des contrôles de la réception :
+    - une signature d'en-tête (`RSAHEADER`, `DSAHEADER`, `OPENPGP` de rpm 6) valide sur l'en-tête principal, faite
+      par une clé du trousseau configuré pour la source (invariant 8), ni révoquée ni expirée, en SHA-256 ou
+      plus. `SIGPGP` et `SIGGPG` seuls ne suffisent pas ; un paquet non signé est refusé ;
+    - `PAYLOADDIGEST` présent : sans lui, la signature d'en-tête ne couvre pas le payload ;
+    - l'en-tête de signature n'est pas signé : ses autres tags (signatures de fichiers IMA et fs-verity, réserve)
+      sont publiés tels quels sans preuve d'origine.
+    La clé à publier est celle de ce trousseau, celle qui a vérifié le paquet, jamais une clé trouvée dans le
+    paquet ou téléchargée du serveur de dépôt (SEC-03). Un client qui l'importe accepte tout paquet signé par elle,
+    de n'importe quel dépôt (ADR-0009, risques résiduels) ;
   - `resign` (défaut pour l'upload interne) : ajouter/remplacer la signature d'en-tête
     (`RSAHEADER`/`OPENPGP`, signature v4 sur les octets du header) avec la clé du dépôt.
     La demande `rpm-header` du signataire rend le paquet de signature binaire à y placer. Il couvre l'en-tête
@@ -423,9 +435,39 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     signatures RSA (format_v4.md de rpm) ; le tag d'une signature Ed25519 reste à vérifier.
     Le paquet re-signé est un **nouveau blob** (nouveau sha256) ; l'original est conservé et lié.
     Compatibilité : clés **RSA 4096** par défaut (RHEL 9/10 n'acceptent pas toutes les courbes).
-    Ce mode doit être validé en e2e par `rpm -K` et `dnf install` sur Rocky 9 et Rocky 10.
-    Déjà vérifié sur les deux : un paquet portant la signature du signataire passe `rpmkeys -K` avec sa clé
-    importée (`test/e2e/publish/signer-rpm.test.ts`).
+    Ordre imposé à l'appelant (`src/formats/rpm/resign.ts`) :
+    1. `inspectRpm` lit tout le paquet et vérifie ses empreintes, dans un worker d'analyse, car il décompresse du
+       contenu non fiable. Le worker rend des données simples (`rpmInspectionReport`) ; seul le pool, après
+       validation du message, en refait une inspection (`inspectedRpmFromAnalysisWorker`, réservée au pool par une
+       règle de couches). Cette fonction recalcule dans le fil principal la position de l'en-tête dans l'original et
+       compare ses octets à ceux du message. Sans inspection, rien ne permet de remplacer la signature ;
+    2. comparer `parsed` au paquet approuvé : sha256 du blob, nom, version et architecture ;
+    3. faire signer l'en-tête rendu par l'inspection ;
+    4. construire le paquet : `replaceRpmSignature` rend le début du nouveau fichier et la position d'où copier la
+       suite de l'original, sans charger le payload ;
+    5. `verifyResignedRpm` relit les deux fichiers, prouve qu'ils ne diffèrent que par ce début, et fait vérifier la
+       signature avec la clé publique du dépôt sur l'en-tête relu dans l'artefact ;
+    6. analyser l'artefact final par ClamAV (SEC-25) ;
+    7. le stocker sous le sha256 rendu par l'étape 5.
+    Ce qu'un worker d'analyse compromis peut encore obtenir : il ne choisit pas l'en-tête signé, qui est celui du blob
+    approuvé et que le signataire relit en entier, mais il peut déclarer vérifié un payload qui ne l'a pas été
+    (empreintes fausses, bombe de décompression, octets en trop, archive illisible). Une signature serait alors posée
+    sur ce paquet, y compris si `PAYLOADDIGESTALT` rend son en-tête valable pour un second payload (voir plus haut).
+    Il peut aussi fausser le `MD5` et la taille décompressée écrits dans l'en-tête de signature, que rien ne signe,
+    et les champs de `parsed` que l'étape 2 ne compare pas : l'appelant n'en tire ni décision ni métadonnée. L'analyse ClamAV de l'étape 6 reste due.
+    La re-signature aura sa propre échéance, fonction de la taille du paquet, avec une marge : la décompression
+    bzip2 est projetée à 85 s pour 1 Gio décompressé, au-delà des 30 s de la réception, et une machine chargée a mis
+    jusqu'à 19,5 s pour 128 Mio, soit environ 156 s pour 1 Gio au même rythme. Un échec ou un dépassement
+    laisse le paquet non publié.
+    Le lead et l'en-tête de signature sont entièrement réécrits : rien de l'ancien n'est repris, puisque rien ne le
+    signe. Tags écrits : `RSAHEADER`, `SHA1HEADER`, `SHA256HEADER`, `SIZE`, `MD5`, `PAYLOADSIZE` (1007, taille du
+    payload décompressé), ou `LONGSIZE` et `LONGARCHIVESIZE` (271) si une taille dépasse 32 bits. Sont donc
+    retirés les signatures `DSAHEADER`, `PGP`, `GPG` et `OPENPGP`, la réserve `RESERVEDSPACE` (1008, place pour
+    signer un fichier sans le réécrire), et les signatures de fichiers IMA (274, 275) et fs-verity (276, 277) :
+    des paquets de Rocky 10 en portent. Un hôte qui imposerait les signatures IMA de la distribution ne les
+    trouverait plus dans un paquet re-signé (effet non testé) ; `preserve` les garde.
+    Vérifié en e2e sur Rocky 9 et 10 par `rpmkeys -K` et `dnf install` avec `gpgcheck=1`, sur des paquets de
+    rpmbuild et de la distribution (`test/e2e/publish/resign-rpm.test.ts`). Pas encore branché au pipeline.
 
 ### 3.5 Configuration client
 
