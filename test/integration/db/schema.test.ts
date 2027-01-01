@@ -114,6 +114,12 @@ describe("schéma de la base de l'application", () => {
     expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0008_rematch')));
   });
 
+  it('0009_package_resignature.sql est identique à son bloc de docs/05', () => {
+    const migration = APP_MIGRATIONS[8];
+    expect(migration?.name).toBe('package_resignature');
+    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0009_package_resignature')));
+  });
+
   it('une base neuve est intègre et sans référence pendante', () => {
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(db.pragma('foreign_key_check')).toEqual([]);
