@@ -100,6 +100,7 @@ function files(header: RpmHeader, limits: FormatLimits): string[] {
     throw new FormatError('FORMAT_LIMIT_EXCEEDED', `paquet RPM de plus de ${limits.maxInstalledFiles} fichiers`);
   }
   if (indexes.length !== basenames.length) throw invalid('liste de fichiers incohérente');
+  checkPathSizes(dirnames, basenames, indexes, limits);
   if (!dirnames.every(isCanonicalDirectory)) throw invalid('dossier non canonique');
   const paths = basenames.map((basename, position) => {
     const directory = dirnames[atNumber(indexes, position)];
@@ -110,6 +111,26 @@ function files(header: RpmHeader, limits: FormatLimits): string[] {
   });
   checkRootDirectory(header, paths);
   return paths;
+}
+
+/** Tailles des chemins calculées avant de les construire : un long dossier partagé se multiplie. */
+function checkPathSizes(
+  dirnames: readonly string[],
+  basenames: readonly string[],
+  indexes: readonly number[],
+  limits: FormatLimits,
+): void {
+  const directoryBytes = dirnames.map((directory) => Buffer.byteLength(directory));
+  let total = 0;
+  basenames.forEach((basename, position) => {
+    const directory = directoryBytes[atNumber(indexes, position)];
+    if (directory === undefined) throw invalid('indice de dossier hors limites');
+    const bytes = directory + Buffer.byteLength(basename);
+    total += bytes;
+    if (bytes > limits.rpmMaxPathBytes || total > limits.rpmMaxPathsBytes) {
+      throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'en-tête RPM : chemins installés trop longs');
+    }
+  });
 }
 
 /**

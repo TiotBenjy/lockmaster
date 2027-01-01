@@ -65,3 +65,33 @@ describe('version de relation', () => {
     expect(await codeOf({ tags })).toBe(LIMIT);
   });
 });
+
+describe('chemins installés', () => {
+  const MODE = 0o100644;
+  /** `count` fichiers dans un même dossier de `directoryBytes` octets, `/` final compris. */
+  const shared = (directoryBytes: number, count: number, name = 'x'): RpmSpec => ({
+    tags: [
+      { tag: 1116, type: TYPE.INT32, value: Array.from({ length: count }, () => 0) },
+      { tag: 1117, type: TYPE.STRING_ARRAY, value: Array.from({ length: count }, () => name) },
+      { tag: 1118, type: TYPE.STRING_ARRAY, value: [`/${'d'.repeat(directoryBytes - 2)}/`] },
+      { tag: 1030, type: TYPE.INT16, value: Array.from({ length: count }, () => MODE) },
+    ],
+  });
+
+  it('admet un chemin de 4096 octets, et pas un de plus', async () => {
+    expect(await codeOf(shared(4095, 1))).toBe('aucune erreur');
+    expect(await codeOf(shared(4096, 1))).toBe(LIMIT);
+    // En octets, pas en caractères.
+    expect(await codeOf(shared(4095, 1, 'é'))).toBe(LIMIT);
+  });
+
+  it('borne le total des octets de chemins, dossier partagé compté pour chaque fichier', async () => {
+    const limits = { ...DEFAULT_LIMITS, rpmMaxPathsBytes: 1000 };
+    expect(await codeOf(shared(99, 10), limits)).toBe('aucune erreur');
+    expect(await codeOf(shared(99, 11), limits)).toBe(LIMIT);
+  });
+
+  it('refuse un long dossier partagé par 100 000 fichiers', async () => {
+    expect(await codeOf(shared(4000, 100_000))).toBe(LIMIT);
+  });
+});

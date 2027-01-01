@@ -1,7 +1,8 @@
 // Fichiers primary.xml, filelists.xml et other.xml d'un dépôt RPM (docs/03 §3.3), même contenu que
 // createrepo_c (src/xml_file.c, xml_dump_primary.c, xml_dump_filelists.c, xml_dump_other.c) ; les écarts
-// voulus sont justifiés dans docs/03 §3.3. Chaque générateur rend l'en-tête du document, un morceau par
-// paquet, puis la fin : l'appelant hache et compresse au fil de l'eau, sans jamais tenir le document entier.
+// voulus sont justifiés dans docs/03 §3.3. Chaque générateur rend l'en-tête du document, un ou plusieurs
+// morceaux par paquet, puis la fin : l'appelant hache et compresse au fil de l'eau, sans jamais tenir le
+// document, ni même un paquet, en une seule chaîne.
 // Paquets triés par (nom, version, architecture, empreinte) : mêmes paquets, mêmes octets.
 
 import type { RpmChangelog, RpmIndexRelation, RpmVersionOperator } from '#domain/package-index.types.js';
@@ -15,6 +16,8 @@ import { emptyElement, textElement } from './xml.js';
 
 const XML_HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n';
 const NAMESPACE = 'http://linux.duke.edu/metadata';
+/** Taille à partir de laquelle un morceau est rendu, pour qu'un gros paquet reste loin des limites de V8. */
+const CHUNK_LENGTH = 64 * 1024;
 const SHA256 = /^[0-9a-f]{64}$/;
 // Même règle que les segments de chemin publiés (src/infra/storage/paths.ts).
 const HREF = /^(?:[A-Za-z0-9_][A-Za-z0-9._+~^-]*\/)*[A-Za-z0-9_][A-Za-z0-9._+~^-]*\.rpm$/;
@@ -68,15 +71,27 @@ function sortedPackages(entries: readonly RpmRepodataEntry[]): Package[] {
     );
 }
 
+/** Une ligne par élément, réunies en morceaux de taille bornée. */
+function* chunksOf(lines: Iterable<string>): Generator<string> {
+  let chunk = '';
+  for (const line of lines) {
+    chunk += `${line}\n`;
+    if (chunk.length < CHUNK_LENGTH) continue;
+    yield chunk;
+    chunk = '';
+  }
+  if (chunk !== '') yield chunk;
+}
+
 /** Document complet : racine avec le nombre de paquets, un élément `package` par paquet. */
 function* repodataDocument(
   root: { readonly name: string; readonly namespaces: string },
   entries: readonly RpmRepodataEntry[],
-  describe: (pkg: Package) => string[],
+  describe: (pkg: Package) => Iterable<string>,
 ): Generator<string> {
   const packages = sortedPackages(entries);
   yield `${XML_HEADER}<${root.name} ${root.namespaces} packages="${packages.length}">\n`;
-  for (const pkg of packages) yield `${describe(pkg).join('\n')}\n`;
+  for (const pkg of packages) yield* chunksOf(describe(pkg));
   yield `</${root.name}>\n`;
 }
 
@@ -87,25 +102,33 @@ export function rpmPrimaryXml(entries: readonly RpmRepodataEntry[]): Generator<s
 
 export function rpmFilelistsXml(entries: readonly RpmRepodataEntry[]): Generator<string> {
   const root = { name: 'filelists', namespaces: `xmlns="${NAMESPACE}/filelists"` };
-  return repodataDocument(root, entries, (pkg) => [
-    openPackage(pkg),
-    versionElement(pkg),
-    ...fileElements(pkg.entry, () => true),
-    '</package>',
-  ]);
+  return repodataDocument(root, entries, function* (pkg) {
+    yield openPackage(pkg);
+    yield versionElement(pkg);
+    yield* fileElements(pkg.entry, () => true);
+    yield '</package>';
+  });
 }
 
 export function rpmOtherXml(entries: readonly RpmRepodataEntry[]): Generator<string> {
   const root = { name: 'otherdata', namespaces: `xmlns="${NAMESPACE}/other"` };
-  return repodataDocument(root, entries, (pkg) => [
-    openPackage(pkg),
-    versionElement(pkg),
-    ...changelogElements(pkg.entry.index.changelogs),
-    '</package>',
-  ]);
+  return repodataDocument(root, entries, function* (pkg) {
+    yield openPackage(pkg);
+    yield versionElement(pkg);
+    yield* changelogElements(pkg.entry.index.changelogs);
+    yield '</package>';
+  });
 }
 
-function primaryPackage(pkg: Package): string[] {
+function* primaryPackage(pkg: Package): Generator<string> {
+  yield* identityElements(pkg);
+  yield '<format>';
+  yield* formatElements(pkg);
+  yield '</format>';
+  yield '</package>';
+}
+
+function identityElements(pkg: Package): string[] {
   const { control, digests, href, index, size } = pkg.entry;
   const field = (name: string): string => control[name] ?? '';
   return [
@@ -122,25 +145,27 @@ function primaryPackage(pkg: Package): string[] {
     emptyElement('time', { file: index.buildTime, build: index.buildTime }),
     emptyElement('size', { package: size, installed: index.installedSize, archive: index.archiveSize }),
     emptyElement('location', { href }),
-    '<format>',
-    textElement('rpm:license', field('License')),
-    textElement('rpm:vendor', field('Vendor')),
-    textElement('rpm:group', field('Group')),
-    textElement('rpm:buildhost', field('BuildHost')),
-    textElement('rpm:sourcerpm', field('SourceRpm')),
-    emptyElement('rpm:header-range', index.headerRange),
-    ...relationElements('rpm:provides', index.relations.provides),
-    ...relationElements('rpm:requires', publishedRequires(index.relations, new Set(pkg.entry.files))),
-    ...relationElements('rpm:conflicts', index.relations.conflicts),
-    ...relationElements('rpm:obsoletes', index.relations.obsoletes),
-    ...relationElements('rpm:suggests', index.relations.suggests),
-    ...relationElements('rpm:enhances', index.relations.enhances),
-    ...relationElements('rpm:recommends', index.relations.recommends),
-    ...relationElements('rpm:supplements', index.relations.supplements),
-    ...fileElements(pkg.entry, isPrimaryFile),
-    '</format>',
-    '</package>',
   ];
+}
+
+function* formatElements({ entry }: Package): Generator<string> {
+  const { index } = entry;
+  const field = (name: string): string => entry.control[name] ?? '';
+  yield textElement('rpm:license', field('License'));
+  yield textElement('rpm:vendor', field('Vendor'));
+  yield textElement('rpm:group', field('Group'));
+  yield textElement('rpm:buildhost', field('BuildHost'));
+  yield textElement('rpm:sourcerpm', field('SourceRpm'));
+  yield emptyElement('rpm:header-range', index.headerRange);
+  yield* relationElements('rpm:provides', index.relations.provides);
+  yield* relationElements('rpm:requires', publishedRequires(index.relations, new Set(entry.files)));
+  yield* relationElements('rpm:conflicts', index.relations.conflicts);
+  yield* relationElements('rpm:obsoletes', index.relations.obsoletes);
+  yield* relationElements('rpm:suggests', index.relations.suggests);
+  yield* relationElements('rpm:enhances', index.relations.enhances);
+  yield* relationElements('rpm:recommends', index.relations.recommends);
+  yield* relationElements('rpm:supplements', index.relations.supplements);
+  yield* fileElements(entry, isPrimaryFile);
 }
 
 function openPackage(pkg: Package): string {
@@ -152,9 +177,11 @@ function versionElement(pkg: Package): string {
   return emptyElement('version', { epoch: pkg.epoch, ver: pkg.version, rel: pkg.release });
 }
 
-function relationElements(element: string, relations: readonly RpmIndexRelation[]): string[] {
-  if (relations.length === 0) return [];
-  return [`<${element}>`, ...relations.map(relationEntry), `</${element}>`];
+function* relationElements(element: string, relations: readonly RpmIndexRelation[]): Generator<string> {
+  if (relations.length === 0) return;
+  yield `<${element}>`;
+  for (const relation of relations) yield relationEntry(relation);
+  yield `</${element}>`;
 }
 
 function relationEntry(relation: RpmIndexRelation): string {
@@ -170,18 +197,16 @@ function relationEntry(relation: RpmIndexRelation): string {
 }
 
 /** Fichiers retenus, dans l'ordre de l'en-tête. */
-function fileElements(entry: RpmRepodataEntry, isListed: (path: string) => boolean): string[] {
+function* fileElements(entry: RpmRepodataEntry, isListed: (path: string) => boolean): Generator<string> {
   const directories = new Set(entry.index.directories);
   const ghosts = new Set(entry.index.ghosts);
-  const elements: string[] = [];
-  entry.files.forEach((path, position) => {
-    if (!isListed(path)) return;
+  for (const [position, path] of entry.files.entries()) {
+    if (!isListed(path)) continue;
     let type: string | undefined;
     if (directories.has(position)) type = 'dir';
     else if (ghosts.has(position)) type = 'ghost';
-    elements.push(textElement('file', path, { type }));
-  });
-  return elements;
+    yield textElement('file', path, { type });
+  }
 }
 
 /**
