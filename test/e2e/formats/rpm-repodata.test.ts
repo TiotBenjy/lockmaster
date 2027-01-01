@@ -11,6 +11,7 @@ import { rpmFilelistsXml, rpmOtherXml, rpmPrimaryXml } from '#formats/rpm/repoda
 import type { RpmRepodataEntry } from '#formats/rpm/repodata.types.js';
 import { pinnedImage, startContainer } from '../support/containers.js';
 import type { Container } from '../support/containers.types.js';
+import { WRITE_REPOMD } from '../support/repomd.js';
 
 const SETUP_TIMEOUT = 540_000;
 const DOCUMENTS = ['primary', 'filelists', 'other'] as const;
@@ -89,13 +90,6 @@ def read(element):
     children = [read(child) for child in element]
     return [element.tag, dict(element.attrib), '' if children else (element.text or ''), children]
 json.dump(read(ET.parse(sys.argv[1]).getroot()), sys.stdout)`;
-
-const WRITE_REPOMD = `import hashlib
-entries = ''
-for name in ('primary', 'filelists', 'other'):
-    data = open('/ours/repodata/%s.xml' % name, 'rb').read()
-    entries += '<data type="%s"><checksum type="sha256">%s</checksum><location href="repodata/%s.xml"/><timestamp>1</timestamp><size>%d</size></data>' % (name, hashlib.sha256(data).hexdigest(), name, len(data))
-open('/ours/repodata/repomd.xml', 'w').write('<?xml version="1.0" encoding="UTF-8"?><repomd xmlns="http://linux.duke.edu/metadata/repo"><revision>1</revision>%s</repomd>' % entries)`;
 
 type XmlNode = [tag: string, attributes: Record<string, string>, text: string, children: XmlNode[]];
 

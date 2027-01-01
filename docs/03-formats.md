@@ -245,18 +245,20 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
    traduction choisie selon la locale du client : nom, version ou scriptlet différents d'un hôte à
    l'autre), doublons refusés ; `HEADERI18NTABLE` à plusieurs locales admise si la première est `C`, et seuls
    `SUMMARY`, `DESCRIPTION` et `GROUP` ont alors plusieurs textes, au plus un par locale : seul le premier
-   est lu, comme par createrepo_c sous la locale `C` ; texte republié sans C0, DEL, C1, U+FFFE ni U+FFFF (XML 1.0) ; dossiers
-   absolus et canoniques, noms de fichiers sans `/`, `.` ni `..`, non vides sauf pour `/` lui-même
-   (dossier `/`, nom vide), admis une seule fois et de type dossier ; numéros de tags dans
+   est lu, comme par createrepo_c sous la locale `C` ; U+FEFF en tête de valeur gardé, donc refusé dans
+   l'identité ; texte republié sans C0, DEL, C1, U+FFFE ni U+FFFF (XML 1.0) ; dossiers absolus et
+   canoniques, noms de fichiers sans `/`, `.` ni `..`, non vides sauf pour `/` lui-même (dossier `/`, nom
+   vide), admis une seule fois et de type dossier ; numéros de tags dans
    `src/formats/rpm/tags.ts` avec leur source. Scriptlets signalés (SEC-02) par leur corps ou leur
    seul interpréteur (`%post -p`) : `%pretrans`, `%pre`, `%post`, `%preun`, `%postun`, `%posttrans`,
    `%preuntrans`, `%postuntrans`, `%verifyscript`, déclencheurs (`%triggers`, `%filetriggers`,
    `%transfiletriggers`).
-7. Corpus réel, relevé le 2027-01-01, avant l'admission du dossier `/` et des textes traduits : en-têtes (lead, signature et
-   en-tête principal, lus par plage d'octets grâce au `header-range` de `primary.xml`) de **tous** les
-   paquets x86_64, i686 et noarch de BaseOS, AppStream, CRB et extras, plus 4000 paquets tirés au hasard
-   dans EPEL pour chaque version. Le payload n'a pas été téléchargé : son empreinte et sa décompression ne
-   sont pas couvertes par ce relevé.
+7. Corpus réel, relevé le 2027-01-01 : en-têtes (lead, signature et en-tête principal, lus par plage
+   d'octets grâce au `header-range` de `primary.xml`) de **tous** les paquets x86_64, i686 et noarch de
+   BaseOS, AppStream, CRB et extras, plus 4000 paquets tirés au hasard dans EPEL pour chaque version. Le
+   payload n'a pas été téléchargé : son empreinte et sa décompression ne sont pas couvertes par ce relevé.
+   Refus **avant** l'admission du dossier `/` et des textes traduits ; rejoué depuis avec les limites de
+   §3.3, il ne reste que le paquet trop grand :
 
    | Dépôt | Paquets | UTF-8 invalide | Table de traductions | Nom de fichier | Trop grand |
    |---|---|---|---|---|---|
@@ -312,14 +314,29 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
   `%ghost` est un `dir`).
 - `other.xml` : les 10 changelogs les plus récents, du plus ancien au plus récent ; des entrées de même
   date sont avancées d'une seconde, de proche en proche, comme createrepo_c.
-- Générateurs : `src/formats/rpm/repodata.ts`, purs, un morceau de texte par paquet (le document n'est
-  jamais entier en mémoire), paquets triés par (nom, version, architecture, sha256). Les données viennent de
+- Générateurs : `src/formats/rpm/repodata.ts`, purs, qui rendent le texte par morceaux de 64 Kio environ (ni
+  le document ni un paquet n'est une seule chaîne), paquets triés par (nom, version, architecture, sha256). Les données viennent de
   `ParsedPackage.index`, lu à l'analyse et gardé dans `package_version.metadata` (`{ control, index }`,
   relu par `src/infra/db/repos/package-metadata.ts`) ; dossiers et fantômes y sont des positions dans la
   colonne `files`, qui garde seule les chemins. Un paquet enregistré sans `index` doit être réanalysé.
 - Un changelog est informatif : trop long, il est coupé à `maxFieldBytes` ; un caractère interdit en XML en
-  est retiré. Le paquet n'est pas refusé pour autant. Au plus `rpmMaxRelations` (100 000) entrées par liste
-  de relations (13 770 dans le plus gros paquet du corpus de §3.1).
+  est retiré. Le paquet n'est pas refusé pour autant.
+- Bornes (`src/formats/common/limits.ts`), vérifiées à l'analyse (`FORMAT_LIMIT_EXCEEDED`) et à la relecture
+  en base pour celles d'une valeur : une seule valeur démesurée rend tout `primary.xml` illisible pour
+  libxml2, donc tout le canal indisponible. Un paquet accepté doit toujours pouvoir être décrit
+  (`test/integration/db/rpm-at-limits.test.ts`) et lu par dnf (`test/e2e/formats/rpm-limits.test.ts`).
+
+  | Borne | Valeur | Maximum du corpus (§3.1) |
+  |---|---|---|
+  | Nom du fichier publié, `SOURCERPM` (`rpmMaxFileNameBytes`) | 255 octets | 92 et 77 |
+  | Version d'une relation (`rpmMaxRelationVersionBytes`) | 1024 octets | 144 |
+  | Nom d'une relation (`maxFieldBytes`) | 64 Kio | 618 |
+  | Relations, les huit listes ensemble (`rpmMaxRelations`) | 100 000 | 13 788 |
+  | Chemin installé (`rpmMaxPathBytes`) | 4096 octets | 234 |
+  | Total des chemins d'un paquet (`rpmMaxPathsBytes`) | 64 Mio | 12 027 690 octets |
+  | Fichiers (`maxInstalledFiles`) | 500 000 | 89 038 |
+  | Résumé, description, licence, groupe, URL, vendeur, mainteneur, hôte (`maxFieldBytes`) | 64 Kio | 3097 |
+  | Auteur et texte d'un changelog, coupés (`maxFieldBytes`) | 64 Kio | 46 656 |
 - Filtres de `requires` repris de createrepo_c (`src/parsehdr.c`) : `rpmlib(...)`, fichier primaire
   du paquet lui-même, dépendance que le paquet fournit à l'identique, répétition.
 - Écarts voulus avec createrepo_c :
