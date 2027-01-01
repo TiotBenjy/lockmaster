@@ -350,10 +350,14 @@ Mise en oeuvre (`src/modules/pipeline/rematch.ts`, `rematch-evaluation.ts`, `rem
   faux ou `[feeds] offline`, ou mise en file de `grype.db_update` en échec), c'est `feeds.refresh` qui le
   fait, à la fin du rafraîchissement, même si un flux a échoué. Une panne d'un flux ne suspend donc pas la
   réévaluation : le flux devient inconnu et ses règles présumées, et `GRYPE_DB_STALE` arrête l'analyse si la
-  base Grype installée est trop vieille. Un seul passage automatique par cycle quotidien : la mise en file est
-  ignorée si un job `cve.rematch` a été mis en file depuis moins de 20 heures (`REMATCH_CYCLE_MS`), quel que
-  soit son état ; les tentatives rejouées d'un job en échec (une cinquantaine sur une dizaine d'heures) ne
-  relancent donc pas l'analyse du catalogue. Un seul job attend à la fois (clé `cve.rematch`). Il a son propre
+  base Grype installée est trop vieille. Un passage automatique par cycle quotidien et par base Grype : chaque
+  job `cve.rematch` garde dans sa charge utile la version de la base installée à sa mise en file (`feed_state`
+  `grype`, null sans mise à jour en ligne), et la mise en file est ignorée si un job mis en file depuis le début
+  du cycle (dernière occurrence de `refresh_at`), quel que soit son état, porte la version installée. Les
+  tentatives rejouées d'un job en échec (une cinquantaine sur une dizaine d'heures) ne relancent donc pas
+  l'analyse du catalogue, une base installée après un passage sur l'ancienne en obtient un dans le même cycle, et
+  un passage hors cycle (démarrage sans base) ne fait pas sauter celui du lendemain. Un seul job attend à la
+  fois (clé `cve.rematch`). Il a son propre
   exécuteur et partage l'analyseur Grype sériel du pipeline : une seule analyse Grype à la fois, et ni
   publication ni analyse d'envoi n'attendent la fin du passage.
 - SBOM construit par `buildSbom` depuis le nom, la version, l'architecture et le paquet source enregistrés ;
