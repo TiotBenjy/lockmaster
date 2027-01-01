@@ -328,17 +328,25 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
 
 ```
 /rpm/<repo>/<canal>/<basearch>/
-  repodata/repomd.xml
-  repodata/repomd.xml.asc               (signature détachée armurée)
-  repodata/<sha256>-primary.xml.gz
-  repodata/<sha256>-filelists.xml.gz
-  repodata/<sha256>-other.xml.gz
-  Packages/<n>/<name>-<version>-<release>.<arch>.rpm  fichier immuable
-  repodata/ -> lien vers _gen/<N>/ (bascule atomique)
+  repodata -> ../../_gen/<canal>/<N>/<basearch>/repodata              lien basculé (ADR-0003)
+  Packages/<n>/<name>-<version>-<release>.<arch>.rpm                  fichier immuable
+/rpm/<repo>/_gen/<canal>/<N>/<basearch>/repodata/
+  repomd.xml, repomd.xml.asc                                          signature détachée armurée
+  <sha256>-primary.xml.gz, <sha256>-filelists.xml.gz, <sha256>-other.xml.gz
 /keys/RPM-GPG-KEY-lockmaster-<repo>
 ```
 
-`noarch` est inclus dans chaque `<basearch>`. Option : `primary.xml.zst` (dnf5) en plus de gzip.
+- `<n>` est la première lettre du nom, en minuscule. Chemins calculés et validés par
+  `src/infra/storage/paths.ts` ; l'epoch n'y figure pas, comme dans un nom de fichier RPM : deux versions qui ne
+  diffèrent que par elle sont refusées (`PUBLISH_PATH_COLLISION`).
+- Un paquet `noarch` est listé et publié sous chaque `<basearch>`, car `location` reste relatif à ce dossier. Un
+  paquet `i686` n'est pas listé sous `x86_64`.
+- Chaque génération contient aussi les `primary`, `filelists` et `other` des générations précédentes conservées :
+  un client qui a lu l'ancien `repomd.xml` juste avant la bascule trouve encore les fichiers qu'il annonce.
+- Gzip seulement : le signataire n'admet que les trois fichiers `.xml.gz`, et un second format doublerait les
+  index sans besoin constaté (voir les durées du §3.3).
+- Rien dans `repomd.xml` ne dit son dépôt, son canal ni son architecture. La clé lie l'index au dépôt ; un
+  serveur compromis peut en revanche servir l'index d'un autre canal du même dépôt, ou un ancien.
 
 ### 3.3 Métadonnées
 
@@ -383,8 +391,20 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
   long dossier en `&` partagé par 16 000 fichiers, donnait sinon 326 Mo de `primary.xml`. Au pire, un paquet
   accepté ajoute environ 51 Mo à `primary.xml` et 35 Mo à `filelists.xml`. Le corpus de ce tableau ajoute à
   §3.1 les 13 137 paquets `debuginfo` et `debugsource` de Rocky 9 et 10, tous acceptés.
-- Ces bornes valent pour un paquet. Plusieurs paquets extrêmes dans un même canal s'additionnent : un total
-  par canal est à vérifier à la publication (`src/modules/publish/rpm/`, pas encore écrit).
+- Ces bornes valent pour un paquet, et s'additionnent dans un canal. Durée de `dnf makecache`, mesurée le
+  2027-01-01 (paquets de 200 fichiers et 30 dépendances, sauf la première ligne) :
+
+  | `primary` + `filelists` décompressés | Rocky 9 (dnf 4.14) | Rocky 10 (dnf 4.20) |
+  |---|---|---|
+  | 86 Mo, un seul paquet aux limites | 5,6 s | 7,1 s |
+  | 86 Mo, 5 000 paquets | 1,7 s | 0,6 s |
+  | 172 Mo, 10 000 paquets | 3,9 s | 1,2 s |
+  | 348 Mo, 20 000 paquets | 12,5 s | 1,9 s |
+  | 698 Mo, 40 000 paquets | 41,1 s | 3,9 s |
+
+  Le client paie ce temps à chaque index nouveau, pas à chaque commande. Au-delà de 256 Mio pour une
+  architecture, la publication journalise `publish.index.slow_for_clients` et publie quand même : refuser
+  bloquerait tout le canal, correctifs compris. Une limite relève de l'admission.
 - Filtres de `requires` repris de createrepo_c (`src/parsehdr.c`) : `rpmlib(...)`, fichier primaire
   du paquet lui-même, dépendance que le paquet fournit à l'identique, répétition.
 - Écarts voulus avec createrepo_c :
@@ -468,6 +488,11 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     trouverait plus dans un paquet re-signé (effet non testé) ; `preserve` les garde.
     Vérifié en e2e sur Rocky 9 et 10 par `rpmkeys -K` et `dnf install` avec `gpgcheck=1`, sur des paquets de
     rpmbuild et de la distribution (`test/e2e/publish/resign-rpm.test.ts`). Pas encore branché au pipeline.
+    La publication refuse, en nommant le paquet (`PUBLISH_PACKAGE_NOT_RESIGNED`), un artefact qui n'a pas été
+    re-signé par ce dépôt : il doit avoir un `derived_from`, et l'émetteur annoncé par sa signature doit être une clé
+    non retirée du dépôt. `derived_from` seul ne suffit pas, car un artefact est commun à tous les dépôts. Retirer
+    une clé exige donc d'avoir re-signé avant les paquets qu'elle a signés. En `preserve`, le paquet est publié tel
+    quel.
 
 ### 3.5 Configuration client
 
