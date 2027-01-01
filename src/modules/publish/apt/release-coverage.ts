@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 import { LockmasterError } from '#domain/errors.js';
 import { parseRelease } from '#formats/deb/release.js';
 
@@ -18,16 +19,22 @@ function digest(algorithm: 'sha256' | 'sha512', data: Uint8Array): string {
 
 /**
  * Lève PUBLISH_STAGING_INVALID sauf si chaque fichier listé dans `release` est présent avec sa taille et son
- * sha256, chaque by-hash porte le sha512 de son contenu, et aucun autre fichier n'est présent.
+ * sha256, son by-hash courant est présent, chaque by-hash porte le sha512 de son contenu, et aucun autre
+ * fichier n'est présent.
  */
 export function assertReleaseCovers(release: string, files: ReadonlyMap<string, Uint8Array>): void {
   const listed = new Set<string>();
-  for (const { path, size, hash } of parseRelease(release).checksums.SHA256) {
+  const { checksums } = parseRelease(release);
+  for (const { path, size, hash } of checksums.SHA256) {
     listed.add(path);
     const data = files.get(path);
     if (data === undefined) throw invalid(path, 'listé dans Release mais absent');
     const isIdentical = data.length === size && digest('sha256', data) === hash;
     if (!isIdentical) throw invalid(path, 'différent de celui listé dans Release');
+  }
+  for (const { path, hash } of checksums.SHA512) {
+    const byHash = posix.join(posix.dirname(path), 'by-hash/SHA512', hash);
+    if (!files.has(byHash)) throw invalid(path, 'sans son by-hash');
   }
   for (const [path, data] of files) {
     if (listed.has(path) || SIGNED_FILES.has(path)) continue;
