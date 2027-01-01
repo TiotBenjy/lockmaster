@@ -238,6 +238,12 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   **antérieure** ; pas de création de jeton pour un autre utilisateur (un admin peut révoquer, pas
   créer) ; révocation de tous les jetons à la réinitialisation du mot de passe ou de la MFA ; un compte
   créé ou élevé depuis moins de 24 h ne peut pas prendre de décision de revue ni approuver de promotion.
+- **État** (2027-01-01, M6) : jetons créés par `/me/tokens` seulement, depuis une session dont le second facteur est
+  validé s'il est exigé du compte ; aucune route de `/api/v1` n'en crée, et il n'y a pas de portée `token:manage`.
+  Portées limitées aux droits du moment, expiration de 366 jours au plus. Nouveau mot de passe et désactivation
+  révoquent les jetons. `elevated_at` posé à tout gain de droits ; l'attente de 24 h s'applique aux approbations de
+  droits (`src/modules/auth/recent-elevation.ts`). Reste : la même attente pour les décisions de revue et les
+  promotions, et la révocation à la réinitialisation de la MFA. Test : `test/security/SEC-08-api-tokens.test.ts`.
 
 ### SEC-09 (H) : OIDC
 - **Exigence** (M6) : identité OIDC = couple `(iss, sub)` ; jamais de liaison automatique par e-mail ou
@@ -263,6 +269,9 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   liste ou agrégat (`/vulns`, `/stats`, `/policy` overrides, tableau de bord, promotions, jobs) est filtré
   par les dépôts du demandeur ; l'historique d'audit d'un paquet exige `audit:read` ; les flux SSE
   revérifient l'autorisation périodiquement et se ferment à la révocation de la session.
+- **État** (2027-01-01, M6) : résolveur obligatoire au démarrage, et matrice routes x rôles x origine du rôle générée
+  à partir des routes déclarées (`test/security/SEC-11-route-matrix.test.ts`). Reste : les listes, agrégats et flux
+  SSE qui n'existent pas encore.
 
 ### SEC-12 (H) : htmx
 - **Exigence** (M6) : `<meta name="htmx-config">` avec `historyCacheSize: 0`, `allowEval: false`,
@@ -327,6 +336,10 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   canaux, rollback de génération, ajout/suppression de cible, rôles admin ; notification systématique à
   tous les admins et au canal de sécurité. Mono-administrateur : délai de 24 h + notification au lieu des
   4 yeux, signalé en permanence dans l'UI.
+- **État** (2027-01-01, M6) : fait pour les droits d'accès (rôles admin et maintainer, groupes qui les portent, groupe
+  de secours, réactivation), avec le délai de 24 h de l'administrateur unique (`docs/02` §3.5,
+  `test/security/SEC-18-four-eyes-access.test.ts`). Reste à M8 : les autres réglages et les notifications ; d'ici là,
+  journal (`access.*`) et état interrogeable seulement.
 
 ### SEC-19 (H) : Garde-fous de développement affaiblissables
 - **Exigence** (intégrée) : configuration locale de l'agent non modifiable par lui (deny) ; le hook d'arrêt surveille

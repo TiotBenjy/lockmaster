@@ -190,6 +190,36 @@ Permissions atomiques (`src/modules/auth/permissions.ts`) :
   une instance mono-utilisateur peut activer `review.allow_self_approval` (réglage audité,
   désactivé par défaut, bannière permanente dans l'UI).
 
+Administration des identités (`src/modules/auth/identity/`, service unique pour l'API, l'interface et la CLI) :
+- **4 yeux sur les droits (SEC-18)**. Attendent l'approbation d'un autre admin : lier ou retirer `admin` ou
+  `maintainer` (global ou sur un dépôt) ; ajouter ou retirer un membre d'un groupe qui porte l'un de ces rôles ou
+  d'un groupe de secours ; supprimer un tel groupe ; réactiver un compte qui a l'un de ces rôles ou appartient à un
+  groupe de secours. Tout autre changement s'applique tout de suite.
+- La demande (`access_request`, `docs/05`) fixe son contenu et une **empreinte de l'état visé** : groupe, rôles du
+  groupe, membres touchés, et pour chaque compte son nom, son adresse, son mot de passe et sa désactivation. Un écart à
+  l'approbation la clôt (`stale`) sans rien appliquer. Elle expire au bout de 7 jours. Les membres d'un groupe
+  d'annuaire n'entrent pas dans l'empreinte : l'annuaire les change à chaque synchronisation.
+- L'approbateur agit depuis une **session relue dans la transaction** (ouverte, second facteur validé, compte actif,
+  rôle admin), n'est pas le demandeur, et n'a été ni créé ni élevé depuis moins de 24 heures. Le demandeur doit être
+  encore admin.
+- **Administrateur unique** : la demande s'applique d'elle-même après 24 heures, sauf si un second admin est apparu
+  entre-temps (elle est alors close, à refaire). Une demande ouverte quand un autre admin existait ne s'applique
+  jamais seule. L'état s'interroge (`soleAdministrator`) et le journal le rappelle au démarrage puis chaque jour.
+- **Prise de contrôle d'un compte** : l'administration ne change ni le mot de passe ni l'adresse d'un compte admin,
+  maintainer ou de secours (`ACCOUNT_PRIVILEGED`) ; seule la CLI, sur l'hôte, pose ce mot de passe. Toute autre voie
+  qui rend un compte utilisable (réinitialisation, second facteur) doit suivre la même règle.
+- **Désactivation** : immédiate, sans 4 yeux, pour réagir à un compte compromis ; depuis une session si le compte est
+  privilégié. Risque résiduel : un admin peut désactiver l'autre, devenir unique et attendre 24 heures ; la
+  désactivation et la demande sont auditées et journalisées (`warn`).
+- **Dernier administrateur** : aucun changement ne retire le dernier admin **local** actif (`LAST_ADMIN`) ; un admin
+  d'annuaire ne compte pas, il ne se connecte pas si l'annuaire est en panne. Un groupe de secours garde son rôle
+  `admin`, son nom et son existence, n'admet que des comptes locaux, et n'est créé que par `lockmaster init`.
+- **Révocation** : un changement de rôle effectif révoque les sessions du compte, dans la même transaction ; un droit
+  gagné date `elevated_at`. Désactivation et nouveau mot de passe révoquent sessions et jetons d'API.
+- **Session ou jeton** : un jeton `user:manage` lit, crée des comptes sans droits et gère les groupes et rôles non
+  privilégiés. Il ne peut ni créer un jeton, ni poser un mot de passe, ni désactiver un compte privilégié, ni ouvrir
+  ou décider une demande à 4 yeux (`SESSION_REQUIRED`).
+
 ### 3.6 HTTP
 - `@fastify/helmet` : CSP (ADR-0004), `Strict-Transport-Security` (si TLS), `X-Content-Type-Options`,
   `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`,
