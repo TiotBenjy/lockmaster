@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "root": true,
+  "extends": ["./biome.browser-globals.json"],
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -13,6 +14,7 @@
       "scripts/**",
       "package.json",
       "biome.json",
+      "biome.browser-globals.json",
       "tsconfig.json",
       "vitest.config.ts",
       ".dependency-cruiser.cjs",

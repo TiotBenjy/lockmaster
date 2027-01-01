@@ -1,3 +1,4 @@
+import { batches } from '../batches.js';
 import type { Db } from '../connection.js';
 import { all, first, qb, run } from '../query.js';
 import type { Tx } from '../tx.js';
@@ -13,10 +14,6 @@ const BATCH_ROWS = 500;
 const LOOKUP_BATCH = 500;
 /** Identifiant CVE, comme l'admettent les flux KEV et EPSS à leur chargement (scan/feeds/feed-format.ts). */
 const CVE_ID = /^CVE-[0-9]{4}-[0-9]{4,19}$/;
-
-function* batches<T>(rows: readonly T[], size: number): Generator<T[]> {
-  for (let start = 0; start < rows.length; start += size) yield rows.slice(start, start + size);
-}
 
 export function feedState(db: Db, name: string): FeedStateRecord | undefined {
   const row = first(db, qb.selectFrom('feed_state').selectAll().where('name', '=', name));

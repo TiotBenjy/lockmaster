@@ -7,7 +7,9 @@ les jalons suivants ajoutent des migrations, ils ne modifient jamais `0001`.
 `package_version.metadata` contient les champs de contrôle du paquet (deb), ou `{ control, index }`
 quand le format a des données d'index (rpm : relations, changelogs, tailles... `docs/03` §3.3 ; apk : identifiant
 `C:`, `docs/03` §4.1). Écriture et relecture validée : `src/infra/db/repos/package-metadata.ts` ; une valeur de contrôle
-y est bornée à 64 Kio pour un rpm, à 1 Mio sinon (clés répétées d'un apk réunies).
+y est bornée à 64 Kio pour un rpm, à 1 Mio sinon (clés répétées d'un apk réunies). L'admission d'un rpm ou d'un apk
+dans un canal relit cette colonne (`findPackageDescription`) pour refuser un paquet que le signataire refuserait
+(`docs/04` §2.2) ; pour un rpm, le contrôle dépend de `repository.sign_mode`.
 
 ## Vue d'ensemble
 
