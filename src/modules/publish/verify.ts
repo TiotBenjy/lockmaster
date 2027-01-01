@@ -4,7 +4,7 @@ import { findRepository } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
 import { generationPaths } from './build.js';
 import type { GenerationLink, ServedFile } from './publisher.types.js';
-import { publisherFor } from './publishers.js';
+import { managedRoots, publisherFor } from './publishers.js';
 import { errorCode, privateFiles, targetState } from './push.js';
 import { readStagedFile, stagedDirectory } from './staging.js';
 import type { PublishTarget } from './targets/types.js';
@@ -17,8 +17,6 @@ import type { TargetCheck, TargetEndpoint, TargetProblem, VerifyDeps } from './v
 // (InRelease pour APT) servis par nginx, comparés à ceux relus en staging. Lecture seule : la réparation passe par une
 // resynchronisation (job `publish.resync`).
 
-/** Dossiers de public/ que l'application remplit (le reste de public/ n'est pas servi par nginx). */
-const MANAGED_PREFIXES = ['apt', 'keys'];
 /** Au-delà, les écarts du même type ne sont plus détaillés (journal et audit bornés). */
 const MAX_REPORTED = 20;
 const MAX_PATH_LENGTH = 256;
@@ -70,6 +68,7 @@ function linkKey(path: string, target: string | undefined): string {
 }
 
 async function checkLinks(
+  deps: VerifyDeps,
   target: PublishTarget,
   actives: readonly TargetPublication[],
   unfinished: readonly TargetPublication[],
@@ -84,8 +83,9 @@ async function checkLinks(
       if (current !== link.target) problems.push({ kind: 'link', path: link.path });
     }
   }
-  for (const prefix of MANAGED_PREFIXES) {
-    for (const entry of await target.inventory(prefix)) {
+  for (const root of managedRoots(deps.publishers)) {
+    // Une racine absente (format jamais publié sur cette cible) donne un inventaire vide.
+    for (const entry of await target.inventory(root)) {
       const isKnownLink = expectedLinks.has(entry.path) || inProgress.has(linkKey(entry.path, entry.linkTarget));
       const isUnexpectedLink = entry.kind === 'link' && !isKnownLink;
       if (isUnexpectedLink || entry.kind === 'other') {
@@ -107,7 +107,7 @@ async function checkTargetFiles(
   if (!sameBytes(await target.readState(), targetState(deps, target))) {
     problems.push({ kind: 'state', path: '.lockmaster-target.json' });
   }
-  problems.push(...(await checkLinks(target, actives, unfinished)));
+  problems.push(...(await checkLinks(deps, target, actives, unfinished)));
   if (!sameFiles(await target.readPrivate(), privateFiles(deps))) problems.push({ kind: 'private', path: null });
   return problems;
 }

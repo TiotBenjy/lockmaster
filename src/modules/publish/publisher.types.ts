@@ -75,6 +75,9 @@ export interface ServedFile {
 export interface ChannelPublisher {
   readonly format: RepoFormat;
 
+  /** Dossier de public/ où le format publie tout, clés mises à part : surveillé par la vérification. */
+  readonly publicRoot: string;
+
   /** Dossier de la génération, relatif à public/ : `apt/<repo>/_gen/<suite>/000042`. */
   generationDirectory(repoName: string, channel: string, number: number): string;
 

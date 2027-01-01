@@ -158,6 +158,7 @@ describe('bascule de plusieurs liens', () => {
       const local = new LocalTarget({ name: 'local', root });
       await publishChannel(deps({ targets: [local] }), fx.repoName, 'stable');
       await publishChannel(deps({ targets: [local] }), fx.repoName, 'stable');
+      expect(await local.inventory('rpm')).toEqual([]);
       for (const arch of ['amd64', 'arm64']) {
         const path = join(root, 'public', linkPath(arch));
         expect(readlinkSync(path)).toBe(`../../_gen/stable/000002/${arch}/INDEX`);
@@ -283,6 +284,23 @@ describe('vérification de la cible', () => {
     publishers,
   });
   const check = (): Promise<TargetCheck> => verifyTarget(verifyDeps(), target, endpoint);
+
+  it('surveille la racine de chaque format inscrit, même si la cible ne l a pas encore', async () => {
+    class RpmRootPublisher extends TwoLinkPublisher {
+      override readonly publicRoot = 'rpm';
+    }
+    const registered: NonNullable<VerifyDeps['publishers']> = new Map([
+      ['deb', new TwoLinkPublisher()],
+      ['rpm', new RpmRootPublisher()],
+    ]);
+    const verify = () => verifyTarget({ ...verifyDeps(), publishers: registered }, target, endpoint);
+    await fx.addPackage('acme-outil', '1.0-1');
+    await publish();
+    expect((await verify()).problems).toEqual([]);
+
+    target.public.set('rpm/fuite', { kind: 'link', target: '../../private/htpasswd/x' });
+    expect((await verify()).problems).toEqual([{ kind: 'unexpected-entry', path: 'rpm/fuite' }]);
+  });
 
   it('compare chaque fichier signé servi, et signale les liens en avance sur la génération active', async () => {
     await fx.addPackage('acme-outil', '1.0-1');

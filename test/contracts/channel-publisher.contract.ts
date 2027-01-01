@@ -71,6 +71,14 @@ export function describeChannelPublisherContract(make: () => Promise<ChannelPubl
       }
     });
 
+    it('publie tout sous sa racine, que la vérification des cibles surveille', () => {
+      const { publisher, repo } = fixture;
+      const root = `${assertPublishedPath(publisher.publicRoot)}/`;
+      const paths = [directoryOf(), publisher.packagePrefix(repo.name)];
+      paths.push(...publisher.links(ref()).map((link) => link.path));
+      for (const path of paths) expect(path.startsWith(root)).toBe(true);
+    });
+
     it('bascule les mêmes liens à chaque génération, vers des fichiers ou dossiers de celle-ci', async () => {
       const files = await signedFiles();
       const links = fixture.publisher.links(ref(1));

@@ -23,6 +23,7 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
 export class TwoLinkPublisher implements ChannelPublisher {
   readonly format = 'deb';
+  readonly publicRoot: string = 'apt';
 
   generationDirectory(repoName: string, channel: string, number: number): string {
     return `apt/${repoName}/_gen/${channel}/${generationName(number)}`;

@@ -34,6 +34,7 @@ function textOf(files: ReadonlyMap<string, Uint8Array>, name: string): string {
 
 export class AptPublisher implements ChannelPublisher {
   readonly format = 'deb';
+  readonly publicRoot = 'apt';
 
   generationDirectory(repoName: string, channel: string, number: number): string {
     return `apt/${repoName}/_gen/${channel}/${generationName(number)}`;
