@@ -9,6 +9,7 @@ import { latestFindings } from '#db/repos/review.js';
 import { LockmasterError } from '#domain/errors.js';
 import { DEFAULT_POLICY } from '#domain/policy-default.js';
 import { ingestPackage } from '#pipeline/ingest.js';
+import { reviewQueue } from '#pipeline/review.js';
 import { isPermanentFailure, pipelineJobHandler, runPipeline } from '#pipeline/run.js';
 import type { AnalysisTarget, PackageAnalyzer } from '#pipeline/sandbox/types.js';
 import { canTransition } from '#pipeline/state.js';
@@ -167,6 +168,47 @@ describe('chemins de décision', () => {
     expect(decisions(id)).toEqual([{ verdict: 'review', rule_id: 'kev' }]);
     expect(fx.db.prepare('SELECT in_kev FROM finding WHERE package_id = ?').get(id)).toEqual({ in_kev: null });
     expect(latestFindings(fx.db, id)).toEqual([expect.objectContaining({ vulnId: 'CVE-2026-0005', inKev: null })]);
+  });
+
+  it.each([{ Essential: 'yes' }, { ESSENTIAL: 'yes' }, { essential: 'Yes' }, { protected: 'yes' }])(
+    'lit Essential et Protected sans casse, comme dpkg : %o -> revue',
+    async (fields) => {
+      const id = await receiveKnown(fields);
+      expect(await runPipeline(pipelineDeps(fx), id)).toEqual({ status: 'pending_review' });
+      expect(decisions(id)).toEqual([{ verdict: 'review', rule_id: 'essential' }]);
+    },
+  );
+
+  it('borne les vulnérabilités listées par règle sans faire disparaître les autres règles de la revue', async () => {
+    const bytes = buildDeb({ control: control(), controlFiles: { postinst: '#!/bin/sh\nexit 0\n' } });
+    await fx.addPackage('acme-app', '0.9');
+    const id = await receive(bytes);
+    const deps = pipelineDeps(fx);
+    const findings = Array.from({ length: 1500 }, (_, index) => ({
+      vulnId: `CVE-2026-${String(10_000 + index)}`,
+      severity: 'low' as const,
+      cvss: 3.1,
+      fixState: 'not-fixed' as const,
+      fixVersions: [],
+    }));
+    deps.vulns.declare({ name: 'acme-app', version: '1.0' }, findings);
+    expect(await runPipeline(deps, id)).toEqual({ status: 'pending_review' });
+    const [item] = reviewQueue(fx.db, { now: Date.now(), sort: 'age', canSee: () => true });
+    const rules = item?.rules ?? [];
+    expect(rules.map((rule) => rule.ruleId).sort()).toEqual(['kev', 'maintainer-scripts']);
+    const kev = rules.find((rule) => rule.ruleId === 'kev');
+    expect(kev?.vulnIds).toHaveLength(1000);
+    expect(kev?.vulnCount).toBe(1500);
+  });
+
+  it('signale un résumé de politique illisible au lieu de rendre une liste de règles vide', async () => {
+    const id = await receiveKnown({ Essential: 'yes' });
+    await runPipeline(pipelineDeps(fx), id);
+    fx.db
+      .prepare('UPDATE scan_run SET summary = \'{"triggered":"x"}\' WHERE package_id = ? AND scanner = \'policy\'')
+      .run(id);
+    const [item] = reviewQueue(fx.db, { now: Date.now(), sort: 'age', canSee: () => true });
+    expect(item?.rules).toBeNull();
   });
 
   it('applique la politique globale enregistrée en base plutôt que la politique par défaut', async () => {

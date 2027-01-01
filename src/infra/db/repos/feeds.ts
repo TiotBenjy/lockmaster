@@ -11,6 +11,8 @@ import type { EpssRow, FeedStateRecord, KevRow, VulnEnrichment } from './feeds.t
 const BATCH_ROWS = 500;
 /** Identifiants par requête IN. */
 const LOOKUP_BATCH = 500;
+/** Identifiant CVE, comme l'admettent les flux KEV et EPSS à leur chargement (scan/feeds/feed-format.ts). */
+const CVE_ID = /^CVE-[0-9]{4}-[0-9]{4,19}$/;
 
 function* batches<T>(rows: readonly T[], size: number): Generator<T[]> {
   for (let start = 0; start < rows.length; start += size) yield rows.slice(start, start + size);
@@ -97,6 +99,12 @@ export function vulnEnrichment(db: Db, cveIds: readonly string[], freshSince: nu
   }
   const enrichment = new Map<string, VulnEnrichment>();
   for (const cveId of unique) {
+    // KEV et EPSS sont indexés par CVE : sur un avis sans CVE (TEMP-, ALAS-, FEDORA-...), absent des deux
+    // catalogues n'apprend rien, le fait reste inconnu (docs/04 §2.4).
+    if (!CVE_ID.test(cveId)) {
+      enrichment.set(cveId, { inKev: null, epss: null, epssPercentile: null });
+      continue;
+    }
     const score = epssFresh ? scores.get(cveId) : undefined;
     enrichment.set(cveId, {
       inKev: kevFresh ? inKev.has(cveId) : null,

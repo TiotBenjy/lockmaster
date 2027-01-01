@@ -134,3 +134,23 @@ describe('antivirus qui ne peut pas tout lire', () => {
     },
   );
 });
+
+describe('flux interne tronqué', () => {
+  // Les décodeurs xz et bzip2 rendent des données avant de vérifier la fin du flux (CRC, index) : un verdict
+  // « propre » sur un flux dont la décompression échoue ne compte pas (docs/09 M4, reporté de M1).
+  it.each(['xz', 'bzip2'] as const)('data.tar.%s tronqué : error, jamais d analyse antivirus « propre »', async (c) => {
+    const tar = buildTar([{ path: './usr/share/acme/fichier', data: 'contenu ordinaire\n'.repeat(500) }]);
+    const compressed = compress(tar, c);
+    const truncated = compressed.subarray(0, compressed.length - 12);
+    const bytes = buildDeb({
+      control: CONTROL,
+      members: (parts) => [parts.binary, parts.control, { name: `data.tar${EXTENSIONS[c]}`, data: truncated }],
+    });
+    const id = await receive(bytes);
+    await expect(runPipeline(pipelineDeps(fx), id)).rejects.toBeInstanceOf(Error);
+    expect(findPackageById(fx.db, id)?.state).toBe('error');
+    const clamav = fx.db.prepare("SELECT status FROM scan_run WHERE package_id = ? AND scanner = 'clamav'").all(id);
+    expect(clamav).not.toContainEqual({ status: 'pass' });
+    expect(listJobs(fx.db, 'publish')).toEqual([]);
+  });
+});

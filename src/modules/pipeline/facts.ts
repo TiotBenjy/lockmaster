@@ -8,6 +8,7 @@ import {
   upstreamVersions,
 } from '#db/repos/policy-inputs.js';
 import { getSetting } from '#db/repos/settings.js';
+import { controlValue, declaresEssential } from '#domain/control-fields.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
 import type { PackageFacts } from '#domain/policy.types.js';
@@ -20,12 +21,11 @@ import type { FactsSubject } from './facts.types.js';
 
 /** Instance mono-utilisateur : un compte peut lever avec un waiver ce qu'il a lui-même déposé. */
 const SELF_APPROVAL_SETTING = 'review.allow_self_approval';
-const YES = /^yes$/i;
 
 /** Noms visés par une relation qui peut remplacer ou évincer un autre paquet (Breaks n'est lu que brut). */
 function targetedNames(parsed: ParsedPackage): string[] {
   const names = [...parsed.provides, ...parsed.conflicts, ...parsed.replaces].map((relation) => relation.name);
-  names.push(...relationNames(parsed.control['Breaks']));
+  names.push(...relationNames(controlValue(parsed.control, 'Breaks')));
   return [...new Set(names)].filter((name) => name !== parsed.name);
 }
 
@@ -65,11 +65,6 @@ function shadowedNames(db: Db, subject: FactsSubject): string[] {
   return targets.filter(isShadowed);
 }
 
-/** `Essential: yes` ou `Protected: yes` : dpkg refuse ensuite de retirer le paquet (docs/09 M4). */
-function isEssential(parsed: ParsedPackage): boolean {
-  return YES.test(parsed.control['Essential'] ?? '') || YES.test(parsed.control['Protected'] ?? '');
-}
-
 /** Seuls les dépôts deb sont reçus en M4 : versions et relations lues selon les règles Debian. */
 export function packageFacts(db: Db, subject: FactsSubject): PackageFacts {
   const { repo, parsed } = subject;
@@ -91,7 +86,7 @@ export function packageFacts(db: Db, subject: FactsSubject): PackageFacts {
     nameAllowed: nameAllowed(parsed.name, repo.allowedNames),
     epochChanged: epochChanged(db, subject),
     shadows: shadowedNames(db, subject),
-    essential: isEssential(parsed),
+    essential: declaresEssential(parsed.control),
     content: subject.inventory,
     exceedsUpstreamVersion: exceedsUpstream(db, subject),
   };

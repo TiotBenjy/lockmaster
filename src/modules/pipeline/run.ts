@@ -18,6 +18,7 @@ import type { JobHandler } from '#jobs/types.js';
 import { admitToEntryChannel } from './admission.js';
 import { packageFacts } from './facts.js';
 import { currentPolicy } from './policy-store.js';
+import { policySummary } from './policy-summary.js';
 import type { PipelineDeps, PipelineOutcome } from './run.types.js';
 import type { AnalysisTarget } from './sandbox/types.js';
 import { clamavStep, grypeStep } from './scan-steps.js';
@@ -328,7 +329,7 @@ function concludePolicy(deps: PipelineDeps, run: PipelineRun, conclusion: Policy
   const decision = decisionOf(evaluation);
   const event = POLICY_EVENTS[evaluation.verdict];
   const policyRun = run.scanRun('policy', conclusion.policyStarted, {
-    summary: { verdict: evaluation.verdict, triggered: evaluation.triggered },
+    summary: policySummary(evaluation),
   });
   const now = run.now();
   let channel: string | null = null;
