@@ -58,8 +58,8 @@ function canonicalEntries(data: Uint8Array, maxEntryBytes: number, endMarker: bo
  * noms désignent des bibliothèques ou des virtuels, pas des paquets (risque résiduel, ADR-0009).
  */
 export function claimedNames(provides: string, replaces: string): string[] {
-  const provided = parseApkDependencies([provides]);
-  const replaced = parseApkDependencies([replaces]);
+  const provided = parseApkDependencies(provides === '' ? [] : [provides]);
+  const replaced = parseApkDependencies(replaces === '' ? [] : [replaces]);
   if (provided.conflicts.length > 0 || replaced.conflicts.length > 0)
     throw invalid('APK : provides ou replaces invalide');
   return [
@@ -113,7 +113,7 @@ function decode(bytes: Uint8Array): string {
 
 /**
  * Blocs séparés par une ligne vide ; lignes `X:valeur`, chaque lettre au plus une fois (apk garderait
- * la dernière), `P:` obligatoire. `p:` et `r:` suivent la syntaxe de .PKGINFO, séparés par des blancs.
+ * la dernière), `P:` obligatoire. `p:` et `r:` suivent la syntaxe de .PKGINFO, séparés par une espace.
  */
 function indexClaims(text: string): ApkClaims {
   const packages: string[] = [];

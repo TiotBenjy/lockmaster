@@ -136,7 +136,7 @@ function addTexts(lines: Map<string, string>, entry: ApkIndexEntry): string[] {
 
 function assertRelationLimits(key: keyof typeof MAX_RELATIONS, value: string): void {
   if (lineBytes(value) > MAX_RELATION_BYTES) throw exceeded(`${key} de plus de ${MAX_RELATION_BYTES} octets`);
-  const relations = value.split(/\s+/);
+  const relations = value.split(' ');
   if (relations.length > MAX_RELATIONS[key]) throw exceeded(`${key} : plus de ${MAX_RELATIONS[key]} relations`);
   if (relations.some((relation) => Buffer.byteLength(relation) > MAX_SINGLE_RELATION_BYTES)) {
     throw exceeded(`${key} : relation de plus de ${MAX_SINGLE_RELATION_BYTES} octets`);

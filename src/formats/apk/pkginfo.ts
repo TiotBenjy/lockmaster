@@ -62,11 +62,14 @@ export function parsePkgInfo(bytes: Uint8Array, limits: FormatLimits): PkgInfo {
   };
 }
 
-/** Dépendances (séparées par des blancs) : conflits `!nom` à part. */
+/**
+ * Dépendances séparées par une seule espace U+0020 : conflits `!nom` à part. Un autre blanc, ou une relation
+ * vide, est refusé : apk et le signataire pourraient le découper autrement.
+ */
 export function parseApkDependencies(values: readonly string[]): { depends: Relation[]; conflicts: Relation[] } {
   const depends: Relation[] = [];
   const conflicts: Relation[] = [];
-  for (const token of values.flatMap((value) => value.split(/\s+/).filter((part) => part !== ''))) {
+  for (const token of values.flatMap((value) => value.split(' '))) {
     const { conflict, relation } = parseDependency(token);
     (conflict ? conflicts : depends).push(relation);
   }
