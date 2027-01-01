@@ -5,6 +5,7 @@ import type { Tx } from '#db/tx.js';
 import type { IdGenerator } from '#domain/id.js';
 import type { PolicyDocument, PolicyVerdict, RematchAction } from '#domain/policy.types.js';
 import type { Clock } from '#domain/ports.js';
+import type { DailyTime } from '#jobs/daily.types.js';
 import type { Logger } from '#log';
 import type { VulnScanner } from '#scan/types.js';
 import type { ReviewRule } from './policy-summary.types.js';
@@ -99,6 +100,10 @@ export interface RematchScheduleOptions {
   readonly db: Db;
   readonly clock: Clock;
   readonly newId: () => string;
+  /** Début du cycle quotidien : `[feeds] refresh_at`, heure locale. */
+  readonly cycleAt: DailyTime;
+  /** Journal du plafond de passages par cycle (`cve.rematch.cycle_capped`). */
+  readonly logger: Logger;
   /** Réveille l'exécuteur du job. */
   readonly notify: () => void;
 }

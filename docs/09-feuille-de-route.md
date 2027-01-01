@@ -284,7 +284,19 @@ Exigences `docs/11` : **SEC-01** (ClamAV sur chaque flux interne décompressé ;
 Reporté de M0 (revue de l'image) : service `clamav` de compose et des quadlets épinglé mais pas
 encore durci (`cap_drop`, `read_only`, `tmpfs`) ; à faire avec le client clamd, en vérifiant le chemin
 et les droits du socket. Quadlet `repo` : nginx tourne sous l'UID hôte du compte `lockmaster`
-(`keep-id:uid=101`) ; étudier un `UIDMap`/`GIDMap` qui ne projette que le groupe.
+(`keep-id:uid=101`) ; étudier un `UIDMap`/`GIDMap` qui ne projette que le groupe. Fait le 2027-01-01 :
+clamd, freshclam et nginx tournent sous des subuid (`UIDMap`, seul le groupe du compte est projeté),
+sans capacité, système en lecture seule, freshclam sur un réseau à lui, base officielle seule
+(`OfficialDatabaseOnly yes`) ; vérifié par `test/security/SEC-14-compose-isolation.test.ts` et l'e2e
+`test/e2e/scan/clamav-hardened.test.ts`. L'installation des quadlets n'écrit plus en root dans le
+dossier d'un compte de service (`deploy/quadlet/README.md`).
+
+Exigences de ce jalon, état à la clôture (2027-01-01) : SEC-01, SEC-02, SEC-14 (canari périodique sur un
+paquet piégé de chaque format, `/readyz` en 503 et aucune analyse tant qu'il échoue) et SEC-15 sont
+couvertes par `test/security/`. SEC-22 l'est en partie : espace disque minimal, quota journalier
+d'octets par compte, file d'analyse bornée (503) et limites des décompresseurs sont faits ; les files
+équitables avec le miroir relèvent de M7 et la file scrypt bornée de M6. `lockmaster doctor`, cité par
+la note du client clamd, est livré en M9.
 
 Reporté de M1 (revue de `formats/common`) : les décodeurs xz et bzip2 rendent des données avant de
 vérifier le CRC et les tailles de bloc, donc le verdict clamd d'un flux ne compte que si la
@@ -355,7 +367,8 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
       imbriqués) et en nombre de fichiers, tout flux plus long que la taille éprouvée est refusé
       (`CLAMAV_STREAM_TOO_LARGE`), nouvelle sonde quand la version de clamd change ; limites connues dans
       `docs/04` §2.3. Restent `doctor` (commande absente), le canari SEC-14 et le durcissement du service
-      clamav.)
+      clamav. 2027-01-01 : canari et durcissement intégrés, revue de sécurité au verdict OK ; `doctor`
+      relève de M9.)
 - [x] SBOM CycloneDX + client grype (`execFile`, timeout, zod sur la sortie) ; base locale
       (2026-12-31 : SBOM deb/rpm/apk, client isolé et fail closed éprouvé contre Grype 0.120.1 et sa base
       officielle, SEC-15 en `test/security/`, revue de sécurité au verdict OK. Restent au branchement dans
@@ -382,8 +395,22 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
       verdict OK. 2027-01-01 : le pipeline écrit les résumés `maintainerScripts` et `triggered` (au plus
       1000 vulnérabilités listées par règle, résumé illisible signalé), le moteur lit les waivers actifs.
       Relèvent d'autres jalons : la notification SLA (M8) et la page de revue (M6).)
-- [ ] Re-matching quotidien ; notifications « nouvelle CVE bloquante sur paquet publié »
-- [ ] Suppression du drapeau de test de M3 ; e2e : EICAR rejeté, paquet vulnérable en revue puis approuvé par un second utilisateur
+- [x] Re-matching quotidien ; notifications « nouvelle CVE bloquante sur paquet publié »
+      (2027-01-01 : job `cve.rematch` après la mise à jour des bases, même si un flux échoue, un passage par
+      base Grype dans le cycle quotidien et au plus trois par cycle ; SBOM reconstruit depuis la base, politique réévaluée ; aggravation = couple
+      règle-vulnérabilité `review` ou `block` non couvert par l'évaluation acceptée (verdict au moins aussi
+      sévère, certitude par vulnérabilité, table `policy_match`, migration 0008) ; notification par audit
+      `pkg.rematch_escalated`, journal et `GET /api/v1/rematch/escalations`, échecs visibles par
+      `GET /api/v1/rematch/failures` ; option `on_rematch: retire` par dépôt branchée sur le retrait réel
+      (S11), motif établi exigé, `distro-eol` jamais motif de retrait, au plus 10 retraits automatiques par
+      24 heures ; trois revues de sécurité, dernier verdict OK. Les notifications e-mail et webhook
+      viennent en M8, les 4 yeux sur `on_rematch` en M6, la nouvelle analyse ClamAV des paquets publiés
+      n'est pas faite.)
+- [x] Suppression du drapeau de test de M3 ; e2e : EICAR rejeté, paquet vulnérable en revue puis approuvé par un second utilisateur
+      (2027-01-01 : `approveWithoutScanForTests` supprimé et interdit par `scripts/check-forbidden.mjs`,
+      faux analyseurs refusés hors des fichiers de `serve` ; migration 0007 : un paquet n'est inséré qu'en
+      `received` ; e2e avec le vrai clamd et le vrai Grype : EICAR rejeté et jamais publié, paquet
+      vulnérable en revue puis approuvé par un second utilisateur et servi ; revue de sécurité au verdict OK.)
 
 ## M5 : RPM et APK
 
