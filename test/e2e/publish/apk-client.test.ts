@@ -20,6 +20,7 @@ import { LocalTarget } from '#publish/targets/local.js';
 import {
   type ApkPublishFixture,
   createApkPublishFixture,
+  directoryEntry,
   ORIGIN_KEY_FILE,
   testApk,
 } from '#test/helpers/publish-apk.js';
@@ -41,6 +42,8 @@ let server: RepoServer;
 let keyFile: string;
 /** Commande de rafraîchissement rendue par la configuration client, sans le mot `apk`. */
 let refresh: readonly string[];
+/** URL du canal, telle que la configuration client la rend. */
+let repositoryUrl: string;
 const clients = new Map<ApkClientDistribution, ApkClient>();
 
 /** Clé RSA jetable, générée en mémoire pour le test. */
@@ -97,6 +100,15 @@ const REPLACES_AT_LIMIT = ['a'.repeat(192), 'b'.repeat(191), 'c'.repeat(191), 'd
 /** Paquets sans dossier, chacun avec le plus long `replaces` admis : leurs lignes s'additionnent chez le client. */
 const WITHOUT_DIRECTORY = Array.from({ length: 40 }, (_, index) => `acme-meta${index}`);
 
+/** Les huit dossiers imbriqués d'un chemin de 1024 octets, la borne de docs/03 §4.3 ; le dernier est le plus long. */
+const NESTED_DIRECTORIES = Array.from({ length: 8 }, (_, depth) =>
+  [`opt${'a'.repeat(125)}`, ...Array.from({ length: depth }, () => 'b'.repeat(127))].join('/'),
+);
+const LONGEST_DIRECTORY = NESTED_DIRECTORIES.slice(-1);
+
+/** Étiquette de la longueur du plus long nom de dépôt : apk l'écrit dans le même tampon (`s:`). */
+const LONGEST_TAG = 'l'.repeat(64);
+
 /** Texte de longueur fixe et peu compressible : les variantes ont des tailles compressées voisines. */
 const description = (seed: string) => createHash('sha256').update(seed).digest('hex').slice(0, 24);
 
@@ -135,6 +147,17 @@ beforeAll(async () => {
     ] as const;
     await fx.addPackage(name, '1.0-r0', { arch: ARCH, withoutDirectory: true, pkginfo });
   }
+  // Ses dossiers parents viennent d'un autre paquet : le plus long est alors le premier qu'apk écrit pour lui. Son
+  // nom le place juste après les paquets sans dossier.
+  await fx.addPackage('acme-arbre', '1.0-r0', { arch: ARCH, dataFiles: NESTED_DIRECTORIES.flatMap(directoryEntry) });
+  await fx.addPackage('acme-metaz', '1.0-r0', {
+    arch: ARCH,
+    dataFiles: LONGEST_DIRECTORY.flatMap(directoryEntry),
+    pkginfo: [
+      ['replaces', REPLACES_AT_LIMIT],
+      ['replaces_priority', '65535'],
+    ],
+  });
   await publish();
   server = await startRepoServer({ root });
   const repositoryKey = fx.repo().signingKey;
@@ -148,6 +171,8 @@ beforeAll(async () => {
   keyFile = basename(setup.key.path);
   const command = setup.commands.find(({ purpose }) => purpose === 'refresh')?.command ?? '';
   refresh = command.replace(/^apk /, '').split(' ');
+  const repositoryLine = setup.files.find(({ purpose }) => purpose === 'repository')?.content ?? '';
+  repositoryUrl = repositoryLine.replace(/^@\S+ /, '').trim();
   for (const distribution of DISTRIBUTIONS) {
     const client = await startApkClient({
       distribution,
@@ -248,6 +273,24 @@ describe.each(DISTRIBUTIONS)('%s', (distribution) => {
     expect((await knownPackages(client)).sort()).toEqual([...before, ...WITHOUT_DIRECTORY].sort());
     const removal = await client.apk('del', ...WITHOUT_DIRECTORY);
     expect(removal.exitCode, removal.output).toBe(0);
+    expect((await knownPackages(client)).sort()).toEqual([...before].sort());
+  });
+
+  it('garde la base intacte quand un paquet aux deux bornes suit 20 paquets sans dossier', async () => {
+    const client = clientOf(distribution);
+    const list = '/etc/apk/repositories.d/etiquette-longue.list';
+    await client.writeFile(list, Buffer.from(`@${LONGEST_TAG} ${repositoryUrl}\n`));
+    const before = await knownPackages(client);
+    const names = ['acme-arbre', ...WITHOUT_DIRECTORY.slice(0, 20), 'acme-metaz'];
+    const install = await client.apk('add', ...names.map((name) => `${name}@${LONGEST_TAG}`));
+    expect(install.exitCode, install.output).toBe(0);
+    expect((await knownPackages(client)).sort()).toEqual([...before, ...names].sort());
+    // Toutes les lignes qui partagent le tampon sont là, à leur plus grande taille.
+    const lastLines = [`r:${REPLACES_AT_LIMIT}`, 'q:65535', `s:${LONGEST_TAG}`, `F:${LONGEST_DIRECTORY[0]}`];
+    expect(await client.readFile('/lib/apk/db/installed')).toContain(`${lastLines.join('\n')}\n`);
+    const removal = await client.apk('del', ...names);
+    expect(removal.exitCode, removal.output).toBe(0);
+    await client.writeFile(list, new Uint8Array(0));
     expect((await knownPackages(client)).sort()).toEqual([...before].sort());
   });
 

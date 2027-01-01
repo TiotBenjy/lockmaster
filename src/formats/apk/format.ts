@@ -10,6 +10,7 @@ import { installedTar } from '../common/installed-tar.js';
 import { decompressionBudget } from '../common/limits.js';
 import type { ByteSource } from '../common/source.js';
 import type { InnerStream, PackageFormat, ParseOptions } from '../package-format.js';
+import { requireBoundedDirectoryPath } from './directory-path.js';
 import { DirectorylessReplacesCheck } from './directoryless-replaces.js';
 import { buildApkIndexBlock } from './index-builder.js';
 import { APK_SCRIPTS, readApkLayout } from './layout.js';
@@ -54,7 +55,10 @@ export async function* apkInnerStreams(source: ByteSource, options: ParseOptions
   });
   const check = new DirectorylessReplacesCheck(parsePkgInfo(layout.pkginfo, options.limits).all('replaces'));
   // Fin d'archive facultative, comme pour le membre contrôle : le membre gzip borne déjà le flux.
-  const installed = installedTar(data, options.limits, false, (entry) => check.add(entry));
+  const installed = installedTar(data, options.limits, false, (entry) => {
+    requireBoundedDirectoryPath(entry);
+    check.add(entry);
+  });
   yield { name: 'data.tar', data: checkedAtEnd(installed.data, check), inventory: installed.inventory };
 }
 

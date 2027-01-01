@@ -468,22 +468,30 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   plus ses autres paquets. Ce fait est établi par la mesure sur les images épinglées d'Alpine 3.20 (2.14.4) et 3.22
   (2.14.12) : 5120 octets passent, 5121 tronquent ; 2048 octets de `replaces` tronquent avec un premier dossier de
   4000 octets. Les sources l'expliquent (`apk_db_write_fdb` et `apk_db_write_config`, `src/database.c`), lues dans
-  une copie qui se déclare de ces versions sans que son origine ait pu être vérifiée. `replaces` est donc borné à 768 octets,
-  espaces compris : le plus long chemin qu'apk accepte (4085 octets) tient encore à côté. Maximum relevé le
-  2027-01-01 dans le `.PKGINFO` des 50 559 paquets officiels x86_64 de 3.20 et 3.22 (main et community) : 324.
-  Les autres lignes ont leur propre tampon (un nom de fichier) ou aucun (`triggers`).
-- Ce tampon n'est vidé qu'au premier `F:` : les lignes des paquets sans dossier s'additionnent de l'un à l'autre.
+  une copie qui se déclare de ces versions sans que son origine ait pu être vérifiée. Deux bornes, relevées face aux
+  paquets officiels x86_64 le 2027-01-01 :
+  - `replaces` : 768 octets, espaces compris. Maximum dans le `.PKGINFO` des 50 559 paquets de 3.20 et 3.22 (main et
+    community) : 324 ;
+  - chemin d'un dossier déclaré : 1024 octets, à l'inspection (`src/formats/apk/directory-path.ts`). Maximum dans
+    25 902 des 26 388 paquets de 3.22, tous ceux d'au plus 20 Mo : 176. apk accepte 4080 octets : avec un tel chemin,
+    `replaces` à 768 octets et une étiquette de 64 caractères, deux paquets sans dossier placés avant suffisaient à
+    tronquer la base. Un fichier au chemin long dont le dossier n'a pas d'entrée n'est pas concerné : apk refuse de
+    l'installer et n'écrit pas ce dossier, même s'il existe déjà chez le client.
+- Les autres lignes ont leur propre tampon (un nom de fichier) ou aucun (`triggers`).
+- Ce tampon n'est vidé qu'au premier `F:` : les lignes des paquets sans dossier s'additionnent de l'un à l'autre, puis
+  à celles du paquet à dossier qui suit dans l'ordre des noms.
   N'écrivent pas de `F:` (mesuré) : un paquet vide, une entrée dont le nom commence par un point (`.dummy`,
   `.cache/`, `./usr/`), un dossier dont le nom contient `/./`, un fichier dont le dossier n'a pas d'entrée, un
   fichier de type nul. En écrivent : un dossier explicite, un fichier ou un lien à la racine.
   - Sans dossier explicite, `replaces` est borné à 64 octets, à l'inspection, qui lit les données
     (`src/formats/apk/directoryless-replaces.ts`). Un refus complet écarterait des paquets officiels : 100 des 4963
     paquets à `replaces` n'ont aucun dossier, dont 51 qu'apk extrait (`size` non nul) ; maximum 44 octets.
-  - Limite connue, non couverte : `q:`, `s:` et `f:` s'additionnent aussi, sans aucun `replaces`. Une base est
-    tronquée au 77e paquet sans dossier installé d'un dépôt au nom de 64 caractères (`s:`, même à `size` nul), entre
-    600 et 640 avec la seule priorité, entre 1200 et 1400 avec des fichiers en erreur. Avec `replaces` à 64 octets et
-    une priorité : 36e pour un nom de dépôt de 64 caractères, 53e pour 20. Les paquets comptés sont ceux qui se
-    suivent par ordre de nom, sans paquet à dossier entre eux.
+  - Limite connue, non couverte à la lecture d'un paquet seul : `q:`, `s:` et `f:` s'additionnent aussi. Nombre de
+    paquets sans dossier qui précèdent, dépôt au nom de 64 caractères, quand le paquet suivant est aux deux bornes
+    (768 et 1024 octets, avec priorité) : avec `replaces` à 64 octets et une priorité, 22 passent et 23 tronquent ; avec
+    la seule étiquette (`s:`, écrite même à `size` nul, où apk n'extrait rien), 48 passent et 49 tronquent. Au pire
+    calculé, avec `f:` et les droits les plus longs, 21 passent. Devant un paquet ordinaire, les seuils sont plus
+    hauts (35 et 76). Le nombre de paquets sans dossier d'un canal est donc à borner à l'admission (`docs/09` §M5).
 - Un paquet est donc refusé dès sa lecture au-delà de 512 `depend`, 2048 `provides`, 64 `install_if`, 262 144 pour
   le produit `depend` x `provides`, 768 octets de `replaces`, ou si une relation de ces quatre champs dépasse 255
   octets, version comprise. Maximums relevés le 2027-01-01 dans les index officiels (main et community, 24 171

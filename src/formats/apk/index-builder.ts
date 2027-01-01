@@ -49,10 +49,10 @@ const MAX_SINGLE_RELATION_BYTES = 255;
 /**
  * `replaces` n'est pas dans l'index, mais un paquet qui le dépasse ne doit pas être publié. apk écrit chaque
  * paquet de /lib/apk/db/installed par un tampon de 5120 octets, vidé après la première ligne `F:` : `r:`
- * (replaces), `q:`, `s:`, `f:`, le chemin du premier dossier (4085 octets au plus) et ses droits s'y partagent la
- * place. Au-delà, la base des paquets installés est tronquée, avec un code de retour 0 (mesuré sur 2.14.4 et
- * 2.14.12, docs/03 §4.3). 768 octets tiennent avec le plus long chemin. Maximum officiel : 324 (Alpine 3.20 et
- * 3.22, main et community). Borne plus basse sans dossier : directoryless-replaces.ts.
+ * (replaces), `q:`, `s:`, `f:`, le chemin du premier dossier (borné par directory-path.ts) et ses droits s'y
+ * partagent la place, avec les lignes des paquets sans dossier qui précèdent. Au-delà, la base des paquets installés
+ * est tronquée, avec un code de retour 0 (mesuré sur 2.14.4 et 2.14.12, docs/03 §4.3). Maximum officiel : 324
+ * (Alpine 3.20 et 3.22, main et community). Borne plus basse sans dossier : directoryless-replaces.ts.
  */
 const MAX_REPLACES_BYTES = 768;
 

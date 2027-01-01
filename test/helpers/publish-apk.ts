@@ -33,6 +33,8 @@ export interface ApkPackageOptions {
   originKey?: string;
   /** Aucun dossier installé, comme un métapaquet d'Alpine (`.dummy` seul, qu'apk ignore). */
   withoutDirectory?: boolean;
+  /** Contenu installé, à la place de `/usr/share/<nom>/version`. */
+  dataFiles?: readonly TarSpec[];
 }
 
 export interface ApkPublishFixture {
@@ -69,12 +71,19 @@ function versionFile(name: string, version: string): TarSpec[] {
   ];
 }
 
+/** Dossier au chemin de toute longueur : écrit en pax, l'en-tête ustar n'en porte que le début. */
+export function directoryEntry(path: string): TarSpec[] {
+  const directory = { path: path.slice(0, 100), type: '5', mode: 0o755 };
+  if (path.length <= 100) return [directory];
+  return [{ path: 'PaxHeaders/dossier', type: 'x', data: paxRecords({ path }) }, directory];
+}
+
 /**
  * .apk dont le contenu installé est `/usr/share/<nom>/version`. Comme ceux d'abuild, il porte en en-tête pax le
  * sha1 du fichier : sans lui, apk compte une erreur à l'installation (relevé sur un paquet d'Alpine 3.22).
  */
 export function testApk(name: string, version: string, options: ApkPackageOptions = {}): Uint8Array {
-  const dataFiles = options.withoutDirectory ? [{ path: '.dummy', data: '' }] : versionFile(name, version);
+  const defaultFiles = options.withoutDirectory ? [{ path: '.dummy', data: '' }] : versionFile(name, version);
   return buildApk({
     pkginfo: [
       ['pkgname', name],
@@ -83,7 +92,7 @@ export function testApk(name: string, version: string, options: ApkPackageOption
       ['size', '4096'],
       ...(options.pkginfo ?? [['pkgdesc', `paquet de test ${name}`]]),
     ],
-    dataFiles,
+    dataFiles: options.dataFiles ?? defaultFiles,
     members: ({ control, data }) => {
       if (options.originKey === undefined) return [control, data];
       return [originSignature(control, options.originKey), control, data];
