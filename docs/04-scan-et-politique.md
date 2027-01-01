@@ -400,7 +400,8 @@ l'index de chaque architecture du dépôt.
 | apk | paquet sans ligne `F:` : aucun dossier qu'apk retienne (chemin brut), ou `size` nul ou absent | 16 | noms distincts |
 | rpm | octets décompressés ajoutés à `primary.xml` et `filelists.xml` | 512 Mio | somme des versions listées |
 
-Un coût non enregistré est une erreur (`INDEX_COST_UNKNOWN`), jamais un coût nul. Un paquet de coût nul passe même
+Un coût non enregistré, un coût ou un total qui n'est pas un entier sûr, positif ou nul, est une erreur
+(`INDEX_COST_UNKNOWN`), jamais un coût nul. Un paquet de coût nul passe même
 dans un canal déjà plein : il n'aggrave rien.
 
 Le calcul et le contrôle existent ; leur appel à l'admission attend la table qui enregistre ces coûts. Comportement
@@ -408,6 +409,29 @@ prévu : le paquet qui ferait déborder un budget n'est ni rejeté ni perdu. Une
 mise en revue, et une approbation humaine est refusée par `CHANNEL_BUDGET_EXCEEDED`, qui nomme le canal,
 l'architecture, le total et la limite : le paquet reste `pending_review`. L'opérateur retire d'autres paquets du canal,
 puis approuve de nouveau, sans renvoyer le fichier.
+
+Règles que cet appel doit tenir :
+
+- **Une seule transaction.** Le total du canal est lu dans la transaction qui y fait entrer le paquet. Lu avant, deux
+  entrées simultanées tiendraient chacune dans le budget et le dépasseraient ensemble.
+- **Promotion.** Même contrôle qu'à l'admission, sur le canal d'arrivée : il a ses propres voisins. Un refus laisse le
+  paquet dans son canal de départ. Une promotion par lot se juge sur l'ensemble du lot, et entre en entier ou pas du
+  tout.
+- **Snapshot.** Aucun contrôle : il épingle une génération existante, sans rien ajouter à un index.
+- **Retour arrière.** Jamais refusé pour un budget : il remet en service un index déjà servi, et sert souvent à réparer.
+  Le total se calcule ensuite sur le contenu remis en service, pas sur celui d'avant.
+- **Ajout d'une architecture.** Le nouvel index liste d'emblée tous les paquets `noarch` du canal. Leur total est
+  contrôlé pour chaque canal, dans la transaction de l'ajout, qui est refusé s'il dépasse un budget.
+- **Retrait.** Ni un retrait ni la publication qui le suit ne lisent un budget ou un coût : un canal trop plein, ou un
+  coût inconnu, ne garde jamais en service un paquet dangereux.
+- **Nom déjà compté.** Pour un budget en noms distincts, une nouvelle version d'un nom déjà compté dans l'index n'ajoute
+  rien et passe, même si le canal dépasse déjà la limite : ce peut être un correctif. `findBudgetOverrun` la refuse
+  encore dans ce dernier cas, car `usage` exclut le nom du total sans dire s'il y était ; à corriger avec la requête.
+  Pour un budget en somme, chaque version listée compte : elle aggrave, et se contrôle comme un autre paquet.
+- **Paquets déjà en base.** Leurs coûts sont à recalculer avant d'activer le contrôle. Pour rpm, les métadonnées
+  enregistrées suffisent. Pour apk, il faut relire l'archive, dans le bac à sable d'analyse : la présence d'une ligne
+  `F:` dépend des chemins bruts, qui ne sont pas enregistrés. Tant qu'un paquet du canal n'a pas son coût, une entrée
+  qui dépend de ce total est mise en revue (`INDEX_COST_UNKNOWN`) ; publications et retraits continuent.
 
 ## 4. File de revue
 
