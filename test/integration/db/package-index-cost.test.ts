@@ -183,7 +183,7 @@ describe('migration d une base remplie', () => {
     insertRepository('apk', 'apk');
     insertPackage('apk', { packageId: 'ancien', name: 'acme-a', arch: 'x86_64' });
     enter('apk-a', 'ancien');
-    expect(migrateDatabase(db, 2)).toEqual(['0010_package_index_cost']);
+    expect(applyMigrations(db, APP_MIGRATIONS.slice(0, 10), 2)).toEqual(['0010_package_index_cost']);
     expect(packagesWithoutCosts(db, 'apk', ['apk-resolution'])).toEqual(['ancien']);
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(db.pragma('foreign_key_check')).toEqual([]);
