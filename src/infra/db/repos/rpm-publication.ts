@@ -1,6 +1,6 @@
 import type { Db } from '../connection.js';
-import { all, first, qb } from '../query.js';
-import type { RpmPublicationSource, RpmResignature } from './rpm-publication.types.js';
+import { first, qb } from '../query.js';
+import type { ResignedRpmFile, RpmPublicationSource } from './rpm-publication.types.js';
 
 /**
  * Colonnes d'un paquet qu'il faut pour le décrire. Une lecture par paquet : métadonnées et liste de fichiers pèsent
@@ -20,25 +20,29 @@ export function rpmPublicationSource(db: Db, packageId: string): RpmPublicationS
   return first(db, query);
 }
 
-/** Re-signature d'un paquet et clés de son dépôt ; undefined si le paquet n'existe plus. */
-export function rpmResignature(db: Db, packageId: string): RpmResignature | undefined {
-  const artifact = first(
-    db,
-    qb
-      .selectFrom('package_version')
-      .innerJoin('artifact', 'artifact.sha256', 'package_version.artifact')
-      .select(['artifact.sha256 as artifact', 'artifact.size as size', 'artifact.derived_from as derivedFrom'])
-      .where('package_version.id', '=', packageId),
-  );
-  if (artifact === undefined) return undefined;
-  const keys = all(
-    db,
-    qb
-      .selectFrom('package_version')
-      .innerJoin('signing_key', 'signing_key.repo_id', 'package_version.repo_id')
-      .select(['signing_key.fingerprint as fingerprint', 'signing_key.public_key as publicKey'])
-      .where('package_version.id', '=', packageId)
-      .where('signing_key.state', '<>', 'retired'),
-  );
-  return { ...artifact, keys };
+/**
+ * Seul endroit qui répond à « ce paquet est-il re-signé par ce dépôt ? » : son fichier est celui qu'une re-signature
+ * achevée a enregistré, avec une clé de son dépôt que les clients acceptent encore. La signature elle-même a été
+ * prouvée avant cet enregistrement. L'empreinte comparée est celle de la clé primaire ; `RSAHEADER` annonce la
+ * sous-clé. Une nouvelle demande en attente ne change rien : le fichier actuel reste valable jusqu'au suivant.
+ */
+export function resignedRpmFile(db: Db, packageId: string): ResignedRpmFile | undefined {
+  const query = qb
+    .selectFrom('package_version')
+    .innerJoin('package_resignature', (join) =>
+      join
+        .onRef('package_resignature.package_id', '=', 'package_version.id')
+        .onRef('package_resignature.resigned', '=', 'package_version.artifact'),
+    )
+    .innerJoin('signing_key', (join) =>
+      join
+        .onRef('signing_key.fingerprint', '=', 'package_resignature.key_fingerprint')
+        .onRef('signing_key.repo_id', '=', 'package_version.repo_id'),
+    )
+    .innerJoin('artifact', 'artifact.sha256', 'package_version.artifact')
+    .select(['artifact.sha256 as artifact', 'artifact.size as size'])
+    .where('package_version.id', '=', packageId)
+    .where('package_resignature.completed_at', 'is not', null)
+    .where('signing_key.state', '<>', 'retired');
+  return first(db, query);
 }

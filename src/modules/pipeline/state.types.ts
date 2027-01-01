@@ -19,6 +19,7 @@ export type PipelineEvent =
   | 'human_block'
   | 'lift_block'
   | 'rematch_retire'
+  | 'resign_failed'
   | 'delete';
 
 /**

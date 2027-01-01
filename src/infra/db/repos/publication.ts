@@ -351,7 +351,8 @@ const STATES_ON_TARGET: TargetGenerationState[] = ['pushing', 'active', 'superse
  * le canal, ou par un snapshot (M8). Dans une génération purgée, seuls les paquets encore `approved`
  * retiennent leur fichier : un retrait de sécurité (ADR-0003) libère le fichier du paquet retiré sans
  * libérer ceux des paquets sains de la même génération, et un snapshot d'une génération purgée par le
- * ramassage ordinaire garde ses paquets.
+ * ramassage ordinaire garde ses paquets. Un paquet re-signé depuis (`resigned_since`) a changé de fichier : il
+ * retient aussi les anciens, dérivés du même original.
  */
 export function referencedPackagePaths(db: Db, target: string): Set<string> {
   const byTargetGenerations = qb
@@ -372,11 +373,24 @@ export function referencedPackagePaths(db: Db, target: string): Set<string> {
         .onRef('package_version.artifact', '=', 'generation_entry.artifact')
         .onRef('package_version.repo_id', '=', 'channel.repo_id'),
     )
+    .innerJoin('artifact', 'artifact.sha256', 'generation_entry.artifact')
+    .leftJoin('package_resignature', 'package_resignature.original', 'artifact.derived_from')
+    .leftJoin('package_version as resigned_since', (join) =>
+      join
+        .onRef('resigned_since.id', '=', 'package_resignature.package_id')
+        .onRef('resigned_since.repo_id', '=', 'channel.repo_id'),
+    )
     .select('generation_entry.path')
     .distinct()
     .where('target_generation.target', '=', target)
     .where('target_generation.state', 'in', STATES_ON_TARGET)
-    .where((eb) => eb.or([eb('generation.state', '<>', 'purged'), eb('package_version.state', '=', 'approved')]));
+    .where((eb) =>
+      eb.or([
+        eb('generation.state', '<>', 'purged'),
+        eb('package_version.state', '=', 'approved'),
+        eb('resigned_since.state', '=', 'approved'),
+      ]),
+    );
   const bySnapshots = qb
     .selectFrom('generation_entry')
     .innerJoin('snapshot', (join) =>
@@ -395,9 +409,22 @@ export function referencedPackagePaths(db: Db, target: string): Set<string> {
         .onRef('package_version.artifact', '=', 'generation_entry.artifact')
         .onRef('package_version.repo_id', '=', 'channel.repo_id'),
     )
+    .innerJoin('artifact', 'artifact.sha256', 'generation_entry.artifact')
+    .leftJoin('package_resignature', 'package_resignature.original', 'artifact.derived_from')
+    .leftJoin('package_version as resigned_since', (join) =>
+      join
+        .onRef('resigned_since.id', '=', 'package_resignature.package_id')
+        .onRef('resigned_since.repo_id', '=', 'channel.repo_id'),
+    )
     .select('generation_entry.path')
     .distinct()
-    .where((eb) => eb.or([eb('generation.state', '<>', 'purged'), eb('package_version.state', '=', 'approved')]));
+    .where((eb) =>
+      eb.or([
+        eb('generation.state', '<>', 'purged'),
+        eb('package_version.state', '=', 'approved'),
+        eb('resigned_since.state', '=', 'approved'),
+      ]),
+    );
   const paths = new Set<string>();
   for (const row of all(db, byTargetGenerations)) paths.add(row.path);
   for (const row of all(db, bySnapshots)) paths.add(row.path);

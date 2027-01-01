@@ -2,11 +2,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import type { AuditRecorder } from '#audit/types.js';
 import { createJobLanes } from '#cli/commands/serve-lanes.js';
-import { claimJob, listJobs } from '#db/repos/jobs.js';
+import { claimJob, enqueueJob, listJobs } from '#db/repos/jobs.js';
 import { findPackageById } from '#db/repos/packages.js';
 import type { PackageState } from '#db/repos/packages.types.js';
 import { tx } from '#db/tx.js';
 import { failAbandonedRun } from '#pipeline/abandoned-run.js';
+import { RESIGN_JOB_KIND } from '#pipeline/resign-request.js';
 import { enqueuePipeline, PIPELINE_JOB_KIND } from '#pipeline/run.js';
 import { testDeps } from '#test/helpers/deps.js';
 import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
@@ -50,6 +51,7 @@ function lanes(recorder: AuditRecorder = new SqliteAuditLog(fx.db)) {
     logger,
     main: {},
     pipeline: noop,
+    resign: noop,
     pipelineReady: () => false,
     pipelineAbandoned,
   });
@@ -91,6 +93,18 @@ describe('analyse interrompue à son dernier essai', () => {
     const packageId = await crashDuringAttempt(50, 'approved');
     await restart();
     expect(job()).toMatchObject({ state: 'failed' });
+    expect(stateOf(packageId)).toBe('approved');
+  });
+
+  it('n abandonne jamais une re-signature : elle attend, et son paquet reste approuvé', async () => {
+    const packageId = await fx.addPackage('acme-app', '1.0', { state: 'approved' });
+    const request = { id: newId(), kind: RESIGN_JOB_KIND, payload: { packageId }, dedupeKey: `resign:${packageId}` };
+    tx(fx.db, (t) => enqueueJob(t, { ...request, runAfter: now, createdBy: null }));
+    fx.db.prepare('UPDATE job SET attempts = 49 WHERE kind = ?').run(RESIGN_JOB_KIND);
+    tx(fx.db, (t) => claimJob(t, [RESIGN_JOB_KIND], now));
+    await restart();
+    const [resign] = listJobs(fx.db, RESIGN_JOB_KIND);
+    expect(resign).toMatchObject({ state: 'queued', attempts: 50, runAfter: now + 15 * 60_000 });
     expect(stateOf(packageId)).toBe('approved');
   });
 

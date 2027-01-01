@@ -14,6 +14,11 @@ export interface JobLanesOptions
   pipeline: JobHandler;
   /** Conclut un pipeline.run abandonné ; absent, son paquet garde l'état où l'arrêt brutal l'a laissé. */
   pipelineAbandoned?: JobAbandonHandler;
+  /**
+   * Traitement de package.resign, sur l'exécuteur de pipeline.run : il passe lui aussi par l'antivirus et les
+   * workers d'analyse. Absent, ses jobs attendent en file.
+   */
+  resign?: JobHandler;
   /** Antivirus prêt (limites de clamd vérifiées, canari réussi) : sinon les paquets attendent en file (SEC-14). */
   pipelineReady: () => boolean;
   /** Traitement de cve.rematch, sur son propre exécuteur (docs/04 §5) ; absent, cet exécuteur n'a rien à faire. */

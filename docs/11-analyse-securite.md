@@ -379,7 +379,8 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   arrêt si différent ; artefact re-signé : vérification que seules les zones de signature diffèrent de
   l'original, et analyse ClamAV de l'artefact final ; `rescan` ne fait jamais repasser un rejet pour
   malware en `scanning`. Limite à documenter : l'analyse CVE repose sur le nom/version déclarés (les
-  bibliothèques embarquées dans un paquet ne sont pas vues).
+  bibliothèques embarquées dans un paquet ne sont pas vues). Partie « artefact re-signé » : `docs/04` §2.5,
+  `test/security/SEC-25-resigned-artifact.test.ts`.
 
 ### SEC-26 (M) : S3/CDN
 - **Exigence** (avec la cible S3, après la v1) : dépôts privés interdits sur une cible S3 servie directement (refus de config) ;

@@ -21,6 +21,7 @@ stateDiagram-v2
   pending_review --> rejected : décision humaine block
   rejected --> pending_review : levée de blocage CVE (justifiée, 4 yeux), pas pour malware ni format
   approved --> pending_review : re-matching CVE quotidien -> nouvelle CVE bloquante (option « retirer »)
+  approved --> error : re-signature RPM impossible (§2.5), avant toute entrée dans un canal
   approved --> deleted
   rejected --> deleted
   pending_review --> deleted
@@ -28,7 +29,7 @@ stateDiagram-v2
 ```
 
 - Un paquet `approved` est ajouté à son canal d'entrée (par défaut le premier canal du dépôt)
-  et déclenche une publication. Les autres canaux sont atteints par **promotion**.
+  et déclenche une publication. Un RPM d'un dépôt en mode `resign` n'y entre qu'une fois re-signé (§2.5). Les autres canaux sont atteints par **promotion**.
 - Implémentation : `src/modules/pipeline/state.ts` (table de transitions pure), `src/modules/pipeline/transition.ts`
   (seule voie de changement d'état : état relu dans la transaction, mise à jour conditionnelle, audit
   `pkg.state`) et `src/modules/pipeline/run.ts` (orchestration, un job par paquet, reprenable après redémarrage).
@@ -87,9 +88,11 @@ stateDiagram-v2
   - `PKG_CLAIM_NOT_ALLOWED` : nom hors des motifs du dépôt ou de plus de 128 caractères parmi le nom du paquet,
     ses `Obsoletes` (rpm en mode `resign`), ses `provides` versionnés sans étiquette (apk ;
     `replaces` n'est pas dans l'index, il part en revue, §3) ;
-  - `PKG_NOT_SIGNABLE` (rpm en mode `resign`) : en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
-    `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères.
-  Limite connue : l'absence de `PAYLOADDIGEST`, que le signataire refuse aussi, n'est pas encore vue ici.
+  - `PKG_NOT_SIGNABLE` (rpm) : tout paquet d'un dépôt en mode `preserve`, tant que sa signature amont ne peut pas être
+    vérifiée (M7, `docs/03` §3.4) ; en mode `resign`, en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
+    `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères,
+    `PAYLOADDIGEST` absent (la signature de l'en-tête ne couvrirait pas le payload ; l'absence est gardée dans les
+    données d'index, donc revue à l'admission).
 - `PKG_NOT_INDEXABLE` (422, à la réception) : rpm lu sans ses données d'index, ou apk sans identifiant `C:` valide.
   Le parseur les fournit toujours ; sans elles, aucun index du canal ne pourrait plus être écrit.
 
@@ -225,6 +228,58 @@ Comportements relevés sur Grype 0.120.1 et la base du 2026-12-30, rejoués par 
   `GRYPE_DB_INVALID` (altérée ou datée du futur). Il n'y a pas d'analyse en mode dégradé sur une base trop
   vieille.
 - Enrichissement : EPSS (score, percentile) et KEV depuis la base locale.
+
+### 2.5 Re-signature des RPM (`src/modules/pipeline/resign.ts`)
+
+Dans un dépôt rpm en mode `resign`, l'approbation (politique ou humaine) n'ajoute pas le paquet à son canal : elle
+met en file le job `package.resign` dans la même transaction (clé de déduplication `resign:<id>`). Le paquet reste
+`approved`, hors de tout canal, donc ni publié ni envoyé ; un trigger refuse toute autre entrée (`docs/05`
+§0009_package_resignature).
+
+0. Place disque et présence du signataire (`ping`) : si l'une manque, le paquet n'est ni décompressé ni signé. La place
+   est revérifiée juste avant la signature.
+1. Inspection de l'original par un worker d'analyse, comparaison à ce qui a été approuvé (`docs/03` §3.4), signature de l'en-tête, écriture et contrôle de l'artefact dans
+   l'ordre de `docs/03` §3.4.
+2. Antivirus sur l'artefact : fichier entier et flux internes (§2.3, SEC-25). Un malware rejette le paquet
+   définitivement.
+3. Relecture de l'artefact par un worker : il doit être lu comme l'original et comme le paquet approuvé, à la taille,
+   aux empreintes et à la place de l'en-tête près. Ces trois données sont celles de l'artefact, calculées par le fil
+   principal.
+4. Une seule transaction enregistre l'artefact (`artifact.derived_from` = original), en fait le contenu du paquet,
+   l'ajoute au canal et met la publication en file (audit `pkg.resign`). Elle relit l'état du paquet, la clé du dépôt
+   et les aggravations : rien de changé entre-temps n'est ignoré.
+
+- **Exécuteur** : celui de `pipeline.run`, dont le job partage les workers et l'antivirus. Il ne prend aucun job tant que
+  l'antivirus n'est pas prêt, et traite un job à la fois : une longue analyse retarde une re-signature, et
+  l'inverse. Une analyse due passe avant les re-signatures dues (cinq premiers essais). Le retrait d'un paquet (`publish.retire`) est sur l'autre exécuteur et n'attend pas.
+- **Panne** (tout échec absent de la liste ci-dessous : signataire arrêté ou mal réglé, clé expirée ou retirée, date
+  refusée, antivirus, disque plein, délai, signature datée après l'heure actuelle `RESIGN_CLOCK_SKEW`) : le paquet attend et le job est
+  rejoué sans plafond, toutes les 30 s puis jusqu'à 15 min. L'attente se voit dans le journal à chaque essai
+  (`resign.waiting`, champ `code`), dans `package_resignature.last_error`, et dans l'audit à chaque changement de code
+  (`pkg.resign.failed`, `final: false`). Une clé expirée attend sa rotation (M9).
+- **Échec définitif** (liste dans `resign-failures.ts` : `SIGNER_CHECK_NAME`, `SIGNER_CHECK_FORMAT`,
+  `SIGNER_CONTENT_TOO_LARGE`, format invalide, signature fausse, blob altéré, contenu différent du paquet approuvé) :
+  état `error`, journal `resign.failed`, audit avec `final: true`. Le signataire refuse par exemple un nom ou un `Obsoletes`
+  hors des motifs liés à la clé (`SIGNER_CHECK_NAME`). La réception (§2.2), puis l'admission après une approbation,
+  arrêtent déjà ces paquets (`PKG_CLAIM_NOT_ALLOWED`, `PKG_NOT_SIGNABLE`) : le signataire est le dernier rempart, utile si les
+  motifs du dépôt ont changé depuis.
+- **Analyse sans résultat** (`ANALYSIS_*` : délai dépassé, worker tué ; `CLAMAV_STREAM_TOO_LARGE`,
+  `CLAMAV_LIMITS_EXCEEDED` : limite de l'antivirus) : machine ou réglage, ou paquet en cause, rien ne les distingue au
+  premier essai. Définitif au dixième de ces échecs de suite, tous codes confondus, soit plus d'une heure. Une autre
+  panne entre-temps remet le compte à zéro.
+- **Analyseur mis à jour pendant l'attente** : si la nouvelle version lit le paquet autrement, ce qui a été approuvé n'est
+  plus ce qui serait publié. Le paquet passe en `error` avec le code `RESIGN_METADATA_CHANGED` ; l'audit et le journal
+  (`reason`) nomment les parties différentes et cette cause.
+- **Malware trouvé alors que le paquet vient d'être retiré** : le scan est enregistré, le journal a `resign.malware`, et un
+  paquet en revue est rejeté définitivement. Un paquet déjà rejeté ou supprimé garde son état ; l'audit a alors
+  `pkg.resign.malware`.
+- **Sortie de `error`** : aucune pour l'instant. Renvoyer le même fichier ne relance rien, un autre contenu de même version
+  reçoit 409, et `POST /packages/:id/rescan` (`docs/06`) n'est pas réalisée. Il faut publier une autre version.
+- **CVE pendant l'attente** : une vulnérabilité aggravée depuis l'approbation envoie le paquet en revue, même avec la
+  conduite `notify` de §5, puisqu'il n'a encore jamais été servi.
+- **Retrait puis nouvelle approbation** : l'artefact déjà signé revient dans le canal, sans nouvelle signature.
+- **Rotation de clé** : re-signer un paquet déjà publié n'est pas proposé (après M5). Le schéma le permet : la demande
+  repart de `original`, et l'ancien artefact reste servi jusqu'au nouveau.
 
 ## 3. Politique (document JSON/YAML validé par zod, versionné, audité)
 

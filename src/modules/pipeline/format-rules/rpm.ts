@@ -95,10 +95,18 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
 }
 
 const assertSignable: SignableCheck = (repo, { name, version, arch, index }) => {
-  // En mode preserve, l'en-tête garde sa signature d'origine : le signataire ne le voit pas.
-  if (repo.signMode !== 'resign') return;
-  const { headerRange, relations } = requireIndex(index);
+  // En mode preserve, le client se fie à la signature d'origine, que rien ne vérifie encore (docs/03 §3.4).
+  if (repo.signMode !== 'resign') {
+    throw new LockmasterError(
+      'PKG_NOT_SIGNABLE',
+      'dépôt en mode preserve : la signature amont du RPM ne peut pas encore être vérifiée (import amont, M7)',
+    );
+  }
+  const { headerRange, relations, payloadDigestMissing } = requireIndex(index);
   const obsoletes = relations.obsoletes.map((relation) => relation.name);
+  if (payloadDigestMissing) {
+    throw new LockmasterError('PKG_NOT_SIGNABLE', 'RPM sans PAYLOADDIGEST : sa signature ne couvrirait pas le payload');
+  }
   if (headerRange.end - headerRange.start > MAX_SIGNED_CONTENT_BYTES) {
     throw new LockmasterError('PKG_NOT_SIGNABLE', 'en-tête RPM trop grand pour être re-signé');
   }

@@ -5,7 +5,7 @@ import { addChannelEntry } from '#db/repos/packages.js';
 import { listChannels } from '#db/repos/repositories.js';
 import { tx } from '#db/tx.js';
 import { assertEntriesStillPublishable } from '#publish/retire-guards.js';
-import { addParsedPackage, insertFormatRepository, rpmPackage } from '#test/helpers/format-repository.js';
+import { addParsedPackage, apkPackage, insertFormatRepository } from '#test/helpers/format-repository.js';
 
 // La garde tourne dans la transaction qui enregistre la génération : elle tient à la fois la base et le fil
 // principal. Les métadonnées d'un grand canal pèsent des centaines de Mo et ne lui servent à rien.
@@ -23,9 +23,9 @@ afterEach(() => {
 
 describe('assertEntriesStillPublishable', () => {
   it('compare les fichiers sans lire les métadonnées des paquets', async () => {
-    const repo = insertFormatRepository(db, 'rpm');
+    const repo = insertFormatRepository(db, 'apk');
     const channelId = listChannels(db, repo.id)[0]?.id ?? '';
-    const parsed = await rpmPackage();
+    const parsed = await apkPackage();
     const packageId = addParsedPackage(db, repo, parsed, 'approved');
     tx(db, (t) => addChannelEntry(t, channelId, packageId, null, Date.now()));
 
