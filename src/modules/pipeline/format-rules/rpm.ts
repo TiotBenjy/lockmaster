@@ -1,0 +1,92 @@
+import type { PackageDescription } from '#db/repos/packages.types.js';
+import { LockmasterError } from '#domain/errors.js';
+import type { ParsedPackage } from '#domain/package.js';
+import type { PackageIndex, RpmIndex, RpmIndexRelation } from '#domain/package-index.types.js';
+import { MAX_SIGNED_CONTENT_BYTES } from '#domain/signer-protocol.js';
+import { FormatError } from '#formats/common/errors.js';
+import { RPM_NAME } from '#formats/rpm/metadata.js';
+import { richDependencyNames } from '#formats/rpm/rich-dependency.js';
+import { assertSignableRpmClaims } from '#formats/rpm/signing-input.js';
+import { compareRpmEvr, parseRpmEvr } from '#formats/rpm/version.js';
+import { assertPublishedPath } from '#storage/paths.js';
+import { assertSignedNames } from './signed-names.js';
+import type { FormatRules, RelationTargets } from './types.js';
+
+// Règles RPM (docs/03 §3).
+
+const EPOCH_PREFIX = /^\d+:/;
+/** `openssl(x86-64)`, écrit par `%{?_isa}` : le paquet openssl de cette architecture. */
+const ISA_SUFFIX = /\([a-z0-9_]+-(?:32|64)\)$/;
+/** Bibliothèque 32 bits, que rpmbuild fournit sans parenthèses : `libacme.so.1`. */
+const SONAME = /^lib[^/]*\.so(?:\.[A-Za-z0-9_]+)*$/;
+
+function requireIndex(index: PackageIndex | undefined): RpmIndex {
+  if (index?.format === 'rpm') return index;
+  throw new LockmasterError('PACKAGE_METADATA_INVALID', "paquet RPM sans données d'index");
+}
+
+/** Noms et capacités cités, dépendances riches comprises. */
+function citedNames(relations: readonly RpmIndexRelation[]): string[] {
+  return relations.flatMap(({ name }) => (name.startsWith('(') ? richDependencyNames(name) : [name]));
+}
+
+/** Nom de paquet désigné, ou undefined pour une autre capacité (bibliothèque, chemin, `perl(...)`). */
+function packageNameOf(cited: string): string | undefined {
+  const name = cited.replace(ISA_SUFFIX, '');
+  return RPM_NAME.test(name) ? name : undefined;
+}
+
+function packageNames(cited: readonly string[]): string[] {
+  return cited.map(packageNameOf).filter((name) => name !== undefined);
+}
+
+/**
+ * Supplements fait installer le paquet dès que sa condition est présente ; Enhances, plus faible, vise lui aussi
+ * d'autres paquets. Une capacité citée par Provides, Conflicts ou Enhances n'est pas signalée : rpmbuild en écrit
+ * dans presque tout paquet, et elle ne fait rien installer.
+ */
+function relationTargets(parsed: ParsedPackage): RelationTargets {
+  const { relations } = requireIndex(parsed.index);
+  const provided = citedNames(relations.provides).filter((name) => !SONAME.test(name));
+  const supplemented = citedNames(relations.supplements);
+  const others = [...relations.conflicts, ...relations.obsoletes, ...relations.enhances];
+  return {
+    packages: packageNames([...provided, ...supplemented, ...citedNames(others)]),
+    unattributed: supplemented.filter((name) => packageNameOf(name) === undefined),
+  };
+}
+
+function assertSignable(
+  repo: Parameters<FormatRules['assertSignable']>[0],
+  { name, version, arch, index }: PackageDescription,
+): void {
+  // En mode preserve, l'en-tête garde sa signature d'origine : le signataire ne le voit pas.
+  if (repo.signMode !== 'resign') return;
+  const { headerRange, relations } = requireIndex(index);
+  const obsoletes = relations.obsoletes.map((relation) => relation.name);
+  if (headerRange.end - headerRange.start > MAX_SIGNED_CONTENT_BYTES) {
+    throw new LockmasterError('PKG_NOT_SIGNABLE', 'en-tête RPM trop grand pour être re-signé');
+  }
+  try {
+    assertSignableRpmClaims({ version, arch, obsoletes });
+  } catch (error) {
+    if (!(error instanceof FormatError)) throw error;
+    throw new LockmasterError('PKG_NOT_SIGNABLE', 'en-tête RPM que le signataire refuserait', { cause: error });
+  }
+  assertSignedNames([name, ...obsoletes], repo.allowedNames);
+}
+
+export const rpmRules: FormatRules = {
+  format: 'rpm',
+  anyArch: 'noarch',
+  // L'epoch n'entre pas dans le nom de fichier (docs/03 §3.2) : `1:1.0-1` et `1.0-1` s'écraseraient.
+  publishedFile: (_repo, { name, version, arch }) =>
+    assertPublishedPath(`${name}-${version.replace(EPOCH_PREFIX, '')}.${arch}.rpm`),
+  compareVersions: compareRpmEvr,
+  epochOf: (version) => parseRpmEvr(version).epoch,
+  relationTargets,
+  // rpm n'a pas d'équivalent déclaré par le paquet : la protection de dnf vient de fichiers de
+  // /etc/dnf/protected.d/, relevés par la règle `sensitive-content`.
+  isEssential: () => false,
+  assertSignable,
+};

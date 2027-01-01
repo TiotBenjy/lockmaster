@@ -1,0 +1,53 @@
+import type { PackageDescription } from '#db/repos/packages.types.js';
+import type { RepositoryRecord } from '#db/repos/repositories.js';
+import type { PackageFormatName, ParsedPackage } from '#domain/package.js';
+
+// Ce que la réception, la politique et l'admission attendent d'un format de paquets (docs/01 §6). Un format
+// s'ajoute par une implémentation inscrite dans registry.ts, sans toucher aux appelants.
+
+/** Ce qui détermine le fichier publié d'une version. */
+export interface PublishedIdentity extends Pick<ParsedPackage, 'name' | 'version' | 'arch'> {
+  /** Paquet source, ou le nom du paquet s'il n'en déclare pas. */
+  readonly source: string;
+}
+
+/** Ce que les relations d'un paquet visent hors de lui-même (règle `shadowing`, SEC-02). */
+export interface RelationTargets {
+  /** Noms de paquets, à comparer aux noms protégés ou possédés par un autre dépôt. */
+  readonly packages: readonly string[];
+  /**
+   * Conditions d'installation automatique que rien ne rattache à un paquet (`so:libc.musl-x86_64.so.1`,
+   * `/bin/sh`) : toujours signalées, car elles peuvent désigner un composant présent sur toute la flotte.
+   */
+  readonly unattributed: readonly string[];
+}
+
+export interface FormatRules {
+  readonly format: PackageFormatName;
+
+  /** Architecture des paquets listés dans l'index de chaque architecture du dépôt. */
+  readonly anyArch: string;
+
+  /**
+   * Nom du fichier publié, relatif au dossier de paquets du dépôt ou du canal : deux versions de même nom
+   * s'écraseraient. Lève PUBLISHED_PATH_INVALID s'il ne peut pas exister sur une cible.
+   */
+  publishedFile(repo: Pick<RepositoryRecord, 'components'>, identity: PublishedIdentity): string;
+
+  /** Négatif, nul ou positif ; lève une erreur pour une version invalide. */
+  compareVersions(a: string, b: string): number;
+
+  /** Epoch d'une version, 0 si elle n'en porte pas ; toujours 0 pour un format sans epoch. */
+  epochOf(version: string): number;
+
+  relationTargets(parsed: ParsedPackage): RelationTargets;
+
+  /** Vrai si le gestionnaire de paquets refuserait ensuite de retirer ce paquet, sur sa seule déclaration. */
+  isEssential(parsed: ParsedPackage): boolean;
+
+  /**
+   * Lève PKG_CLAIM_NOT_ALLOWED ou PKG_NOT_SIGNABLE si le signataire refuserait ce paquet, ou l'index qui le
+   * liste (ADR-0009) : approuvé, il bloquerait les publications suivantes de son canal.
+   */
+  assertSignable(repo: Pick<RepositoryRecord, 'allowedNames' | 'signMode'>, pkg: PackageDescription): void;
+}

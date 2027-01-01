@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type Db, openDatabase } from '#db/connection.js';
+import { migrateDatabase } from '#db/migrations.js';
+import type { RepositoryRecord } from '#db/repos/repositories.js';
+import type { ParsedPackage } from '#domain/package.js';
+import { packageFacts } from '#pipeline/facts.js';
+import { PLAIN_CONTENT } from '#test/fixtures/policy.js';
+import {
+  addParsedPackage,
+  apkPackage,
+  insertFormatRepository,
+  type RpmRelations,
+  rpmPackage,
+} from '#test/helpers/format-repository.js';
+
+// Faits de la politique d'un paquet rpm ou apk (docs/04 §3, SEC-02) : versions, epoch et noms visés lus selon
+// le format. Un second dépôt possède `openssl`, `bash` et tout nom en `lib*`.
+
+let db: Db;
+
+beforeEach(() => {
+  db = openDatabase(':memory:', { create: true });
+  migrateDatabase(db, Date.now());
+  insertFormatRepository(db, 'deb', ['openssl', 'bash', 'lib*']);
+});
+afterEach(() => {
+  db.close();
+});
+
+function factsOf(repo: RepositoryRecord, parsed: ParsedPackage) {
+  const id = addParsedPackage(db, repo, parsed);
+  return packageFacts(db, { id, repo, parsed, inventory: PLAIN_CONTENT, distroEndOfLife: false });
+}
+
+/** Version amont connue : le dépôt est la cible d'une source indexée. */
+function indexUpstream(repo: RepositoryRecord, name: string, version: string): void {
+  const source = `source-${repo.id}`;
+  db.prepare(
+    `INSERT OR IGNORE INTO upstream_source (id, name, format, base_url, suites, archs, trusted_keys, target_repo_id)
+     VALUES (?, ?, ?, 'https://amont.example.org/', '[]', '[]', 'cles', ?)`,
+  ).run(source, source, repo.format, repo.id);
+  db.prepare(`INSERT INTO upstream_package VALUES (?, ?, ?, 'x86_64', 'p', 1, ?, '{}', NULL)`).run(
+    source,
+    name,
+    version,
+    'a'.repeat(64),
+  );
+}
+
+describe('faits d un paquet rpm', () => {
+  let repo: RepositoryRecord;
+  beforeEach(() => {
+    repo = insertFormatRepository(db, 'rpm');
+  });
+
+  const shadows = async (relations: RpmRelations) => factsOf(repo, await rpmPackage({}, relations)).shadows;
+
+  it('signale un changement d epoch, lu dans la version EVR', async () => {
+    addParsedPackage(db, repo, await rpmPackage({ version: '1.0' }), 'approved');
+    expect(factsOf(repo, await rpmPackage({ version: '1.1' })).epochChanged).toBe(false);
+    expect(factsOf(repo, await rpmPackage({ version: '1.2', epoch: 0 })).epochChanged).toBe(false);
+    expect(factsOf(repo, await rpmPackage({ version: '1.3', epoch: 1 })).epochChanged).toBe(true);
+  });
+
+  it('compare à la version approuvée la plus haute selon rpmvercmp', async () => {
+    // « 1.0^git1 » est après 1.0 pour rpm ; les règles Debian refusent ce caractère.
+    addParsedPackage(db, repo, await rpmPackage({ version: '1.0^git1', epoch: 2 }), 'approved');
+    addParsedPackage(db, repo, await rpmPackage({ version: '9.0' }), 'approved');
+    expect(factsOf(repo, await rpmPackage({ version: '1.1', epoch: 2 })).epochChanged).toBe(false);
+  });
+
+  it('compare aux versions amont selon rpmvercmp', async () => {
+    // Release absente des règles Debian : « 1.0~rc1 » puis « 1.0 » puis « 1.0^git1 ».
+    indexUpstream(repo, 'acme-app', '1.0-1.el9');
+    expect(factsOf(repo, await rpmPackage({ version: '1.0~rc1', release: '9' })).exceedsUpstreamVersion).toBe(false);
+    expect(factsOf(repo, await rpmPackage({ version: '1.0^git1', release: '1' })).exceedsUpstreamVersion).toBe(true);
+  });
+
+  for (const kind of ['provides', 'conflicts', 'obsoletes', 'supplements', 'enhances'] as const) {
+    it(`signale un nom d un autre dépôt visé par ${kind}`, async () => {
+      expect(await shadows({ [kind]: ['openssl', 'acme-tools'] })).toEqual(['openssl']);
+    });
+  }
+
+  it('lit les noms d une dépendance riche', async () => {
+    expect(await shadows({ supplements: ['(openssl >= 3 and (acme-app or bash))'] })).toEqual(['openssl', 'bash']);
+  });
+
+  it('reconnaît un nom suivi de son architecture, comme l écrit %{?_isa}', async () => {
+    expect(await shadows({ provides: ['openssl(x86-64)'], obsoletes: ['bash(aarch-64)'] })).toEqual([
+      'openssl',
+      'bash',
+    ]);
+  });
+
+  it('ne signale pas les capacités que rpmbuild écrit de lui-même', async () => {
+    const provides = ['acme-app', 'acme-app(x86-64)', 'libacme.so.1()(64bit)', 'libacme.so.1', 'config(acme-app)'];
+    expect(await shadows({ provides: [...provides, '/usr/bin/acme', 'perl(Acme)'] })).toEqual([]);
+  });
+
+  it('signale une installation automatique liée à une capacité que rien ne rattache à un paquet', async () => {
+    expect(await shadows({ supplements: ['libcrypto.so.3()(64bit)', '/bin/sh'] })).toEqual([
+      'libcrypto.so.3()(64bit)',
+      '/bin/sh',
+    ]);
+  });
+
+  it('ne déclare jamais un paquet essentiel', async () => {
+    expect(factsOf(repo, await rpmPackage()).essential).toBe(false);
+  });
+});
+
+describe('faits d un paquet apk', () => {
+  let repo: RepositoryRecord;
+  beforeEach(() => {
+    repo = insertFormatRepository(db, 'apk');
+  });
+
+  let release = 0;
+  /** Chaque appel reçoit une autre version : l'identité d'un paquet est unique dans son dépôt. */
+  async function shadows(...lines: readonly (readonly [string, string])[]) {
+    release++;
+    return factsOf(repo, await apkPackage(lines, { pkgver: `3.0-r${release}` })).shadows;
+  }
+
+  it('n a pas d epoch : aucune version ne le change', async () => {
+    addParsedPackage(db, repo, await apkPackage([], { pkgver: '1.0_p1-r0' }), 'approved');
+    expect(factsOf(repo, await apkPackage([], { pkgver: '20270101-r0' })).epochChanged).toBe(false);
+  });
+
+  it('compare aux versions amont selon les règles d apk', async () => {
+    indexUpstream(repo, 'acme-app', '1.0-r0');
+    expect(factsOf(repo, await apkPackage([], { pkgver: '1.0_rc1-r5' })).exceedsUpstreamVersion).toBe(false);
+    expect(factsOf(repo, await apkPackage([], { pkgver: '1.0_p1-r0' })).exceedsUpstreamVersion).toBe(true);
+  });
+
+  it('signale un nom d un autre dépôt visé par provides, replaces, un conflit ou install_if', async () => {
+    expect(await shadows(['provides', 'openssl=99'])).toEqual(['openssl']);
+    expect(await shadows(['provides', 'openssl'])).toEqual(['openssl']);
+    expect(await shadows(['replaces', 'openssl'])).toEqual(['openssl']);
+    expect(await shadows(['depend', '!openssl'])).toEqual(['openssl']);
+    expect(await shadows(['install_if', 'acme-app=2.10-r3 openssl !bash'])).toEqual(['openssl', 'bash']);
+  });
+
+  it('ne signale ni une dépendance, ni les étiquettes so:, cmd:, pc: et les chemins de provides', async () => {
+    const lines = [
+      ['depend', 'openssl>=3'],
+      ['provides', 'so:libacme.so.1=1.0 cmd:acme=1.0 pc:acme=1.0 /bin/sh'],
+    ] as const;
+    insertFormatRepository(db, 'deb', ['*']);
+    expect(await shadows(...lines)).toEqual([]);
+  });
+
+  it('signale un install_if lié à une étiquette que rien ne rattache à un paquet', async () => {
+    expect(await shadows(['install_if', 'so:libc.musl-x86_64.so.1'])).toEqual(['so:libc.musl-x86_64.so.1']);
+  });
+
+  it('ne lit pas un champ `essential` de .PKGINFO comme le ferait dpkg', async () => {
+    expect(factsOf(repo, await apkPackage([['essential', 'yes']])).essential).toBe(false);
+  });
+});

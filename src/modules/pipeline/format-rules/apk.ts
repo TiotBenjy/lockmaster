@@ -1,0 +1,49 @@
+import type { ParsedPackage } from '#domain/package.js';
+import { parseApkDependencies } from '#formats/apk/pkginfo.js';
+import { claimedNames } from '#formats/apk/signing-input.js';
+import { compareApkVersion } from '#formats/apk/version.js';
+import { assertPublishedPath } from '#storage/paths.js';
+import { assertSignedNames } from './signed-names.js';
+import type { FormatRules, RelationTargets } from './types.js';
+
+// Règles APK (docs/03 §4).
+
+/** Étiquette (`so:`, `cmd:`, `pc:`, `py3.12:`...) ou chemin (`/bin/sh`), jamais un nom de paquet. */
+function isPackageName(name: string): boolean {
+  return !name.includes(':') && !name.startsWith('/');
+}
+
+/** Conditions d'install_if, négations comprises : réunies, elles font installer le paquet sans qu'on le demande. */
+function installConditions(parsed: ParsedPackage): string[] {
+  const installIf = parsed.control['install_if'] ?? '';
+  if (installIf === '') return [];
+  const { depends, conflicts } = parseApkDependencies([installIf]);
+  return [...depends, ...conflicts].map((relation) => relation.name);
+}
+
+function relationTargets(parsed: ParsedPackage): RelationTargets {
+  const relations = [...parsed.provides, ...parsed.conflicts, ...parsed.replaces].map((relation) => relation.name);
+  const conditions = installConditions(parsed);
+  return {
+    packages: [...relations, ...conditions].filter(isPackageName),
+    unattributed: conditions.filter((name) => !isPackageName(name)),
+  };
+}
+
+export const apkRules: FormatRules = {
+  format: 'apk',
+  anyArch: 'noarch',
+  publishedFile: (_repo, { name, version, arch }) => assertPublishedPath(`${arch}/${name}-${version}.apk`),
+  compareVersions: compareApkVersion,
+  epochOf: () => 0,
+  relationTargets,
+  // apk n'a pas d'équivalent : ce qui ne se retire pas est listé dans /etc/apk/world, relevé par la règle
+  // `sensitive-content`.
+  isEssential: () => false,
+  // Le paquet n'est pas signé (ADR-0017), mais le signataire contrôle chaque nom revendiqué dans l'APKINDEX :
+  // un seul hors des motifs fait refuser l'index entier.
+  assertSignable(repo, { name, control }) {
+    const claims = claimedNames(control['provides'] ?? '', control['replaces'] ?? '');
+    assertSignedNames([name, ...claims], repo.allowedNames);
+  },
+};
