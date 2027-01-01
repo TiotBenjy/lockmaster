@@ -258,7 +258,7 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #                    du même nom, toutes architectures confondues            -> review
   #   shadowing        Obsoletes/Replaces/Provides/Conflicts/Breaks/Supplements/Enhances/
   #                    install_if visant un nom protégé ou appartenant à un autre dépôt,
-  #                    installation automatique liée à un nom étranger au dépôt,
+  #                    installation automatique possible sans aucun paquet du dépôt,
   #                    conflit ou installation automatique lié à une capacité  -> review
   #   essential        Essential: yes / Protected: yes (deb seulement)         -> review
   #   sensitive-content setuid/setgid, périphérique, cron, apt.conf.d, sudoers.d,
@@ -305,23 +305,35 @@ Noms visés (`shadows`) selon le format :
   compris (`(openssl >= 3 and (bash or zsh))`). `openssl(x86-64)` désigne le paquet openssl.
 - apk : `provides`, `replaces`, conflits (`!nom` dans `depend`) et chaque condition d'`install_if`, négations
   comprises.
-- Un nom visé est signalé s'il est protégé ou possédé par un autre dépôt. Une condition de `Supplements` ou
-  d'`install_if`, ou un nom de `replaces` (apk), l'est dès qu'il est hors des motifs du dépôt, qu'un index amont le
-  connaisse ou non : `glibc` ou `busybox` ferait installer le paquet sur toute la flotte, ou écraser ses fichiers.
+- Un nom visé est signalé s'il est protégé ou possédé par un autre dépôt. Une condition de `Supplements`, ou un nom
+  de `replaces` (apk), l'est dès qu'il est hors des motifs du dépôt, qu'un index amont le connaisse ou non : `glibc`
+  ferait installer le paquet sur toute la flotte, et `busybox` laisserait écraser ses fichiers.
+- `install_if` (apk) n'installe un paquet que si **toutes** ses conditions sont remplies (constaté sur apk-tools
+  2.14.4 et 2.14.12, `test/e2e/publish/apk-install-if.test.ts`), alors que plusieurs `Supplements` s'additionnent
+  en OU. Les conditions d'`install_if` ne sont donc pas signalées si l'une d'elles nomme un paquet du dépôt : le
+  paquet ne s'installe alors seul que là où ce paquet est déjà présent. Cette condition ne doit être ni niée
+  (`!busybox=999` est remplie partout où busybox est installé), ni une capacité, ni le nom du paquet évalué ou un
+  nom qu'il fournit ; elle doit nommer un paquet **déjà approuvé** dans le dépôt, conforme à ses motifs, ni
+  protégé ni possédé par un autre dépôt. Les motifs ne suffisent pas : `lib*` couvre aussi des paquets de la
+  distribution. Sinon toutes les conditions sont signalées (`busybox`, `docs` seul). Un premier envoi d'un paquet
+  et de sa documentation part de toute façon en revue (`new-name`).
+  Limite : sans index amont, un paquet approuvé qui porte le même nom qu'un paquet de la distribution, ou un nom que
+  celui-ci fournit, ne prouve pas que le dépôt est utilisé sur la machine.
 - Une capacité (`libfoo.so()(64bit)`, `config(x)`, `perl(X)`, chemin en rpm ; `so:`, `cmd:`, `pc:`, chemin en apk)
   ne désigne aucun paquet par son nom. Elle est toujours signalée, telle quelle, dans `Supplements`, `Conflicts` et
-  `Obsoletes` (rpm), `install_if`, `replaces` et les conflits (apk) : elle y fait installer le paquet ou évince
+  `Obsoletes` (rpm), `replaces` et les conflits (apk) : elle y fait installer le paquet ou évince
   celui qui la fournit. Il en va de même d'un nom de plus de 255 octets.
 - Dans `Provides`, les outils de construction en écrivent dans presque tout paquet : elles ne sont pas signalées,
-  sauf un chemin en rpm (`/bin/sh`), que rpmbuild n'écrit jamais de lui-même.
+  sauf un chemin (`/bin/sh`), rare dans les paquets officiels (mesure ci-dessous).
 - Un paquet qui vise plus de 10 000 noms distincts reste en `error` (`PKG_TOO_MANY_RELATIONS`, échec permanent) ;
   102 au plus dans Rocky 9 et 10.
 - Mesure (index du 2027-01-01) : Rocky 9, 12 542 paquets, aucun conflit sur une capacité, 52 avec un chemin fourni
   (0,4 %), 1 037 avec un `Supplements` sur un autre nom (8 %) ; Rocky 10, 8 924 paquets, 11, 44 et 966. Alpine 3.22,
-  26 388 paquets : aucun conflit sur une capacité, 9 377 avec un `install_if` sur un nom extérieur au paquet source
-  (36 %), presque tous des sous-paquets `-doc`, `-pyc`, `-lang` ou `-openrc` liés à `docs`, `pyc`, `lang`, `openrc`.
-- Limite : un `Provides` apk sur un chemin ou une étiquette, et un conflit sur un nom de paquet qu'aucun index amont
-  ne connaît, ne sont pas signalés.
+  26 388 paquets : aucun conflit sur une capacité, 3 avec un chemin fourni ; 9 447 ont un `install_if`, dont 129
+  (0,5 % des paquets) sans condition sur un autre paquet de la même source.
+- Limites : ne sont pas signalés un `provides` apk sur une étiquette, un conflit sur un nom de paquet qu'aucun index
+  amont ne connaît, ni, dans un dépôt rpm en mode `preserve`, un `Obsoletes` sur un tel nom : le signataire ne voit
+  pas ces paquets, et seul un index amont ou un autre dépôt permet de reconnaître le nom.
 
 Waivers et 4 yeux : un waiver créé par le compte qui a déposé le paquet évalué (fait `uploaded_by`) ne
 neutralise rien pour ce paquet, sinon un maintainer qui cumule `pkg:upload` et `waiver:manage` approuverait
