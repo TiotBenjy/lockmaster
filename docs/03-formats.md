@@ -531,9 +531,9 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     Vérifié en e2e sur Rocky 9 et 10 par `rpmkeys -K` et `dnf install` avec `gpgcheck=1`, sur des paquets de
     rpmbuild et de la distribution (`test/e2e/publish/resign-rpm.test.ts`). Le job
     `package.resign` du pipeline applique cet ordre (`docs/04` §2.5) ; l'upload des RPM n'est pas encore ouvert.
-    La publication refuse, en nommant le paquet (`PUBLISH_PACKAGE_NOT_RESIGNED`), un artefact qui n'a pas été
-    re-signé par ce dépôt : il doit avoir un `derived_from`, et l'émetteur annoncé par sa signature doit être une clé
-    non retirée du dépôt. `derived_from` seul ne suffit pas, car un artefact est commun à tous les dépôts. La
+    La publication refuse, en nommant le paquet (`PUBLISH_PACKAGE_NOT_RESIGNED`), un artefact qui n'est pas celui
+    qu'une re-signature achevée de ce paquet a enregistré (`package_resignature`, `docs/05`), avec une clé non retirée
+    de son dépôt. `derived_from` ne suffirait pas, car un artefact est commun à tous les dépôts. La
     position de l'en-tête principal, lue au même moment dans le fichier, doit être celle de `index.headerRange`, sinon
     `PUBLISH_METADATA_INVALID` nomme le paquet. Retirer
     une clé exige donc d'avoir re-signé avant les paquets qu'elle a signés. En `preserve`, le paquet est publié tel
