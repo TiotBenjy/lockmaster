@@ -496,7 +496,9 @@ publication suivante du canal), puis, cible par cible sous son verrou, supprime 
 paquet et les oublie (`target_file`), avec l'audit `publish.target.retire`. Seuls sont supprimés des chemins
 que `generation_entry` associe au contenu dans les canaux du dépôt du paquet (plusieurs par contenu selon le
 format : un par canal et par architecture), revalidés par `assertPackagePath` du publieur du format
-(APT : `apt/<dépôt>/pool/.../*.deb`). Sur chaque cible, `target_file` fait foi : un chemin que la cible a
+(APT : `apt/<dépôt>/pool/.../*.deb`). Un RPM re-signé après sa publication a changé de fichier et de chemin :
+le retrait, purge des générations comprise, porte sur l'original et sur tous les fichiers qui en sont re-signés
+(`artifact.derived_from`). Sur chaque cible, `target_file` fait foi : un chemin que la cible a
 reçu depuis pour un autre contenu (job rejoué après une republication au même chemin) est laissé ; un
 chemin qu'elle ne connaît pas est supprimé quand même (fail closed).
 Il n'attend pas la nouvelle génération : la précédente, encore servie, n'a plus de fichier à livrer. Une
