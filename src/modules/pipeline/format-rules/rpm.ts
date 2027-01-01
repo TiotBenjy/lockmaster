@@ -9,6 +9,7 @@ import { richDependencyNames } from '#formats/rpm/rich-dependency.js';
 import { assertSignableRpmClaims } from '#formats/rpm/signing-input.js';
 import { compareRpmEvr, parseRpmEvr } from '#formats/rpm/version.js';
 import { assertPublishedPath } from '#storage/paths.js';
+import { isTooLongForPackage } from './cited-name.js';
 import { assertSignedNames } from './signed-names.js';
 import type { FormatRules, RelationTargets } from './types.js';
 
@@ -17,8 +18,8 @@ import type { FormatRules, RelationTargets } from './types.js';
 const EPOCH_PREFIX = /^\d+:/;
 /** `openssl(x86-64)`, écrit par `%{?_isa}` : le paquet openssl de cette architecture. */
 const ISA_SUFFIX = /\([a-z0-9_]+-(?:32|64)\)$/;
-/** Bibliothèque 32 bits, que rpmbuild fournit sans parenthèses : `libacme.so.1`. */
-const SONAME = /^lib[^/]*\.so(?:\.[A-Za-z0-9_]+)*$/;
+/** Partie de version d'une bibliothèque, après `.so`. */
+const SONAME_PART = /^[A-Za-z0-9_]+$/;
 
 function requireIndex(index: PackageIndex | undefined): RpmIndex {
   if (index?.format === 'rpm') return index;
@@ -30,8 +31,23 @@ function citedNames(relations: readonly RpmIndexRelation[]): string[] {
   return relations.flatMap(({ name }) => (name.startsWith('(') ? richDependencyNames(name) : [name]));
 }
 
+/**
+ * Bibliothèque 32 bits, que rpmbuild fournit sans parenthèses : `libacme.so.1`. Parcours depuis la fin, jusqu'au
+ * premier `.so` : une expression régulière reprendrait la lecture à chaque `.so` du nom.
+ */
+function isSoname(name: string): boolean {
+  if (!name.startsWith('lib') || name.includes('/')) return false;
+  const [, ...suffixes] = name.split('.');
+  for (const part of suffixes.reverse()) {
+    if (part === 'so') return true;
+    if (!SONAME_PART.test(part)) return false;
+  }
+  return false;
+}
+
 /** Nom de paquet désigné, ou undefined pour une autre capacité (bibliothèque, chemin, `perl(...)`). */
 function packageNameOf(cited: string): string | undefined {
+  if (isTooLongForPackage(cited)) return undefined;
   const name = cited.replace(ISA_SUFFIX, '');
   return RPM_NAME.test(name) ? name : undefined;
 }
@@ -43,16 +59,20 @@ function packageNames(cited: readonly string[]): string[] {
 /**
  * Supplements fait installer le paquet dès que sa condition est présente ; Enhances, plus faible, vise lui aussi
  * d'autres paquets. Une capacité citée par Provides, Conflicts ou Enhances n'est pas signalée : rpmbuild en écrit
- * dans presque tout paquet, et elle ne fait rien installer.
+ * dans presque tout paquet, et elle ne fait rien installer. Un nom trop long pour un paquet, lui, est toujours
+ * signalé quand la relation a un effet.
  */
 function relationTargets(parsed: ParsedPackage): RelationTargets {
   const { relations } = requireIndex(parsed.index);
-  const provided = citedNames(relations.provides).filter((name) => !SONAME.test(name));
+  const provided = packageNames(citedNames(relations.provides)).filter((name) => !isSoname(name));
   const supplemented = citedNames(relations.supplements);
-  const others = [...relations.conflicts, ...relations.obsoletes, ...relations.enhances];
+  const evicted = citedNames([...relations.conflicts, ...relations.obsoletes]);
   return {
-    packages: packageNames([...provided, ...supplemented, ...citedNames(others)]),
-    unattributed: supplemented.filter((name) => packageNameOf(name) === undefined),
+    packages: [...provided, ...packageNames([...supplemented, ...evicted, ...citedNames(relations.enhances)])],
+    unattributed: [
+      ...supplemented.filter((name) => packageNameOf(name) === undefined),
+      ...evicted.filter(isTooLongForPackage),
+    ],
   };
 }
 

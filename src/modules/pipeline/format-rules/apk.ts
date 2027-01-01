@@ -3,6 +3,7 @@ import { parseApkDependencies } from '#formats/apk/pkginfo.js';
 import { claimedNames } from '#formats/apk/signing-input.js';
 import { compareApkVersion } from '#formats/apk/version.js';
 import { assertPublishedPath } from '#storage/paths.js';
+import { isTooLongForPackage } from './cited-name.js';
 import { assertSignedNames } from './signed-names.js';
 import type { FormatRules, RelationTargets } from './types.js';
 
@@ -10,7 +11,7 @@ import type { FormatRules, RelationTargets } from './types.js';
 
 /** Étiquette (`so:`, `cmd:`, `pc:`, `py3.12:`...) ou chemin (`/bin/sh`), jamais un nom de paquet. */
 function isPackageName(name: string): boolean {
-  return !name.includes(':') && !name.startsWith('/');
+  return !isTooLongForPackage(name) && !name.includes(':') && !name.startsWith('/');
 }
 
 /** Conditions d'install_if, négations comprises : réunies, elles font installer le paquet sans qu'on le demande. */
@@ -24,9 +25,10 @@ function installConditions(parsed: ParsedPackage): string[] {
 function relationTargets(parsed: ParsedPackage): RelationTargets {
   const relations = [...parsed.provides, ...parsed.conflicts, ...parsed.replaces].map((relation) => relation.name);
   const conditions = installConditions(parsed);
+  const evicted = [...parsed.conflicts, ...parsed.replaces].map((relation) => relation.name);
   return {
     packages: [...relations, ...conditions].filter(isPackageName),
-    unattributed: conditions.filter((name) => !isPackageName(name)),
+    unattributed: [...conditions.filter((name) => !isPackageName(name)), ...evicted.filter(isTooLongForPackage)],
   };
 }
 

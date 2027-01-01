@@ -105,6 +105,22 @@ describe('faits d un paquet rpm', () => {
     ]);
   });
 
+  it('lit en temps borné des noms faits pour ralentir une expression régulière', async () => {
+    // Avant correction : environ trois secondes par nom, dans le fil principal.
+    const name = `lib${'.so'.repeat(21_000)}!`;
+    const parsed = await rpmPackage({}, { provides: [name, `${name}!`, `${name}!!`, `${name}!!!`] });
+    const started = performance.now();
+    expect(factsOf(repo, parsed).shadows).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  for (const kind of ['conflicts', 'obsoletes', 'supplements'] as const) {
+    it(`signale un nom trop long pour un paquet, visé par ${kind}`, async () => {
+      const longest = `acme-${'a'.repeat(250)}`;
+      expect(await shadows({ [kind]: [longest, `${longest}a`] })).toEqual([`${longest}a`]);
+    });
+  }
+
   it('ne déclare jamais un paquet essentiel', async () => {
     expect(factsOf(repo, await rpmPackage()).essential).toBe(false);
   });
@@ -153,6 +169,12 @@ describe('faits d un paquet apk', () => {
 
   it('signale un install_if lié à une étiquette que rien ne rattache à un paquet', async () => {
     expect(await shadows(['install_if', 'so:libc.musl-x86_64.so.1'])).toEqual(['so:libc.musl-x86_64.so.1']);
+  });
+
+  it('signale un nom trop long pour un paquet, visé par un conflit ou install_if', async () => {
+    const longest = `acme-${'a'.repeat(250)}`;
+    expect(await shadows(['depend', `!${longest} !${longest}a`])).toEqual([`${longest}a`]);
+    expect(await shadows(['install_if', `${longest} ${longest}a`])).toEqual([`${longest}a`]);
   });
 
   it('ne lit pas un champ `essential` de .PKGINFO comme le ferait dpkg', async () => {
