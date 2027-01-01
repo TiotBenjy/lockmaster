@@ -40,11 +40,14 @@ const rulesFor = (content: ContentInventory): string[] =>
   integrityMatches(facts({ content }), { allowMaintainerScripts: false }).map((match) => match.ruleId);
 
 describe.each(FORMATS)('dossier partagé sans accès pour tous (%s)', (_name, format, build) => {
-  it.each(['', 'usr', 'etc', 'var', 'usr/bin', 'usr/lib'])('/%s en 0700 part en revue', async (path) => {
-    const content = await inventoryOf(format, build(path, 0o700));
-    expect(content.sensitivePaths).toEqual([`/${path}`]);
-    expect(rulesFor(content)).toEqual(['sensitive-content']);
-  });
+  it.each(['', 'usr', 'etc', 'var', 'usr/bin', 'usr/lib', 'usr/sbin', 'usr/share', 'usr/lib64', 'lib', 'bin'])(
+    '/%s en 0700 part en revue',
+    async (path) => {
+      const content = await inventoryOf(format, build(path, 0o700));
+      expect(content.sensitivePaths).toEqual([`/${path}`]);
+      expect(rulesFor(content)).toEqual(['sensitive-content']);
+    },
+  );
 
   it.each(['0000', '0455', '0155', '0515', '0545', '0551', '0554', '0711', '0750'])(
     'un seul bit de 0555 manquant suffit (/etc en %s)',
@@ -62,7 +65,15 @@ describe.each(FORMATS)('dossier partagé sans accès pour tous (%s)', (_name, fo
     ['etc/monapp', '0750'],
     ['var/lib/monapp', '0700'],
     ['usr/lib/monapp', '0711'],
+    ['usr/share/monapp', '0700'],
+    ['lib/monapp', '0750'],
+    ['bin', '0755'],
+    ['lib', '0555'],
     ['srv', '0700'],
+    ['opt', '0700'],
+    ['run', '0700'],
+    ['sbin', '0700'],
+    ['lib64', '0700'],
     ['root', '0700'],
   ])('/%s en %s ne part pas en revue', async (path, mode) => {
     expect(rulesFor(await inventoryOf(format, build(path, Number.parseInt(mode, 8))))).toEqual([]);

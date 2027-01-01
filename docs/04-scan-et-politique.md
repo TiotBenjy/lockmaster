@@ -235,7 +235,8 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #   essential        Essential: yes / Protected: yes                         -> review
   #   sensitive-content setuid/setgid, périphérique, cron, apt.conf.d, sudoers.d,
   #                    ld.so.preload, règles udev, unités systemd, profile.d,
-  #                    /, /usr, /etc, /var, /usr/bin ou /usr/lib fermé à tous  -> review
+  #                    dossier partagé fermé à tous (/, /etc, /usr/bin... ;
+  #                    liste : docs/03 §2.1)                               -> review
   #   version-jump     version > dernière version amont connue du même nom     -> review
   #   maintainer-scripts upload avec scripts mainteneur (ou non inventoriés)   -> review
   #                    seule exception : allow_maintainer_scripts du dépôt (ci-dessous)

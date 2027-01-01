@@ -151,7 +151,19 @@ const PYTHON_STARTUP_HOOKS: readonly RegExp[] = [
  * root. rpm applique le mode livré pour `/` (aucun conflit déclaré avec `filesystem`), apk celui des autres ;
  * dpkg garde le mode d'un dossier existant. Liste décidée par le porteur (2027-01-01).
  */
-const SHARED_DIRECTORIES: ReadonlySet<string> = new Set(['/', '/usr', '/etc', '/var', '/usr/bin', '/usr/lib']);
+const SHARED_DIRECTORIES: ReadonlySet<string> = new Set([
+  '/',
+  '/bin',
+  '/etc',
+  '/lib',
+  '/usr',
+  '/usr/bin',
+  '/usr/lib',
+  '/usr/lib64',
+  '/usr/sbin',
+  '/usr/share',
+  '/var',
+]);
 
 /** Dossiers de données, où un propriétaire autre que root est l'usage (hors chemins sensibles). */
 const DATA_PREFIXES: readonly string[] = ['/home', '/srv', '/tmp', '/var'];
