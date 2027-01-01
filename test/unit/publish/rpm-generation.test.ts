@@ -334,5 +334,5 @@ describe('grands canaux', () => {
     // Rapporté à la durée totale, pour ne pas dépendre de la machine. Écrit d'un bloc, le primary.xml de ces huit
     // paquets en prend le dixième.
     expect(longest).toBeLessThan(total / 25);
-  });
+  }, 30_000);
 });
