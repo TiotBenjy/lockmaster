@@ -8,6 +8,8 @@ export interface JobLanesOptions extends Pick<JobRunnerOptions, 'db' | 'clock' |
   main: JobRunnerOptions['handlers'];
   /** Traitement de pipeline.run, sur son propre exécuteur. */
   pipeline: JobHandler;
+  /** Antivirus prêt (limites de clamd vérifiées, canari réussi) : sinon les paquets attendent en file (SEC-14). */
+  pipelineReady: () => boolean;
 }
 
 export interface JobLanes {

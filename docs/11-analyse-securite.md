@@ -286,8 +286,8 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
 - **Exigence** (intégrée dans docs/08) : réseaux `scan` (interne : Lockmaster + clamav) et `repo` sans route
   vers Lockmaster ; clamd par **socket Unix** sur volume partagé de préférence ; `lockmaster doctor` refuse un
   clamd TCP non local sans tunnel TLS ; **canari** périodique (toutes les 15 min) : un échantillon
-  piégé de chaque format doit revenir `FOUND`, sinon état dégradé et uploads mis en attente ; service
-  clamav durci et épinglé.
+  piégé de chaque format doit revenir `FOUND`, sinon état dégradé et uploads mis en attente
+  (`src/modules/scan/clamav-canary.ts`, `docs/04` §2.3) ; service clamav durci et épinglé.
 
 ### SEC-15 (H) : Grype
 - **Constat vérifié** : Grype charge `./.grype.yaml`, `./.grype/config.yaml`, `~/.grype.yaml` puis

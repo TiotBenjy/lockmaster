@@ -17,4 +17,9 @@ export interface JobRunnerOptions {
   pollMs?: number;
   /** Nombre maximal de tentatives avant abandon (état failed). */
   maxAttempts?: number;
+  /**
+   * Condition de prise d'un job, relue avant chaque prise : fausse, les jobs attendent en file sans tentative
+   * consommée, jusqu'à la scrutation suivante où elle est vraie (antivirus non prêt, SEC-14).
+   */
+  canClaim?: () => boolean;
 }

@@ -38,6 +38,7 @@ describe('exécuteurs de serve', () => {
       logger,
       main: { [PUBLISH_JOB_KIND]: async (job) => void published.push(job.id) },
       pipeline: () => blocked,
+      pipelineReady: () => true,
     });
     enqueue('analyse', PIPELINE_JOB_KIND);
     lanes.pipelineJobs.start();
@@ -51,9 +52,35 @@ describe('exécuteurs de serve', () => {
     await Promise.all([lanes.jobs.stop(), lanes.pipelineJobs.stop()]);
   });
 
+  it('l exécuteur de pipeline.run ne prend aucun paquet tant que l antivirus n est pas prêt (SEC-14)', async () => {
+    let ready = false;
+    const analysed: string[] = [];
+    const lanes = createJobLanes({
+      db,
+      clock,
+      logger,
+      main: {},
+      pipeline: async (job) => void analysed.push(job.id),
+      pipelineReady: () => ready,
+    });
+    enqueue('analyse', PIPELINE_JOB_KIND);
+    expect(await lanes.pipelineJobs.drain()).toBe(0);
+    expect(listJobs(db, PIPELINE_JOB_KIND)[0]).toMatchObject({ state: 'queued', attempts: 0 });
+    ready = true;
+    expect(await lanes.pipelineJobs.drain()).toBe(1);
+    expect(analysed).toEqual(['analyse']);
+  });
+
   it('l exécuteur principal ne prend jamais pipeline.run', () => {
     expect(() =>
-      createJobLanes({ db, clock, logger, main: { [PIPELINE_JOB_KIND]: async () => {} }, pipeline: async () => {} }),
+      createJobLanes({
+        db,
+        clock,
+        logger,
+        main: { [PIPELINE_JOB_KIND]: async () => {} },
+        pipeline: async () => {},
+        pipelineReady: () => true,
+      }),
     ).toThrow(/pipeline\.run/);
   });
 });

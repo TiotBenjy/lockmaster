@@ -15,7 +15,8 @@ import type { MalwareScanner } from './types.js';
 // réussi, /readyz est en échec et aucun paquet ne passe l'antivirus (fail closed), et elle est retentée.
 // clamd injoignable (redémarré, peut-être avec une autre configuration) : la preuve tombe jusqu'à la sonde
 // suivante. L'âge des signatures est relu à chaque intervalle : au-delà de max_signature_age, état dégradé
-// journalisé (`clamav.signatures_stale`).
+// journalisé (`clamav.signatures_stale`). Chaque nouvelle preuve, ou sa perte, change de génération : un canari
+// réussi ne vaut que pour la génération où il est passé (SEC-14).
 
 const DAY_MS = 24 * 3600 * 1000;
 const RETRY_MS = 30 * 1000;
@@ -29,6 +30,7 @@ export class ClamavHealth implements ClamdLimitsGate {
   #limits: ClamdLimitsResult = UNVERIFIED;
   #limitsCheckedAt = 0;
   #version: string | undefined;
+  #generation = 0;
   #signaturesStale = true;
   #timer: NodeJS.Timeout | undefined;
   #running: Promise<void> | undefined;
@@ -55,8 +57,13 @@ export class ClamavHealth implements ClamdLimitsGate {
     if (this.#limits.status === 'verified') {
       this.#logger.warn({ event: 'clamav.limits_invalidated' }, 'clamd unreachable: limits to be probed again');
     }
-    this.#limits = UNVERIFIED;
+    this.#setLimits(UNVERIFIED);
     this.#scheduleRetry();
+  }
+
+  /** Change à chaque résultat de sonde et à chaque perte de la preuve (clamd injoignable, redémarré, base changée). */
+  generation(): number {
+    return this.#generation;
   }
 
   state(): ClamavHealthState {
@@ -91,7 +98,7 @@ export class ClamavHealth implements ClamdLimitsGate {
     if (!isProbeDue) return;
     const result = await probeClamdLimits(this.#scanner, this.#options, this.#stopping.signal);
     if (this.#stopping.signal.aborted) return;
-    this.#limits = result;
+    this.#setLimits(result);
     this.#limitsCheckedAt = now;
     const { status, probedBytes, probe, code } = result;
     const event = { event: 'clamav.limits', status, probedBytes, probe, code };
@@ -100,6 +107,11 @@ export class ClamavHealth implements ClamdLimitsGate {
     // clamd injoignable (démarrage plus lent que l'application, redémarrage) : nouvel essai sans attendre
     // l'intervalle complet, l'application restant non prête jusque-là.
     if (status === 'unverified') this.#scheduleRetry();
+  }
+
+  #setLimits(result: ClamdLimitsResult): void {
+    this.#limits = result;
+    this.#generation += 1;
   }
 
   #scheduleRetry(): void {
@@ -120,7 +132,7 @@ export class ClamavHealth implements ClamdLimitsGate {
     } catch (error) {
       this.#signaturesStale = true;
       const isUnavailable = error instanceof LockmasterError && error.code === 'CLAMAV_UNAVAILABLE';
-      if (isUnavailable) this.#limits = UNVERIFIED;
+      if (isUnavailable) this.#setLimits(UNVERIFIED);
     }
     if (this.#signaturesStale) {
       this.#logger.warn({ event: 'clamav.signatures_stale' }, 'clamav signatures too old or unreadable');
