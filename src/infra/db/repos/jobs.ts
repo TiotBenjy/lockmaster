@@ -58,6 +58,21 @@ export function enqueueJob(t: Tx, job: NewJob): boolean {
   return run(t, query).changes === 1;
 }
 
+/**
+ * Avance à `runAfter` le job de cette clé, s'il est prévu plus tard et n'a jamais été tenté. Le rejeu d'un échec
+ * garde son délai croissant.
+ */
+export function bringJobForward(t: Tx, dedupeKey: string, runAfter: number): void {
+  const query = qb
+    .updateTable('job')
+    .set({ run_after: runAfter })
+    .where('dedupe_key', '=', dedupeKey)
+    .where('state', '=', 'queued')
+    .where('attempts', '=', 0)
+    .where('run_after', '>', runAfter);
+  run(t, query);
+}
+
 /** Prend le plus ancien job dû parmi `kinds` et le passe en `running` (dedupe_key effacée). */
 export function claimJob(t: Tx, kinds: readonly string[], now: number): JobRecord | undefined {
   if (kinds.length === 0) return undefined;
@@ -127,6 +142,12 @@ export function requeueRunningJobs(t: Tx, kinds: readonly string[], now: number)
     .where('state', '=', 'running')
     .where('kind', 'in', kinds);
   return run(t, query).changes;
+}
+
+/** Jobs en file ou en cours d'un type : ceux dont la demande n'a pas encore abouti ni échoué pour de bon. */
+export function unfinishedJobs(db: Db, kind: string): JobRecord[] {
+  const query = qb.selectFrom('job').selectAll().where('kind', '=', kind).where('state', 'in', ['queued', 'running']);
+  return all(db, query).map(toRecord);
 }
 
 export function listJobs(db: Db, kind: string, limit = 50): JobRecord[] {

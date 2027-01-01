@@ -166,6 +166,7 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
 ## Conséquences
 
 - La base est la seule vérité ; `lockmaster publish --all [--target T]` reconstruit et repousse tout,
-  y compris vers une nouvelle cible vide.
+  y compris vers une nouvelle cible vide. Une cible déjà servie dont `public/` ou `private/` manque n'est pas
+  une nouvelle cible : rien n'y est créé (`docs/08` §8).
 - Plus de reprepro/createrepo_c/apk-tools ; plus aucun service de fichiers dans l'application.
 - Seul `src/publish/` écrit vers les cibles et dans `data/staging/`.

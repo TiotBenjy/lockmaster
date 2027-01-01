@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import { LockmasterError } from '#domain/errors.js';
-import type { InventoryEntry, PackageFile, PublishTarget, PutPackageOutcome } from '#publish/targets/types.js';
+import type {
+  InventoryEntry,
+  PackageFile,
+  PrepareOptions,
+  PublishTarget,
+  PutPackageOutcome,
+} from '#publish/targets/types.js';
 import { assertPublishedPath, resolvePublishedLink } from '#storage/paths.js';
 
 // Cible de publication en mémoire : mêmes règles que la cible locale (contrat PublishTarget), pour les
@@ -13,6 +19,8 @@ export class MemoryTarget implements PublishTarget {
   readonly public = new Map<string, Node>();
   readonly private = new Map<string, Uint8Array>();
   state: Uint8Array | null = null;
+  /** public/ et private/ existent : créées par le premier `prepare`. */
+  #hasZones = false;
   /** Dérive simulée : un lien a pris la place du fichier d'état, ou a été posé dans private/. */
   readonly linked = new Set<'state' | 'private'>();
   /** Nom de l'opération qui échouera à son prochain appel (TARGET_UNAVAILABLE). */
@@ -73,8 +81,12 @@ export class MemoryTarget implements PublishTarget {
     return path;
   }
 
-  async prepare(): Promise<void> {
+  async prepare(options: PrepareOptions = {}): Promise<void> {
     this.#enter('prepare');
+    if (options.zonesMustExist === true && !this.#hasZones) {
+      throw new LockmasterError('TARGET_ZONE_MISSING', `cible ${this.name} : zones absentes`);
+    }
+    this.#hasZones = true;
   }
 
   async putPackage(file: PackageFile): Promise<PutPackageOutcome> {

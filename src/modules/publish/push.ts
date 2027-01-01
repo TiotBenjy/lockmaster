@@ -2,6 +2,7 @@ import {
   abandonedGenerations,
   activeGenerationsOnTarget,
   deleteTargetFile,
+  hasServedGeneration,
   markTargetActive,
   markTargetPushing,
   markTargetRemoved,
@@ -165,7 +166,8 @@ async function switchLinks(deps: PublishDeps, target: PublishTarget, built: Buil
 
 export async function pushUntilSwitch(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
   assertGenerationNotPurged(deps.db, built.channelId, built.number);
-  await target.prepare();
+  // Une cible déjà servie a ses zones : les recréer écrirait le dépôt sous le point de montage d'un volume absent.
+  await target.prepare({ zonesMustExist: hasServedGeneration(deps.db, target.name) });
   const startedAt = deps.clock.now().getTime();
   deps.transaction((t) => markTargetPushing(t, target.name, built.channelId, built.number, startedAt));
 

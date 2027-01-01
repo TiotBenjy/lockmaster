@@ -19,6 +19,14 @@ export interface PackageFile {
 
 export type PutPackageOutcome = 'written' | 'present';
 
+export interface PrepareOptions {
+  /**
+   * La cible a déjà servi une génération : une zone absente lève TARGET_ZONE_MISSING sans rien créer, car le
+   * volume n'est sans doute pas monté.
+   */
+  zonesMustExist?: boolean;
+}
+
 export interface InventoryEntry {
   /** Chemin relatif à public/. */
   path: string;
@@ -34,8 +42,8 @@ export interface InventoryEntry {
 export interface PublishTarget {
   readonly name: string;
 
-  /** Crée public/ et private/ si besoin et vérifie que la cible est utilisable. */
-  prepare(signal?: AbortSignal): Promise<void>;
+  /** Crée public/ et private/ si besoin (sauf `zonesMustExist`) et vérifie que la cible est utilisable. */
+  prepare(options?: PrepareOptions, signal?: AbortSignal): Promise<void>;
 
   /**
    * Envoie un fichier de paquet. Déjà présent avec le même sha256 : `present`, rien n'est écrit. Présent

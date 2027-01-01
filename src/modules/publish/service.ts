@@ -20,6 +20,7 @@ import { errorCode, errorKind, finishOnTarget, pushUntilSwitch } from './push.js
 import { assertLatestGeneration } from './retire-guards.js';
 import { readStaged, removeStaged, stagedDirectory, stagedFilesDigest } from './staging.js';
 import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from './types.js';
+import { hasElapsed, LATE_RATIO } from './validity.js';
 
 // Publication d'un canal (ADR-0003) : une génération construite une fois, puis envoyée sur chaque cible.
 // Une cible en échec n'empêche ni les autres ni la suite (son état passe à `failed` avec un code stable) ;
@@ -27,9 +28,6 @@ import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from 
 // génération et est rejouée tant que la cible reste en panne. La génération devient l'actuelle du
 // canal dès qu'une cible a basculé. Un seul écrivain par canal, une seule publication à la fois par
 // cible : voir locks.ts.
-
-/** Une génération à moins d'un jour de sa péremption n'est plus renvoyée : elle est reconstruite. */
-const STALE_MARGIN_MS = 86_400_000;
 
 /** États d'une génération sur une cible qui la laissent sur disque. */
 const ON_TARGET_STATES = new Set(['pushing', 'active', 'superseded', 'failed']);
@@ -262,13 +260,13 @@ async function assertStillPublishable(
   deps: PublishDeps,
   repo: RepositoryRecord,
   built: BuiltGeneration,
-  filesSha256: string,
+  recorded: { createdAt: number; filesSha256: string },
 ): Promise<void> {
   const now = deps.clock.now();
   const generation = { repo, channel: built.suite, number: built.number };
   const refused = { repo: built.repoName, channel: built.suite, number: built.number };
   const verifySignatures = () => built.publisher.verifySignatures(built.files, built.key.publicKey, now, generation);
-  const isIntact = stagedFilesDigest(built.files) === filesSha256;
+  const isIntact = stagedFilesDigest(built.files) === recorded.filesSha256;
   if (!isIntact) {
     recordInvalidStaging(deps, refused, await alterationCause(verifySignatures));
     throw new LockmasterError('PUBLISH_STAGING_INVALID', `génération ${built.number} invalide en staging : republier`);
@@ -280,7 +278,10 @@ async function assertStillPublishable(
   }
   const expiresAt = built.publisher.expiresAt(built.files);
   if (expiresAt === null) return;
-  if (expiresAt.getTime() - now.getTime() < STALE_MARGIN_MS) {
+  // Une part de la validité, pas une durée fixe : avec la plus courte (un jour), une génération fraîche serait
+  // déjà périmée, et chaque resynchronisation d'une cible en panne redemanderait une publication, sans fin.
+  const validity = { createdAt: recorded.createdAt, expiresAt: expiresAt.getTime() };
+  if (hasElapsed(validity, LATE_RATIO, now.getTime())) {
     throw new LockmasterError(
       'PUBLISH_GENERATION_STALE',
       `génération ${built.number} expirée ou sur le point de l'être`,
@@ -320,7 +321,8 @@ export async function resyncTarget(
       throw new LockmasterError('PUBLISH_GENERATION_STALE', `génération ${latest.number} sans empreinte enregistrée`);
     }
     const built = await stagedGeneration(deps, repo, channel, latest.number, key);
-    await assertStillPublishable(deps, repo, built, latest.filesSha256);
+    const recorded = { createdAt: latest.createdAt, filesSha256: latest.filesSha256 };
+    await assertStillPublishable(deps, repo, built, recorded);
     const outcome = await pushToTarget(deps, target, built);
     const isNewlyCurrent = outcome.status === 'active' && channel.currentGeneration !== latest.number;
     if (isNewlyCurrent) recordActivation(deps, built);
