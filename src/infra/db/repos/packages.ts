@@ -44,6 +44,14 @@ export function ensureArtifact(
       .values(row)
       .onConflict((conflict) => conflict.column('sha256').doNothing()),
   );
+  if (derivedFrom === null) return;
+  // Contenu déjà connu sans origine (reçu tel quel) : le lien que suit un retrait manquerait.
+  const unlinked = qb
+    .updateTable('artifact')
+    .set({ derived_from: derivedFrom })
+    .where('sha256', '=', row.sha256)
+    .where('derived_from', 'is', null);
+  run(t, unlinked);
 }
 
 export function insertPackage(t: Tx, input: NewPackage): void {

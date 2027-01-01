@@ -153,6 +153,22 @@ describe('paquet re-signé par le job', () => {
     expect(paths).toEqual([pathOf(first), pathOf(second)].sort());
     for (const path of paths) expect(await target.readPublic(path), path).toBeNull();
   });
+
+  it('un artefact déjà connu sans origine est rattaché à l original', async () => {
+    const original = await approve();
+    let resigned = '';
+    await runResignJob((sha256) => {
+      resigned = sha256;
+      fx.base.db
+        .prepare(
+          `INSERT INTO artifact (sha256, sha512, sha1, md5, size, format, created_at)
+           VALUES (?, ?, ?, ?, 1, 'rpm', 0)`,
+        )
+        .run(sha256, '0'.repeat(128), '0'.repeat(40), '0'.repeat(32));
+    });
+    expect(current()).toBe(resigned);
+    expect(artifactFamily(fx.base.db, resigned)).toEqual(new Set([original, resigned]));
+  });
 });
 
 describe('base altérée', () => {
