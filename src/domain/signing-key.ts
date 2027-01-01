@@ -28,6 +28,8 @@ const ORIGIN_LABEL = /^[\x21-\x7e][\x20-\x7e]{0,127}$/;
  * signataire. L'application s'en sert pour refuser le paquet dès sa lecture.
  */
 export const MAX_SIGNED_NAME_LENGTH = 128;
+/** Architecture d'un paquet ou d'un dépôt apk, acceptée dans une demande `apk-index`. */
+export const APK_ARCH = /^[a-z0-9_]{1,32}$/;
 /** Motif de noms de paquets, dont seul `*` est spécial (voir `nameAllowed`). */
 export const NAME_PATTERN = /^[A-Za-z0-9*+._-]{1,128}$/;
 

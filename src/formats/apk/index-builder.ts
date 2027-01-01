@@ -8,13 +8,13 @@
 // qui change l'identité ou la résolution du paquet n'est jamais omis, le paquet est refusé.
 
 import { gzipSync } from 'node:zlib';
-import { MAX_SIGNED_NAME_LENGTH } from '#domain/signing-key.js';
+import { APK_ARCH, MAX_SIGNED_NAME_LENGTH } from '#domain/signing-key.js';
 import { FormatError } from '../common/errors.js';
 import { DEFAULT_LIMITS } from '../common/limits.js';
 import { writeCanonicalTar } from '../common/tar-canonical.js';
 import { hasForbiddenCharacter } from '../common/text.js';
 import type { ApkIndexBlock, ApkIndexEntry } from './index-builder.types.js';
-import { APK_ARCH, APK_NAME } from './metadata.js';
+import { APK_NAME } from './metadata.js';
 import { parseApkDependencies } from './pkginfo.js';
 import { claimedNames, MAX_DESCRIPTION_BYTES } from './signing-input.js';
 import { compareApkVersion, isValidApkVersion } from './version.js';

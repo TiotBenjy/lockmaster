@@ -3,6 +3,7 @@
 // l'APKINDEX (M5) sont validés ici.
 
 import type { Relation } from '#domain/package.js';
+import { APK_ARCH } from '#domain/signing-key.js';
 import { FormatError } from '../common/errors.js';
 import { type PkgInfo, parseApkDependencies } from './pkginfo.js';
 import { isValidApkVersion } from './version.js';
@@ -22,7 +23,6 @@ export interface ApkMetadata {
 }
 
 export const APK_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
-export const APK_ARCH = /^[a-z0-9_]+$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const NUMBER = /^\d{1,15}$/;
 const NUMERIC_KEYS = ['size', 'builddate', 'provider_priority', 'replaces_priority'];

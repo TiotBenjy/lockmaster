@@ -1,6 +1,6 @@
 import { isDistributionName, supportedDistro, supportedDistroNames } from './distribution.js';
 import { LockmasterError } from './errors.js';
-import type { RepoFormat } from './signing-key.js';
+import { APK_ARCH, type RepoFormat } from './signing-key.js';
 
 // Dépôts et canaux (docs/03 §1, docs/05 repository/channel) : règles pures de validation, première
 // barrière avant les contraintes SQL. Les noms servent dans des URL et des chemins publiés (ADR-0003) :
@@ -75,7 +75,7 @@ export function validateRepositoryDefinition(definition: RepositoryDefinition): 
     throw invalid('composants réservés à APT');
   }
   // `all` est un paquet listé dans chaque binary-<arch>, jamais une architecture de dépôt (docs/03 §2.2).
-  list(definition.archs, ARCH, 'architecture');
+  list(definition.archs, definition.format === 'apk' ? APK_ARCH : ARCH, 'architecture');
   if (definition.archs.includes('all')) throw invalid("« all » n'est pas une architecture de dépôt");
   list(definition.channels, CHANNEL_NAME, 'canal');
   list(definition.allowedNames, NAME_PATTERN, 'motif de nom', true);
