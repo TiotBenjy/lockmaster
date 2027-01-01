@@ -1,3 +1,4 @@
+import { missingMfaRoles } from '#auth/account-standing.js';
 import { LocalLogin } from '#auth/local-login.js';
 import { createSessionPurge } from '#auth/session-purge.js';
 import { createSessionService } from '#auth/session-service.js';
@@ -25,6 +26,13 @@ export function createServeWeb({ deps, db, recorder, newId, notifyJobs }: ServeW
   const { security } = config;
   const sessions = { idleTimeoutMs: security.session_idle_timeout, maxLifetimeMs: security.session_max_lifetime };
   const mfaRequiredRoles = security.mfa_required_roles;
+  const missing = missingMfaRoles(mfaRequiredRoles);
+  if (missing.length > 0) {
+    logger.warn(
+      { event: 'auth.mfa_roles_incomplete', missing },
+      'security.mfa_required_roles omits roles for which MFA stays mandatory',
+    );
+  }
   const login = new LocalLogin({
     db,
     recorder,

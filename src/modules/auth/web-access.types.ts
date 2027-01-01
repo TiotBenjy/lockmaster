@@ -12,7 +12,7 @@ export interface WebAccessOptions {
   db: Db;
   clock: Clock;
   sessions: SessionPolicy;
-  /** security.mfa_required_roles. */
+  /** security.mfa_required_roles : s'ajoute à admin et maintainer, toujours soumis au second facteur. */
   mfaRequiredRoles: readonly Role[];
 }
 

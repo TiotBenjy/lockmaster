@@ -103,8 +103,10 @@ Rotation : `lockmaster keys rotate-master --new <fichier>` rechiffre tout en une
   par minute. Le job `sessions.purge` supprime chaque jour les sessions expirées, déjà refusées à la lecture.
 - Second facteur attendu (SEC-10) : la session n'a **aucune** permission et n'atteint que `/login/mfa` et
   `/logout`, seules URL qui peuvent déclarer `config.mfaPending`. Sont concernés les comptes dont la TOTP est
-  active, ceux qui ont un rôle de `security.mfa_required_roles` et, quel que soit ce réglage, les membres d'un
-  groupe de secours.
+  active, ceux qui ont le rôle admin ou maintainer (global ou sur un dépôt) et les membres d'un groupe de
+  secours. `security.mfa_required_roles` ajoute des rôles à cette liste et n'en retire aucun (ADR-0010 §5) :
+  s'il omet admin ou maintainer, `serve` le journalise au démarrage (`auth.mfa_roles_incomplete`) et les y
+  soumet quand même.
 - Connexion locale (`src/modules/auth/local-login.ts`) : même réponse et même coût scrypt pour un compte
   inconnu, désactivé, verrouillé, d'annuaire ou un mauvais mot de passe ; le motif n'est que dans l'audit.
   L'identifiant saisi n'y est jamais écrit (il peut être un mot de passe tapé au mauvais endroit, ou un texte
@@ -115,7 +117,8 @@ Rotation : `lockmaster keys rotate-master --new <fichier>` rechiffre tout en une
   second facteur est attendu : sinon, qui connaît le mot de passe l'essaierait sans limite.
   Risque résiduel : un tiers qui connaît le nom d'un compte, de secours compris, peut le reverrouiller à
   chaque échéance. Chaque verrouillage est audité (`account.lock`) et journalisé, en erreur pour un compte
-  local admin ou maintainer. Un second compte de secours au nom peu prévisible limite ce risque.
+  local admin ou maintainer. Parade recommandée : deux comptes de secours nominatifs (ADR-0010 §4), aux noms
+  peu prévisibles (ni `admin` ni `secours`). Bloquer l'accès de secours demande alors de connaître les deux.
 - Limite de débit de `POST /login` : `login_rate_per_minute` par client (IPv4 ou /64 IPv6). Si l'application ne
   voit qu'une adresse pour tous (proxy absent de `http.trusted_proxies`, réseau de conteneurs), ce quota est
   commun : un seul client peut l'épuiser et empêcher les autres de se connecter.
