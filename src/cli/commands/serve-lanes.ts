@@ -48,6 +48,8 @@ export function createJobLanes(options: JobLanesOptions): JobLanes {
       // Une panne (signataire arrêté) ne doit pas laisser un paquet approuvé hors de son canal pour de bon ; un échec
       // définitif est absorbé par le job, qui met le paquet en `error`.
       unlimitedRetryKinds: [RESIGN_JOB_KIND],
+      // Une file de re-signatures en panne, rejouées sans fin, ne retarde pas l'analyse d'un nouveau paquet.
+      priorityKinds: [PIPELINE_JOB_KIND],
     }),
     rematchJobs: rematchLane(options),
   };

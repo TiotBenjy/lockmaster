@@ -78,6 +78,16 @@ describe('exécuteur de package.resign', () => {
     expect(analysed).toEqual(['analyse']);
   });
 
+  it('une analyse due passe avant des re-signatures dues plus tôt', async () => {
+    const order: string[] = [];
+    const record = async (job: { id: string }) => void order.push(job.id);
+    const { pipelineJobs } = lanes({ resign: record, pipeline: record });
+    for (const id of ['a', 'b']) enqueue(id, RESIGN_JOB_KIND);
+    enqueue('analyse', PIPELINE_JOB_KIND, now);
+    await pipelineJobs.drain();
+    expect(order).toEqual(['analyse', 'a', 'b']);
+  });
+
   it('un échec définitif, que le job absorbe, n est jamais repris', async () => {
     let attempts = 0;
     const { pipelineJobs } = lanes({ resign: async () => void attempts++ });
