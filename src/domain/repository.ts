@@ -33,6 +33,8 @@ const CHANNEL_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 // Composant et architecture : segments de chemin publiés (`<comp>/binary-<arch>`).
 const COMPONENT = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const ARCH = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+/** Paquets valables pour toutes les architectures : `all` en deb, `noarch` en rpm et apk. */
+const ANY_ARCHITECTURE = ['all', 'noarch'];
 const DISTRO = /^[a-z0-9][a-z0-9.-]{0,31}$/;
 const CODENAME = /^[a-z0-9][a-z0-9.-]{0,31}$/;
 // Même règle que l'identité liée à la clé du signataire (src/domain/signing-key.ts), sans espace : la
@@ -71,13 +73,23 @@ export function validateRepositoryDefinition(definition: RepositoryDefinition): 
   if (definition.format !== 'deb' && definition.components.join() !== 'main') {
     throw invalid('composants réservés à APT');
   }
-  // `all` est un paquet listé dans chaque binary-<arch>, jamais une architecture de dépôt (docs/03 §2.2).
-  list(definition.archs, definition.format === 'apk' ? APK_ARCH : ARCH, 'architecture');
-  if (definition.archs.includes('all')) throw invalid("« all » n'est pas une architecture de dépôt");
+  assertArchitectures(definition);
   list(definition.channels, CHANNEL_NAME, 'canal');
   list(definition.allowedNames, NAME_PATTERN, 'motif de nom', true);
   assertOriginFree(definition.originLabel);
   assertDistroSupported(definition);
+}
+
+/**
+ * Un dépôt rpm ou apk a un index signé par architecture : le signataire n'en accepte pas d'autre nom (APK_ARCH,
+ * commun aux deux formats). Un paquet `all` ou `noarch` est listé dans l'index de chaque architecture (docs/03
+ * §2.2), il n'en désigne aucune.
+ */
+function assertArchitectures({ format, archs }: RepositoryDefinition): void {
+  list(archs, format === 'deb' ? ARCH : APK_ARCH, 'architecture');
+  for (const arch of ANY_ARCHITECTURE) {
+    if (archs.includes(arch)) throw invalid(`« ${arch} » n'est pas une architecture de dépôt`);
+  }
 }
 
 /**
