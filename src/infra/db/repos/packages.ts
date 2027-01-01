@@ -4,9 +4,10 @@ import type { Db } from '../connection.js';
 import { all, first, qb, run } from '../query.js';
 import type { PackageVersionTable } from '../schema.js';
 import type { Tx } from '../tx.js';
-import { serializePackageMetadata } from './package-metadata.js';
+import { readPackageMetadata, serializePackageMetadata } from './package-metadata.js';
 import type {
   NewPackage,
+  PackageDescription,
   PackageIdentity,
   PackageRecord,
   PackageStateChange,
@@ -84,6 +85,14 @@ export function findPackageById(db: Db, id: string): PackageRecord | undefined {
   const row = first(db, qb.selectFrom('package_version').selectAll().where('id', '=', id));
   if (row === undefined) return undefined;
   return toRecord(row);
+}
+
+/** Identité et métadonnées d'un paquet, telles que lues à sa réception. */
+export function findPackageDescription(db: Db, id: string): PackageDescription | undefined {
+  const columns = ['name', 'version', 'arch', 'metadata', 'files'] as const;
+  const row = first(db, qb.selectFrom('package_version').select(columns).where('id', '=', id));
+  if (row === undefined) return undefined;
+  return { name: row.name, version: row.version, arch: row.arch, ...readPackageMetadata(row) };
 }
 
 /**

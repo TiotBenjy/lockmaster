@@ -39,7 +39,8 @@ stateDiagram-v2
   décision et transition dans la même transaction). Un paquet trouvé en `validating` ou `scanning` au
   redémarrage repasse par `error` (`fail`, motif `resumed`) puis `retry` : rien n'est sauté. Un échec
   transitoire (clamd injoignable, délai) est rejoué par la file de jobs ; un échec permanent (worker
-  d'analyse terminé, limite atteinte, distribution inconnue de Grype, format invalide) laisse le paquet
+  d'analyse terminé, limite atteinte, distribution inconnue de Grype, format invalide, paquet que le
+  signataire refuserait ou qui vise trop de noms) laisse le paquet
   en `error` jusqu'à une nouvelle analyse demandée. `approved` entre dans le canal d'entrée
   (`admission.ts`) et déclenche la publication.
 - La file de jobs traite un job à la fois : une analyse longue retarde les publications en attente.
@@ -67,6 +68,30 @@ stateDiagram-v2
   setuid/setgid, périphériques, world-writable, chemins sensibles exécutés en root sans script.
 - APK (upload, import et miroir) : membre contrôle non relisible après un décalage de lecture
   (`docs/03` §4.3, ADR-0017) ; sinon refus de format, qu'aucune décision humaine ne lève.
+- Règles propres à chaque format : `src/modules/pipeline/format-rules/` (un fichier par format, `registry.ts`),
+  appelées par la réception (`reception-rules.ts`), les faits de la politique (`facts.ts`) et l'admission.
+  L'upload rpm et apk reste refusé (`PKG_FORMAT_UNSUPPORTED`) jusqu'au branchement de SEC-25.
+
+| | deb | rpm | apk |
+|---|---|---|---|
+| Architecture commune à toutes | `all` | `noarch` | `noarch` |
+| Fichier publié, sans collision (`PKG_PATH_COLLISION`) | sans epoch | sans epoch | version entière, aucune collision |
+| Comparaison de versions | dpkg | `rpmvercmp` sur epoch, version, release | apk-tools 2.14 |
+| Epoch (`epoch-change`) | oui | oui, absent = 0 | n'existe pas |
+| Paquet essentiel (`essential`) | `Essential`, `Protected` | pas de champ ; `/etc/dnf/protected.d/` relève de `sensitive-content` | pas de champ ; `/etc/apk/world` relève de `sensitive-content` |
+
+- **Un paquet que le signataire refuserait n'est ni reçu, ni admis dans un canal** : approuvé, il ferait échouer
+  toutes les publications suivantes. Contrôle fait à la réception (422) et refait à l'admission (`admission.ts`),
+  dans la transaction de l'approbation (409 pour une décision humaine, qui n'est alors pas enregistrée). Le
+  pipeline le fait aussi avant la politique : le paquet finit en `error`, échec permanent, sans passer en revue. Codes :
+  - `PKG_CLAIM_NOT_ALLOWED` : nom hors des motifs du dépôt ou de plus de 128 caractères parmi le nom du paquet,
+    ses `Obsoletes` (rpm en mode `resign`), ses `provides` versionnés sans étiquette (apk ;
+    `replaces` n'est pas dans l'index, il part en revue, §3) ;
+  - `PKG_NOT_SIGNABLE` (rpm en mode `resign`) : en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
+    `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères.
+  Limite connue : l'absence de `PAYLOADDIGEST`, que le signataire refuse aussi, n'est pas encore vue ici.
+- `PKG_NOT_INDEXABLE` (422, à la réception) : rpm lu sans ses données d'index, ou apk sans identifiant `C:` valide.
+  Le parseur les fournit toujours ; sans elles, aucun index du canal ne pourrait plus être écrit.
 
 ### 2.3 ClamAV (`src/modules/scan/clamd.ts`)
 
@@ -229,10 +254,13 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #   new-name         premier upload d'un nom inconnu du dépôt                -> review
   #   protected-name   nom présent dans un index de distribution indexé       -> review (4 yeux)
   #   name-not-owned   nom hors repository.allowed_names                       -> block
-  #   epoch-change     changement d'epoch par rapport à la version précédente  -> review
-  #   shadowing        Obsoletes/Replaces/Provides/Conflicts/Breaks/install_if visant un nom
-  #                    protégé ou appartenant à un autre dépôt                 -> review
-  #   essential        Essential: yes / Protected: yes                         -> review
+  #   epoch-change     epoch autre que celui de la plus haute version approuvée
+  #                    du même nom, toutes architectures confondues            -> review
+  #   shadowing        Obsoletes/Replaces/Provides/Conflicts/Breaks/Supplements/Enhances/
+  #                    install_if visant un nom protégé ou appartenant à un autre dépôt,
+  #                    installation automatique possible sans aucun paquet du dépôt,
+  #                    conflit ou installation automatique lié à une capacité  -> review
+  #   essential        Essential: yes / Protected: yes (deb seulement)         -> review
   #   sensitive-content setuid/setgid, périphérique, cron, apt.conf.d, sudoers.d,
   #                    ld.so.preload, règles udev, unités systemd, profile.d,
   #                    dossier partagé fermé à tous (/, /etc, /usr/bin... ;
@@ -271,6 +299,41 @@ ni une politique de dépôt, ni un document propre rattaché par `repository.pol
 écarter. La seule exception est `overrides.repos.<dépôt>.allow_maintainer_scripts: true`, accordée
 explicitement à un dépôt (la modification de politique qui la pose passe par les 4 yeux, SEC-18) ; elle
 n'existe pas au niveau global.
+
+Noms visés (`shadows`) selon le format :
+- rpm : `Provides`, `Conflicts`, `Obsoletes`, `Supplements` et `Enhances`, chaque nom d'une dépendance riche
+  compris (`(openssl >= 3 and (bash or zsh))`). `openssl(x86-64)` désigne le paquet openssl.
+- apk : `provides`, `replaces`, conflits (`!nom` dans `depend`) et chaque condition d'`install_if`, négations
+  comprises.
+- Un nom visé est signalé s'il est protégé ou possédé par un autre dépôt. Une condition de `Supplements`, ou un nom
+  de `replaces` (apk), l'est dès qu'il est hors des motifs du dépôt, qu'un index amont le connaisse ou non : `glibc`
+  ferait installer le paquet sur toute la flotte, et `busybox` laisserait écraser ses fichiers.
+- `install_if` (apk) n'installe un paquet que si **toutes** ses conditions sont remplies (constaté sur apk-tools
+  2.14.4 et 2.14.12, `test/e2e/publish/apk-install-if.test.ts`), alors que plusieurs `Supplements` s'additionnent
+  en OU. Les conditions d'`install_if` ne sont donc pas signalées si l'une d'elles nomme un paquet du dépôt : le
+  paquet ne s'installe alors seul que là où ce paquet est déjà présent. Cette condition ne doit être ni niée
+  (`!busybox=999` est remplie partout où busybox est installé), ni une capacité, ni le nom du paquet évalué ou un
+  nom qu'il fournit ; elle doit nommer un paquet **déjà approuvé** dans le dépôt, conforme à ses motifs, ni
+  protégé ni possédé par un autre dépôt. Les motifs ne suffisent pas : `lib*` couvre aussi des paquets de la
+  distribution. Sinon toutes les conditions sont signalées (`busybox`, `docs` seul). Un premier envoi d'un paquet
+  et de sa documentation part de toute façon en revue (`new-name`).
+  Limite : sans index amont, un paquet approuvé qui porte le même nom qu'un paquet de la distribution, ou un nom que
+  celui-ci fournit, ne prouve pas que le dépôt est utilisé sur la machine.
+- Une capacité (`libfoo.so()(64bit)`, `config(x)`, `perl(X)`, chemin en rpm ; `so:`, `cmd:`, `pc:`, chemin en apk)
+  ne désigne aucun paquet par son nom. Elle est toujours signalée, telle quelle, dans `Supplements`, `Conflicts` et
+  `Obsoletes` (rpm), `replaces` et les conflits (apk) : elle y fait installer le paquet ou évince
+  celui qui la fournit. Il en va de même d'un nom de plus de 255 octets.
+- Dans `Provides`, les outils de construction en écrivent dans presque tout paquet : elles ne sont pas signalées,
+  sauf un chemin (`/bin/sh`), rare dans les paquets officiels (mesure ci-dessous).
+- Un paquet qui vise plus de 10 000 noms distincts reste en `error` (`PKG_TOO_MANY_RELATIONS`, échec permanent) ;
+  102 au plus dans Rocky 9 et 10.
+- Mesure (index du 2027-01-01) : Rocky 9, 12 542 paquets, aucun conflit sur une capacité, 52 avec un chemin fourni
+  (0,4 %), 1 037 avec un `Supplements` sur un autre nom (8 %) ; Rocky 10, 8 924 paquets, 11, 44 et 966. Alpine 3.22,
+  26 388 paquets : aucun conflit sur une capacité, 3 avec un chemin fourni ; 9 447 ont un `install_if`, dont 129
+  (0,5 % des paquets) sans condition sur un autre paquet de la même source.
+- Limites : ne sont pas signalés un `provides` apk sur une étiquette, un conflit sur un nom de paquet qu'aucun index
+  amont ne connaît, ni, dans un dépôt rpm en mode `preserve`, un `Obsoletes` sur un tel nom : le signataire ne voit
+  pas ces paquets, et seul un index amont ou un autre dépôt permet de reconnaître le nom.
 
 Waivers et 4 yeux : un waiver créé par le compte qui a déposé le paquet évalué (fait `uploaded_by`) ne
 neutralise rien pour ce paquet, sinon un maintainer qui cumule `pkg:upload` et `waiver:manage` approuverait

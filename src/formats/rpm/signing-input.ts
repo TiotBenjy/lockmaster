@@ -3,7 +3,6 @@
 // de signatures_digests.md, documentation de rpm ; octets exacts vérifiés avec rpmsign et gpg dans
 // test/e2e/publish/signer-rpm.test.ts). Elle ne couvre ni le lead, ni l'en-tête de signature, ni le payload.
 
-import type { Relation } from '#domain/package.js';
 import { FormatError, throwIfAborted } from '../common/errors.js';
 import type { ParseOptions } from '../package-format.js';
 import { parseRpmHeader, type RpmHeader } from './header.js';
@@ -33,12 +32,24 @@ function requiredPayloadDigests(header: RpmHeader): PayloadDigests {
   return digests;
 }
 
-/** Noms visés par Obsoletes : bornés en nombre et de la forme d'un nom de paquet (ni dépendance riche, ni chemin). */
-function obsoletedNames(replaces: readonly Relation[]): string[] {
-  if (replaces.length > MAX_OBSOLETES) throw new FormatError('FORMAT_LIMIT_EXCEEDED', "en-tête RPM : trop d'Obsoletes");
-  const names = replaces.map((relation) => relation.name);
-  if (!names.every((name) => RPM_NAME.test(name))) throw invalid("nom visé par Obsoletes autre qu'un nom de paquet");
-  return names;
+/**
+ * Bornes des champs que la signature engage ; les noms visés par Obsoletes ont la forme d'un nom de paquet (ni
+ * dépendance riche, ni chemin). Le pipeline appelle la même fonction avant d'approuver un paquet à re-signer.
+ */
+export function assertSignableRpmClaims({
+  version,
+  arch,
+  obsoletes,
+}: Omit<RpmHeaderClaims, 'name' | 'payloadDigests'>) {
+  if (version.length > MAX_VERSION_LENGTH || arch.length > MAX_ARCH_LENGTH) {
+    throw invalid('version ou architecture trop longue');
+  }
+  if (obsoletes.length > MAX_OBSOLETES) {
+    throw new FormatError('FORMAT_LIMIT_EXCEEDED', "en-tête RPM : trop d'Obsoletes");
+  }
+  if (!obsoletes.every((name) => RPM_NAME.test(name))) {
+    throw invalid("nom visé par Obsoletes autre qu'un nom de paquet");
+  }
 }
 
 /**
@@ -53,8 +64,7 @@ export function readRpmHeaderClaims(bytes: Uint8Array, options: ParseOptions): R
   if (header.has(TAG.SOURCEPACKAGE)) throw invalid('paquet source');
   const payloadDigests = requiredPayloadDigests(header);
   const { name, version, arch, replaces } = readRpmMetadata(header, options.limits);
-  if (version.length > MAX_VERSION_LENGTH || arch.length > MAX_ARCH_LENGTH) {
-    throw invalid('version ou architecture trop longue');
-  }
-  return { name, version, arch, obsoletes: obsoletedNames(replaces), payloadDigests };
+  const obsoletes = replaces.map((relation) => relation.name);
+  assertSignableRpmClaims({ version, arch, obsoletes });
+  return { name, version, arch, obsoletes, payloadDigests };
 }

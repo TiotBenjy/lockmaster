@@ -62,7 +62,8 @@ export interface PackageFacts {
   readonly epochChanged: boolean | null;
   /**
    * Noms protégés ou possédés par un autre dépôt que visent Obsoletes, Replaces, Provides, Conflicts,
-   * Breaks ou install_if. L'appelant a déjà écarté les autres noms visés.
+   * Breaks, Supplements, Enhances ou install_if, et conditions d'installation automatique que rien ne rattache
+   * à un paquet. L'appelant a déjà écarté les autres noms visés.
    */
   readonly shadows: readonly string[] | null;
   /** `Essential: yes` ou `Protected: yes`. */
