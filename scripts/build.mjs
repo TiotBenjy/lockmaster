@@ -11,7 +11,8 @@
 //                                  --native (compilé depuis les sources, packaging/build-native.sh),
 //                                  obligatoire avec --out ; sinon celui de node_modules (dist/ local,
 //                                  ou --dev pour les tests) ;
-//  - dist/static, dist/LICENSE, dist/THIRD-PARTY-LICENSES.txt.
+//  - dist/static                 : fichiers du navigateur, dont app.js compilé ici (ADR-0011) ;
+//  - dist/LICENSE, dist/THIRD-PARTY-LICENSES.txt.
 // Usage : node scripts/build.mjs [--out=dossier --native=chemin/better_sqlite3.node | --dev]
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,6 +20,7 @@ import { arch } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { build } from 'esbuild';
+import { buildClient } from './lib/client-bundle.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const { values } = parseArgs({
@@ -74,18 +76,49 @@ function copyOpenpgp() {
   cpSync(join(root, 'node_modules/openpgp'), join(out, 'node_modules/openpgp'), { recursive: true, dereference: true });
 }
 
+const CLIENT_BUILD = ['app.js', 'app.js.map'].map((file) => join(root, 'src/web/static', file));
+
+/** Fichiers du navigateur : app.js est recompilé, jamais repris d'un `pnpm dev` (carte de source, code périmé). */
+async function copyStatic() {
+  cpSync(join(root, 'src/web/static'), join(out, 'static'), {
+    recursive: true,
+    filter: (source) => !CLIENT_BUILD.includes(source),
+  });
+  await buildClient(join(out, 'static/app.js'), { sourcemap: false });
+}
+
+// Code copié dans le dépôt depuis une dépendance de développement : absent de `pnpm licenses --prod`.
+const VENDORED = [
+  { name: 'htmx.org', license: '0BSD', file: 'src/web/static/vendor/LICENSE-htmx.txt' },
+  { name: '@phosphor-icons/core', license: 'MIT', file: 'src/web/icons/LICENSE-phosphor.txt' },
+];
+
+// Paquet qui déclare sa licence sans en livrer le texte.
+const MISSING_TEXTS = { '@alpinejs/csp': 'src/web/client/LICENSE-alpine.txt' };
+
+/** Texte livré par le paquet, sinon celui du dépôt. */
+function licenseText(name, license, dir) {
+  const shipped = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'license'].map((file) => join(dir, file)).find(existsSync);
+  if (shipped) return readFileSync(shipped, 'utf8').trim();
+  if (MISSING_TEXTS[name]) return readFileSync(join(root, MISSING_TEXTS[name]), 'utf8').trim();
+  return `(texte de licence non fourni par le paquet ; ${license})`;
+}
+
+function vendoredLicenses() {
+  return VENDORED.map(({ name, license, file }) => {
+    const { version } = JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8'));
+    return `${name} ${version} : ${license}\n\n${readFileSync(join(root, file), 'utf8').trim()}\n`;
+  });
+}
+
 function thirdPartyLicenses() {
   const report = JSON.parse(
     execFileSync('pnpm', ['licenses', 'list', '--prod', '--json'], { cwd: root, encoding: 'utf8', shell: false }),
   );
-  const sections = [];
+  const sections = vendoredLicenses();
   for (const [license, packages] of Object.entries(report)) {
     for (const pkg of packages) {
-      const dir = pkg.paths?.[0];
-      const file = dir && ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'license'].map((f) => join(dir, f)).find(existsSync);
-      const text = file
-        ? readFileSync(file, 'utf8').trim()
-        : `(texte de licence non fourni par le paquet ; ${license})`;
+      const text = licenseText(pkg.name, license, pkg.paths?.[0] ?? '');
       sections.push(`${pkg.name} ${pkg.versions.join(', ')} : ${license}\n\n${text}\n`);
     }
   }
@@ -102,8 +135,7 @@ await bundle('src/signer/main.ts', 'lockmaster-signer.mjs');
 await bundle('src/modules/pipeline/sandbox/worker.ts', 'analysis-worker.mjs');
 copySqlite(native);
 copyOpenpgp();
-if (existsSync(join(root, 'src/web/static')))
-  cpSync(join(root, 'src/web/static'), join(out, 'static'), { recursive: true });
+await copyStatic();
 cpSync(join(root, 'LICENSE'), join(out, 'LICENSE'));
 writeFileSync(join(out, 'THIRD-PARTY-LICENSES.txt'), thirdPartyLicenses());
 console.log(`build : ${out}`);
