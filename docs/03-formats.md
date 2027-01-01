@@ -340,10 +340,22 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     signatures RSA (format_v4.md de rpm) ; le tag d'une signature Ed25519 reste à vérifier.
     Le paquet re-signé est un **nouveau blob** (nouveau sha256) ; l'original est conservé et lié.
     Compatibilité : clés **RSA 4096** par défaut (RHEL 9/10 n'acceptent pas toutes les courbes).
-    `src/formats/rpm/resign.ts` impose l'ordre : `inspectRpm` lit tout le paquet et vérifie ses empreintes, et lui
-    seul rend l'en-tête à signer ; `replaceRpmSignature` rend le début du nouveau fichier et la position d'où
-    copier la suite de l'original, sans charger le payload ; `verifyResignedRpm` relit les deux fichiers et prouve
-    qu'ils ne diffèrent que par ce début (SEC-25).
+    Ordre imposé à l'appelant (`src/formats/rpm/resign.ts`) :
+    1. `inspectRpm` lit tout le paquet et vérifie ses empreintes, dans un worker d'analyse, car il décompresse du
+       contenu non fiable. Le worker rend des données simples (`rpmInspectionReport`) ; seul le pool, après
+       validation du message, en refait une inspection (`inspectedRpmFromAnalysisWorker`, réservée au pool par une
+       règle de couches). Sans inspection, rien ne permet de remplacer la signature ;
+    2. comparer `parsed.digests.sha256` au sha256 du blob approuvé ;
+    3. faire signer l'en-tête rendu par l'inspection ;
+    4. construire le paquet : `replaceRpmSignature` rend le début du nouveau fichier et la position d'où copier la
+       suite de l'original, sans charger le payload ;
+    5. `verifyResignedRpm` relit les deux fichiers, prouve qu'ils ne diffèrent que par ce début, et fait vérifier la
+       signature avec la clé publique du dépôt sur l'en-tête relu dans l'artefact ;
+    6. analyser l'artefact final par ClamAV (SEC-25) ;
+    7. le stocker sous le sha256 rendu par l'étape 5.
+    La re-signature aura sa propre échéance, fonction de la taille du paquet : la décompression bzip2 est projetée à
+    85 s pour 1 Gio décompressé, au-delà des 30 s de la réception. Un échec ou un dépassement laisse le paquet non
+    publié.
     Le lead et l'en-tête de signature sont entièrement réécrits : rien de l'ancien n'est repris, puisque rien ne le
     signe. Tags écrits : `RSAHEADER`, `SHA1HEADER`, `SHA256HEADER`, `SIZE`, `MD5`, `PAYLOADSIZE` (1007, taille du
     payload décompressé), ou `LONGSIZE` et `LONGARCHIVESIZE` (271) si une taille dépasse 32 bits. Sont donc

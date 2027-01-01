@@ -1,6 +1,15 @@
 // Mode `resign` (docs/03 §3.4) : la signature d'un RPM est remplacée, l'en-tête principal et le payload sont repris
 // octet pour octet. Le payload peut faire 2 Gio : il n'est jamais chargé, l'appelant le copie depuis l'original.
-// Ordre imposé : `inspectRpm`, signature de `header`, `replaceRpmSignature`, écriture, `verifyResignedRpm`.
+//
+// Ordre imposé à l'appelant, dont aucune étape n'est facultative :
+// 1. `inspectRpm` dans un worker d'analyse, puis `inspectedRpmFromAnalysisWorker` à la frontière du pool ;
+// 2. comparer `parsed.digests.sha256` au sha256 du blob approuvé : rien ici ne sait quel paquet l'a été ;
+// 3. faire signer `header` par le signataire (`rpm-header`) ;
+// 4. `replaceRpmSignature`, puis écrire `head` et la suite de l'original ;
+// 5. `verifyResignedRpm` sur le fichier écrit, avec la clé publique du dépôt ;
+// 6. analyser ce fichier par ClamAV (SEC-25) ;
+// 7. le stocker sous le sha256 rendu par l'étape 5.
+// Un échec ou un dépassement de délai, à toute étape, laisse le paquet non publié.
 
 import { createHash } from 'node:crypto';
 import type { PackageDigests } from '#domain/package.js';
