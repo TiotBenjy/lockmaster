@@ -161,6 +161,10 @@ Permissions atomiques (`src/modules/auth/permissions.ts`) :
   aussi pour une route inconnue ; au-delà, 408 si aucune réponse n'est partie, et connexion fermée. Seule une route
   qui déclare `longBody: true` (écriture sous permission) le lève, une fois l'appelant autorisé :
   `http.request_timeout` (15 min) la borne alors.
+- Connexions TCP simultanées : 1024 au total, 128 par client (`src/http/connection-limit.ts`). Un client est
+  une adresse IPv4 (sous forme mappée en IPv6 ou non) ou un /64 IPv6, qu'un seul poste peut parcourir en entier.
+  Les adresses de `http.trusted_proxies` sont exemptées : leurs connexions portent le trafic de tous les
+  clients, et la limite par client revient alors au proxy (`docs/08` §4). Limites fixes, sans réglage.
 - L'application ne sert aucun fichier de dépôt ; `/api/v1/packages/:id/download` (administration)
   répond avec `Content-Type: application/octet-stream`, `Content-Disposition: attachment`, `nosniff`.
 - Erreurs : `{ "error": { "code": "...", "message": "...", "requestId": "..." } }`, jamais de pile.

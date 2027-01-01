@@ -6,6 +6,7 @@ import type { ApiAccess } from '#auth/api-access.types.js';
 import type { WebAccess } from '#auth/web-access.types.js';
 import { registerAuthorization } from './authorize.js';
 import { BodyDeadlines } from './body-deadline.js';
+import { ConnectionLimiter } from './connection-limit.js';
 import { registerErrorHandlers, sendError } from './errors.js';
 import { assertRouteDeclared, type RouteDeclaration } from './route-guard.js';
 import { applyBaselineHeaders, applyCommonHeaders, CSP_DIRECTIVES } from './security-headers.js';
@@ -30,6 +31,8 @@ export interface ServerOptions {
 
 const DEFAULT_BODY_LIMIT = 1024 * 1024;
 const MAX_CONNECTIONS = 1024;
+/** Un huitième du total : plusieurs postes derrière une même adresse (NAT) passent, un seul ne sature pas. */
+const MAX_CONNECTIONS_PER_CLIENT = 128;
 const HEADERS_TIMEOUT_MS = 30_000;
 
 function createFastify(deps: Deps, hsts: boolean): FastifyInstance {
@@ -54,6 +57,12 @@ function createFastify(deps: Deps, hsts: boolean): FastifyInstance {
   });
   app.server.maxConnections = MAX_CONNECTIONS;
   app.server.headersTimeout = HEADERS_TIMEOUT_MS;
+  const connections = new ConnectionLimiter({
+    maxPerClient: MAX_CONNECTIONS_PER_CLIENT,
+    trustedProxies: http.trusted_proxies,
+    logger: deps.logger,
+  });
+  connections.watch(app.server);
   return app;
 }
 
