@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
 import { claimJob, enqueueJob, listJobs } from '#db/repos/jobs.js';
@@ -202,5 +202,113 @@ describe('file de jobs', () => {
     expect(retryDelay(2)).toBe(60_000);
     expect(retryDelay(3)).toBe(120_000);
     expect(retryDelay(20)).toBe(15 * 60_000);
+  });
+});
+
+describe('types prioritaires', () => {
+  /** Ordre d'exécution ; `onRetire` décide du sort de chaque retrait. */
+  function prioritized(onRetire: () => Promise<void>, otherJobMs = 0) {
+    const order: string[] = [];
+    const record: JobHandler = async (job) => {
+      order.push(job.id);
+      now += otherJobMs;
+    };
+    const jobs = new JobRunner({
+      db,
+      clock,
+      logger,
+      handlers: {
+        publish: record,
+        'publish.resync': record,
+        'publish.retire': async (job) => {
+          order.push(job.id);
+          await onRetire();
+        },
+      },
+      unlimitedRetryKinds: ['publish.retire'],
+      priorityKinds: ['publish.retire'],
+    });
+    return { jobs, order };
+  }
+  function add(id: string, kind: string, runAfter: number): void {
+    tx(db, (t) => enqueueJob(t, { id, kind, payload: {}, dedupeKey: null, runAfter, createdBy: null }));
+  }
+
+  it('prend un retrait avant les publications et resynchronisations dues plus tôt, puis garde leur ordre', async () => {
+    add('publish-2', 'publish', now - 2000);
+    add('publish-1', 'publish', now - 4000);
+    add('resync-1', 'publish.resync', now - 3000);
+    add('retire-1', 'publish.retire', now);
+    const { jobs, order } = prioritized(async () => undefined);
+    await jobs.drain();
+    expect(order).toEqual(['retire-1', 'publish-1', 'resync-1', 'publish-2']);
+  });
+
+  it('ne prend pas un retrait avant son heure', async () => {
+    add('publish-1', 'publish', now);
+    add('retire-1', 'publish.retire', now + 1);
+    const { jobs, order } = prioritized(async () => undefined);
+    await jobs.drain();
+    expect(order).toEqual(['publish-1']);
+  });
+
+  it('des retraits lents, rejoués sans fin, n affament pas les autres jobs', async () => {
+    // Un tour complet (20 min) dépasse le délai de rejeu plafonné (15 min) : il y a toujours un retrait dû.
+    const RETIRES = 20;
+    for (let i = 0; i < RETIRES; i++) add(`retire-${i}`, 'publish.retire', now);
+    add('publish-1', 'publish', now);
+    let published = false;
+    const { jobs, order } = prioritized(async () => {
+      now += 60_000;
+      published = order.includes('publish-1');
+      // Arrêt du test : sans lui, la file ne se viderait jamais.
+      if (published || order.length > 10 * RETIRES) void jobs.stop();
+      throw new LockmasterError('RETIRE_TARGET_FAILED', 'cible en panne');
+    });
+    await jobs.drain();
+    expect(published).toBe(true);
+    // Cinq essais prioritaires au plus par retrait, puis l'ordre normal.
+    expect(order.indexOf('publish-1')).toBeLessThanOrEqual(5 * RETIRES);
+  });
+
+  it('garde la priorité après un échec passager, alors que le lot est encore dû', async () => {
+    for (const id of ['publish-1', 'publish-2', 'publish-3']) add(id, 'publish', now - 1000);
+    add('retire-1', 'publish.retire', now);
+    let failures = 1;
+    const { jobs, order } = prioritized(async () => {
+      if (failures-- > 0) throw new LockmasterError('RETIRE_TARGET_FAILED', 'cible en panne');
+    }, 60_000);
+    await jobs.drain();
+    expect(order).toEqual(['retire-1', 'publish-1', 'retire-1', 'publish-2', 'publish-3']);
+  });
+
+  it('reprend en priorité un retrait interrompu par l arrêt du service', async () => {
+    add('publish-1', 'publish', now - 1000);
+    add('retire-1', 'publish.retire', now);
+    const interrupted = prioritized(async () => {
+      void interrupted.jobs.stop();
+      throw new Error('arrêt demandé');
+    });
+    await interrupted.jobs.drain();
+    expect(interrupted.order).toEqual(['retire-1']);
+    const resumed = prioritized(async () => undefined);
+    await resumed.jobs.drain();
+    expect(resumed.order).toEqual(['retire-1', 'publish-1']);
+  });
+
+  it('reprend en priorité un retrait interrompu par un arrêt brutal', async () => {
+    add('publish-1', 'publish', now - 1000);
+    add('retire-1', 'publish.retire', now);
+    tx(db, (t) => claimJob(t, ['publish.retire'], now));
+    const { jobs, order } = prioritized(async () => undefined);
+    jobs.start();
+    await vi.waitFor(() => expect(order).toHaveLength(2));
+    await jobs.stop();
+    expect(order).toEqual(['retire-1', 'publish-1']);
+  });
+
+  it('ne prend pas un type prioritaire sans gestionnaire', () => {
+    add('retire-1', 'publish.retire', now);
+    expect(tx(db, (t) => claimJob(t, ['publish'], now, ['publish.retire']))).toBeUndefined();
   });
 });

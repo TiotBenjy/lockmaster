@@ -73,10 +73,9 @@ export function bringJobForward(t: Tx, dedupeKey: string, runAfter: number): voi
   run(t, query);
 }
 
-/** Prend le plus ancien job dû parmi `kinds` et le passe en `running` (dedupe_key effacée). */
-export function claimJob(t: Tx, kinds: readonly string[], now: number): JobRecord | undefined {
-  if (kinds.length === 0) return undefined;
-  const oldestDue = qb
+/** Requête du plus ancien job dû parmi `kinds`. */
+function oldestDueJob(kinds: readonly string[], now: number) {
+  return qb
     .selectFrom('job')
     .selectAll()
     .where('state', '=', 'queued')
@@ -85,7 +84,34 @@ export function claimJob(t: Tx, kinds: readonly string[], now: number): JobRecor
     .orderBy('run_after')
     .orderBy('id')
     .limit(1);
-  const row = first(t, oldestDue);
+}
+
+/**
+ * Essais pendant lesquels un job d'un type prioritaire garde sa priorité. Cinq couvrent une panne passagère
+ * (7 min 30 de délais de rejeu cumulés) ou un arrêt du service pendant un essai. Au-delà, l'ordre normal : des
+ * jobs lents, rejoués sans fin sur une cible en panne, occuperaient sinon l'exécuteur en permanence.
+ */
+const PRIORITY_ATTEMPTS = 5;
+
+/** Plus ancien job dû qui a encore sa priorité. */
+function nextPriorityJob(t: Tx, kinds: readonly string[], now: number): Selectable<JobTable> | undefined {
+  if (kinds.length === 0) return undefined;
+  return first(t, oldestDueJob(kinds, now).where('attempts', '<', PRIORITY_ATTEMPTS));
+}
+
+/**
+ * Prend un job dû parmi `kinds` et le passe en `running` (dedupe_key effacée) : d'abord l'un des premiers essais
+ * d'un type de `priorityKinds`, sinon le plus ancien.
+ */
+export function claimJob(
+  t: Tx,
+  kinds: readonly string[],
+  now: number,
+  priorityKinds: readonly string[] = [],
+): JobRecord | undefined {
+  if (kinds.length === 0) return undefined;
+  const claimablePriorityKinds = priorityKinds.filter((kind) => kinds.includes(kind));
+  const row = nextPriorityJob(t, claimablePriorityKinds, now) ?? first(t, oldestDueJob(kinds, now));
   if (row === undefined) return undefined;
 
   const attempts = row.attempts + 1;

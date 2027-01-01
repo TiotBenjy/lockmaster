@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { LockmasterError } from '#domain/errors.js';
+import { isRepositoryName } from '#domain/repository-name.js';
 import { sendError } from '../errors.js';
 import type { ApiServices } from './types.js';
 
@@ -10,10 +11,10 @@ import type { ApiServices } from './types.js';
 // La création d'une exception relit sa portée dans le corps, côté service.
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-const REPO_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const repositoryName = z.string().refine(isRepositoryName);
 const idParams = z.strictObject({ id: z.string().regex(ULID) });
 const reviewQuery = z.strictObject({
-  repo: z.string().regex(REPO_NAME).optional(),
+  repo: repositoryName.optional(),
   sort: z.enum(['age', 'severity']).default('age'),
 });
 const vulnId = z.string().min(1).max(80);
@@ -27,7 +28,7 @@ const decisionBody = z.strictObject({
 const waiverBody = z.strictObject({
   vulnId,
   packageName: z.string().max(128).nullable().default(null),
-  repo: z.string().regex(REPO_NAME).nullable().default(null),
+  repo: repositoryName.nullable().default(null),
   reason: z.string().max(2000),
   expiresAt: z.number().int().positive(),
 });

@@ -202,6 +202,46 @@ describe('requêtes et réponses', () => {
     expect(codeOf(() => parseRequest(request))).toBe('SIGNER_REQUEST_INVALID');
   });
 
+  // Même longueur que les noms de dépôts de l'application : plus courte ici, la création de la clé échouerait.
+  describe('nom de dépôt', () => {
+    const nameOf = (length: number) => `a${'b'.repeat(length - 1)}`;
+    const index = (repo: string) => ({ repo, channel: 'stable', generation: 1, arch: 'x86_64' });
+    const release = (repo: string, channel = 'stable') => ({
+      op: 'sign',
+      keyId: 'k',
+      kind: 'apt-release',
+      content: 'x',
+      context: { repo, channel, generation: 1 },
+    });
+    const requests: [string, (repo: string) => unknown][] = [
+      [
+        'generate-key',
+        (repoName) => ({
+          op: 'generate-key',
+          purpose: 'repo',
+          kind: 'openpgp',
+          identity: { ...identity, repoName },
+        }),
+      ],
+      ['apt-release', (repo) => release(repo)],
+      ['apk-index', (repo) => ({ op: 'sign', keyId: 'k', kind: 'apk-index', content: 'H4sI', context: index(repo) })],
+      ['rpm-repomd', (repo) => ({ op: 'sign', keyId: 'k', kind: 'rpm-repomd', content: 'x', context: index(repo) })],
+      [
+        'rpm-header',
+        (repo) => ({ op: 'sign', keyId: 'k', kind: 'rpm-header', content: 'jq3oAQ==', context: { repo } }),
+      ],
+    ];
+
+    it.each(requests)('%s : 64 caractères acceptés, 65 refusés', (_kind, request) => {
+      expect(parseRequest(request(nameOf(64)))).toEqual(request(nameOf(64)));
+      expect(codeOf(() => parseRequest(request(nameOf(65))))).toBe('SIGNER_REQUEST_INVALID');
+    });
+
+    it('la limite des noms de canaux ne change pas', () => {
+      expect(codeOf(() => parseRequest(release('debian-12', nameOf(64))))).toBe('SIGNER_REQUEST_INVALID');
+    });
+  });
+
   it('valide les réponses côté client', () => {
     expect(parseResponse({ ok: true, result: { pong: true } })).toEqual({ ok: true, result: { pong: true } });
     expect(parseResponse({ ok: false, error: { code: 'X', message: 'm' } }).ok).toBe(false);
