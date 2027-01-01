@@ -354,17 +354,43 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
 ### 4.2 Arborescence publiée
 
 ```
-/apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz       lien vers _gen/<N>/APKINDEX.tar.gz (bascule atomique, après les .apk)
-/apk/<repo>/<canal>/<arch>/<pkgname>-<pkgver>.apk   fichier immuable
+/apk/<repo>/_gen/<canal>/<N>/<arch>/APKINDEX.tar.gz   une génération par canal, toutes architectures
+/apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz            lien vers ../../_gen/<canal>/<N>/<arch>/APKINDEX.tar.gz
+/apk/<repo>/<canal>/<arch>/<pkgname>-<pkgver>.apk     fichier immuable
+/apk/<repo>/<canal>/noarch/<pkgname>-<pkgver>.apk     paquet noarch, un seul fichier pour toutes les architectures
 /keys/<keyname>.rsa.pub
 ```
 
+- Une génération couvre tout le canal (ADR-0003, précision du 2027-01-01) ; ses liens, un par architecture du
+  dépôt, basculent l'un après l'autre, après l'envoi des `.apk`. Chaque lien désigne un fichier : nginx le
+  suit avec sa configuration livrée (`disable_symlinks if_not_owner`, e2e).
+- **Paquets `noarch`** : apk cherche le fichier dans le dossier que nomme le champ `A:` de l'index (constaté sur
+  apk-tools 2.14.4 et 2.14.12). Lockmaster garde `A:noarch`, liste le paquet dans l'index de chaque
+  architecture et publie un seul fichier sous `noarch/`. Alpine réécrit au contraire `A:`
+  (`apk index --rewrite-arch`) et copie le fichier dans chaque architecture.
+- Chemins calculés et validés par `src/infra/storage/paths.ts` (`apkPackagePath`, `apkIndexPath`).
+
 ### 4.3 `APKINDEX.tar.gz`
 
-- Contenu : `DESCRIPTION` (texte libre) + `APKINDEX` (blocs `C: P: V: A: S: I: T: U: L: o: m: t: c: D: p: i: k:`
-  séparés par une ligne vide).
+- Contenu : `DESCRIPTION` (`Lockmaster <repo>`) + `APKINDEX`, blocs suivis d'une ligne vide, champs dans l'ordre
+  d'`apk index` : `C: P: V: A: S: I: T: U: L: o: m: t: c: k: D: p: i:`. Un bloc est construit depuis une liste de
+  clés autorisées de `.PKGINFO` (`src/formats/apk/index-builder.ts`), jamais par recopie ; `apk index` n'écrit ni
+  `r:` ni les déclencheurs, Lockmaster non plus. `S:` est la taille du fichier, `I:` le `size` de `.PKGINFO`.
+  Paquets triés par nom puis version : mêmes paquets, mêmes octets.
+- Limites d'apk, mesurées sur 2.14.4 et 2.14.12 :
+  - les lignes d'un bloc autres que `D:`, `p:` et `i:` tiennent dans 2048 octets, sinon l'installation du paquet
+    échoue (« Metadata for package ... is too long ») ;
+  - une ligne de plus de 128 Kio rend **tout l'index** illisible (« No buffer space available »).
+- Champ qui ne peut pas être écrit (trop long, séparateur de ligne U+2028 ou U+2029, mot `ustar`) : un texte
+  informatif (`T: U: L: o: m: c:`) est omis, le paquet reste publié et l'omission est journalisée
+  (`publish.index.fields_omitted`) ; apk s'en passe. L'identité et les relations ne sont jamais omises : le
+  paquet est refusé dès sa lecture (upload, import), et la publication échoue en le nommant s'il est quand même
+  en base.
+- Rien dans un APKINDEX ne dit son canal ni sa génération : la vérification d'une génération relue contrôle la
+  signature, les architectures et l'absence de tout autre fichier, pas le canal.
 - Construction : flux gzip n°1 = tar **sans bloc de fin** contenant
   `.SIGN.RSA256.<keyname>.rsa.pub` (signature RSA PKCS#1 v1.5 SHA-256 du flux gzip n°2) ;
+  ce flux, non signé, est écrit sans compression et relu octet pour octet ;
   flux gzip n°2 = tar contenant `DESCRIPTION` et `APKINDEX`. Concaténer.
   Produire aussi `.SIGN.RSA.` (SHA-1) **seulement** si un client ancien l'exige (option, désactivée).
 - Le flux n°2 est un **tar canonique** (`src/formats/common/tar-canonical.ts`), le seul que le signataire
@@ -375,7 +401,7 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   dans un index de dépôt).
 - Paquets : **non re-signés** (ADR-0017). apk vérifie la signature d'un `.apk` installé depuis un fichier
   (`apk add ./x.apk`, `apk verify`) ; depuis un dépôt, il compare seulement le membre contrôle au `C:` de
-  l'index signé (lecture d'apk-tools 2.14, à confirmer en e2e). Les paquets sont donc publiés avec les
+  l'index signé (confirmé par `test/e2e/publish/apk-client.test.ts` sur Alpine 3.20 et 3.22). Les paquets sont donc publiés avec les
   octets analysés, leur signature d'origine comprise, et `sign_mode` vaut toujours `preserve` pour un
   dépôt `apk`.
 - `C:` ne couvre ni le membre de signature ni celui des données : une réécriture du fichier publié peut
