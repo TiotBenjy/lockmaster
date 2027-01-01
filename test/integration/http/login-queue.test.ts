@@ -1,6 +1,7 @@
 import { type AddressInfo, connect, type Socket } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { AuditRecorder } from '#audit/types.js';
 import { createSessionService } from '#auth/session-service.js';
 import { type PasswordCheck, PasswordHasher } from '#crypto/password.js';
 import { generateSecretToken } from '#crypto/tokens.js';
@@ -33,13 +34,13 @@ class HeldHasher extends PasswordHasher {
   }
 }
 
-async function serve(passwords: PasswordHasher): Promise<void> {
+async function serve(passwords: PasswordHasher, audit: AuditRecorder = bench.recorder): Promise<void> {
   const { db, clock, recorder } = bench;
   const deps = testDeps();
   app = await buildServer(deps, {
     register: (instance) =>
       registerAuthRoutes(instance, {
-        login: bench.localLogin({ passwords }),
+        login: bench.localLogin({ passwords, recorder: audit }),
         sessions: createSessionService({ db, clock, recorder }),
         loginRatePerMinute: 100,
       }),
@@ -84,6 +85,26 @@ describe('places par client', () => {
     await expect.poll(() => held.length).toBe(1);
     held.pop()?.();
     expect((await again).statusCode).toBe(401);
+  });
+});
+
+describe('erreur interne', () => {
+  it('rend les places du client quand la connexion échoue en 500', async () => {
+    let isAuditDown = true;
+    const audit: AuditRecorder = {
+      record: (t, event) => {
+        if (isAuditDown) throw new Error('audit indisponible');
+        return bench.recorder.record(t, event);
+      },
+    };
+    await serve(bench.passwords, audit);
+    const fillShare = async () => {
+      const replies = await Promise.all(Array.from({ length: MAX_PER_CLIENT }, () => post('personne', '192.0.2.9')));
+      return replies.map((reply) => reply.statusCode);
+    };
+    expect(await fillShare()).toEqual([500, 500, 500]);
+    isAuditDown = false;
+    expect(await fillShare()).toEqual([401, 401, 401]);
   });
 });
 
