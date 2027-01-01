@@ -246,6 +246,31 @@ describe('source qui change entre deux lectures', () => {
     expect(seen).toEqual([true]);
   });
 
+  it('ne rend jamais l empreinte d un artefact dont le début a changé entre deux lectures', async () => {
+    const { original, resigned, inspected, signature } = await resign();
+    const changed = Buffer.from(resigned);
+    changed[90] = (changed[90] ?? 0) ^ 1;
+    const proof = { inspected, signature, verifySignature: acceptAll };
+    const verifyFrom = (switchAt: number) => {
+      const artifact = changingSource(resigned, changed, switchAt);
+      const files = { original: new BufferSource(original), resigned: artifact.source };
+      return { artifact, digests: verifyResignedRpm(files, proof, options) };
+    };
+    const steady = verifyFrom(Number.POSITIVE_INFINITY);
+    const expected = createHash('sha256').update(resigned).digest('hex');
+    expect((await steady.digests).sha256).toBe(expected);
+    const outcomes: string[] = [];
+    for (let switchAt = 0; switchAt <= steady.artifact.reads(); switchAt += 1) {
+      try {
+        outcomes.push((await verifyFrom(switchAt).digests).sha256);
+      } catch (error) {
+        outcomes.push((error as { code?: string }).code ?? String(error));
+      }
+    }
+    expect(outcomes[0]).toBe('FORMAT_INVALID');
+    expect(outcomes.filter((outcome) => outcome !== 'FORMAT_INVALID' && outcome !== expected)).toEqual([]);
+  });
+
   it('refuse un en-tête d artefact qui change pour la lecture présentée au vérificateur', async () => {
     const { original, resigned, inspected, signature } = await resign();
     const { headerStart } = await readRpmLayout(new BufferSource(resigned), options);

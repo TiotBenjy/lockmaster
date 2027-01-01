@@ -13,7 +13,7 @@
 
 import { createHash } from 'node:crypto';
 import type { PackageDigests } from '#domain/package.js';
-import { computeDigestsWithTail } from '../common/digests.js';
+import { computeDigests, computeDigestsWithTail } from '../common/digests.js';
 import { FormatError } from '../common/errors.js';
 import type { ByteSource } from '../common/source.js';
 import type { ParseOptions } from '../package-format.js';
@@ -105,15 +105,19 @@ export async function verifyResignedRpm(
   if (resigned.size !== expected.size) throw altered('taille inattendue');
   const head = await resigned.read(0, expected.head.length, options.signal);
   if (!Buffer.from(head).equals(expected.head)) throw altered('en-tête de signature inattendu');
-  const before = await computeDigestsWithTail(original, expected.copyFrom, options.signal);
+  // Empreinte que doit avoir l'artefact entier : comparée à celle qui est rendue, elle porte sur la même lecture.
+  const expectedSha256 = createHash('sha256').update(expected.head);
+  const before = await computeDigestsWithTail(original, expected.copyFrom, options.signal, (chunk) =>
+    expectedSha256.update(chunk),
+  );
   if (before.digests.sha256 !== report.parsed.digests.sha256) throw altered("original modifié depuis l'inspection");
-  const after = await computeDigestsWithTail(resigned, expected.head.length, options.signal);
-  if (after.tailSha256 !== before.tailSha256) throw altered('en-tête principal ou payload modifié');
+  const digests = await computeDigests(resigned, options.signal);
+  if (digests.sha256 !== expectedSha256.digest('hex')) throw altered('contenu différent de celui attendu');
   // rpm vérifiera la signature sur l'en-tête de ce fichier : c'est lui qui est présenté, pas celui de l'inspection.
   const header = await resigned.read(expected.head.length, report.header.length, options.signal);
   if (sha256Hex(header) !== report.headerSha256) throw altered('en-tête principal modifié');
   if ((await verifySignature(header, signature)) !== true) throw altered("signature d'en-tête invalide");
-  return after.digests;
+  return digests;
 }
 
 const altered = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `paquet RPM re-signé : ${reason}`);
