@@ -51,6 +51,27 @@ describe('exécuteurs de serve', () => {
     await Promise.all([lanes.jobs.stop(), lanes.pipelineJobs.stop()]);
   });
 
+  it('l exécuteur principal rejoue sans plafond les types déclarés comme tels', async () => {
+    const lanes = createJobLanes({
+      db,
+      clock,
+      logger,
+      main: {
+        'publish.retire': async () => {
+          throw new Error('cible injoignable');
+        },
+      },
+      pipeline: async () => {},
+      unlimitedRetryKinds: ['publish.retire'],
+    });
+    enqueue('retrait', 'publish.retire');
+    tx(db, (t) => t.prepare("UPDATE job SET attempts = 99 WHERE id = 'retrait'").run());
+
+    await lanes.jobs.drain();
+
+    expect(listJobs(db, 'publish.retire')[0]).toMatchObject({ state: 'queued', attempts: 100 });
+  });
+
   it('l exécuteur principal ne prend jamais pipeline.run', () => {
     expect(() =>
       createJobLanes({ db, clock, logger, main: { [PIPELINE_JOB_KIND]: async () => {} }, pipeline: async () => {} }),

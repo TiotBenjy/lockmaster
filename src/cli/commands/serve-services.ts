@@ -205,7 +205,8 @@ export function createServeServices(
     [VERIFY_JOB_KIND]: verifyJobHandler({ publish: publishDeps, verify: verifyDeps, endpoints, newId }),
     [RETIRE_JOB_KIND]: retireJobHandler(publishDeps, newId),
   };
-  const { jobs, pipelineJobs } = createJobLanes({ db, clock, logger, main, pipeline });
+  const unlimitedRetryKinds = [RETIRE_JOB_KIND];
+  const { jobs, pipelineJobs } = createJobLanes({ db, clock, logger, main, pipeline, unlimitedRetryKinds });
   /** Un envoi met en file son analyse ; une décision, sa publication : les deux exécuteurs sont réveillés. */
   const notifyAllJobs = () => {
     jobs.notify();

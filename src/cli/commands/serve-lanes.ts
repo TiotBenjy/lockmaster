@@ -9,12 +9,12 @@ import type { JobLanes, JobLanesOptions } from './serve-lanes.types.js';
 // que les jobs de ses propres types (requeueRunningJobs).
 
 export function createJobLanes(options: JobLanesOptions): JobLanes {
-  const { db, clock, logger, main, pipeline } = options;
+  const { db, clock, logger, main, pipeline, unlimitedRetryKinds } = options;
   if (PIPELINE_JOB_KIND in main) {
     throw new LockmasterError('JOB_LANE_INVALID', `${PIPELINE_JOB_KIND} a son propre exécuteur`);
   }
   return {
-    jobs: new JobRunner({ db, clock, logger, handlers: main }),
+    jobs: new JobRunner({ db, clock, logger, handlers: main, unlimitedRetryKinds: unlimitedRetryKinds ?? [] }),
     pipelineJobs: new JobRunner({ db, clock, logger, handlers: { [PIPELINE_JOB_KIND]: pipeline } }),
   };
 }
