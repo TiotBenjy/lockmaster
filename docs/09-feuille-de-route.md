@@ -411,7 +411,13 @@ l'est, en RSA256.
   publication ne fait qu'avertir (`publish.index.slow_for_clients`), elle ne refuse jamais ;
 - **`provides` contrôlés contre les motifs du dépôt** : un `provides` versionné hors espace de noms qui ne suit pas
   `allowedNames` est refusé à l'admission. Sinon le paquet, une fois approuvé, fait échouer toutes les publications
-  du canal (`PUBLISH_NAME_NOT_ALLOWED`), puisque le signataire refuserait l'index entier.
+  du canal (`PUBLISH_NAME_NOT_ALLOWED`), puisque le signataire refuserait l'index entier ;
+- **nombre de paquets sans dossier par canal**, à borner avant d'ouvrir l'upload apk : leurs lignes s'additionnent dans
+  la base du client et finissent par la tronquer (`docs/03` §4.3). Se comptent tous les noms de paquets du canal sans
+  dossier déclaré, ou dont `size` est nul (apk n'extrait rien), et pas seulement ceux qui se suivent : le client choisit
+  ce qu'il installe. Valeur proposée : 16. Les mesures donnent 22 au plus avec les plus longues valeurs admises, le
+  calcul 21 avec des fichiers en erreur ; 16 laisse environ 800 octets aux autres dépôts du client. La borne ne couvre
+  pas un client configuré sur plusieurs dépôts qui l'atteignent chacun.
 
 - [ ] `publish/rpm` : primary/filelists/other (+ zst optionnel), repomd, `.asc` ; e2e `dnf install`
       sur Rocky 9 et Rocky 10 avec `gpgcheck=1` et `repo_gpgcheck=1`
