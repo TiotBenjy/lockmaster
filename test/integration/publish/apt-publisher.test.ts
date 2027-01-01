@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { publishablePackages } from '#db/repos/publication.js';
@@ -59,10 +60,11 @@ describe('publieur APT', () => {
     });
     const signed = await publisher.sign({ generation: ref, keyId: key.id, files: content.files, signer: client });
     const files = new Map([...content.files, ...signed]);
-    const verify = (candidate: ReadonlyMap<string, Uint8Array>) =>
-      publisher.verifySignatures(candidate, key.publicKey, new Date());
+    const verify = (candidate: ReadonlyMap<string, Uint8Array>, expected = ref) =>
+      publisher.verifySignatures(candidate, key.publicKey, new Date(), expected);
     const invalid = { code: 'PUBLISH_STAGING_INVALID' };
     await verify(files);
+    await expect(verify(files, { ...ref, channel: 'testing' })).rejects.toMatchObject(invalid);
 
     const index = 'main/binary-amd64/Packages';
     const missing = new Map(files);
@@ -74,6 +76,14 @@ describe('publieur APT', () => {
 
     const unlisted = new Map(files).set('main/binary-amd64/Contents', new Uint8Array([1]));
     await expect(verify(unlisted)).rejects.toMatchObject(invalid);
+
+    // Sans son by-hash courant, un index n'est plus trouvable par apt, qui le demande par son empreinte.
+    const currentHash = createHash('sha512')
+      .update(files.get(index) ?? new Uint8Array())
+      .digest('hex');
+    const withoutByHash = new Map(files);
+    expect(withoutByHash.delete(`main/binary-amd64/by-hash/SHA512/${currentHash}`)).toBe(true);
+    await expect(verify(withoutByHash)).rejects.toMatchObject(invalid);
 
     const renamed = new Map(files).set(`main/binary-amd64/by-hash/SHA512/${'a'.repeat(128)}`, new Uint8Array([1]));
     await expect(verify(renamed)).rejects.toMatchObject(invalid);

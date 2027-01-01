@@ -78,7 +78,7 @@ async function signAndVerify(
   const files = new Map([...content, ...signed]);
   // Vérifiée à l'heure qui suit la signature : OpenPGP refuse une signature postérieure à la date de
   // vérification, et l'aller-retour vers le signataire peut franchir une seconde.
-  await publisher.verifySignatures(files, key.publicKey, deps.clock.now());
+  await publisher.verifySignatures(files, key.publicKey, deps.clock.now(), generation);
   return files;
 }
 
