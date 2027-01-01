@@ -68,12 +68,17 @@ function findingsSubjectTo(rule: PolicyRule, context: RuleContext): readonly Pol
   );
 }
 
+/** Règle déclenchée, marquée présumée si elle ne tient qu'à des faits inconnus. */
+function ruleMatch(rule: PolicyRule, answer: Exclude<ConditionAnswer, 'no'>, vulnIds: string[]): RuleMatch {
+  const match = { ruleId: rule.id, verdict: verdictFor(rule, answer), vulnIds };
+  if (answer === 'unknown') return { ...match, presumed: true };
+  return match;
+}
+
 function matchRule(rule: PolicyRule, context: RuleContext): RuleMatch | undefined {
   const packageAnswer = answerForPackage(rule.when, context.facts);
   if (packageAnswer === 'no') return undefined;
-  if (!concernsFindings(rule.when)) {
-    return { ruleId: rule.id, verdict: verdictFor(rule, packageAnswer), vulnIds: [] };
-  }
+  if (!concernsFindings(rule.when)) return ruleMatch(rule, packageAnswer, []);
 
   const vulnIds = new Set<string>();
   let isCertain = false;
@@ -84,8 +89,7 @@ function matchRule(rule: PolicyRule, context: RuleContext): RuleMatch | undefine
     if (answer === 'yes') isCertain = true;
   }
   if (vulnIds.size === 0) return undefined;
-  const verdict = verdictFor(rule, isCertain ? 'yes' : 'unknown');
-  return { ruleId: rule.id, verdict, vulnIds: [...vulnIds].sort() };
+  return ruleMatch(rule, isCertain ? 'yes' : 'unknown', [...vulnIds].sort());
 }
 
 function documentMatches(context: RuleContext): RuleMatch[] {

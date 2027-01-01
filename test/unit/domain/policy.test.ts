@@ -407,3 +407,18 @@ describe('evaluateRules', () => {
     expect(evaluation.verdict).toBe(matches[0]?.verdict);
   });
 });
+
+describe('evaluateRules : règle présumée', () => {
+  const kev = policyWith([{ id: 'kev', when: { in_kev: true }, verdict: 'block' }]);
+
+  it('marque présumée une règle qui ne tient qu à un fait inconnu (catalogue KEV périmé)', () => {
+    const [match] = evaluateRules(kev, [finding({ inKev: null })], facts(), [], NOW);
+    expect(match).toEqual({ ruleId: 'kev', verdict: 'review', vulnIds: ['CVE-2026-0001'], presumed: true });
+  });
+
+  it('ne marque pas une règle dont un constat au moins est certain', () => {
+    const findings = [finding({ inKev: null }), finding({ vulnId: 'CVE-2026-0002', inKev: true })];
+    const [match] = evaluateRules(kev, findings, facts(), [], NOW);
+    expect(match).toEqual({ ruleId: 'kev', verdict: 'block', vulnIds: ['CVE-2026-0001', 'CVE-2026-0002'] });
+  });
+});

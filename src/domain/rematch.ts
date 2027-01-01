@@ -1,5 +1,6 @@
 import type { ContentInventory } from './content-inventory.js';
-import type { PolicyVerdict, RuleMatch, TriggeredRule } from './policy.types.js';
+import type { IntegrityRuleId, PackageFacts, PolicyVerdict, RuleMatch, TriggeredRule } from './policy.types.js';
+import { INTEGRITY_RULE_IDS } from './policy-values.js';
 import type { ReplayedIntegrityFacts, ReplayedRuleId } from './rematch.types.js';
 import { sameVulnerability } from './vulnerability-id.js';
 
@@ -69,7 +70,7 @@ function unacceptedPart(match: RuleMatch, accepted: readonly TriggeredRule[] | n
   }
   const vulnIds = match.vulnIds.filter((vulnId) => !isAccepted(match.ruleId, vulnId, accepted));
   if (vulnIds.length === 0) return undefined;
-  return { ruleId: match.ruleId, verdict: match.verdict, vulnIds };
+  return { ...match, vulnIds };
 }
 
 /**
@@ -86,4 +87,38 @@ export function unacceptedRules(matches: readonly RuleMatch[], accepted: readonl
     if (part !== undefined) unaccepted.push(part);
   }
   return unaccepted;
+}
+
+/** Fait dont dépend chaque règle intégrée : connu, la règle est établie ; inconnu (null), elle est présumée. */
+const INTEGRITY_FACT_KNOWN: Readonly<Record<IntegrityRuleId, (facts: PackageFacts) => boolean>> = {
+  'maintainer-scripts': (facts) => facts.hasMaintainerScripts !== null,
+  'new-name': (facts) => facts.isNewName !== null,
+  'protected-name': (facts) => facts.isProtectedName !== null,
+  'name-not-owned': (facts) => facts.nameAllowed !== null,
+  'epoch-change': (facts) => facts.epochChanged !== null,
+  shadowing: (facts) => facts.shadows !== null,
+  essential: (facts) => facts.essential !== null,
+  'sensitive-content': (facts) => facts.content !== null,
+  'version-jump': (facts) => facts.exceedsUpstreamVersion !== null,
+  'distro-eol': (facts) => facts.distroEndOfLife !== null,
+};
+
+function isIntegrityRule(ruleId: string): ruleId is IntegrityRuleId {
+  return (INTEGRITY_RULE_IDS as readonly string[]).includes(ruleId);
+}
+
+function isCertain(motive: RuleMatch, facts: PackageFacts): boolean {
+  if (motive.presumed === true) return false;
+  if (!isIntegrityRule(motive.ruleId)) return true;
+  return INTEGRITY_FACT_KNOWN[motive.ruleId](facts);
+}
+
+/**
+ * Vrai si l'un des motifs d'une aggravation est établi par un fait connu. Un retrait automatique (option
+ * `retire`) l'exige : un flux KEV périmé, qu'un attaquant réseau peut provoquer en bloquant l'accès sortant,
+ * rend la règle `kev` présumée pour tout paquet qui a un constat, et retirerait sinon tout le catalogue. Une
+ * aggravation présumée est notifiée.
+ */
+export function hasCertainMotive(motives: readonly RuleMatch[], facts: PackageFacts): boolean {
+  return motives.some((motive) => isCertain(motive, facts));
 }
