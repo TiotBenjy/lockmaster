@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LockmasterError } from './errors.js';
+import { MAX_REPOSITORY_NAME_LENGTH } from './repository-name.js';
 
 // Protocole du socket du signataire (ADR-0009), partagé par src/signer/ et src/infra/signer-client/ :
 // une requête par connexion, message JSON précédé de sa longueur (4 octets big-endian), 16 Mio au
@@ -13,7 +14,8 @@ const HEADER_BYTES = 4;
 const OPERATIONS = ['ping', 'status', 'list-keys', 'generate-key', 'rotate-key', 'retire-key', 'sign', 'log'];
 const IMPLEMENTED = new Set(['ping', 'status', 'list-keys', 'generate-key', 'rotate-key', 'retire-key', 'sign', 'log']);
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
-const name = z.string().min(1).max(63);
+const repositoryName = z.string().min(1).max(MAX_REPOSITORY_NAME_LENGTH);
+const channelName = z.string().min(1).max(63);
 
 const keyId = z.string().regex(/^[0-9A-Za-z_-]{1,64}$/);
 /** Base64 d'un contenu à signer : la place qui reste dans une trame de 16 Mio, contexte compris. */
@@ -30,7 +32,7 @@ const base64 = z
   .max(MAX_BASE64_LENGTH)
   .refine((value) => Buffer.from(value, 'base64').toString('base64') === value);
 const identitySchema = z.strictObject({
-  repoName: z.string().max(63),
+  repoName: z.string().max(MAX_REPOSITORY_NAME_LENGTH),
   repoFormat: z.enum(['deb', 'rpm', 'apk']),
   originLabel: z.string().max(128),
   allowedNames: z.array(z.string().max(128)).max(256),
@@ -38,8 +40,8 @@ const identitySchema = z.strictObject({
 
 /** Contexte d'un index publié par architecture (APKINDEX, repomd.xml). */
 const archIndexContext = z.strictObject({
-  repo: name,
-  channel: name,
+  repo: repositoryName,
+  channel: channelName,
   generation: z.number().int().min(0),
   arch: z.string().regex(/^[a-z0-9_]{1,32}$/),
 });
@@ -57,7 +59,11 @@ const signRequestSchema = z.discriminatedUnion('kind', [
       .string()
       .min(1)
       .max(1024 * 1024),
-    context: z.strictObject({ repo: name, channel: name, generation: z.number().int().min(0) }),
+    context: z.strictObject({
+      repo: repositoryName,
+      channel: channelName,
+      generation: z.number().int().min(0),
+    }),
   }),
   z.strictObject({
     op: z.literal('sign'),
@@ -92,7 +98,7 @@ const signRequestSchema = z.discriminatedUnion('kind', [
     keyId,
     kind: z.literal('rpm-header'),
     content: base64,
-    context: z.strictObject({ repo: name }),
+    context: z.strictObject({ repo: repositoryName }),
   }),
 ]);
 
