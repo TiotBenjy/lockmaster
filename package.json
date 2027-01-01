@@ -49,24 +49,30 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@phosphor-icons/core": "2.1.1",
     "@types/better-sqlite3": "9.6.0",
     "@types/node": "24.19.5",
     "@vitest/coverage-v8": "5.1.2",
     "dependency-cruiser": "18.9.1",
     "esbuild": "0.28.2",
     "fast-check": "5.0.1",
+    "happy-dom": "21.0.4",
+    "htmx.org": "2.0.11",
     "node-gyp": "13.2.0",
     "tsx": "4.23.16",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   },
   "dependencies": {
+    "@alpinejs/csp": "3.17.6",
     "@fastify/helmet": "13.2.1",
     "better-sqlite3": "13.2.0",
     "fastify": "5.12.10",
     "kysely": "0.29.10",
     "openpgp": "6.3.3",
     "pino": "10.4.0",
+    "preact": "11.3.0",
+    "preact-render-to-string": "6.8.4",
     "smol-toml": "1.9.1",
     "zod": "4.6.7"
   }
