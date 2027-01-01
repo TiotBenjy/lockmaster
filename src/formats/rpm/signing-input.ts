@@ -3,6 +3,7 @@
 // de signatures_digests.md, documentation de rpm ; octets exacts vérifiés avec rpmsign et gpg dans
 // test/e2e/publish/signer-rpm.test.ts). Elle ne couvre ni le lead, ni l'en-tête de signature, ni le payload.
 
+import type { Relation } from '#domain/package.js';
 import { FormatError, throwIfAborted } from '../common/errors.js';
 import type { ParseOptions } from '../package-format.js';
 import { parseRpmHeader, type RpmHeader } from './header.js';
@@ -15,6 +16,8 @@ import { TAG } from './tags.js';
 /** Bornes des champs journalisés avec la signature (le nom est borné par le signataire). */
 const MAX_VERSION_LENGTH = 256;
 const MAX_ARCH_LENGTH = 32;
+/** Au plus 68 constatés dans les dépôts de Rocky 9 et 10 (`default-fonts-core-sans`). */
+const MAX_OBSOLETES = 1000;
 
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM à signer : ${reason}`);
 
@@ -28,6 +31,12 @@ function requiredPayloadDigests(header: RpmHeader): PayloadDigests {
   const digests = readPayloadDigests(header);
   if (digests.sha256 === undefined) throw invalid('PAYLOADDIGEST SHA-256 absent');
   return digests;
+}
+
+/** Noms visés par Obsoletes, bornés en nombre. */
+function obsoletedNames(replaces: readonly Relation[]): string[] {
+  if (replaces.length > MAX_OBSOLETES) throw new FormatError('FORMAT_LIMIT_EXCEEDED', "en-tête RPM : trop d'Obsoletes");
+  return replaces.map((relation) => relation.name);
 }
 
 /**
@@ -45,5 +54,5 @@ export function readRpmHeaderClaims(bytes: Uint8Array, options: ParseOptions): R
   if (version.length > MAX_VERSION_LENGTH || arch.length > MAX_ARCH_LENGTH) {
     throw invalid('version ou architecture trop longue');
   }
-  return { name, version, arch, obsoletes: replaces.map((relation) => relation.name), payloadDigests };
+  return { name, version, arch, obsoletes: obsoletedNames(replaces), payloadDigests };
 }

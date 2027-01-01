@@ -1,9 +1,10 @@
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { signApk } from '#crypto/apk-rsa.js';
 import { clearsign, detachSign, detachSignBinary } from '#crypto/openpgp.js';
 import { canonicalJson } from '#domain/canonical-json.js';
 import { LockmasterError } from '#domain/errors.js';
+import { compileNamePatterns } from '#domain/name-patterns.js';
 import type { SignRequest } from '#domain/signer-protocol.js';
-import { nameAllowed } from '#domain/signing-key.js';
 import { readApkIndexArchive } from '#formats/apk/signing-input.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { type ParsedRelease, parseRelease } from '#formats/deb/release.js';
@@ -40,6 +41,8 @@ export interface CheckLimits {
 const DAY_MS = 86_400_000;
 /** Longueur maximale d'un nom de paquet signé (au-delà, il ne tiendrait plus dans l'entrée du journal). */
 const MAX_JOURNALED_NAME = 128;
+/** Noms comparés entre deux tours de la boucle d'événements. */
+const NAMES_PER_TURN = 500;
 
 const refuse = (code: string, reason: string) => new LockmasterError(code, reason);
 
@@ -154,10 +157,26 @@ function auditCheckpoint(
   };
 }
 
-/** Nom de paquet signable : conforme aux motifs liés à la clé et assez court pour le journal. */
-function requireAllowedName(name: string, key: KeyRecord): void {
-  if (name.length > MAX_JOURNALED_NAME || !nameAllowed(name, key.identity?.allowedNames ?? [])) {
-    throw refuse('SIGNER_CHECK_NAME', 'nom de paquet hors des motifs liés à la clé');
+/**
+ * Noms de paquets signables : conformes aux motifs liés à la clé et assez courts pour le journal. Un index peut
+ * en porter des centaines de milliers : la main est rendue régulièrement, pour que l'échéance de la demande et
+ * les autres connexions soient servies.
+ */
+async function requireAllowedNames(
+  names: readonly string[],
+  key: KeyRecord,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const isAllowed = compileNamePatterns(key.identity?.allowedNames ?? []);
+  let checked = 0;
+  for (const name of new Set(names)) {
+    if (name.length > MAX_JOURNALED_NAME || !isAllowed(name)) {
+      throw refuse('SIGNER_CHECK_NAME', 'nom de paquet hors des motifs liés à la clé');
+    }
+    checked += 1;
+    if (checked % NAMES_PER_TURN !== 0) continue;
+    await nextTurn();
+    if (signal?.aborted) throw refuse('SIGNER_TIMEOUT', 'délai de requête dépassé');
   }
 }
 
@@ -181,7 +200,7 @@ async function apkIndex(
   const claims = await readStrictly('contenu APK', () =>
     readApkIndexArchive(content, { limits: DEFAULT_LIMITS, signal }),
   );
-  for (const name of claims.names) requireAllowedName(name, key);
+  await requireAllowedNames(claims.names, key, signal);
   return { content, request: { ...request.context, packages: claims.packages.length }, sign: rsaSignature(content) };
 }
 
@@ -221,7 +240,7 @@ async function rpmHeader(
   const { name, version, arch, obsoletes, payloadDigests } = await readStrictly('en-tête RPM', () =>
     readRpmHeaderClaims(content, { limits: DEFAULT_LIMITS, signal }),
   );
-  for (const claimed of [name, ...obsoletes]) requireAllowedName(claimed, key);
+  await requireAllowedNames([name, ...obsoletes], key, signal);
   return {
     content,
     request: { ...request.context, name, version, arch, payloadDigests },

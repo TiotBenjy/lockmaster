@@ -38,6 +38,18 @@ describe('en-tête RPM présenté au signataire', () => {
     });
   });
 
+  it('borne le nombre d Obsoletes', () => {
+    const obsoleting = (count: number): RpmSpec => ({
+      tags: [
+        { tag: 1090, type: TYPE.STRING_ARRAY, value: Array.from({ length: count }, (_, index) => `old-${index}`) },
+        { tag: 1114, type: TYPE.INT32, value: Array.from({ length: count }, () => 0) },
+        { tag: 1115, type: TYPE.STRING_ARRAY, value: Array.from({ length: count }, () => '') },
+      ],
+    });
+    expect(claims(buildMainHeader(obsoleting(1000))).obsoletes).toHaveLength(1000);
+    expect(codeOf(() => claims(buildMainHeader(obsoleting(1001))))).toBe('FORMAT_LIMIT_EXCEEDED');
+  });
+
   it('refuse un en-tête tronqué, suivi d octets ou sans sa magie', () => {
     const header = buildMainHeader();
     expect(codeOf(() => claims(header.subarray(0, header.length - 1)))).toBe('FORMAT_TRUNCATED');

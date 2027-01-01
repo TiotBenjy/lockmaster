@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import * as openpgp from 'openpgp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { verifyDetached } from '#crypto/openpgp.js';
 import { MAX_SIGNED_CONTENT_BYTES, type PublicSigningKey } from '#domain/signer-protocol.js';
+import { writeCanonicalTar } from '#formats/common/tar-canonical.js';
 import { writeRepomd } from '#formats/rpm/repomd.js';
 import type { RepomdFile } from '#formats/rpm/repomd.types.js';
 import { signerRequest } from '#signer-client/client.js';
-import { buildMainHeader, buildRpm, type RpmSpec, TYPE } from '#test/fixtures/builders/rpm.js';
+import { buildMainHeader, buildRpm, type RpmSpec, type RpmTag, TYPE } from '#test/fixtures/builders/rpm.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
 // SEC-07 (docs/11, ADR-0009) : demandes de signature RPM par le vrai socket. Chaque demande non conforme
@@ -121,6 +123,13 @@ describe('SEC-07 : rpm-repomd', () => {
   });
 });
 
+/** Obsoletes (1090, 1114, 1115) ; sens 10 (`<=`) avec une version, 0 sans. */
+const obsoletes = (names: readonly string[], version = '1.0'): RpmTag[] => [
+  { tag: 1090, type: TYPE.STRING_ARRAY, value: names },
+  { tag: 1114, type: TYPE.INT32, value: names.map(() => (version === '' ? 0 : 10)) },
+  { tag: 1115, type: TYPE.STRING_ARRAY, value: names.map(() => version) },
+];
+
 describe('SEC-07 : rpm-header', () => {
   it('conforme : paquet de signature OpenPGP v4 seul, SHA-256 ou plus, vérifiable, journalisé', async () => {
     const tags = [{ tag: 5097, type: TYPE.STRING_ARRAY, value: ['e'.repeat(64)] }];
@@ -177,7 +186,7 @@ describe('SEC-07 : rpm-header', () => {
   it.each<[string, RpmSpec]>([
     ['nom hors motifs', { name: 'openssl' }],
     ['nom trop long pour le journal', { name: `hello${'x'.repeat(124)}` }],
-    ['Obsoletes hors motifs', { tags: [{ tag: 1090, type: TYPE.STRING_ARRAY, value: ['openssh-server'] }] }],
+    ['Obsoletes hors motifs', { tags: obsoletes(['openssh-server']) }],
   ])('%s : refusé et journalisé', async (_label, spec) => {
     await expectRefused(headerRequest(buildMainHeader(spec)), 'SIGNER_CHECK_NAME');
   });
@@ -211,5 +220,60 @@ describe('SEC-07 : rpm-header', () => {
 
   it('un en-tête à la limite passe le protocole et atteint le contrôle de format', async () => {
     await expectRefused(headerRequest(new Uint8Array(MAX_SIGNED_CONTENT_BYTES)), 'SIGNER_CHECK_FORMAT');
+  });
+});
+
+// Une application compromise choisit les motifs (generate-key) et le contenu : la comparaison des noms ne doit
+// pas figer le signataire, dont l'échéance ne se déclenche qu'aux attentes.
+describe('SEC-07 : motifs et noms hostiles traités en temps borné', () => {
+  const hostilePatterns = Array.from({ length: 256 }, (_, index) => `*${'a'.repeat(100)}${index}b`);
+  const hostileNames = (count: number) => Array.from({ length: count }, (_, index) => `${'a'.repeat(115)}${index}`);
+  const hostileKey = async (repoName: string, repoFormat: 'rpm' | 'apk') => {
+    const kind = repoFormat === 'apk' ? 'apk-rsa' : 'openpgp';
+    // Dernier motif : accepte tous les noms, après comparaison aux 255 autres.
+    const allowedNames = [...hostilePatterns.slice(1), '*a*'];
+    const identity = { repoName, repoFormat, originLabel: `lockmaster-${repoName}`, allowedNames };
+    return (await signer.client.generateKey({ purpose: 'repo', kind, identity })).key;
+  };
+
+  it('rpm-header au-delà du nombre maximal d Obsoletes : refusé et journalisé', async () => {
+    const key = await hostileKey('rocky-8', 'rpm');
+    const content = buildMainHeader({ name: 'aaa', tags: obsoletes(hostileNames(2000)) });
+    await expectRefused(headerRequest(content, { keyId: key.id, context: { repo: 'rocky-8' } }), 'SIGNER_CHECK_FORMAT');
+  });
+
+  it('rpm-header : 1 000 Obsoletes et un nom refusé en dernier, en moins de 2 s', async () => {
+    const key = await hostileKey('rocky-8', 'rpm');
+    const content = buildMainHeader({ name: 'aaa', tags: obsoletes([...hostileNames(999), 'openssl']) });
+    const started = performance.now();
+    await expectRefused(headerRequest(content, { keyId: key.id, context: { repo: 'rocky-8' } }), 'SIGNER_CHECK_NAME');
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it('apk-index : 20 000 noms, signataire joignable pendant le contrôle, refus journalisé', async () => {
+    const key = await hostileKey('alpine-3', 'apk');
+    const blocks = [...hostileNames(20_000), 'openssl'].map((name) => `P:${name}\nV:1.0-r0\n\n`).join('');
+    const entry = (path: string, text: string) => ({ path, mode: 0o644, data: Buffer.from(text) });
+    const content = gzipSync(
+      writeCanonicalTar([entry('DESCRIPTION', 'alpine-3'), entry('APKINDEX', blocks)], { endMarker: true }),
+    );
+    const message = {
+      op: 'sign',
+      keyId: key.id,
+      kind: 'apk-index',
+      content: base64(content),
+      context: { ...REPOMD_CONTEXT, repo: 'alpine-3' },
+    };
+    let isDone = false;
+    const refused = expectRefused(message, 'SIGNER_CHECK_NAME').finally(() => {
+      isDone = true;
+    });
+    let pings = 0;
+    while (!isDone) {
+      expect(await signer.client.ping()).toBe(true);
+      if (!isDone) pings += 1;
+    }
+    await refused;
+    expect(pings).toBeGreaterThan(1);
   });
 });
