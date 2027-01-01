@@ -34,6 +34,17 @@ export const VULN_SAMPLES = {
   },
 } as const;
 
+/**
+ * Paquet Debian 12 construit depuis la source `less` 590-2, dont les CVE sont hautes ou moindres et jamais
+ * critiques : la politique par défaut le met en revue sans le bloquer (pas de règle critical-fixable). La CVE
+ * visée est ancienne et close (corrigée en 590-2+deb12u1).
+ */
+export const REVIEW_SAMPLE = {
+  vulnId: 'CVE-2022-48624',
+  sourceName: 'less',
+  version: '590-2',
+} as const;
+
 /** Paquet absent de toute base de vulnérabilités. */
 export const UNKNOWN_PACKAGE: SbomPackage = {
   format: 'deb',
