@@ -46,7 +46,8 @@ interface ParsedPackage {
   provides: Relation[]; conflicts: Relation[]; // conflicts = Conflicts + Breaks en Debian
   replaces: Relation[];  // Replaces (deb), Obsoletes (rpm), replaces (apk) : signal SEC-02
   files?: string[];      // RPM : liste des fichiers (filelists) ; deb/apk : non requis
-  index?: PackageIndex;  // RPM : données propres à l'index du dépôt (§3.3), src/domain/package-index.types.ts
+  index?: RpmIndex;      // RPM : données propres à l'index du dépôt (§3.3), src/domain/package-index.types.ts
+  indexChecksum?: string; // APK : identifiant C: de l'APKINDEX (§4.1)
   sourceName?: string; sourceVersion?: string; // pour le matching CVE (paquet source)
   maintainerScripts: string[]; // noms des scripts présents (preinst, %post, .pre-install...)
 }
@@ -561,7 +562,8 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
    données), comparé en flux. Un paquet sans `datahash` (ancien format où la signature couvre aussi
    les données) est refusé.
 6. Identifiant `C:` de l'APKINDEX = `Q1` + base64(SHA-1 du membre contrôle compressé)
-   (`ParsedPackage.indexChecksum`), indépendant du membre signature.
+   (`ParsedPackage.indexChecksum`), indépendant du membre signature. Il n'est pas dans `.PKGINFO` : il est gardé en
+   base avec les champs de contrôle (`src/infra/db/repos/package-metadata.ts`), d'où le publieur le relit.
 7. Flux internes pour l'antivirus (SEC-01) : `control.tar` puis `data.tar` décompressés ; des octets
    après le dernier membre gzip font échouer l'analyse (fail closed).
 

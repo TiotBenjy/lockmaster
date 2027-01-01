@@ -1,4 +1,5 @@
-import { z } from 'zod';
+import { readPackageMetadata } from '#db/repos/package-metadata.js';
+import type { PackageMetadata } from '#db/repos/package-metadata.types.js';
 import type { PublishablePackage } from '#db/repos/publication.types.js';
 import { LockmasterError } from '#domain/errors.js';
 import { nameAllowed } from '#domain/signing-key.js';
@@ -16,7 +17,6 @@ import type {
   PublishedRepository,
   SlowIndex,
 } from '../publisher.types.js';
-import type { ApkPublisherOptions } from './types.js';
 
 // Contenu d'une génération APK d'un canal (docs/03 §4.2 et §4.3), sans I/O : un index par architecture du
 // dépôt. Un paquet `noarch` garde `A:noarch` et figure dans chacun ; apk cherche son fichier dans le dossier
@@ -29,7 +29,6 @@ const NOARCH = 'noarch';
  * refus : le canal resterait bloqué, correctifs compris ; la limite relève de l'admission et de la promotion.
  */
 const SLOW_INDEX_COST = 4_194_304;
-const controlSchema = z.record(z.string(), z.string());
 
 /** Fichier d'index d'une architecture, relatif au dossier de la génération. */
 export function indexFile(arch: string): string {
@@ -50,9 +49,9 @@ function metadataInvalid(pkg: PublishablePackage, reason: string): LockmasterErr
   return new LockmasterError('PUBLISH_METADATA_INVALID', `${describePackage(pkg)} : ${reason}`);
 }
 
-function readControl(pkg: PublishablePackage): Record<string, string> {
+function readMetadata(pkg: PublishablePackage): PackageMetadata {
   try {
-    return controlSchema.parse(JSON.parse(pkg.metadata));
+    return readPackageMetadata({ metadata: pkg.metadata, files: null });
   } catch {
     throw metadataInvalid(pkg, 'métadonnées illisibles en base');
   }
@@ -73,9 +72,8 @@ function assertNamesAllowed(repo: PublishedRepository, pkg: PublishablePackage, 
   }
 }
 
-function indexBlock(repo: PublishedRepository, pkg: PublishablePackage, options: ApkPublisherOptions): ApkIndexBlock {
-  const control = readControl(pkg);
-  const indexChecksum = options.indexChecksum(pkg);
+function indexBlock(repo: PublishedRepository, pkg: PublishablePackage): ApkIndexBlock {
+  const { control, indexChecksum } = readMetadata(pkg);
   if (indexChecksum === undefined) throw metadataInvalid(pkg, 'identifiant C: absent de la base');
   const { name, version, arch, size } = pkg;
   let block: ApkIndexBlock;
@@ -101,10 +99,10 @@ function indexDescription(repoName: string): string {
   return `Lockmaster ${repoName}`;
 }
 
-export function buildApkGeneration(
-  { generation, packages: candidates }: Pick<ContentRequest, 'generation' | 'packages'>,
-  options: ApkPublisherOptions,
-): GenerationContent {
+export function buildApkGeneration({
+  generation,
+  packages: candidates,
+}: Pick<ContentRequest, 'generation' | 'packages'>): GenerationContent {
   const { repo, channel } = generation;
   // Un paquet d'une architecture que le dépôt ne publie pas ne serait dans aucun index : il n'est pas envoyé
   // non plus (l'upload le refuse ; ce filtre couvre une base modifiée par ailleurs).
@@ -114,7 +112,7 @@ export function buildApkGeneration(
   const entries: GenerationPackageEntry[] = [];
   const omissions: IndexOmission[] = [];
   for (const pkg of packages) {
-    const block = indexBlock(repo, pkg, options);
+    const block = indexBlock(repo, pkg);
     blocks.push(block);
     if (block.omitted.length > 0) omissions.push({ packageId: pkg.id, fields: block.omitted });
     const { name, version, arch } = pkg;

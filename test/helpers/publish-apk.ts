@@ -12,7 +12,6 @@ import { apkInnerStreams, parseApk } from '#formats/apk/format.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { ApkPublisher } from '#publish/apk/apk-publisher.js';
-import type { ApkPublisherOptions } from '#publish/apk/types.js';
 import { createRepository } from '#repos/create.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { buildApk } from '#test/fixtures/builders/apk.js';
@@ -22,7 +21,7 @@ import { advancePackage, createPublishFixture, type PublishFixture } from '#test
 import type { TestSigner } from '#test/helpers/test-signer.js';
 
 // Dépôt apk public (canaux stable et testing) dans la base d'un PublishFixture, et paquets insérés en base
-// sans passer par l'upload. Le publieur reçoit l'identifiant C: lu au parsing.
+// sans passer par l'upload.
 
 export interface ApkPackageOptions {
   arch?: string;
@@ -40,7 +39,6 @@ export interface ApkPackageOptions {
 export interface ApkPublishFixture {
   base: PublishFixture;
   publisher: ApkPublisher;
-  publisherOptions: ApkPublisherOptions;
   repoName: string;
   repo(): RepositoryRecord;
   channel(name?: string): ChannelRecord;
@@ -154,11 +152,6 @@ export async function createApkPublishFixture(signer: TestSigner, customName?: s
     },
   );
 
-  const checksums = new Map<string, string>();
-  const publisherOptions: ApkPublisherOptions = {
-    indexChecksum: (pkg) => checksums.get(pkg.sha256),
-  };
-
   function repo(): RepositoryRecord {
     const found = findRepository(db, repoName);
     if (found === undefined) throw new Error('dépôt absent');
@@ -177,7 +170,6 @@ export async function createApkPublishFixture(signer: TestSigner, customName?: s
     const source = new BufferSource(bytes);
     const parsed = await parseApk(source, { limits: DEFAULT_LIMITS });
     await readInnerStreams(source);
-    if (parsed.indexChecksum !== undefined) checksums.set(parsed.digests.sha256, parsed.indexChecksum);
     await base.blobs.write(
       (async function* () {
         yield bytes;
@@ -190,6 +182,5 @@ export async function createApkPublishFixture(signer: TestSigner, customName?: s
     return bytes;
   }
 
-  const publisher = new ApkPublisher(publisherOptions);
-  return { base, publisher, publisherOptions, repoName, repo, channel, addPackage, close: base.close };
+  return { base, publisher: new ApkPublisher(), repoName, repo, channel, addPackage, close: base.close };
 }

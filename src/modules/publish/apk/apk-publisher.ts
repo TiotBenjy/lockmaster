@@ -19,7 +19,6 @@ import type {
   SignatureRequest,
 } from '../publisher.types.js';
 import { belongsToIndex, buildApkGeneration, indexFile } from './generation.js';
-import type { ApkPublisherOptions } from './types.js';
 
 // Publieur APK (docs/03 §4.2 et §4.3, ADR-0017) : un APKINDEX.tar.gz signé RSA256 par architecture, et un lien
 // vers chacun ; les paquets sont publiés avec les octets analysés, sans re-signature.
@@ -41,11 +40,6 @@ function repositoryKeyFile({ name, signingKey }: PublishedRepository): string {
 export class ApkPublisher implements ChannelPublisher {
   readonly format = 'apk';
   readonly publicRoot = 'apk';
-  readonly #options: ApkPublisherOptions;
-
-  constructor(publisherOptions: ApkPublisherOptions) {
-    this.#options = publisherOptions;
-  }
 
   generationDirectory(repoName: string, channel: string, number: number): string {
     return `apk/${repoName}/_gen/${channel}/${generationName(number)}`;
@@ -67,7 +61,7 @@ export class ApkPublisher implements ChannelPublisher {
   }
 
   async buildContent(request: ContentRequest): Promise<GenerationContent> {
-    return buildApkGeneration(request, this.#options);
+    return buildApkGeneration(request);
   }
 
   /** Remplace chaque index par le fichier complet : flux de signature, puis l'index lui-même. */

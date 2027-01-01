@@ -1,5 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { serializePackageMetadata } from '#db/repos/package-metadata.js';
 import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { ParsedPackage } from '#domain/package.js';
 import { parseRequest } from '#domain/signer-protocol.js';
@@ -54,12 +55,10 @@ async function publish(parsed: ParsedPackage): Promise<number> {
     sourceName,
     size,
     ...parsed.digests,
-    metadata: JSON.stringify(parsed.control),
+    metadata: serializePackageMetadata(parsed),
   };
-  const { files, entries } = buildApkGeneration(
-    { generation: { repo, channel: 'stable', number: 1 }, packages: [pkg] },
-    { indexChecksum: () => parsed.indexChecksum },
-  );
+  const generation = { repo, channel: 'stable', number: 1 };
+  const { files, entries } = buildApkGeneration({ generation, packages: [pkg] });
   const index = files.get('x86_64/APKINDEX.tar.gz') ?? new Uint8Array();
   const request = parseRequest({
     op: 'sign',

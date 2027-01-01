@@ -59,7 +59,8 @@ const MAX_REPLACES_BYTES = 768;
 /** Nom d'un fichier sur une cible ; `<nom>-<version>.apk` est le nom qu'apk demande. */
 const MAX_FILE_NAME_BYTES = 255;
 
-const CHECKSUM = /^Q1[A-Za-z0-9+/]{27}=$/;
+/** Ligne `C:` : `Q1` puis un sha1 en base64. */
+export const APK_INDEX_CHECKSUM = /^Q1[A-Za-z0-9+/]{27}=$/;
 const NUMBER = /^\d{1,15}$/;
 /** Caractères que le lecteur du signataire prend pour une fin de ligne. */
 const LINE_SEPARATOR = /[\u2028\u2029]/;
@@ -103,7 +104,7 @@ function requiredLines(entry: ApkIndexEntry): Map<string, string> {
     throw exceeded(`nom de fichier de plus de ${MAX_FILE_NAME_BYTES} octets`);
   }
   if (!APK_ARCH.test(entry.arch)) throw invalid('architecture invalide');
-  if (!CHECKSUM.test(entry.indexChecksum)) throw invalid('identifiant C: invalide');
+  if (!APK_INDEX_CHECKSUM.test(entry.indexChecksum)) throw invalid('identifiant C: invalide');
   if (!Number.isSafeInteger(entry.size) || entry.size <= 0) throw invalid('taille de fichier invalide');
   const lines = new Map([
     ['C', entry.indexChecksum],

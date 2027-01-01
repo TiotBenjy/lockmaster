@@ -66,7 +66,7 @@ describeChannelPublisherContract(async (): Promise<ChannelPublisherFixture> => {
   const fx = await apkFixture();
   await fx.addPackage('acme-outil', '1.0-r0');
   return {
-    publisher: new ApkPublisher(fx.publisherOptions),
+    publisher: new ApkPublisher(),
     repo: fx.repo(),
     key: activeKey(fx),
     signer: signer.client,
@@ -195,13 +195,18 @@ describe('publieur APK', () => {
     });
     const [pkg] = packagesOf(fx);
     if (pkg === undefined) throw new Error('paquet absent');
-    const metadata = JSON.stringify({ size: '1', depend: 'mustard' });
+    const index = { format: 'apk', indexChecksum: `Q1${'A'.repeat(27)}=` };
+    const metadata = JSON.stringify({ control: { size: '1', depend: 'mustard' }, index });
     await expect(build(fx, [{ ...pkg, metadata }])).rejects.toMatchObject({
       code: 'PUBLISH_METADATA_INVALID',
       message: expect.stringMatching(/acme-outil.*ustar/),
     });
-    for (const broken of [{ metadata: '[]' }, { metadata: '{' }, { sha256: 'f'.repeat(64) }]) {
-      await expect(build(fx, [{ ...pkg, ...broken }])).rejects.toMatchObject({ code: 'PUBLISH_METADATA_INVALID' });
+    // Le dernier a été enregistré sans identifiant C:.
+    for (const broken of ['[]', '{', JSON.stringify({ control: {}, index: { format: 'rpm' } }), '{"size":"1"}']) {
+      await expect(build(fx, [{ ...pkg, metadata: broken }])).rejects.toMatchObject({
+        code: 'PUBLISH_METADATA_INVALID',
+        message: expect.stringContaining('acme-outil'),
+      });
     }
   });
 
