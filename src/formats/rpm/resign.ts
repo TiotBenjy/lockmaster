@@ -3,7 +3,8 @@
 //
 // Ordre imposé à l'appelant, dont aucune étape n'est facultative :
 // 1. `inspectRpm` dans un worker d'analyse, puis `inspectedRpmFromAnalysisWorker` à la frontière du pool ;
-// 2. comparer `parsed.digests.sha256` au sha256 du blob approuvé : rien ici ne sait quel paquet l'a été ;
+// 2. comparer `parsed` au paquet approuvé : sha256 du blob, nom, version, architecture. Rien ici ne sait quel paquet
+//    l'a été ;
 // 3. faire signer `header` par le signataire (`rpm-header`) ;
 // 4. `replaceRpmSignature`, puis écrire `head` et la suite de l'original ;
 // 5. `verifyResignedRpm` sur le fichier écrit, avec la clé publique du dépôt ;

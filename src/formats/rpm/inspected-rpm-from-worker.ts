@@ -4,7 +4,10 @@
 // cette fonction permettrait de signer un paquet qui n'a pas été inspecté.
 
 import { FormatError } from '../common/errors.js';
+import type { ByteSource } from '../common/source.js';
+import type { ParseOptions } from '../package-format.js';
 import { registerInspectedRpm, sha256Hex } from './inspected-rpm.js';
+import { locateMainHeader } from './layout.js';
 import type { InspectedRpm, RpmInspectionReport } from './resign.types.js';
 
 const LEAD_BYTES = 96;
@@ -24,10 +27,36 @@ function isPlacedInFile({ parsed, header, headerStart }: RpmInspectionReport): b
 }
 
 /**
- * Refait l'inspection reçue d'un worker d'analyse. Ces contrôles arrêtent un message altéré ou incohérent ; que le
- * payload ait été lu et vérifié n'est garanti que par l'origine du message, d'où l'appelant unique.
+ * L'en-tête annoncé est celui que rpm lira dans l'original. Sans cette relecture, un worker compromis ferait signer
+ * un en-tête inventé, ou celui d'un RPM caché dans le payload d'un autre.
  */
-export function inspectedRpmFromAnalysisWorker(report: RpmInspectionReport): InspectedRpm {
+async function isHeaderOfSource(source: ByteSource, report: RpmInspectionReport, options: ParseOptions) {
+  if (source.size !== report.parsed.size) return false;
+  const { headerStart, length } = await locateMainHeader(source, options);
+  if (headerStart !== report.headerStart || length !== report.header.length) return false;
+  const header = await source.read(headerStart, length, options.signal);
+  return Buffer.from(header).equals(report.header);
+}
+
+/**
+ * Refait l'inspection reçue d'un worker d'analyse, `source` étant l'original. L'en-tête est relu ici ; que le payload
+ * ait été lu et vérifié n'est garanti que par l'origine du message, d'où l'appelant unique.
+ */
+export async function inspectedRpmFromAnalysisWorker(
+  source: ByteSource,
+  message: RpmInspectionReport,
+  options: ParseOptions,
+): Promise<InspectedRpm> {
+  // Copie : le message ne doit pas pouvoir changer entre les contrôles et l'enregistrement.
+  const report = structuredClone(message);
+  checkReport(report);
+  if (!(await isHeaderOfSource(source, report, options))) {
+    throw new FormatError('FORMAT_INVALID', "en-tête RPM reçu d'un worker d'analyse différent de celui du fichier");
+  }
+  return registerInspectedRpm(report);
+}
+
+function checkReport(report: RpmInspectionReport): void {
   const { parsed, header, headerSha256, md5, payloadSize } = report;
   const hasHeader = HEADER_MAGIC.equals(header.subarray(0, HEADER_MAGIC.length)) && sha256Hex(header) === headerSha256;
   const hasDigests = SHA256.test(parsed.digests.sha256) && MD5.test(md5);
@@ -35,5 +64,4 @@ export function inspectedRpmFromAnalysisWorker(report: RpmInspectionReport): Ins
   if (parsed.format !== 'rpm' || !hasHeader || !hasDigests || !hasPayloadSize || !isPlacedInFile(report)) {
     throw new FormatError('FORMAT_INVALID', "inspection RPM incohérente reçue d'un worker d'analyse");
   }
-  return registerInspectedRpm(report);
 }

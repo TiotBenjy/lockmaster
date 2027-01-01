@@ -345,8 +345,9 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     1. `inspectRpm` lit tout le paquet et vérifie ses empreintes, dans un worker d'analyse, car il décompresse du
        contenu non fiable. Le worker rend des données simples (`rpmInspectionReport`) ; seul le pool, après
        validation du message, en refait une inspection (`inspectedRpmFromAnalysisWorker`, réservée au pool par une
-       règle de couches). Sans inspection, rien ne permet de remplacer la signature ;
-    2. comparer `parsed.digests.sha256` au sha256 du blob approuvé ;
+       règle de couches). Cette fonction recalcule dans le fil principal la position de l'en-tête dans l'original et
+       compare ses octets à ceux du message. Sans inspection, rien ne permet de remplacer la signature ;
+    2. comparer `parsed` au paquet approuvé : sha256 du blob, nom, version et architecture ;
     3. faire signer l'en-tête rendu par l'inspection ;
     4. construire le paquet : `replaceRpmSignature` rend le début du nouveau fichier et la position d'où copier la
        suite de l'original, sans charger le payload ;
@@ -354,6 +355,13 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
        signature avec la clé publique du dépôt sur l'en-tête relu dans l'artefact ;
     6. analyser l'artefact final par ClamAV (SEC-25) ;
     7. le stocker sous le sha256 rendu par l'étape 5.
+    Ce qu'un worker d'analyse compromis peut encore obtenir : il ne choisit pas l'en-tête signé, qui est celui du blob
+    approuvé et que le signataire relit en entier, mais il peut déclarer vérifié un payload qui ne l'a pas été
+    (empreintes fausses, bombe de décompression, octets en trop, archive illisible). Une signature serait alors posée
+    sur ce paquet, y compris si `PAYLOADDIGESTALT` rend son en-tête valable pour un second payload (voir plus haut).
+    Il peut aussi fausser le `MD5` et la taille
+    décompressée écrits dans l'en-tête de signature, que rien ne signe, et les champs de `parsed` que l'étape 2 ne
+    compare pas : l'appelant n'en tire ni décision ni métadonnée. L'analyse ClamAV de l'étape 6 reste due.
     La re-signature aura sa propre échéance, fonction de la taille du paquet : la décompression bzip2 est projetée à
     85 s pour 1 Gio décompressé, au-delà des 30 s de la réception. Un échec ou un dépassement laisse le paquet non
     publié.
