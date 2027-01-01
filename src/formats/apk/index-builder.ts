@@ -48,11 +48,11 @@ const MAX_RESOLUTION_COST = 262_144;
 const MAX_SINGLE_RELATION_BYTES = 255;
 /**
  * `replaces` n'est pas dans l'index, mais un paquet qui le dépasse ne doit pas être publié. apk écrit chaque
- * paquet de /lib/apk/db/installed par un tampon de 1024 + PATH_MAX = 5120 octets, vidé après la première ligne
- * `F:` : `r:` (replaces), `q:`, `s:`, `f:`, le chemin du premier dossier (4085 octets au plus) et ses droits s'y
- * partagent la place (apk_db_write_fdb, src/database.c, 2.14.4 et 2.14.12). Au-delà, apk_db_write_config ignore
- * l'erreur et remplace la base des paquets installés par une base tronquée, avec un code de retour 0. 768 octets
- * tiennent avec le plus long chemin. Maximum officiel : 324 (Alpine 3.20 et 3.22, main et community).
+ * paquet de /lib/apk/db/installed par un tampon de 5120 octets, vidé après la première ligne `F:` : `r:`
+ * (replaces), `q:`, `s:`, `f:`, le chemin du premier dossier (4085 octets au plus) et ses droits s'y partagent la
+ * place. Au-delà, la base des paquets installés est tronquée, avec un code de retour 0 (mesuré sur 2.14.4 et
+ * 2.14.12, docs/03 §4.3). 768 octets tiennent avec le plus long chemin. Maximum officiel : 324 (Alpine 3.20 et
+ * 3.22, main et community). Borne plus basse sans dossier : directoryless-replaces.ts.
  */
 const MAX_REPLACES_BYTES = 768;
 

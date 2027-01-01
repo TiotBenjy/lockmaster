@@ -462,16 +462,28 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   - au chargement de l'index, chaque commande apk coûte, pour chaque paquet, le produit du nombre de ses `D:` par
     celui de ses `p:` (4000 x 4000 : 2,5 s), même si le paquet n'est jamais installé ;
   - une dépendance absente de 300 octets fait planter `apk add` (« Segmentation fault »), pas de 256.
-- `replaces` n'est pas dans l'index, mais apk le recopie dans `/lib/apk/db/installed` par un tampon de
-  1024 + `PATH_MAX` = 5120 octets, partagé avec les lignes `q:`, `s:`, `f:`, le premier `F:` et son `M:`
-  (`apk_db_write_fdb`, `src/database.c`, 2.14.4 et 2.14.12). En cas de dépassement, `apk_db_write_config` ignore
-  l'erreur et enregistre une base tronquée : `apk add` rend 0 et le client ne connaît plus ses autres paquets
-  (mesuré à 6000 octets, et à 2048 avec un premier dossier de 4000 octets). `replaces` est donc borné à 768 octets,
+- `replaces` n'est pas dans l'index, mais apk le recopie dans `/lib/apk/db/installed` par un tampon de 5120 octets,
+  partagé avec les lignes `q:` (`replaces_priority`), `s:` (étiquette du dépôt), `f:` (fichiers en erreur), le premier
+  `F:` (dossier) et son `M:`. Au-delà, `apk add` rend 0 mais enregistre une base tronquée : le client ne connaît
+  plus ses autres paquets. Ce fait est établi par la mesure sur les images épinglées d'Alpine 3.20 (2.14.4) et 3.22
+  (2.14.12) : 5120 octets passent, 5121 tronquent ; 2048 octets de `replaces` tronquent avec un premier dossier de
+  4000 octets. Les sources l'expliquent (`apk_db_write_fdb` et `apk_db_write_config`, `src/database.c`), lues dans
+  une copie qui se déclare de ces versions sans que son origine ait pu être vérifiée. `replaces` est donc borné à 768 octets,
   espaces compris : le plus long chemin qu'apk accepte (4085 octets) tient encore à côté. Maximum relevé le
   2027-01-01 dans le `.PKGINFO` des 50 559 paquets officiels x86_64 de 3.20 et 3.22 (main et community) : 324.
   Les autres lignes ont leur propre tampon (un nom de fichier) ou aucun (`triggers`).
-- Limite connue, non couverte : ce tampon n'est pas vidé pour un paquet sans aucun dossier. Les `replaces` de tels
-  paquets s'additionnent sur le client ; à 768 octets chacun, le septième installé tronque la base.
+- Ce tampon n'est vidé qu'au premier `F:` : les lignes des paquets sans dossier s'additionnent de l'un à l'autre.
+  N'écrivent pas de `F:` (mesuré) : un paquet vide, une entrée dont le nom commence par un point (`.dummy`,
+  `.cache/`, `./usr/`), un dossier dont le nom contient `/./`, un fichier dont le dossier n'a pas d'entrée, un
+  fichier de type nul. En écrivent : un dossier explicite, un fichier ou un lien à la racine.
+  - Sans dossier explicite, `replaces` est borné à 64 octets, à l'inspection, qui lit les données
+    (`src/formats/apk/directoryless-replaces.ts`). Un refus complet écarterait des paquets officiels : 100 des 4963
+    paquets à `replaces` n'ont aucun dossier, dont 51 qu'apk extrait (`size` non nul) ; maximum 44 octets.
+  - Limite connue, non couverte : `q:`, `s:` et `f:` s'additionnent aussi, sans aucun `replaces`. Une base est
+    tronquée au 77e paquet sans dossier installé d'un dépôt au nom de 64 caractères (`s:`, même à `size` nul), entre
+    600 et 640 avec la seule priorité, entre 1200 et 1400 avec des fichiers en erreur. Avec `replaces` à 64 octets et
+    une priorité : 36e pour un nom de dépôt de 64 caractères, 53e pour 20. Les paquets comptés sont ceux qui se
+    suivent par ordre de nom, sans paquet à dossier entre eux.
 - Un paquet est donc refusé dès sa lecture au-delà de 512 `depend`, 2048 `provides`, 64 `install_if`, 262 144 pour
   le produit `depend` x `provides`, 768 octets de `replaces`, ou si une relation de ces quatre champs dépasse 255
   octets, version comprise. Maximums relevés le 2027-01-01 dans les index officiels (main et community, 24 171
@@ -532,6 +544,12 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   est refusé, qu'un paquet piégé par un tar caché dans un script est refusé à l'upload, et si apk exécute
   un script forgé avant d'avoir vérifié `C:` (ADR-0017, décision 7). apk-tools 3
   (format v3/ADB) : hors périmètre v1, documenter.
+
+- Scripts d'un paquet au nom long : apk garde les scripts d'un paquet installé dans `/lib/apk/db/scripts.tar`, sous un
+  nom coupé à 99 caractères. Quand `<nom>-<version>` est trop long, il ne reconnaît plus le script et ne l'exécute
+  pas, sans erreur (mesuré sur 2.14.4 et 2.14.12) : `.post-deinstall` au-delà de 53 caractères, `.pre-deinstall`
+  au-delà de 54, `.trigger` au-delà de 60 quand un autre paquet le déclenche plus tard. Les scripts d'installation
+  et de mise à jour, lus dans le `.apk`, s'exécutent toujours. Lockmaster ne refuse pas un tel paquet.
 
 ### 4.4 Configuration client
 

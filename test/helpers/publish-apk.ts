@@ -8,7 +8,7 @@ import { type ChannelRecord, findRepository, listChannels, type RepositoryRecord
 import { tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
 import type { ParsedPackage } from '#domain/package.js';
-import { parseApk } from '#formats/apk/format.js';
+import { apkInnerStreams, parseApk } from '#formats/apk/format.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { ApkPublisher } from '#publish/apk/apk-publisher.js';
@@ -16,7 +16,7 @@ import type { ApkPublisherOptions } from '#publish/apk/types.js';
 import { createRepository } from '#repos/create.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { buildApk } from '#test/fixtures/builders/apk.js';
-import { buildTar, paxRecords } from '#test/fixtures/builders/tar.js';
+import { buildTar, paxRecords, type TarSpec } from '#test/fixtures/builders/tar.js';
 import { testDeps } from '#test/helpers/deps.js';
 import { advancePackage, createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
 import type { TestSigner } from '#test/helpers/test-signer.js';
@@ -31,6 +31,8 @@ export interface ApkPackageOptions {
   pkginfo?: readonly (readonly [string, string])[];
   /** Clé privée RSA (PEM) du producteur du paquet : vraie signature d'abuild-sign, sous le nom ORIGIN_KEY_FILE. */
   originKey?: string;
+  /** Aucun dossier installé, comme un métapaquet d'Alpine (`.dummy` seul, qu'apk ignore). */
+  withoutDirectory?: boolean;
 }
 
 export interface ApkPublishFixture {
@@ -54,14 +56,25 @@ function originSignature(control: Uint8Array, privateKey: string): Uint8Array {
   return gzipSync(buildTar([entry], { endMarker: false }));
 }
 
+function versionFile(name: string, version: string): TarSpec[] {
+  const directory = `usr/share/${name}/`;
+  const content = `${version}\n`;
+  const sha1 = createHash('sha1').update(content).digest('hex');
+  return [
+    { path: 'usr/', type: '5', mode: 0o755 },
+    { path: 'usr/share/', type: '5', mode: 0o755 },
+    { path: directory, type: '5', mode: 0o755 },
+    { path: `${directory}PaxHeaders/version`, type: 'x', data: paxRecords({ 'APK-TOOLS.checksum.SHA1': sha1 }) },
+    { path: `${directory}version`, data: content, mode: 0o644 },
+  ];
+}
+
 /**
  * .apk dont le contenu installé est `/usr/share/<nom>/version`. Comme ceux d'abuild, il porte en en-tête pax le
  * sha1 du fichier : sans lui, apk compte une erreur à l'installation (relevé sur un paquet d'Alpine 3.22).
  */
 export function testApk(name: string, version: string, options: ApkPackageOptions = {}): Uint8Array {
-  const directory = `usr/share/${name}/`;
-  const content = `${version}\n`;
-  const sha1 = createHash('sha1').update(content).digest('hex');
+  const dataFiles = options.withoutDirectory ? [{ path: '.dummy', data: '' }] : versionFile(name, version);
   return buildApk({
     pkginfo: [
       ['pkgname', name],
@@ -70,22 +83,21 @@ export function testApk(name: string, version: string, options: ApkPackageOption
       ['size', '4096'],
       ...(options.pkginfo ?? [['pkgdesc', `paquet de test ${name}`]]),
     ],
-    dataFiles: [
-      { path: 'usr/', type: '5', mode: 0o755 },
-      { path: 'usr/share/', type: '5', mode: 0o755 },
-      { path: directory, type: '5', mode: 0o755 },
-      {
-        path: `${directory}PaxHeaders/version`,
-        type: 'x',
-        data: paxRecords({ 'APK-TOOLS.checksum.SHA1': sha1 }),
-      },
-      { path: `${directory}version`, data: content, mode: 0o644 },
-    ],
+    dataFiles,
     members: ({ control, data }) => {
       if (options.originKey === undefined) return [control, data];
       return [originSignature(control, options.originKey), control, data];
     },
   });
+}
+
+/** L'inspection refuse aussi des paquets : un paquet de test publié doit l'avoir passée. */
+async function readInnerStreams(source: BufferSource): Promise<void> {
+  for await (const stream of apkInnerStreams(source, { limits: DEFAULT_LIMITS })) {
+    for await (const _chunk of stream.data) {
+      // Lecture complète, comme l'antivirus.
+    }
+  }
 }
 
 /**
@@ -153,7 +165,9 @@ export async function createApkPublishFixture(signer: TestSigner, customName?: s
   let counter = 0;
   async function addPackage(name: string, version: string, packageOptions: ApkPackageOptions = {}) {
     const bytes = testApk(name, version, packageOptions);
-    const parsed = await parseApk(new BufferSource(bytes), { limits: DEFAULT_LIMITS });
+    const source = new BufferSource(bytes);
+    const parsed = await parseApk(source, { limits: DEFAULT_LIMITS });
+    await readInnerStreams(source);
     if (parsed.indexChecksum !== undefined) checksums.set(parsed.digests.sha256, parsed.indexChecksum);
     await base.blobs.write(
       (async function* () {

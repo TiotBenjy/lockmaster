@@ -73,6 +73,10 @@ function clientOf(distribution: ApkClientDistribution): ApkClient {
   return client;
 }
 
+/** Paquets que la base d'apk connaît encore. */
+const knownPackages = async (client: ApkClient) =>
+  (await client.apk('info')).output.split('\n').filter((line) => /^[a-z0-9]/.test(line));
+
 const installedVersion = async (client: ApkClient, name: string) =>
   (await client.readFile(`/usr/share/${name}/version`))?.trim();
 
@@ -89,6 +93,9 @@ async function withServed(path: string, data: Uint8Array, action: () => Promise<
 
 /** 768 octets, la borne de docs/03 §4.3 : quatre relations et trois espaces. */
 const REPLACES_AT_LIMIT = ['a'.repeat(192), 'b'.repeat(191), 'c'.repeat(191), 'd'.repeat(191)].join(' ');
+
+/** Paquets sans dossier, chacun avec le plus long `replaces` admis : leurs lignes s'additionnent chez le client. */
+const WITHOUT_DIRECTORY = Array.from({ length: 40 }, (_, index) => `acme-meta${index}`);
 
 /** Texte de longueur fixe et peu compressible : les variantes ont des tailles compressées voisines. */
 const description = (seed: string) => createHash('sha256').update(seed).digest('hex').slice(0, 24);
@@ -121,6 +128,13 @@ beforeAll(async () => {
     ],
   });
   await fx.addPackage('acme-remplace', '1.0-r0', { arch: ARCH, pkginfo: [['replaces', REPLACES_AT_LIMIT]] });
+  for (const name of WITHOUT_DIRECTORY) {
+    const pkginfo = [
+      ['replaces', 'r'.repeat(64)],
+      ['replaces_priority', '65535'],
+    ] as const;
+    await fx.addPackage(name, '1.0-r0', { arch: ARCH, withoutDirectory: true, pkginfo });
+  }
   await publish();
   server = await startRepoServer({ root });
   const repositoryKey = fx.repo().signingKey;
@@ -213,7 +227,7 @@ describe.each(DISTRIBUTIONS)('%s', (distribution) => {
   it('garde la base des paquets installés avec un replaces à la borne', async () => {
     const client = clientOf(distribution);
     await client.apk('del', 'acme-doc');
-    const known = async () => (await client.apk('info')).output.split('\n').filter((line) => /^[a-z0-9]/.test(line));
+    const known = () => knownPackages(client);
     const before = await known();
     expect(before).toContain('busybox');
     const install = await client.apk('add', `acme-remplace@${fx.repoName}`);
@@ -224,6 +238,17 @@ describe.each(DISTRIBUTIONS)('%s', (distribution) => {
     const next = await client.apk('add', `acme-doc@${fx.repoName}`);
     expect(next.exitCode, next.output).toBe(0);
     expect((await known()).sort()).toEqual([...before, 'acme-doc', 'acme-remplace'].sort());
+  });
+
+  it('garde la base intacte avec 40 paquets sans dossier installés ensemble', async () => {
+    const client = clientOf(distribution);
+    const before = await knownPackages(client);
+    const install = await client.apk('add', ...WITHOUT_DIRECTORY.map((name) => `${name}@${fx.repoName}`));
+    expect(install.exitCode, install.output).toBe(0);
+    expect((await knownPackages(client)).sort()).toEqual([...before, ...WITHOUT_DIRECTORY].sort());
+    const removal = await client.apk('del', ...WITHOUT_DIRECTORY);
+    expect(removal.exitCode, removal.output).toBe(0);
+    expect((await knownPackages(client)).sort()).toEqual([...before].sort());
   });
 
   it('refuse un paquet dont le membre contrôle ne correspond pas à C:', async () => {

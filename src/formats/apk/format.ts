@@ -10,6 +10,7 @@ import { installedTar } from '../common/installed-tar.js';
 import { decompressionBudget } from '../common/limits.js';
 import type { ByteSource } from '../common/source.js';
 import type { InnerStream, PackageFormat, ParseOptions } from '../package-format.js';
+import { DirectorylessReplacesCheck } from './directoryless-replaces.js';
 import { buildApkIndexBlock } from './index-builder.js';
 import { APK_SCRIPTS, readApkLayout } from './layout.js';
 import { readApkMetadata } from './metadata.js';
@@ -51,8 +52,19 @@ export async function* apkInnerStreams(source: ByteSource, options: ParseOptions
     limits: options.limits,
     signal: options.signal,
   });
+  const check = new DirectorylessReplacesCheck(parsePkgInfo(layout.pkginfo, options.limits).all('replaces'));
   // Fin d'archive facultative, comme pour le membre contrôle : le membre gzip borne déjà le flux.
-  yield { name: 'data.tar', ...installedTar(data, options.limits, false) };
+  const installed = installedTar(data, options.limits, false, (entry) => check.add(entry));
+  yield { name: 'data.tar', data: checkedAtEnd(installed.data, check), inventory: installed.inventory };
+}
+
+/** L'erreur sort du flux lui-même, comme une erreur de structure : l'inspection ne peut pas l'ignorer. */
+async function* checkedAtEnd(
+  data: AsyncIterable<Uint8Array>,
+  check: DirectorylessReplacesCheck,
+): AsyncGenerator<Uint8Array> {
+  yield* data;
+  check.finish();
 }
 
 export const apkFormat = {
