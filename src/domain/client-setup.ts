@@ -215,7 +215,8 @@ function apkInstructions(context: SetupContext): FormatInstructions {
       },
     ],
     commands: [
-      { purpose: 'refresh', command: 'apk update' },
+      // Depuis apk-tools 2.14.9 au moins, `apk update` seul garde un index de moins de 4 heures (docs/03 §4.4).
+      { purpose: 'refresh', command: 'apk --cache-max-age 0 update' },
       { purpose: 'install', command: `apk add ${PACKAGE_MARKER}@${name}` },
     ],
   };

@@ -67,6 +67,7 @@ function gatedSigner() {
     reached = resolve;
   });
   const gated: PublishDeps['signer'] = {
+    signApkIndex: signer.client.signApkIndex,
     async signAptRelease(keyId, content, context) {
       reached();
       await gate;

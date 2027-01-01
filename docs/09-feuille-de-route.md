@@ -432,6 +432,26 @@ vérifié en M1 (`test/e2e/formats/packages.test.ts`) : sur de vrais `.apk` d'Al
 officiels sont signés en `.SIGN.RSA.` (SHA-1) ; ils ne sont pas re-signés (ADR-0017), seul l'APKINDEX
 l'est, en RSA256.
 
+À l'admission et à la promotion d'un paquet apk (revue de la publication APK, branche du pipeline) :
+- **budget de résolution par canal** : la somme des produits `depend` x `provides` ralentit chaque commande apk de
+  tous les clients du canal (`docs/03` §4.3). Le paquet qui ferait dépasser le budget est refusé, en le nommant. La
+  publication ne fait qu'avertir (`publish.index.slow_for_clients`), elle ne refuse jamais ;
+- **`provides` contrôlés contre les motifs du dépôt** : un `provides` versionné hors espace de noms qui ne suit pas
+  `allowedNames` est refusé à l'admission. Sinon le paquet, une fois approuvé, fait échouer toutes les publications
+  du canal (`PUBLISH_NAME_NOT_ALLOWED`), puisque le signataire refuserait l'index entier ;
+- **nombre de paquets sans dossier par canal**, à borner avant d'ouvrir l'upload apk : leurs lignes s'additionnent dans
+  la base du client et finissent par la tronquer (`docs/03` §4.3). Se comptent tous les noms de paquets du canal
+  pour lesquels apk n'écrit aucune ligne `F:`, et pas seulement ceux qui se suivent : le client choisit ce qu'il
+  installe. Ce sont ceux dont aucune entrée ne satisfait `writesDirectoryLine`
+  (`src/formats/apk/directoryless-replaces.ts`), donc aussi ceux qui n'ont que `.cache/`, `./usr/` ou `usr/./x/`, et
+  ceux dont `size` est nul ou absent (apk n'extrait rien, même avec des dossiers). Valeur retenue : 16. Les mesures
+  donnent 22 au plus avec les plus longues valeurs admises, le calcul 21 avec des fichiers en erreur ; 16 laisse
+  environ 800 octets aux autres dépôts du client. La borne ne couvre pas un client configuré sur plusieurs dépôts qui
+  l'atteignent chacun.
+
+Piste non retenue pour l'instant : une étiquette apk courte pour les dépôts au nom long (début du nom, `_`, empreinte du
+nom), qui ramènerait la ligne `s:` de 67 à 27 octets et relèverait ces seuils. L'étiquette reste le nom du dépôt.
+
 - [ ] `publish/rpm` : primary/filelists/other (+ zst optionnel), repomd, `.asc` ; e2e `dnf install`
       sur Rocky 9 et Rocky 10 avec `gpgcheck=1` et `repo_gpgcheck=1`
 - [ ] Signature des RPM (mode `resign`) validée par `rpm -K` ; mode `preserve`

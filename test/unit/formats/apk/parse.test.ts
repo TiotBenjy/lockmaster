@@ -65,6 +65,20 @@ describe('parseApk : métadonnées', () => {
     expect(parsed.indexChecksum).toMatch(/^Q1[A-Za-z0-9+/]{27}=$/);
   });
 
+  it.each([
+    ['le nom contient « ustar »', withLine('pkgname', 'mustard')],
+    ['une dépendance contient « ustar »', withLine('depend', 'mustard-dev')],
+    ['une dépendance est trop longue', withLine('depend', 'a'.repeat(70_000))],
+  ])("refuse un paquet qu'aucun index signé ne pourrait décrire : %s", async (_label, spec) => {
+    // Sinon il serait approuvé, puis ferait échouer la publication de tout le canal (docs/03 §4.3).
+    expect(await codeOf(spec)).toMatch(/^FORMAT_(INVALID|LIMIT_EXCEEDED)$/);
+  });
+
+  it("accepte une description que l'index omettra (séparateur de ligne Unicode, texte trop long)", async () => {
+    expect(await codeOf(withLine('pkgdesc', 'a\u2028b'))).toBe('aucune erreur');
+    expect(await codeOf(withLine('pkgdesc', 'a'.repeat(3000)))).toBe('aucune erreur');
+  });
+
   it('calcule C: = Q1 + base64(sha1 du membre contrôle compressé)', async () => {
     const valid = buildApk();
     const parsed = await apkFormat.parse(new BufferSource(valid), options);
