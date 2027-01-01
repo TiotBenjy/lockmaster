@@ -102,8 +102,9 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   `limits.maxInstalledFiles`). `FOUND` ou `Heuristics.Limits` : limites sûres ; `OK` : clamd tairait un
   contenu non analysé. Sur `size limit`, la sonde de taille recommence à la moitié (jusqu'à 1 Mio) et la
   preuve ne vaut que jusqu'à la taille éprouvée : `GatedMalwareScanner` refuse tout flux plus long
-  (`CLAMAV_STREAM_TOO_LARGE`, paquet en `error`). Tant que la sonde n'a pas réussi, `/readyz` répond 503 et
-  l'étape antivirus échoue (`CLAMAV_LIMITS_UNVERIFIED`) ; clamd injoignable fait tomber la preuve jusqu'à la
+  (`CLAMAV_STREAM_TOO_LARGE`, paquet en `error`). Tant que la sonde n'a pas réussi, `/readyz` répond 503,
+  `pipeline.run` ne prend aucun paquet (ils attendent en file) et l'étape antivirus d'une analyse déjà partie
+  échoue (`CLAMAV_LIMITS_UNVERIFIED`) ; clamd injoignable fait tomber la preuve jusqu'à la
   sonde suivante. Limites connues : la sonde prouve l'alerte, elle ne borne pas ce que clamd décompresse
   lui-même. Sans `AlertExceedsMax`, un clamd réglé assez haut pour passer les trois sondes (récursion d'au
   moins 1024 niveaux, au moins `maxInstalledFiles` + 1 fichiers, tailles au moins égales à la taille
@@ -114,6 +115,23 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   qu'aucune analyse n'échoue pendant la coupure, garde sa preuve jusqu'à la sonde quotidienne. La commande `lockmaster doctor` n'existe pas encore : elle reprendra cette sonde.
   Une réponse `Heuristics.Limits.Exceeded... FOUND` est traitée comme **error** (paquet trop gros
   pour être analysé, refus explicite), pas comme malware ; toute autre signature `FOUND` = malware.
+- Canari (SEC-14, `src/modules/scan/clamav-canary.ts`, échantillons dans `src/modules/scan/canary/`) : au
+  démarrage de `serve` après la sonde des limites, puis toutes les `scanners.clamav.canary_interval` (15 min par
+  défaut, entre 1 min et 1 h), un paquet piégé de chaque format est construit en mémoire (jamais écrit sur
+  disque, enregistré ni publié) : le fichier de test EICAR dans `data.tar.gz` d'un `.deb`, dans le payload cpio
+  gzip d'un RPM, dans le membre données d'un `.apk`. Chacun suit le chemin d'un paquet reçu : fichier brut,
+  puis chaque flux interne décompressé par le lecteur du format, analysés par `GatedMalwareScanner` puis clamd.
+  Les échantillons, écrits par Lockmaster et de quelques Kio, sont lus dans le fil principal, sans worker, par
+  le même code de format (`innerStreams`) que les workers d'analyse. Le flux piégé doit revenir `FOUND` ; un
+  `OK` (`CLAMAV_CANARY_NOT_DETECTED`, y compris quand seul le fichier brut est trouvé), une erreur, un délai ou
+  clamd injoignable mettent l'antivirus en échec, journalisé par format (`clamav.canary.failed`, champs
+  `format` et `code`). Tant que le canari est en échec : `/readyz` répond 503, la réception accepte toujours
+  les paquets mais `pipeline.run` n'en prend aucun (job en file, sans tentative consommée, paquet `received`),
+  et une analyse déjà partie ne conclut pas « propre » (`CLAMAV_LIMITS_UNVERIFIED`, paquet en `error`, rejoué).
+  Le canari est alors relancé toutes les 30 s ; le premier passage complet réussi rétablit l'antivirus
+  (`clamav.canary.recovered`) et les paquets en attente repartent. Deux passages ne se chevauchent jamais ;
+  l'arrêt de `serve` annule le passage en cours. Limite : entre deux passages, un clamd qui cesserait de
+  détecter n'est vu qu'au canari suivant.
 - Client (`src/modules/scan/clamd.ts`, `clamd-protocol.ts`) : une connexion par commande, échéance
   `scanners.clamav.timeout` (entre 1 s et 1 h) qui interrompt aussi l'attente d'une source bloquée,
   morceaux de 64 Kio, réponse lue jusqu'à l'octet nul (1 Kio au plus, ASCII imprimable, rien après
