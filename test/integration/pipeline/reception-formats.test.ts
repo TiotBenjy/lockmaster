@@ -3,6 +3,7 @@ import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
 import type { RepositoryRecord } from '#db/repos/repositories.js';
 import { MAX_SIGNED_CONTENT_BYTES } from '#domain/signer-protocol.js';
+import { FORMAT_RULES } from '#pipeline/format-rules/registry.js';
 import { assertAccepted, assertNoPathCollision } from '#pipeline/reception-rules.js';
 import { addParsedPackage, apkPackage, insertFormatRepository, rpmPackage } from '#test/helpers/format-repository.js';
 
@@ -61,6 +62,17 @@ describe('chemin publié', () => {
     addParsedPackage(db, apk, await apkPackage([], { pkgver: '1.0-r0' }));
     const parsed = await apkPackage([], { pkgver: '1.0-r00' });
     expect(() => assertNoPathCollision(db, apk, parsed)).not.toThrow();
+  });
+
+  it('accepte une même version apk en noarch et en x86_64, publiées dans deux dossiers', async () => {
+    addParsedPackage(db, apk, await apkPackage([], { pkgver: '1.0-r0', arch: 'noarch' }), 'approved');
+    const parsed = await apkPackage([], { pkgver: '1.0-r0', arch: 'x86_64' });
+    expect(() => assertNoPathCollision(db, apk, parsed)).not.toThrow();
+    const fileOf = (arch: string) =>
+      FORMAT_RULES.apk.publishedFile(apk, { name: 'acme-app', version: '1.0-r0', arch, source: 'acme-app' });
+    // apk cherche le fichier dans le dossier que nomme le champ A: de l'index (docs/03 §4.2).
+    expect(fileOf('noarch')).toBe('noarch/acme-app-1.0-r0.apk');
+    expect(fileOf('x86_64')).toBe('x86_64/acme-app-1.0-r0.apk');
   });
 
   it('refuse un nom de fichier apk trop long pour une cible', async () => {
