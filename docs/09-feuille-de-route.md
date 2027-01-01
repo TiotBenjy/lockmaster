@@ -422,8 +422,6 @@ du signataire (ADR-0009, amendement du 2026-12-19), avec leurs contrôles et leu
 sont validés par `rpm -K` et `dnf` (`gpgcheck=1`, `repo_gpgcheck=1`).
 
 Re-signature (`docs/04` §2.5), à faire à l'ouverture de l'upload rpm :
-- un upload dans un dépôt rpm en mode `preserve` est refusé tant que la signature d'origine n'est pas vérifiée
-  (`docs/03` §3.4) ;
 - un même fichier envoyé de nouveau est reconnu, qu'il soit l'original ou l'artefact re-signé.
 
 À placer dans un jalon : `POST /packages/:id/rescan` (`docs/06`), seule sortie prévue de l'état `error`.
@@ -540,6 +538,8 @@ Exigences `docs/11` : SEC-13 (garde SSRF avec résolution épinglée), SEC-17 (m
       RPM : une release absente dans une dépendance correspond à toutes les releases (`rpmds`), une
       comparaison distincte de `compareRpmEvr` (ordre entre paquets) est nécessaire (revue M1)
 - [ ] Import (hash vérifié contre l'index) -> pipeline standard ; miroir planifié filtré
+- [ ] RPM en mode `preserve` : vérifier la signature d'origine (`docs/03` §3.4), puis lever le refus de tout paquet d'un
+      tel dépôt (`assertSignable`, `PKG_NOT_SIGNABLE`)
 - [ ] e2e : import de `nginx` + dépendances depuis un dépôt amont de test (fixture signée servie
       par un conteneur), puis `apt install nginx` depuis Lockmaster
 

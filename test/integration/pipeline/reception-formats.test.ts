@@ -173,9 +173,9 @@ describe('en-tête RPM trop grand pour le signataire', () => {
     expect(() => assertAccepted(rpm, tooLarge)).toThrow(refusal('PKG_NOT_SIGNABLE'));
   });
 
-  it('ne concerne pas un dépôt en mode preserve, dont les paquets ne sont pas re-signés', async () => {
+  it('est refusé aussi en mode preserve, comme tout RPM dont la signature amont n est pas vérifiée', async () => {
     const preserve = { ...rpm, signMode: 'preserve' as const };
     const tooLarge = await withHeaderOf(MAX_SIGNED_CONTENT_BYTES + 1);
-    expect(() => assertAccepted(preserve, tooLarge)).not.toThrow();
+    expect(() => assertAccepted(preserve, tooLarge)).toThrow(refusal('PKG_NOT_SIGNABLE'));
   });
 });

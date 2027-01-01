@@ -472,7 +472,8 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
 - **Paquets** : dnf vérifie par défaut la signature de chaque RPM (`gpgcheck=1`). Deux modes,
   par dépôt :
   - `preserve` (défaut pour l'import amont) : conserver la signature d'origine et publier la clé
-    amont dans les instructions client. Rien n'est encore codé (import amont : M7). À vérifier avant d'accepter
+    amont dans les instructions client. La vérification de cette signature n'est pas encore codée (import amont : M7) ;
+    d'ici là, tout RPM est refusé dans un dépôt en `preserve` (`PKG_NOT_SIGNABLE`, `docs/04` §2.2). À vérifier avant d'accepter
     un tel paquet, en plus des contrôles de la réception :
     - une signature d'en-tête (`RSAHEADER`, `DSAHEADER`, `OPENPGP` de rpm 6) valide sur l'en-tête principal, faite
       par une clé du trousseau configuré pour la source (invariant 8), ni révoquée ni expirée, en SHA-256 ou

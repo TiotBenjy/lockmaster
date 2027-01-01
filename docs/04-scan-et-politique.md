@@ -88,7 +88,8 @@ stateDiagram-v2
   - `PKG_CLAIM_NOT_ALLOWED` : nom hors des motifs du dépôt ou de plus de 128 caractères parmi le nom du paquet,
     ses `Obsoletes` (rpm en mode `resign`), ses `provides` versionnés sans étiquette (apk ;
     `replaces` n'est pas dans l'index, il part en revue, §3) ;
-  - `PKG_NOT_SIGNABLE` (rpm en mode `resign`) : en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
+  - `PKG_NOT_SIGNABLE` (rpm) : tout paquet d'un dépôt en mode `preserve`, tant que sa signature amont ne peut pas être
+    vérifiée (M7, `docs/03` §3.4) ; en mode `resign`, en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
     `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères,
     `PAYLOADDIGEST` absent (la signature de l'en-tête ne couvrirait pas le payload ; l'absence est gardée dans les
     données d'index, donc revue à l'admission).
@@ -386,8 +387,8 @@ Noms visés (`shadows`) selon le format :
   26 388 paquets : aucun conflit sur une capacité, 3 avec un chemin fourni ; 9 447 ont un `install_if`, dont 129
   (0,5 % des paquets) sans condition sur un autre paquet de la même source.
 - Limites : ne sont pas signalés un `provides` apk sur une étiquette, un conflit sur un nom de paquet qu'aucun index
-  amont ne connaît, ni, dans un dépôt rpm en mode `preserve`, un `Obsoletes` sur un tel nom : le signataire ne voit
-  pas ces paquets, et seul un index amont ou un autre dépôt permet de reconnaître le nom.
+  amont ne connaît, ni, quand un dépôt rpm en mode `preserve` acceptera des paquets (M7), un `Obsoletes` sur un tel
+  nom : le signataire ne verra pas ces paquets, et seul un index amont ou un autre dépôt permet de reconnaître le nom.
 
 Waivers et 4 yeux : un waiver créé par le compte qui a déposé le paquet évalué (fait `uploaded_by`) ne
 neutralise rien pour ce paquet, sinon un maintainer qui cumule `pkg:upload` et `waiver:manage` approuverait
