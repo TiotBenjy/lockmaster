@@ -267,6 +267,32 @@ describe('publieur APK', () => {
     });
   });
 
+  it("signale une signature invalide avant toute autre anomalie, quel que soit l'ordre des index", async () => {
+    const fx = await apkFixture();
+    await fx.addPackage('acme-outil', '1.0-r0');
+    const files = await signedFiles(fx);
+    const generation = { repo: fx.repo(), channel: 'stable', number: 1 };
+    const indexOf = (path: string) => files.get(path) ?? new Uint8Array();
+    const badlySigned = (path: string) => Buffer.concat([indexOf(path), Buffer.from([0])]);
+    const verify = (arm: Uint8Array, x86: Uint8Array) =>
+      fx.publisher.verifySignatures(
+        new Map([
+          [ARM, arm],
+          [X86, x86],
+        ]),
+        activeKey(fx).publicKey,
+        new Date(),
+        generation,
+      );
+    expect(fx.repo().archs).toEqual(['aarch64', 'x86_64']);
+    // Premier index d'une autre architecture, mais bien signé ; le second est mal signé.
+    const invalid = { code: 'PUBLISH_SIGNATURE_INVALID' };
+    await expect(verify(indexOf(X86), badlySigned(X86))).rejects.toMatchObject(invalid);
+    const signed = await readSignedApkIndex(indexOf(ARM), { limits: DEFAULT_LIMITS });
+    const renamed = signedApkIndex({ ...signed, keyFile: 'autre.rsa.pub' });
+    await expect(verify(renamed, badlySigned(X86))).rejects.toMatchObject(invalid);
+  });
+
   it('suit tout le protocole de publication, champs omis journalisés et resynchronisation comprises', async () => {
     const fx = await apkFixture();
     await fx.addPackage('acme-outil', '1.0-r0', { pkginfo: [['pkgdesc', 'a\u2028b']] });

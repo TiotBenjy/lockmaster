@@ -1,6 +1,7 @@
 import { verifyApk } from '#crypto/apk-rsa.js';
 import { LockmasterError } from '#domain/errors.js';
 import { apkKeyFile } from '#domain/repository-keys.js';
+import type { SignedApkIndex } from '#formats/apk/index-builder.types.js';
 import { readSignedApkIndex, signedApkIndex } from '#formats/apk/index-signature.js';
 import { readApkIndexFiles } from '#formats/apk/signing-input.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
@@ -98,13 +99,15 @@ export class ApkPublisher implements ChannelPublisher {
   ): Promise<void> {
     if (files.size !== repo.archs.length) throw stagingInvalid('un index par architecture attendu, et rien de plus');
     const expectedKeyFile = repositoryKeyFile(repo);
+    // Toutes les signatures d'abord : une signature invalide, signe d'attaque ou de corruption, n'est jamais
+    // masquée par l'anomalie moins grave d'un autre index.
+    const verified = new Map<string, SignedApkIndex>();
     for (const arch of repo.archs) {
       const file = files.get(indexFile(arch));
       if (file === undefined) throw stagingInvalid(`index ${arch} absent`);
-      const { keyFile, signature, index } = await readSignedApkIndex(file, options);
-      if (!verifyApk(publicKey, index, signature)) {
-        throw new LockmasterError('PUBLISH_SIGNATURE_INVALID', `signature de l'index ${arch} invalide`);
-      }
+      verified.set(arch, await readVerifiedIndex(file, publicKey, arch));
+    }
+    for (const [arch, { keyFile, index }] of verified) {
       // Flux non signé : sous un autre nom, apk ne trouverait pas la clé et refuserait l'index.
       if (keyFile !== expectedKeyFile) throw stagingInvalid(`index ${arch} signé sous un autre nom de clé`);
       await assertIndexOfArchitecture(index, arch);
@@ -126,6 +129,12 @@ export class ApkPublisher implements ChannelPublisher {
       publicPath: apkIndexPath({ repo: repo.name, channel, arch }),
     }));
   }
+}
+
+async function readVerifiedIndex(file: Uint8Array, publicKey: string, arch: string): Promise<SignedApkIndex> {
+  const signed = await readSignedApkIndex(file, options);
+  if (verifyApk(publicKey, signed.index, signed.signature)) return signed;
+  throw new LockmasterError('PUBLISH_SIGNATURE_INVALID', `signature de l'index ${arch} invalide`);
 }
 
 /** La clé signe toutes les architectures du dépôt : seuls les `A:` disent de laquelle vient un index. */
