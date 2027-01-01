@@ -1,0 +1,8 @@
+# Réseau partagé par le proxy d'administration et l'application, et par eux seuls : interne, le proxy n'a
+# aucune route vers l'extérieur. Son port arrive par le socket que systemd lui transmet.
+[Network]
+NetworkName=lockmaster-admin
+Internal=true
+# Sous-réseau fixe pour l'adresse du proxy ; IPRange l'exclut de ce qui est attribué automatiquement.
+Subnet=10.213.78.0/24
+IPRange=10.213.78.0/25

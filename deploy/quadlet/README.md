@@ -85,6 +85,41 @@ sudo -u lockmaster podman secret rm lockmaster-admin-password
 sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --user start lockmaster clamav repo   # clamav lance clamav-update avant lui
 ```
 
+## Proxy d'administration (recommandé)
+
+En rootless, un port publié par Podman masque l'adresse des clients : l'application les verrait tous sous la même
+(`docs/08-exploitation.md` §4). Le proxy de `deploy/proxy/quadlet/` reçoit au contraire un socket ouvert par
+systemd, ce qui conserve l'adresse réelle. Il ne partage avec l'application que le réseau interne
+`lockmaster-admin`, sans route vers l'extérieur ; un complément (`lockmaster.container.d/`) y raccorde
+l'application (essayé avec Podman 5.8 ; les compléments demandent un Podman récent). Préparer dans le dossier courant `admin.crt` et `admin.key` (certificat
+de l'interface), et dans `lockmaster.toml` : `trusted_proxies = ["10.213.78.250"]`, `public_url` avec le port 9443.
+
+```bash
+sudo -u lockmaster mkdir -p ~lockmaster/.config/containers/systemd/lockmaster.container.d
+for unit in lockmaster-proxy.container lockmaster-admin.network lockmaster.container.d/admin-network.conf; do
+  sudo -u lockmaster sh -c "cat > ~lockmaster/.config/containers/systemd/$unit" < "deploy/proxy/quadlet/$unit"
+done
+sudo -u lockmaster mkdir -p ~lockmaster/.config/systemd/user ~lockmaster/nginx/admin-tls
+sudo -u lockmaster sh -c 'cat > ~lockmaster/.config/systemd/user/lockmaster-proxy.socket' < deploy/proxy/quadlet/lockmaster-proxy.socket
+sudo -u lockmaster sh -c 'umask 022 && cat > ~lockmaster/nginx/admin-main.conf' < deploy/proxy/nginx-main.conf
+sudo -u lockmaster sh -c 'umask 022 && cat > ~lockmaster/nginx/admin.conf.template' < deploy/proxy/nginx-container.conf.template
+sudo -u lockmaster sh -c 'umask 022 && cat > ~lockmaster/nginx/admin-tls/admin.crt' < admin.crt
+sudo -u lockmaster sh -c 'umask 077 && cat > ~lockmaster/nginx/admin-tls/admin.key' < admin.key
+sudo -u lockmaster podman unshare sh -c 'chmod 0400 ~lockmaster/nginx/admin-tls/admin.key && chown 101 ~lockmaster/nginx/admin-tls/admin.key'
+sudo -u lockmaster sh -c 'umask 077 && cat > ~lockmaster/lockmaster.toml' < lockmaster.toml
+# Image tirée d'avance : la première connexion n'attend pas son téléchargement.
+sudo -u lockmaster podman pull "$(sed -n 's/^Image=//p' deploy/proxy/quadlet/lockmaster-proxy.container)"
+sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --user daemon-reload
+sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --user restart lockmaster
+sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --user enable --now lockmaster-proxy.socket
+```
+
+Ouvrir le port 9443 au pare-feu pour les postes d'administration, puis vérifier (`docs/08-exploitation.md` §4).
+Le proxy écoute sur 9443 : pour un autre port, changer ensemble les `ListenStream=` du socket et les `listen` du
+modèle nginx.
+
+Les connexions inachevées se bornent au pare-feu (`deploy/proxy/lockmaster-admin.nft`, `docs/08-exploitation.md` §4).
+
 ## Ce que chaque compte peut faire
 
 | | compte `lockmaster` | compte `lockmaster-signer` |

@@ -226,7 +226,7 @@ Ces principes sont **vérifiés**, pas seulement souhaités : par les suites de 
 | Interface (`types.ts` du module) | Implémentations | Faux de test | Suite de conformité |
 |---|---|---|---|
 | `PackageFormat` (lire, valider, générer les métadonnées) | `formats/deb`, `formats/rpm`, `formats/apk` | - | `package-format.contract.ts` |
-| `ChannelPublisher` (`publish/publisher.types.ts` : arborescence, index, signature et vérification, clés, fichiers comparés par HTTP) | `publish/apt/apt-publisher.ts` (RPM et APK : M5) | `fakes/two-link-publisher.ts` | `channel-publisher.contract.ts` |
+| `ChannelPublisher` (`publish/publisher.types.ts` : arborescence, index, signature et vérification, clés, fichiers comparés par HTTP) | `publish/apt/apt-publisher.ts`, `publish/rpm/rpm-publisher.ts`, `publish/apk/apk-publisher.ts` | `fakes/two-link-publisher.ts` | `channel-publisher.contract.ts` |
 | `PublishTarget` (préparer, envoyer, basculer, vérifier, ramasser) | `targets/local.ts`, `targets/rsync.ts` (`targets/s3.ts` après la v1) | `fakes/memory-target.ts` | `publish-target.contract.ts` |
 | `MalwareScanner` (analyser un flux, état de la base) | `scan/clamd.ts` | `fakes/scanner.ts` | `malware-scanner.contract.ts` |
 | `VulnScanner` (SBOM -> constats) | `scan/grype.ts` | `fakes/vuln-scanner.ts` | `vuln-scanner.contract.ts` |
@@ -249,7 +249,9 @@ Ces principes sont **vérifiés**, pas seulement souhaités : par les suites de 
   d'infrastructure depuis `domain/` ou `formats/`.
 
 Publication : `ChannelPublisher` porte ce qui dépend du format, le protocole d'ADR-0003 reste commun
-(`build.ts`, `push.ts`, `service.ts`, `verify.ts`). Une génération a un ou plusieurs liens (`links`), basculés
+(`build.ts`, `push.ts`, `service.ts`, `verify.ts`). Seule la construction des index peut lire la base et les
+blobs (RPM) : `builderFor` la lie aux dépendances de l'appel ; `PublishedFormat`, le reste de l'interface, n'en a
+aucune et vient du registre statique. Une génération a un ou plusieurs liens (`links`), basculés
 un par un ; elle ne devient active, et rien n'est ramassé, qu'une fois tous ses liens basculés. Les
 signatures sont vérifiées par le protocole après chaque demande au signataire, pas par l'implémentation (G3).
 

@@ -22,6 +22,7 @@ secrets/
 *.pem
 deploy/lockmaster.toml
 deploy/tls/
+deploy/proxy/tls/
 
 # Configuration locale des outils de développement (jamais publiée) : assistants de code et agents IA
 AGENTS.md

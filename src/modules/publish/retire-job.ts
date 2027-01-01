@@ -3,7 +3,7 @@ import { enqueueJob } from '#db/repos/jobs.js';
 import { findPackageById } from '#db/repos/packages.js';
 import { deleteTargetFile, setGenerationState } from '#db/repos/publication.js';
 import { listChannels } from '#db/repos/repositories.js';
-import { artifactPublications, targetFileArtifacts } from '#db/repos/retirement.js';
+import { artifactFamily, artifactPublications, targetFileArtifacts } from '#db/repos/retirement.js';
 import type { ArtifactPublication } from '#db/repos/retirement.types.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
@@ -130,13 +130,13 @@ async function removePurgedStaging(deps: PublishDeps, publications: readonly Art
 function removablePaths(
   deps: PublishDeps,
   target: PublishTarget,
-  artifact: string,
+  retired: ReadonlySet<string>,
   paths: readonly string[],
 ): string[] {
   const known = targetFileArtifacts(deps.db, target.name, paths);
   return paths.filter((path) => {
     const onTarget = known.get(path);
-    return onTarget === undefined || onTarget === artifact;
+    return onTarget === undefined || retired.has(onTarget);
   });
 }
 
@@ -197,6 +197,7 @@ export async function removeRetiredFiles(
   if (isPublishableAgain(deps, packageId)) return { paths: [], targets: [] };
   // Relu après la barrière : une génération enregistrée pendant l'attente est comprise.
   const publications = artifactPublications(deps.db, record.repoId, record.artifact);
+  const retired = artifactFamily(deps.db, record.artifact);
   const paths = retiredPaths(deps, publications);
   if (paths.length === 0) return { paths, targets: [] };
   purgeLateGenerations(deps, newId, packageId, publications);
@@ -207,7 +208,7 @@ export async function removeRetiredFiles(
   for (const target of deps.targets) {
     await deps.locks.run(targetLockKey(target.name), async () => {
       if (isPublishableAgain(deps, packageId)) return;
-      const removable = removablePaths(deps, target, record.artifact, paths);
+      const removable = removablePaths(deps, target, retired, paths);
       try {
         if (removable.length > 0) await target.remove(removable);
       } catch (error) {
