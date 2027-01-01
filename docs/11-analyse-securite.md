@@ -126,7 +126,8 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   en flux et borné** : `.deb` -> `control.tar` et `data.tar` (décompressés) ; `.rpm` -> en-tête et payload
   cpio décompressé ; `.apk` -> chaque membre gzip décompressé. Toute impossibilité de décompresser
   (format inconnu, limite atteinte) = `error`, jamais « propre ». Chaque flux stocké est lu jusqu'à son dernier
-  octet : une suite que le décodeur ignorerait (octets nuls, trame zstd v0.7) fait refuser le paquet. Le paquet re-signé (`resign`, RPM
+  octet : une suite que le décodeur ignorerait (octets nuls, trame zstd v0.7) fait refuser le paquet, sauf les
+  quatre suites sans effet chez les clients que nomme `docs/03` §2.1. Le paquet re-signé (`resign`, RPM
   seulement, ADR-0017) est analysé lui aussi.
 - **Test** : un paquet piégé par format **et par compression** (gzip, xz, zstd, bzip2 pour deb) doit être
   détecté, avec une signature de test chargée dans le clamd de test (pas seulement EICAR). Canari

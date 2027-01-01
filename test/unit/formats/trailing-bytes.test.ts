@@ -61,6 +61,30 @@ const SILENT_TAILS: readonly [string, FixtureCompression, (hidden: Uint8Array) =
   ['bzip2, texte', 'bzip2', () => Buffer.from('suite')],
 ];
 
+/** Trame zstd « à sauter » (RFC 8878 §3.1.2) : magie, taille sur 4 octets, contenu libre ignoré des décodeurs. */
+function skippableFrame(content: Uint8Array): Uint8Array {
+  const header = Buffer.alloc(8);
+  header.writeUInt32LE(0x184d2a50, 0);
+  header.writeUInt32LE(content.length, 4);
+  return Buffer.concat([header, content]);
+}
+
+/** Suites que le décodeur compte comme lues (docs/03 §2.1) : admises, aucun client n'en installe rien. */
+const HARMLESS_TAILS: readonly [string, FixtureCompression, Uint8Array][] = [
+  ['zstd, 1 octet de magie', 'zstd', Uint8Array.of(0x28)],
+  ['zstd, 3 octets de magie', 'zstd', Uint8Array.of(0x28, 0xb5, 0x2f)],
+  ['zstd, trame à sauter', 'zstd', skippableFrame(hiddenTar)],
+  ['xz, remplissage nul de 4 octets', 'xz', Buffer.alloc(4)],
+];
+
+describe('deb : suites admises sans effet', () => {
+  it.each(HARMLESS_TAILS)('%s : seul le contenu du premier flux est rendu', async (_label, compression, tail) => {
+    const seen = await receive(debFormat, debWith('data', compression, [compress(dataTar(), compression), tail]));
+    expect(seen).toContain('SAIN');
+    expect(seen).not.toContain('CACHE');
+  });
+});
+
 describe('deb : octets après la fin d un flux compressé', () => {
   it.each(SILENT_TAILS)('data.tar refusé : %s', async (_label, compression, tail) => {
     const deb = debWith('data', compression, [compress(dataTar(), compression), tail(hiddenTar)]);
