@@ -29,8 +29,8 @@ export interface IngestDeps {
   minFreeDiskBytes: number;
   claims: BlobClaims;
   /**
-   * Drapeau de test de M3 (supprimé en M4) : le paquet reçu passe directement à `approved`, entre dans
-   * le premier canal et un job de publication est mis en file. Fixé par le code qui assemble les
+   * Drapeau de test de M3 : le paquet reçu passe directement à `approved`, entre dans le premier canal et
+   * un job de publication est mis en file. Sans lui, un job `pipeline.run` est mis en file (docs/04 §1). Fixé par le code qui assemble les
    * dépendances des tests e2e, jamais par la configuration ni par une variable d'environnement (A9).
    */
   approveWithoutScanForTests: boolean;

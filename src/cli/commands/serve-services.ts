@@ -13,6 +13,7 @@ import { createOutboundHttp } from '#net/client.js';
 import type { IngestDeps } from '#pipeline/ingest.types.js';
 import { BlobClaims, UploadQuota } from '#pipeline/limits.js';
 import { reportOverdueReviews } from '#pipeline/review.js';
+import { pipelineJobHandler } from '#pipeline/run.js';
 import { WorkerPool } from '#pipeline/sandbox/pool.js';
 import { createHttpProbe } from '#publish/http-probe.js';
 import {
@@ -43,6 +44,8 @@ import { createDiskSpace } from '#storage/disk-space.js';
 import { FsBlobs } from '#storage/fs-blobs.js';
 import { createApiServices } from '../api-services.js';
 import { publishTargets, targetEndpoints } from '../targets.js';
+import { createJobLanes } from './serve-lanes.js';
+import { createServeScanners } from './serve-scanners.js';
 import type { ServeServiceOptions, ServeServices } from './serve-services.types.js';
 
 // Assemblage des services de `serve` (docs/01 §6, D) : blobs, contrôle d'accès de l'API, réception des
@@ -174,21 +177,40 @@ export function createServeServices(
     refreshAt: parseDailyTime(config.feeds.refresh_at),
     notifyJobs: () => jobs.notify(),
   });
-  const handlers = {
-    [FEEDS_REFRESH_JOB_KIND]: feeds.handler,
-    [PUBLISH_JOB_KIND]: publishJobHandler(publishDeps, newId),
-    [RESYNC_JOB_KIND]: resyncJobHandler(publishDeps, newId),
-    [VERIFY_JOB_KIND]: verifyJobHandler({ publish: publishDeps, verify: verifyDeps, endpoints, newId }),
-    [RETIRE_JOB_KIND]: retireJobHandler(publishDeps, newId),
-  };
-  const jobs = new JobRunner({ db, clock, logger, handlers, unlimitedRetryKinds: [RETIRE_JOB_KIND] });
-
   const analyzer = new WorkerPool({
     size: config.limits.analysis_workers,
     maxQueued: config.limits.analysis_workers * QUEUED_ANALYSES_PER_WORKER,
     heapMb: config.limits.analysis_heap_mb,
     deadlineMs: config.limits.analysis_timeout,
   });
+  const scanners = createServeScanners(deps, options);
+  const pipeline = pipelineJobHandler({
+    db,
+    recorder,
+    clock,
+    newId,
+    logger,
+    blobs,
+    analyzer,
+    formatLimits: formatLimits(config),
+    malware: scanners.malware,
+    vulns: scanners.vulns,
+    clamavReady: () => scanners.clamavReady(),
+    notifyJobs: () => jobs.notify(),
+  });
+  const main = {
+    [FEEDS_REFRESH_JOB_KIND]: feeds.handler,
+    [PUBLISH_JOB_KIND]: publishJobHandler(publishDeps, newId),
+    [RESYNC_JOB_KIND]: resyncJobHandler(publishDeps, newId),
+    [VERIFY_JOB_KIND]: verifyJobHandler({ publish: publishDeps, verify: verifyDeps, endpoints, newId }),
+    [RETIRE_JOB_KIND]: retireJobHandler(publishDeps, newId),
+  };
+  const { jobs, pipelineJobs } = createJobLanes({ db, clock, logger, main, pipeline });
+  /** Un envoi met en file son analyse ; une décision, sa publication : les deux exécuteurs sont réveillés. */
+  const notifyAllJobs = () => {
+    jobs.notify();
+    pipelineJobs.notify();
+  };
   const ingestDeps: IngestDeps = {
     db,
     blobs,
@@ -213,7 +235,7 @@ export function createServeServices(
     access,
     ingest: ingestDeps,
     endpoints,
-    notifyJobs: () => jobs.notify(),
+    notifyJobs: notifyAllJobs,
     uploadsPerPrincipal: config.limits.uploads_concurrent_per_principal,
   });
 
@@ -240,6 +262,7 @@ export function createServeServices(
     access,
     api,
     jobs,
+    pipelineJobs,
     grypeJobs: grypeLane?.runner,
     startTargetChecks() {
       checkTimer = setInterval(enqueueTargetChecks, config.publish.verify_interval);
@@ -258,5 +281,6 @@ export function createServeServices(
       clearInterval(reviewSlaTimer);
     },
     closeAnalyzer: () => analyzer.close(),
+    scanners,
   };
 }

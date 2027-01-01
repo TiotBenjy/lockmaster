@@ -84,6 +84,12 @@ describe("schéma de la base de l'application", () => {
     expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0002_audit_chain')));
   });
 
+  it('0004_finding_kev_unknown.sql est identique à son bloc de docs/05', () => {
+    const migration = APP_MIGRATIONS[3];
+    expect(migration?.name).toBe('finding_kev_unknown');
+    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0004_finding_kev_unknown')));
+  });
+
   it('une base neuve est intègre et sans référence pendante', () => {
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(db.pragma('foreign_key_check')).toEqual([]);

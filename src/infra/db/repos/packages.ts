@@ -121,6 +121,11 @@ export function artifactExists(db: Db, sha256: string): boolean {
   return first(db, qb.selectFrom('artifact').select('sha256').where('sha256', '=', sha256)) !== undefined;
 }
 
+/** Taille enregistrée d'un contenu, ou undefined s'il n'est pas enregistré. */
+export function artifactSize(db: Db, sha256: string): number | undefined {
+  return first(db, qb.selectFrom('artifact').select('size').where('sha256', '=', sha256))?.size;
+}
+
 /**
  * Versions d'un nom et d'une architecture dans un dépôt, supprimées comprises : le fichier d'une version
  * supprimée peut rester sur une cible, qui refuserait d'écraser son chemin `pool/`.
