@@ -3,8 +3,8 @@ import { isRepositoryScoped } from '#auth/scope.js';
 import { LockmasterError } from '#domain/errors.js';
 
 // Autorisation refusée par défaut (CONVENTIONS.md, invariant 7) : chaque route déclare `config.perm`
-// (+ `repoParam` pour une portée dépôt), `config.public: true`, ou `config.mfaPending: true` pour les deux routes
-// ouvertes à toute session. Appelée par le hook `onRoute` :
+// (+ `repoParam` pour une portée dépôt), `config.public: true`, `config.mfaPending: true` pour les deux routes
+// ouvertes à toute session, ou `config.anySession: true` sous `/me/`. Appelée par le hook `onRoute` :
 // une route non déclarée empêche le démarrage du serveur. L'application à chaque requête est faite
 // par le hook `onRequest` de src/http/server.ts.
 
@@ -45,6 +45,11 @@ export interface RouteDeclaration {
    * permission. Réservée aux URL de `MFA_PENDING_URLS`.
    */
   mfaPending?: true;
+  /**
+   * Route de l'interface web ouverte à toute session complète (second facteur validé s'il est exigé), sans
+   * permission : ce qui appartient à l'appelant (ses jetons). Réservée aux URL sous `/me/`.
+   */
+  anySession?: true;
 }
 
 interface RouteLike {
@@ -137,8 +142,24 @@ function assertMfaPending(route: RouteLike, config: Record<string, unknown>): vo
   }
 }
 
+const OWN_RESOURCES_PREFIX = '/me/';
+const EXCLUSIVE_WITH_ANY_SESSION = [...EXCLUSIVE_WITH_MFA_PENDING, 'mfaPending', 'globalScope'] as const;
+
+function assertAnySession(route: RouteLike, config: Record<string, unknown>): void {
+  if (config['anySession'] !== true) throw reject(route, 'anySession doit valoir true ou être absent');
+  const other = EXCLUSIVE_WITH_ANY_SESSION.find((key) => config[key] !== undefined);
+  if (other !== undefined) throw reject(route, `anySession et ${other} sont exclusifs`);
+  if (!route.url.startsWith(OWN_RESOURCES_PREFIX)) {
+    throw reject(route, `anySession réservé aux URL sous ${OWN_RESOURCES_PREFIX}`);
+  }
+}
+
 export function assertRouteDeclared(route: RouteLike): void {
   const config = (route.config ?? {}) as Record<string, unknown>;
+  if (config['anySession'] !== undefined) {
+    assertAnySession(route, config);
+    return;
+  }
   if (config['mfaPending'] !== undefined) {
     assertMfaPending(route, config);
     return;

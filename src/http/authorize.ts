@@ -67,10 +67,10 @@ async function authorizeApi(access: ApiAccess | undefined, request: FastifyReque
 async function authorizeWeb(access: WebAccess | undefined, request: FastifyRequest, reply: FastifyReply) {
   const principal = access?.authenticate(request.headers.cookie) ?? null;
   if (access === undefined || principal === null) return sendError(reply, request, 401);
-  const isOpenToAnySession = request.routeOptions.config.mfaPending === true;
-  if (!isOpenToAnySession) {
+  const { mfaPending: isOpenWhilePending, anySession } = request.routeOptions.config;
+  if (isOpenWhilePending !== true) {
     if (principal.mfaPending) return sendError(reply, request, 403, 'MFA_REQUIRED');
-    if (!isAllowed(access, principal, request)) return sendError(reply, request, 403);
+    if (anySession !== true && !isAllowed(access, principal, request)) return sendError(reply, request, 403);
   }
   request.webPrincipal = principal;
 }

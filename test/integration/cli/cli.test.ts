@@ -233,6 +233,7 @@ describe('lockmaster init', () => {
         { version: 8, name: 'rematch' },
         { version: 9, name: 'package_resignature' },
         { version: 10, name: 'package_index_cost' },
+        { version: 11, name: 'access_request' },
       ]);
       db.prepare("INSERT INTO schema_migration (version, name, sha256, applied_at) VALUES (99, 'futur', 'x', 0)").run();
     } finally {

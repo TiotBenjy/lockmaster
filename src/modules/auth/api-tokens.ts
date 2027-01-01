@@ -1,7 +1,13 @@
 import { generateApiToken, hashToken, tokenHashesEqual } from '#crypto/tokens.js';
 import type { Db } from '#db/connection.js';
 import { findAccountByUsername } from '#db/repos/accounts.js';
-import { findApiTokenByHash, insertApiToken, revokeApiToken, touchApiToken } from '#db/repos/api-tokens.js';
+import {
+  findApiTokenByHash,
+  findApiTokenById,
+  insertApiToken,
+  revokeApiToken,
+  touchApiToken,
+} from '#db/repos/api-tokens.js';
 import type { ApiTokenOwner } from '#db/repos/api-tokens.types.js';
 import { effectiveRoles, isBreakGlassMember } from '#db/repos/groups.js';
 import { findRepository } from '#db/repos/repositories.js';
@@ -83,7 +89,7 @@ export function createApiToken(t: Tx, deps: CreateApiTokenDeps, input: CreateApi
   deps.recorder.record(t, {
     at: now,
     actor: deps.actor,
-    ip: null,
+    ip: deps.ip ?? null,
     action: 'token.create',
     target: id,
     // Ni la valeur ni son début visible : l'audit garde l'identifiant du jeton (cible de l'entrée).
@@ -99,11 +105,25 @@ function directoryMembershipFresh(owner: ApiTokenOwner, options: TokenAuthentica
   return options.now - owner.directorySyncedAt <= options.maxDirectoryStalenessMs;
 }
 
-function tokenUsable(owner: ApiTokenOwner, options: TokenAuthenticationOptions): boolean {
+function isLive(owner: ApiTokenOwner, now: number): boolean {
   if (owner.revokedAt !== null) return false;
-  if (owner.expiresAt <= options.now) return false;
-  if (owner.disabled) return false;
-  return directoryMembershipFresh(owner, options);
+  if (owner.expiresAt <= now) return false;
+  return !owner.disabled;
+}
+
+function tokenUsable(owner: ApiTokenOwner, options: TokenAuthenticationOptions): boolean {
+  return isLive(owner, options.now) && directoryMembershipFresh(owner, options);
+}
+
+/**
+ * Relit, dans la transaction d'une écriture, un jeton que la requête a déjà authentifié ; null s'il ne vaut plus rien.
+ * La fraîcheur de l'annuaire, vérifiée à l'authentification, ne se joue pas à la durée d'une requête.
+ */
+export function reloadApiToken(db: Db, tokenId: string, now: number): ApiPrincipal | null {
+  const owner = findApiTokenById(db, tokenId);
+  if (owner === undefined || !isLive(owner, now)) return null;
+  if (isBreakGlassMember(db, owner.userId)) return null;
+  return { kind: 'token', tokenId, userId: owner.userId, scopes: owner.scopes };
 }
 
 /**
@@ -141,7 +161,7 @@ export function revokeToken(t: Tx, deps: TokenAdministrationDeps, tokenId: strin
   deps.recorder.record(t, {
     at: now,
     actor: deps.actor,
-    ip: null,
+    ip: deps.ip ?? null,
     action: 'token.revoke',
     target: tokenId,
     details: {},

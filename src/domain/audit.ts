@@ -123,6 +123,18 @@ function rejectUnsafeDetails(value: unknown, depth: number): void {
   }
 }
 
+const MAX_NEUTRAL_TEXT = 256;
+
+/**
+ * Texte fourni (nom, motif) rendu acceptable dans `details` : sans caractère invisible, sans forme de secret,
+ * borné. Sans cela, `validateAuditEvent` le refuserait et annulerait l'action auditée avec lui.
+ */
+export function neutralAuditText(text: string): string {
+  const visible = Array.from(text.toWellFormed(), (char) => (INVISIBLE.test(char) ? '?' : char));
+  const bounded = visible.slice(0, MAX_NEUTRAL_TEXT).join('');
+  return SECRET_VALUE.test(bounded) ? '[texte masqué]' : bounded;
+}
+
 /**
  * Détails en JSON canonique : objet simple, profondeur au plus 8, au plus 16 Kio. Les clés dont le nom
  * évoque un secret et les chaînes qui portent un jeton d'API sont refusées à tous les niveaux (défense en

@@ -36,27 +36,36 @@ function readScopes(text: string): string[] {
   }
 }
 
-/** Jeton et propriétaire, par empreinte (index unique) ; undefined si inconnu. */
-export function findApiTokenByHash(db: Db, tokenHash: string): ApiTokenOwner | undefined {
-  const query = qb
-    .selectFrom('api_token')
-    .innerJoin('account', 'account.id', 'api_token.user_id')
-    .select([
-      'api_token.id as tokenId',
-      'api_token.token_hash as tokenHash',
-      'api_token.scopes as scopes',
-      'api_token.expires_at as expiresAt',
-      'api_token.revoked_at as revokedAt',
-      'api_token.last_used_at as lastUsedAt',
-      'account.id as userId',
-      'account.auth_source as authSource',
-      'account.disabled as disabled',
-      'account.directory_synced_at as directorySyncedAt',
-    ])
-    .where('api_token.token_hash', '=', tokenHash);
-  const row = first(db, query);
+const tokenOwners = qb
+  .selectFrom('api_token')
+  .innerJoin('account', 'account.id', 'api_token.user_id')
+  .select([
+    'api_token.id as tokenId',
+    'api_token.token_hash as tokenHash',
+    'api_token.scopes as scopes',
+    'api_token.expires_at as expiresAt',
+    'api_token.revoked_at as revokedAt',
+    'api_token.last_used_at as lastUsedAt',
+    'account.id as userId',
+    'account.auth_source as authSource',
+    'account.disabled as disabled',
+    'account.directory_synced_at as directorySyncedAt',
+  ]);
+
+function findTokenOwnerBy(db: Db, column: 'api_token.token_hash' | 'api_token.id', value: string) {
+  const row = first(db, tokenOwners.where(column, '=', value));
   if (row === undefined) return undefined;
   return { ...row, scopes: readScopes(row.scopes), disabled: row.disabled !== 0 };
+}
+
+/** Jeton et propriétaire, par empreinte (index unique) ; undefined si inconnu. */
+export function findApiTokenByHash(db: Db, tokenHash: string): ApiTokenOwner | undefined {
+  return findTokenOwnerBy(db, 'api_token.token_hash', tokenHash);
+}
+
+/** Même lecture par identifiant, pour relire un jeton déjà authentifié. */
+export function findApiTokenById(db: Db, tokenId: string): ApiTokenOwner | undefined {
+  return findTokenOwnerBy(db, 'api_token.id', tokenId);
 }
 
 /** Compte propriétaire d'un jeton, par identifiant ; undefined si le jeton est inconnu. */
@@ -88,6 +97,16 @@ export function listApiTokens(db: Db, username?: string): ApiTokenSummary[] {
     .orderBy('api_token.id', 'desc');
   if (username !== undefined) query = query.where('account.username', '=', username);
   return all(db, query).map((row) => ({ ...row, scopes: readScopes(row.scopes) }));
+}
+
+/** Révoque tous les jetons encore actifs du compte ; rend leur nombre. */
+export function revokeApiTokensOf(t: Tx, userId: string, at: number): number {
+  const query = qb
+    .updateTable('api_token')
+    .set({ revoked_at: at })
+    .where('user_id', '=', userId)
+    .where('revoked_at', 'is', null);
+  return run(t, query).changes;
 }
 
 /** Révoque un jeton encore actif ; rend faux s'il est inconnu ou déjà révoqué. */

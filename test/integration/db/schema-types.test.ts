@@ -146,6 +146,8 @@ const DECLARED = {
     'last_login_at',
     'directory_synced_at',
     'elevated_at',
+    'created_by',
+    'disabled_by_host',
   ],
   recovery_code: ['user_id', 'code_hash', 'used_at'],
   local_group: ['id', 'name', 'description', 'break_glass', 'created_at'],
@@ -235,6 +237,22 @@ const DECLARED = {
     'failures',
   ],
   package_index_cost: ['package_id', 'kind', 'cost'],
+  account_controller: ['seq', 'account_id', 'admin_id', 'reason', 'at'],
+  access_request: [
+    'id',
+    'change',
+    'summary',
+    'state_digest',
+    'mode',
+    'requested_by',
+    'requested_at',
+    'apply_after',
+    'expires_at',
+    'state',
+    'decided_by',
+    'decided_at',
+    'reason',
+  ],
 } as const satisfies DeclaredColumns;
 
 /** Colonnes des types absentes de la liste : doit rester vide (vérifié par `pnpm check`). */

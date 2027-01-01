@@ -15,6 +15,7 @@ import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { IdGenerator } from '#domain/id.js';
 import type { Clock } from '#domain/ports.js';
+import { isUsername } from './username.js';
 
 // Premier administrateur, créé par `lockmaster init` (ADR-0010 §4, docs/02 §3.4) : compte LOCAL, membre
 // du groupe local de secours `admins-secours` lié au rôle `admin` global. Idempotent : une relance ne
@@ -30,9 +31,6 @@ import type { Clock } from '#domain/ports.js';
 export const BREAK_GLASS_GROUP = 'admins-secours';
 /** Acteur par défaut ; docs/06 §4 prévoit `cli:<utilisateur système>`, que l'appelant peut fournir. */
 export const INIT_ACTOR = 'cli:init';
-
-// Nom de connexion : lettres ASCII, chiffres, `.`, `_`, `-`, au plus 64 caractères, initiale alphanumérique.
-const USERNAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export interface BreakGlassDeps {
   audit: AuditRecorder;
@@ -128,14 +126,16 @@ function createAccount(step: Step, input: BreakGlassInput): { id: string; userna
     );
   }
   const id = step.deps.newId();
-  createLocalAccount(step.t, { id, username: input.username, passwordHash: input.passwordHash, now: step.now });
+  const { username, passwordHash } = input;
+  // Aucun contrôleur noté : un mot de passe posé sur l'hôte est de confiance (docs/02 §3.5).
+  createLocalAccount(step.t, { id, username, passwordHash, now: step.now, createdBy: step.actor });
   audit(step, 'account.create', id, { username: input.username, authSource: 'local', mfaRequired: true });
   return { id, username: input.username };
 }
 
 /** Nom du compte de secours ; exporté pour qu'init le contrôle avant tout effet. */
 export function checkBreakGlassUsername(username: string): void {
-  if (!USERNAME.test(username)) {
+  if (!isUsername(username)) {
     throw fail(
       'BREAK_GLASS_USERNAME_INVALID',
       'nom de compte invalide (lettres, chiffres, « . », « _ », « - », au plus 64 caractères)',

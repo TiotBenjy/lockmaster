@@ -339,6 +339,16 @@ export interface AccountTable {
   last_login_at: number | null;
   directory_synced_at: number | null;
   elevated_at: number | null;
+  created_by: string | null;
+  disabled_by_host: Generated<Bit>;
+}
+
+export interface AccountControllerTable {
+  seq: Generated<number>;
+  account_id: string;
+  admin_id: string | null;
+  reason: 'created' | 'password' | 'email' | 'reclaimed' | 'lifted';
+  at: number;
 }
 
 export interface RecoveryCodeTable {
@@ -492,6 +502,23 @@ export interface NotificationChannelTable {
   enabled: Generated<Bit>;
 }
 
+/** Demande à 4 yeux sur les droits d'accès (SEC-18). */
+export interface AccessRequestTable {
+  id: string;
+  change: string;
+  summary: string;
+  state_digest: string;
+  mode: 'approval' | 'delay';
+  requested_by: string;
+  requested_at: number;
+  apply_after: number | null;
+  expires_at: number;
+  state: 'pending' | 'applied' | 'rejected' | 'cancelled' | 'expired' | 'stale';
+  decided_by: string | null;
+  decided_at: number | null;
+  reason: string | null;
+}
+
 export interface DownloadStatTable {
   day: number;
   repo_id: string;
@@ -550,4 +577,6 @@ export interface Database {
   rematch_retirement: RematchRetirementTable;
   package_resignature: PackageResignatureTable;
   package_index_cost: PackageIndexCostTable;
+  access_request: AccessRequestTable;
+  account_controller: AccountControllerTable;
 }

@@ -58,6 +58,16 @@ export function rolesAllow(grants: readonly RoleGrant[], permission: Permission,
   return grants.some((grant) => grantAllows(grant, permission, repoId));
 }
 
+/** Vrai si `after` accorde une permission que `before` n'accordait pas, globalement ou sur un dépôt (SEC-08). */
+export function gainsRights(before: readonly RoleGrant[], after: readonly RoleGrant[]): boolean {
+  return after.some((grant) =>
+    ROLE_PERMISSIONS[grant.role].some((permission) => {
+      const isGranted = grantAllows(grant, permission, grant.repoId);
+      return isGranted && !rolesAllow(before, permission, grant.repoId);
+    }),
+  );
+}
+
 /**
  * Lit une portée de jeton : `<permission>` ou `<permission>:<nom de dépôt>`. Rend null pour une forme
  * inconnue, et pour un dépôt accolé à une permission globale.

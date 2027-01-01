@@ -1,4 +1,6 @@
 import { missingMfaRoles } from '#auth/account-standing.js';
+import { createIdentityService } from '#auth/identity/identity-service.js';
+import { RequestSweep } from '#auth/identity/request-sweep.js';
 import { LocalLogin } from '#auth/local-login.js';
 import { createSessionPurge } from '#auth/session-purge.js';
 import { createSessionService } from '#auth/session-service.js';
@@ -33,12 +35,24 @@ export function createServeWeb({ deps, db, recorder, newId, notifyJobs }: ServeW
       'security.mfa_required_roles omits roles for which MFA stays mandatory',
     );
   }
+  // Un seul hacheur : la mémoire de scrypt est bornée pour tout le processus (SEC-22).
+  const passwords = createPasswordHasher(config.limits.scrypt_queue_max);
+  const identity = createIdentityService({
+    db,
+    recorder,
+    clock,
+    newId,
+    logger,
+    passwords,
+    sessions,
+    mfaRequiredRoles,
+  });
   const login = new LocalLogin({
     db,
     recorder,
     clock,
     logger,
-    passwords: createPasswordHasher(config.limits.scrypt_queue_max),
+    passwords,
     identifierKey: generateSecretToken().token,
     sessions,
     mfaRequiredRoles,
@@ -54,5 +68,7 @@ export function createServeWeb({ deps, db, recorder, newId, notifyJobs }: ServeW
       loginRatePerMinute: security.login_rate_per_minute,
     },
     sessionPurge: createSessionPurge({ db, clock, logger, newId, sessions, notifyJobs }),
+    identity,
+    requestSweep: new RequestSweep({ identity, logger }),
   };
 }
