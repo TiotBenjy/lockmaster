@@ -13,9 +13,10 @@ const MAX_REPLACES_BYTES = 64;
  * Vrai si apk écrit une ligne `F:` pour cette entrée. Il ignore un nom qui commence par un point (`./usr/`
  * compris) ou qui contient `/./`, et ne crée pas le dossier d'un fichier sans entrée de dossier (mesuré sur 2.14.4
  * et 2.14.12). Un fichier à la racine écrit aussi `F:`, sauf si son type est nul : le cas n'existe dans aucun
- * paquet officiel à `replaces`, il est compté ici comme sans dossier.
+ * paquet officiel à `replaces`, il est compté ici comme sans dossier. Exportée : la limite de paquets sans dossier
+ * par canal (docs/09 §M5) doit compter avec la même règle.
  */
-function writesDirectoryLine({ type, path }: ResolvedTarHeader): boolean {
+export function writesDirectoryLine({ type, path }: Pick<ResolvedTarHeader, 'type' | 'path'>): boolean {
   return type === 'directory' && !path.startsWith('.') && !path.includes('/./');
 }
 
