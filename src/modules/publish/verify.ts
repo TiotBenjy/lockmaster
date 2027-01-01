@@ -8,7 +8,7 @@ import type { GenerationLink, ServedFile } from './publisher.types.js';
 import { publisherFor } from './publishers.js';
 import { errorCode, privateFiles, targetState } from './push.js';
 import { readStagedFile, stagedDirectory } from './staging.js';
-import type { PublishTarget } from './targets/types.js';
+import type { InventoryEntry, PublishTarget } from './targets/types.js';
 import type { TargetCheck, TargetEndpoint, TargetProblem, VerifyDeps } from './verify.types.js';
 
 // Vérification d'une cible (ADR-0003 étape 5, docs/06 §3) : l'application est le seul écrivain de la
@@ -68,6 +68,38 @@ function linkKey(path: string, target: string | undefined): string {
   return `${path} ${target}`;
 }
 
+/**
+ * Lecture sur la cible, ou null si un lien ou un fichier a pris la place d'un dossier (ou l'inverse) : la
+ * cible refuse alors de lire ce chemin (TARGET_DRIFT). L'écart est signalé sans interrompre les autres contrôles.
+ */
+async function readUnlessReplaced<T>(read: () => Promise<T>): Promise<{ value: T } | null> {
+  try {
+    return { value: await read() };
+  } catch (error) {
+    const isReplaced = error instanceof LockmasterError && error.code === 'TARGET_DRIFT';
+    if (isReplaced) return null;
+    throw error;
+  }
+}
+
+/** Entrées de chaque racine servie ; null pour une racine remplacée par un lien ou un fichier. */
+async function readServedRoots(target: PublishTarget): Promise<Map<string, InventoryEntry[] | null>> {
+  const roots = new Map<string, InventoryEntry[] | null>();
+  for (const root of SERVED_ROOTS) {
+    // Une racine absente (format jamais publié sur cette cible) donne un inventaire vide.
+    const inventory = await readUnlessReplaced(() => target.inventory(root));
+    roots.set(root, inventory?.value ?? null);
+  }
+  return roots;
+}
+
+/** Écart d'un lien de génération active, ou null s'il est conforme. */
+async function checkActiveLink(target: PublishTarget, link: GenerationLink): Promise<TargetProblem | null> {
+  const current = await readUnlessReplaced(() => target.readLink(link.path));
+  if (current === null) return { kind: 'unexpected-entry', path: link.path };
+  return current.value === link.target ? null : { kind: 'link', path: link.path };
+}
+
 async function checkLinks(
   target: PublishTarget,
   actives: readonly TargetPublication[],
@@ -76,16 +108,21 @@ async function checkLinks(
   const inProgress = linksInProgress(unfinished);
   const problems: TargetProblem[] = [];
   const expectedLinks = new Set<string>();
-  for (const active of actives) {
-    for (const link of active.links) {
-      expectedLinks.add(link.path);
-      const current = await target.readLink(link.path);
-      if (current !== link.target) problems.push({ kind: 'link', path: link.path });
-    }
+  const roots = await readServedRoots(target);
+  for (const link of actives.flatMap((active) => active.links)) {
+    expectedLinks.add(link.path);
+    const root = link.path.split('/')[0] ?? '';
+    // Racine remplacée : signalée une fois ci-dessous, pas une fois par lien.
+    if (roots.get(root) === null) continue;
+    const problem = await checkActiveLink(target, link);
+    if (problem !== null) problems.push(problem);
   }
-  for (const root of SERVED_ROOTS) {
-    // Une racine absente (format jamais publié sur cette cible) donne un inventaire vide.
-    for (const entry of await target.inventory(root)) {
+  for (const [root, entries] of roots) {
+    if (entries === null) {
+      problems.push({ kind: 'unexpected-entry', path: root });
+      continue;
+    }
+    for (const entry of entries) {
       const isKnownLink = expectedLinks.has(entry.path) || inProgress.has(linkKey(entry.path, entry.linkTarget));
       const isUnexpectedLink = entry.kind === 'link' && !isKnownLink;
       if (isUnexpectedLink || entry.kind === 'other') {

@@ -177,6 +177,7 @@ export interface GenerationTable {
   package_count: number;
   manifest_sha256: string;
   state: Generated<'built' | 'active' | 'retained' | 'purged'>;
+  files_sha256: string | null;
 }
 
 export interface GenerationEntryTable {
