@@ -3,18 +3,17 @@ import { enqueueJob } from '#db/repos/jobs.js';
 import { findPackageById } from '#db/repos/packages.js';
 import { deleteTargetFile, setGenerationState } from '#db/repos/publication.js';
 import { listChannels } from '#db/repos/repositories.js';
-import { artifactPublications } from '#db/repos/retirement.js';
+import { artifactPublications, targetFileArtifacts } from '#db/repos/retirement.js';
 import type { ArtifactPublication } from '#db/repos/retirement.types.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { JobHandler } from '#jobs/types.js';
-import { assertPoolPackagePath } from '#storage/paths.js';
 import { enqueuePublish } from './job.js';
 import { channelLockKey, targetLockKey } from './locks.js';
 import { publisherFor } from './publishers.js';
+import { removeUnservedStaging } from './purged-staging.js';
 import { errorCode, errorKind } from './push.js';
 import type { RetireCleanupResult } from './retire.types.js';
-import { removeStaged, stagedDirectory } from './staging.js';
 import type { PublishTarget } from './targets/types.js';
 import type { PublishDeps } from './types.js';
 
@@ -25,7 +24,8 @@ import type { PublishDeps } from './types.js';
 // (verrou de canal) ; il relit alors les générations qui publient le contenu, purge (avec audit) celles
 // qu'une publication en vol aurait enregistrées, supprime leur staging, puis, cible par cible sous son
 // verrou, supprime les fichiers et les oublie (`target_file`). Seuls sont supprimés des chemins que
-// `generation_entry` associe au contenu dans les canaux du dépôt du paquet, revalidés par paths.ts.
+// `generation_entry` associe au contenu dans les canaux du dépôt du paquet, revalidés par le publieur du
+// format ; jamais un chemin que la cible a reçu depuis pour un autre contenu (job rejoué).
 
 export const RETIRE_JOB_KIND = 'publish.retire';
 
@@ -44,12 +44,16 @@ export function enqueueRetireCleanup(t: Tx, request: { id: string; packageId: st
 }
 
 /**
- * Chemins publiés du contenu (un même contenu peut en avoir plusieurs), revalidés avant toute suppression
- * (invariant 4) : fichier de paquet du pool de son dépôt, jamais un dossier (`remove` est récursif).
+ * Chemins publiés du contenu (un même contenu peut en avoir plusieurs : un par canal et par architecture
+ * selon le format), revalidés par le publieur du format avant toute suppression (invariant 4) : fichier de
+ * paquet de son dépôt, jamais un dossier (`remove` est récursif).
  */
-function retiredPaths(publications: readonly Pick<ArtifactPublication, 'repoName' | 'path'>[]): string[] {
+function retiredPaths(deps: PublishDeps, publications: readonly ArtifactPublication[]): string[] {
   const paths = new Set<string>();
-  for (const publication of publications) paths.add(assertPoolPackagePath(publication.repoName, publication.path));
+  for (const publication of publications) {
+    const publisher = publisherFor(deps.publishers, publication.repoFormat);
+    paths.add(publisher.assertPackagePath(publication.repoName, publication.path));
+  }
   return [...paths].sort();
 }
 
@@ -97,13 +101,43 @@ function purgeLateGenerations(
   });
 }
 
-/** Le staging d'une génération purgée ne sert plus : jamais renvoyée ni réactivée. */
+/** Staging des générations purgées qui publiaient le contenu, sauf celles qu'une cible active encore. */
 async function removePurgedStaging(deps: PublishDeps, publications: readonly ArtifactPublication[]): Promise<void> {
+  const byChannel = new Map<string, ArtifactPublication[]>();
   for (const publication of publications) {
-    const publisher = publisherFor(deps.publishers, publication.repoFormat);
-    const directory = publisher.generationDirectory(publication.repoName, publication.channelName, publication.number);
-    await removeStaged(stagedDirectory(deps.stagingDir, directory));
+    byChannel.set(publication.channelId, [...(byChannel.get(publication.channelId) ?? []), publication]);
   }
+  for (const [channelId, generations] of byChannel) {
+    const [first] = generations;
+    if (first === undefined) continue;
+    const publisher = publisherFor(deps.publishers, first.repoFormat);
+    const channel = { publisher, channelId, repoName: first.repoName, channelName: first.channelName };
+    await removeUnservedStaging(
+      deps,
+      channel,
+      generations.map((generation) => generation.number),
+    );
+  }
+}
+
+/**
+ * Chemins à supprimer sur la cible : ceux du contenu retiré, sauf ceux que la cible a reçus depuis pour un
+ * autre contenu (republication au même chemin entre deux passages du job). `target_file` fait foi : un
+ * chemin enregistré pour le contenu retiré est supprimé même si une génération l'attribue à un autre (son
+ * envoi a été refusé, le fichier servi est toujours le contenu retiré) ; un chemin absent de `target_file`
+ * est supprimé quand même (fail closed), la publication suivante renvoie le fichier s'il était légitime.
+ */
+function removablePaths(
+  deps: PublishDeps,
+  target: PublishTarget,
+  artifact: string,
+  paths: readonly string[],
+): string[] {
+  const known = targetFileArtifacts(deps.db, target.name, paths);
+  return paths.filter((path) => {
+    const onTarget = known.get(path);
+    return onTarget === undefined || onTarget === artifact;
+  });
 }
 
 function recordRemoval(deps: PublishDeps, target: PublishTarget, packageId: string, paths: readonly string[]): void {
@@ -163,7 +197,7 @@ export async function removeRetiredFiles(
   if (isPublishableAgain(deps, packageId)) return { paths: [], targets: [] };
   // Relu après la barrière : une génération enregistrée pendant l'attente est comprise.
   const publications = artifactPublications(deps.db, record.repoId, record.artifact);
-  const paths = retiredPaths(publications);
+  const paths = retiredPaths(deps, publications);
   if (paths.length === 0) return { paths, targets: [] };
   purgeLateGenerations(deps, newId, packageId, publications);
   await removePurgedStaging(deps, publications);
@@ -173,14 +207,15 @@ export async function removeRetiredFiles(
   for (const target of deps.targets) {
     await deps.locks.run(targetLockKey(target.name), async () => {
       if (isPublishableAgain(deps, packageId)) return;
+      const removable = removablePaths(deps, target, record.artifact, paths);
       try {
-        await target.remove(paths);
+        if (removable.length > 0) await target.remove(removable);
       } catch (error) {
         recordFailure(deps, target, packageId, error);
         failed.push(target.name);
         return;
       }
-      recordRemoval(deps, target, packageId, paths);
+      recordRemoval(deps, target, packageId, removable);
       done.push(target.name);
     });
   }

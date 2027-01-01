@@ -8,11 +8,14 @@ import {
 } from '#db/repos/publication.js';
 import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js';
 import { findRepository, listChannels } from '#db/repos/repositories.js';
+import { purgedGenerationsOnTargets } from '#db/repos/retirement.js';
 import { LockmasterError } from '#domain/errors.js';
 import { buildGeneration, generationPaths } from './build.js';
 import { channelLockKey, targetLockKey } from './locks.js';
 import type { PublishedKey } from './publisher.types.js';
 import { publisherFor } from './publishers.js';
+import { removeUnservedStaging } from './purged-staging.js';
+import type { PurgedChannel } from './purged-staging.types.js';
 import { errorCode, errorKind, finishOnTarget, pushUntilSwitch } from './push.js';
 import { assertLatestGeneration } from './retire-guards.js';
 import { readStaged, removeStaged, stagedDirectory } from './staging.js';
@@ -105,6 +108,10 @@ async function purgeOldGenerations(deps: PublishDeps, built: BuiltGeneration): P
       });
     });
   }
+}
+
+function purgedChannelOf(built: BuiltGeneration): PurgedChannel {
+  return { publisher: built.publisher, channelId: built.channelId, repoName: built.repoName, channelName: built.suite };
 }
 
 function recordActivation(deps: PublishDeps, built: BuiltGeneration): void {
@@ -283,6 +290,7 @@ export async function publishChannel(deps: PublishDeps, repoName: string, channe
     const switchedSomewhere = outcomes.some((outcome) => outcome.status === 'active');
     if (switchedSomewhere) recordActivation(deps, built);
     await purgeOldGenerations(deps, built);
+    await removeUnservedStaging(deps, purgedChannelOf(built), purgedGenerationsOnTargets(deps.db, built.channelId));
     return { repoName, suite: channel.name, number: built.number, targets: outcomes };
   });
 }

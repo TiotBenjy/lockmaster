@@ -349,11 +349,15 @@ Retrait (`src/modules/publish/retire.ts`, `retirePackage`), appelé dans la tran
 Le job `publish.retire` (`retire-job.ts`, dédoublonné par paquet, mis en file à chaque retrait) attend la
 fin de toute publication en cours des canaux du dépôt (verrou de canal). Il relit alors les générations qui
 publient le contenu, purge avec audit (`publish.generation.purge`, raison `retire`) celles qu'une
-publication en vol aurait enregistrées et republie leur canal, supprime le staging des générations purgées,
-puis, cible par cible sous son verrou, supprime les fichiers publiés du paquet et les oublie
-(`target_file`), avec l'audit `publish.target.retire`. Seuls sont supprimés des chemins que
-`generation_entry` associe au contenu dans les canaux du dépôt du paquet, revalidés par
-`assertPoolPackagePath` (`apt/<dépôt>/pool/.../*.deb` ; RPM et APK viendront avec leur publication).
+publication en vol aurait enregistrées et republie leur canal, supprime le staging des générations purgées
+qu'aucune cible n'active plus (la vérification relit celui d'une génération active ; il part à une
+publication suivante du canal), puis, cible par cible sous son verrou, supprime les fichiers publiés du
+paquet et les oublie (`target_file`), avec l'audit `publish.target.retire`. Seuls sont supprimés des chemins
+que `generation_entry` associe au contenu dans les canaux du dépôt du paquet (plusieurs par contenu selon le
+format : un par canal et par architecture), revalidés par `assertPackagePath` du publieur du format
+(APT : `apt/<dépôt>/pool/.../*.deb`). Sur chaque cible, `target_file` fait foi : un chemin que la cible a
+reçu depuis pour un autre contenu (job rejoué après une republication au même chemin) est laissé ; un
+chemin qu'elle ne connaît pas est supprimé quand même (fail closed).
 Il n'attend pas la nouvelle génération : la précédente, encore servie, n'a plus de fichier à livrer. Une
 cible en échec n'arrête pas les autres ; l'échec est audité (`publish.retire.failed`), journalisé (`event`
 `publish.retire.target_failed`) et lève `RETIRE_TARGET_FAILED`, et la file rejoue le job sans jamais
@@ -361,7 +365,8 @@ l'abandonner (`unlimitedRetryKinds`). Un paquet redevenu `approved` entre-temps 
 
 Le retrait ne prend aucun verrou de publication : une publication en vol relit donc la base
 (`retire-guards.ts`). L'enregistrement d'une génération est refusé si l'un de ses paquets n'est plus
-`approved` dans le canal (`PUBLISH_CONTENT_CHANGED`) ; l'envoi et chaque bascule sont refusés vers une
+`approved` dans le canal (`PUBLISH_CONTENT_CHANGED`, qui termine le job de publication sans rejeu, avec
+l'`event` `publish.content_changed` : le retrait a déjà mis en file la publication du canal) ; l'envoi et chaque bascule sont refusés vers une
 génération purgée (`PUBLISH_GENERATION_PURGED`) ; une resynchronisation ne renvoie que la dernière génération
 construite du canal, sinon `PUBLISH_GENERATION_STALE` et une nouvelle publication est mise en file (jamais
 de retour silencieux à une génération plus ancienne). Un retrait entre deux bascules de la même génération

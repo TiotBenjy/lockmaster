@@ -6,7 +6,7 @@ import { LockmasterError } from '#domain/errors.js';
 import type { JobHandler } from '#jobs/types.js';
 import type { PublishRequest, ResyncRequest, VerifyJobOptions } from './job.types.js';
 import { publishChannel, resyncTarget } from './service.js';
-import type { PublishDeps } from './types.js';
+import type { PublishDeps, PublishResult } from './types.js';
 import { verifyTarget } from './verify.js';
 
 // Jobs de publication (docs/01 §4, R2) : toute publication passe par la file, exécutée par `serve`, seul
@@ -65,10 +65,30 @@ export function enqueueVerify(t: Tx, request: { id: string; target: string; now:
  * Publie un canal, puis met en file la resynchronisation de chaque cible en échec et la vérification
  * (HTTP et dérive) de chaque cible qui a basculé.
  */
+/**
+ * Publie le canal ; rend null si un paquet de la génération a été retiré pendant la construction : le
+ * retrait a déjà mis en file la publication du canal, rejouer ce job n'apporterait rien.
+ */
+async function publishUnlessContentChanged(
+  deps: PublishDeps,
+  repo: string,
+  channel: string,
+): Promise<PublishResult | null> {
+  try {
+    return await publishChannel(deps, repo, channel);
+  } catch (error) {
+    const isContentChanged = error instanceof LockmasterError && error.code === 'PUBLISH_CONTENT_CHANGED';
+    if (!isContentChanged) throw error;
+    deps.logger.info({ event: 'publish.content_changed', repo, channel });
+    return null;
+  }
+}
+
 export function publishJobHandler(deps: PublishDeps, newId: () => string): JobHandler {
   return async (job) => {
     const payload = publishPayload.parse(job.payload);
-    const result = await publishChannel(deps, payload.repo, payload.channel);
+    const result = await publishUnlessContentChanged(deps, payload.repo, payload.channel);
+    if (result === null) return;
     const now = deps.clock.now().getTime();
     deps.transaction((t) => {
       for (const outcome of result.targets) {

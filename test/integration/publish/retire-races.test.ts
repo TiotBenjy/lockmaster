@@ -5,16 +5,19 @@ import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { listJobs } from '#db/repos/jobs.js';
 import { referencedPackagePaths } from '#db/repos/publication.js';
 import { tx } from '#db/tx.js';
+import { LockmasterError } from '#domain/errors.js';
 import { createIdGenerator } from '#domain/id.js';
 import { JobRunner } from '#jobs/runner.js';
-import { PUBLISH_JOB_KIND, RESYNC_JOB_KIND, resyncJobHandler } from '#publish/job.js';
+import { AptPublisher } from '#publish/apt/apt-publisher.js';
+import { PUBLISH_JOB_KIND, publishJobHandler, RESYNC_JOB_KIND, resyncJobHandler } from '#publish/job.js';
 import { retirePackage } from '#publish/retire.js';
 import type { RetireRequest } from '#publish/retire.types.js';
-import { RETIRE_JOB_KIND, retireJobHandler } from '#publish/retire-job.js';
+import { RETIRE_JOB_KIND, removeRetiredFiles, retireJobHandler } from '#publish/retire-job.js';
 import { publishChannel, resyncTarget } from '#publish/service.js';
 import type { PublishDeps } from '#publish/types.js';
 import { MemoryTarget } from '#test/fakes/memory-target.js';
 import { FakeRandom } from '#test/fakes/random.js';
+import { testDeps } from '#test/helpers/deps.js';
 import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
@@ -239,7 +242,7 @@ describe('ramassage et resynchronisation après un retrait', () => {
     expect(listJobs(fx.db, PUBLISH_JOB_KIND)).toHaveLength(1);
   });
 
-  it('le job de retrait supprime le staging des générations purgées', async () => {
+  it('le staging d une génération purgée reste tant qu elle est active, puis part à la publication suivante', async () => {
     const target = new MemoryTarget('memoire');
     const id = await fx.addPackage('acme-outil', '1.0-1');
     await publishChannel(fx.deps([target]), fx.repoName, 'stable');
@@ -248,7 +251,83 @@ describe('ramassage et resynchronisation après un retrait', () => {
     retireForCve(id);
 
     await drainRetire(fx.deps([target]));
+    // Encore active sur la cible : la vérification compare ce qu'elle sert à son staging.
+    expect(existsSync(staged)).toBe(true);
 
+    await publishChannel(fx.deps([target]), fx.repoName, 'stable');
     expect(existsSync(staged)).toBe(false);
+  });
+});
+
+describe('retrait : chemins et publieurs', () => {
+  it('un job rejoué ne supprime pas le fichier sain qui a repris le même chemin', async () => {
+    const first = new MemoryTarget('une');
+    const second = new MemoryTarget('deux');
+    const id = await fx.addPackage('acme-outil', '1.0-1');
+    await publishChannel(fx.deps([first, second]), fx.repoName, 'stable');
+    const path = poolPath('acme-outil');
+    retireForCve(id);
+    second.failNext = 'remove';
+    await expect(removeRetiredFiles(fx.deps([first, second]), newId, id)).rejects.toMatchObject({
+      code: 'RETIRE_TARGET_FAILED',
+    });
+    // Variante d'epoch : même nom de fichier dans le pool, publiable maintenant que P est purgé.
+    const variantId = await fx.addPackage('acme-outil', '1:1.0-1', { variant: 'q' });
+    await publishChannel(fx.deps([first, second]), fx.repoName, 'stable');
+    expect(first.public.has(path)).toBe(true);
+
+    await removeRetiredFiles(fx.deps([first, second]), newId, id);
+
+    expect(first.public.has(path)).toBe(true);
+    expect(second.public.has(path)).toBe(false);
+    const row = fx.db.prepare("SELECT artifact FROM target_file WHERE target = 'une' AND path = ?").get(path);
+    const variant = fx.db.prepare('SELECT artifact FROM package_version WHERE id = ?').get(variantId);
+    expect(row).toEqual(variant);
+  });
+
+  it('valide les chemins à supprimer par le publieur du format du dépôt', async () => {
+    const target = new MemoryTarget('memoire');
+    const id = await fx.addPackage('acme-outil', '1.0-1');
+    await publishChannel(fx.deps([target]), fx.repoName, 'stable');
+    retireForCve(id);
+    class RefusingPublisher extends AptPublisher {
+      override assertPackagePath(): string {
+        throw new LockmasterError('TEST_PATH_REFUSED', 'refus du publieur');
+      }
+    }
+    const publishers = new Map([['deb' as const, new RefusingPublisher()]]);
+
+    await expect(removeRetiredFiles(fx.deps([target], { publishers }), newId, id)).rejects.toMatchObject({
+      code: 'TEST_PATH_REFUSED',
+    });
+    expect(target.public.has(poolPath('acme-outil'))).toBe(true);
+  });
+
+  it('une publication refusée faute de contenu publiable est un succès du job, journalisé', async () => {
+    const id = await fx.addPackage('acme-outil', '1.0-1');
+    const target = new MemoryTarget('memoire');
+    const signing = gatedSigner();
+    const { logger, logs } = testDeps();
+    const job = {
+      id: 'publish-1',
+      kind: PUBLISH_JOB_KIND,
+      payload: { repo: fx.repoName, channel: 'stable' },
+      state: 'running' as const,
+      attempts: 1,
+      runAfter: 0,
+      error: null,
+      dedupeKey: null,
+    };
+
+    const running = publishJobHandler(fx.deps([target], { signer: signing.gated, logger }), newId)(
+      job,
+      new AbortController().signal,
+    );
+    await signing.called;
+    retireForMalware(id);
+    signing.release();
+
+    await expect(running).resolves.toBeUndefined();
+    expect(logs.lines).toContainEqual(expect.objectContaining({ event: 'publish.content_changed', channel: 'stable' }));
   });
 });

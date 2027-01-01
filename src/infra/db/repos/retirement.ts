@@ -48,3 +48,43 @@ export function artifactPublications(db: Db, repoId: string, artifact: string): 
     .orderBy('generation_entry.number');
   return all(db, query);
 }
+
+/** Contenu connu sur la cible pour chacun des `paths` présents dans `target_file`. */
+export function targetFileArtifacts(db: Db, target: string, paths: readonly string[]): Map<string, string> {
+  if (paths.length === 0) return new Map();
+  const query = qb
+    .selectFrom('target_file')
+    .select(['path', 'artifact'])
+    .where('target', '=', target)
+    .where('path', 'in', [...paths]);
+  return new Map(all(db, query).map((row) => [row.path, row.artifact]));
+}
+
+/** Numéros des générations du canal actives sur au moins une cible : la vérification relit leur staging. */
+export function activeGenerationNumbers(db: Db, channelId: string): Set<number> {
+  const query = qb
+    .selectFrom('target_generation')
+    .select('number')
+    .distinct()
+    .where('channel_id', '=', channelId)
+    .where('state', '=', 'active');
+  return new Set(all(db, query).map((row) => row.number));
+}
+
+/** Générations purgées du canal encore présentes sur une cible (pas encore ramassées). */
+export function purgedGenerationsOnTargets(db: Db, channelId: string): number[] {
+  const query = qb
+    .selectFrom('target_generation')
+    .innerJoin('generation', (join) =>
+      join
+        .onRef('generation.channel_id', '=', 'target_generation.channel_id')
+        .onRef('generation.number', '=', 'target_generation.number'),
+    )
+    .select('target_generation.number as number')
+    .distinct()
+    .where('target_generation.channel_id', '=', channelId)
+    .where('generation.state', '=', 'purged')
+    .where('target_generation.state', '<>', 'removed')
+    .orderBy('target_generation.number');
+  return all(db, query).map((row) => row.number);
+}
