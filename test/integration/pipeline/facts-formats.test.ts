@@ -202,6 +202,10 @@ describe('faits d un paquet apk', () => {
     expect(await shadows(['install_if', 'acme-app=2.10-r3 openssl !bash'])).toEqual(['openssl', 'bash']);
   });
 
+  it('signale un chemin fourni, qui peut satisfaire la dépendance d un autre paquet', async () => {
+    expect(await shadows(['provides', '/bin/sh cmd:acme=1.0'])).toEqual(['/bin/sh']);
+  });
+
   it('ne signale ni une dépendance, ni les étiquettes so:, cmd: et pc: de provides', async () => {
     const lines = [
       ['depend', 'openssl>=3'],

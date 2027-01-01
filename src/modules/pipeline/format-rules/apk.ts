@@ -32,15 +32,19 @@ function installConditions(parsed: ParsedPackage, provided: readonly string[]): 
   };
 }
 
-/** Une étiquette ou un chemin en conflit évince le paquet qui le fournit ; dans provides, abuild en écrit partout. */
+/**
+ * Une étiquette ou un chemin en conflit évince le paquet qui le fournit. Dans provides, abuild écrit des étiquettes
+ * partout ; seul un chemin (`/bin/sh`, fourni par trois paquets d'Alpine 3.22) est signalé.
+ */
 function relationTargets(parsed: ParsedPackage): RelationTargets {
   const provided = parsed.provides.map((relation) => relation.name);
+  const providedPaths = provided.filter((name) => name.startsWith('/'));
   const evicted = parsed.conflicts.map((relation) => relation.name);
   const replaced = parsed.replaces.map((relation) => relation.name);
   return {
     packages: [...provided, ...evicted, ...replaced].filter(isPackageName),
     mustBeOwned: replaced.filter(isPackageName),
-    unattributed: [...evicted, ...replaced].filter((name) => !isPackageName(name)),
+    unattributed: [...providedPaths, ...[...evicted, ...replaced].filter((name) => !isPackageName(name))],
     jointConditions: installConditions(parsed, provided),
   };
 }
