@@ -62,16 +62,22 @@ export function describeChannelPublisherContract(make: () => Promise<ChannelPubl
       }
     });
 
-    it('bascule le même lien à chaque génération, vers un fichier ou un dossier de celle-ci', async () => {
+    it('bascule les mêmes liens à chaque génération, vers des fichiers ou dossiers de celle-ci', async () => {
       const files = await signedFiles();
-      const first = fixture.publisher.link(ref(1));
-      expect(fixture.publisher.link(ref(2)).path).toBe(first.path);
-      expect(first.path.split('/')).not.toContain('_gen');
+      const links = fixture.publisher.links(ref(1));
+      const paths = links.map((link) => link.path);
+      expect(paths.length).toBeGreaterThan(0);
+      expect(new Set(paths).size).toBe(paths.length);
+      // Un lien absent de la génération suivante resterait sur une génération ramassée.
+      expect(fixture.publisher.links(ref(2)).map((link) => link.path)).toEqual(paths);
 
       const published = [...files.keys()].map((file) => `${directoryOf()}/${file}`);
-      const resolved = resolvePublishedLink(first.path, first.target);
-      const isPublished = published.some((file) => file === resolved || file.startsWith(`${resolved}/`));
-      expect(isPublished).toBe(true);
+      for (const link of links) {
+        expect(link.path.split('/')).not.toContain('_gen');
+        const resolved = resolvePublishedLink(link.path, link.target);
+        const isPublished = published.some((file) => file === resolved || file.startsWith(`${resolved}/`));
+        expect(isPublished).toBe(true);
+      }
     });
 
     it('range chaque paquet sous le préfixe du dépôt, distinct de celui des autres et des générations', async () => {
@@ -113,15 +119,17 @@ export function describeChannelPublisherContract(make: () => Promise<ChannelPubl
       if (expiresAt !== null) expect(expiresAt.getTime()).toBeGreaterThan(Date.now());
     });
 
-    it('fait comparer par HTTP des fichiers de la génération, lus à travers le lien', async () => {
+    it('fait comparer par HTTP des fichiers de la génération, lus à travers un lien', async () => {
       const files = await signedFiles();
       const { publisher } = fixture;
-      const link = publisher.link(ref());
       const served = publisher.servedFiles(ref());
       expect(served.length).toBeGreaterThan(0);
       for (const { file, publicPath } of served) {
         expect(files.has(file)).toBe(true);
-        expect(publicPath === link.path || publicPath.startsWith(`${link.path}/`)).toBe(true);
+        const link = publisher
+          .links(ref())
+          .find(({ path }) => publicPath === path || publicPath.startsWith(`${path}/`));
+        if (link === undefined) throw new Error(`hors des liens : ${publicPath}`);
         const throughLink = resolvePublishedLink(link.path, link.target) + publicPath.slice(link.path.length);
         expect(throughLink).toBe(`${directoryOf()}/${file}`);
       }

@@ -47,10 +47,9 @@ describe('publieur APT', () => {
   it('garde les chemins publiés depuis M3', () => {
     const publisher = new AptPublisher();
     expect(publisher.generationDirectory('interne', 'stable', 43)).toBe('apt/interne/_gen/stable/000043');
-    expect(publisher.link(generation)).toEqual({
-      path: 'apt/interne/dists/stable',
-      target: '../_gen/stable/000043',
-    });
+    expect(publisher.links(generation)).toEqual([
+      { path: 'apt/interne/dists/stable', target: '../_gen/stable/000043' },
+    ]);
     expect(publisher.packagePrefix('interne')).toBe('apt/interne/pool/');
     expect(publisher.servedFiles(generation)).toEqual([
       { file: 'InRelease', publicPath: 'apt/interne/dists/stable/InRelease' },

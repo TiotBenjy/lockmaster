@@ -78,8 +78,12 @@ export interface ChannelPublisher {
   /** Dossier de la génération, relatif à public/ : `apt/<repo>/_gen/<suite>/000042`. */
   generationDirectory(repoName: string, channel: string, number: number): string;
 
-  /** Lien basculé vers la génération. */
-  link(generation: GenerationRef): GenerationLink;
+  /**
+   * Liens basculés vers la génération, l'un après l'autre (un par architecture en RPM et APK). Leurs chemins
+   * ne dépendent que du dépôt et du canal, jamais des paquets : un lien qui disparaîtrait d'une génération à
+   * l'autre ne serait plus basculé et désignerait une génération que le ramassage supprime.
+   */
+  links(generation: GenerationRef): GenerationLink[];
 
   /** Préfixe (terminé par `/`) des fichiers de paquets du dépôt, tous canaux : rien d'autre n'est ramassé. */
   packagePrefix(repoName: string): string;

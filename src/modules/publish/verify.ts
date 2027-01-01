@@ -1,4 +1,4 @@
-import { activeGenerationsOnTarget, recordVerification } from '#db/repos/publication.js';
+import { activeGenerationsOnTarget, recordVerification, unfinishedGenerationsOnTarget } from '#db/repos/publication.js';
 import type { ActiveTargetGeneration } from '#db/repos/publication.types.js';
 import { findRepository } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
@@ -40,16 +40,16 @@ function sameFiles(actual: ReadonlyMap<string, Uint8Array>, expected: ReadonlyMa
   return true;
 }
 
-/** Génération active d'un canal, avec ce que son publieur en dit. */
-interface ActivePublication {
+/** Génération d'un canal sur la cible, avec ce que son publieur en dit. */
+interface TargetPublication {
   generation: ActiveTargetGeneration;
   directory: string;
-  link: GenerationLink;
+  links: GenerationLink[];
   servedFiles: ServedFile[];
 }
 
-function activePublications(deps: VerifyDeps, targetName: string): ActivePublication[] {
-  return activeGenerationsOnTarget(deps.db, targetName).map((generation) => {
+function describePublications(deps: VerifyDeps, generations: readonly ActiveTargetGeneration[]): TargetPublication[] {
+  return generations.map((generation) => {
     const repo = findRepository(deps.db, generation.repo);
     if (repo === undefined) throw new LockmasterError('REPO_NOT_FOUND', `dépôt inconnu : ${generation.repo}`);
     const publisher = publisherFor(deps.publishers, repo.format);
@@ -58,18 +58,36 @@ function activePublications(deps: VerifyDeps, targetName: string): ActivePublica
   });
 }
 
-async function checkLinks(target: PublishTarget, actives: readonly ActivePublication[]): Promise<TargetProblem[]> {
+/** Liens, avec leur cible, qu'une bascule commencée et pas encore terminée a pu poser. */
+function linksInProgress(unfinished: readonly TargetPublication[]): Set<string> {
+  const links = unfinished.flatMap((publication) => publication.links);
+  return new Set(links.map((link) => linkKey(link.path, link.target)));
+}
+
+/** Aucun chemin publié ne contient d'espace : la clé n'est pas ambiguë. */
+function linkKey(path: string, target: string | undefined): string {
+  return `${path} ${target}`;
+}
+
+async function checkLinks(
+  target: PublishTarget,
+  actives: readonly TargetPublication[],
+  unfinished: readonly TargetPublication[],
+): Promise<TargetProblem[]> {
+  const inProgress = linksInProgress(unfinished);
   const problems: TargetProblem[] = [];
   const expectedLinks = new Set<string>();
   for (const active of actives) {
-    const { path, target: expected } = active.link;
-    expectedLinks.add(path);
-    const current = await target.readLink(path);
-    if (current !== expected) problems.push({ kind: 'link', path });
+    for (const link of active.links) {
+      expectedLinks.add(link.path);
+      const current = await target.readLink(link.path);
+      if (current !== link.target) problems.push({ kind: 'link', path: link.path });
+    }
   }
   for (const prefix of MANAGED_PREFIXES) {
     for (const entry of await target.inventory(prefix)) {
-      const isUnexpectedLink = entry.kind === 'link' && !expectedLinks.has(entry.path);
+      const isKnownLink = expectedLinks.has(entry.path) || inProgress.has(linkKey(entry.path, entry.linkTarget));
+      const isUnexpectedLink = entry.kind === 'link' && !isKnownLink;
       if (isUnexpectedLink || entry.kind === 'other') {
         problems.push({ kind: 'unexpected-entry', path: printable(entry.path) });
       }
@@ -82,13 +100,14 @@ async function checkLinks(target: PublishTarget, actives: readonly ActivePublica
 async function checkTargetFiles(
   deps: VerifyDeps,
   target: PublishTarget,
-  actives: readonly ActivePublication[],
+  actives: readonly TargetPublication[],
+  unfinished: readonly TargetPublication[],
 ): Promise<TargetProblem[]> {
   const problems: TargetProblem[] = [];
   if (!sameBytes(await target.readState(), targetState(deps, target))) {
     problems.push({ kind: 'state', path: '.lockmaster-target.json' });
   }
-  problems.push(...(await checkLinks(target, actives)));
+  problems.push(...(await checkLinks(target, actives, unfinished)));
   if (!sameFiles(await target.readPrivate(), privateFiles(deps))) problems.push({ kind: 'private', path: null });
   return problems;
 }
@@ -115,7 +134,7 @@ async function isServed(
 async function checkHttp(
   deps: VerifyDeps,
   endpoint: TargetEndpoint,
-  actives: readonly ActivePublication[],
+  actives: readonly TargetPublication[],
   signal?: AbortSignal,
 ): Promise<{ problems: TargetProblem[]; verified: number }> {
   const problems: TargetProblem[] = [];
@@ -164,10 +183,11 @@ export async function verifyTarget(
   endpoint: TargetEndpoint,
   signal?: AbortSignal,
 ): Promise<TargetCheck> {
-  const actives = activePublications(deps, target.name);
+  const actives = describePublications(deps, activeGenerationsOnTarget(deps.db, target.name));
+  const unfinished = describePublications(deps, unfinishedGenerationsOnTarget(deps.db, target.name));
   const check: TargetCheck = { target: target.name, problems: [], verifiedChannels: 0 };
   try {
-    check.problems.push(...(await checkTargetFiles(deps, target, actives)));
+    check.problems.push(...(await checkTargetFiles(deps, target, actives, unfinished)));
   } catch (error) {
     deps.logger.warn({
       event: 'publish.target.unreadable',

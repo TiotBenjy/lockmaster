@@ -38,8 +38,13 @@ export class AptPublisher implements ChannelPublisher {
     return `apt/${repoName}/_gen/${channel}/${generationName(number)}`;
   }
 
-  link({ repo, channel, number }: GenerationRef): GenerationLink {
-    return linkTo(`apt/${repo.name}/dists/${channel}`, this.generationDirectory(repo.name, channel, number));
+  /** Chemin lu par apt, commun à toutes les générations du canal. */
+  #suiteLink(repoName: string, channel: string): string {
+    return `apt/${repoName}/dists/${channel}`;
+  }
+
+  links({ repo, channel, number }: GenerationRef): GenerationLink[] {
+    return [linkTo(this.#suiteLink(repo.name, channel), this.generationDirectory(repo.name, channel, number))];
   }
 
   packagePrefix(repoName: string): string {
@@ -91,7 +96,7 @@ export class AptPublisher implements ChannelPublisher {
     ]);
   }
 
-  servedFiles(generation: GenerationRef): ServedFile[] {
-    return [{ file: 'InRelease', publicPath: `${this.link(generation).path}/InRelease` }];
+  servedFiles({ repo, channel }: GenerationRef): ServedFile[] {
+    return [{ file: 'InRelease', publicPath: `${this.#suiteLink(repo.name, channel)}/InRelease` }];
   }
 }

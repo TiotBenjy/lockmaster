@@ -46,7 +46,7 @@ export interface BuiltGeneration {
   key: PublishedKey;
   /** Dossier de la génération, relatif à public/. */
   directory: string;
-  link: GenerationLink;
+  links: GenerationLink[];
   /** Tous les fichiers de la génération, signatures comprises. */
   files: Map<string, Uint8Array>;
   entries: GenerationPackageEntry[];

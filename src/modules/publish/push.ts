@@ -18,8 +18,9 @@ import type { BuiltGeneration, PublishDeps } from './types.js';
 
 // Étapes 2 à 4 et 6 du protocole d'ADR-0003, pour une cible. Jusqu'à la bascule (pushUntilSwitch) :
 // envoyer les fichiers de paquets manquants (jamais d'écrasement, hash revérifié pendant l'envoi :
-// SEC-25), la génération, les clés publiques et la zone privée, puis basculer le lien. Une erreur à ce
-// stade laisse la cible sur la génération précédente. Après la bascule (finishOnTarget) : écrire l'état
+// SEC-25), la génération, les clés publiques et la zone privée, puis basculer les liens. Une erreur à ce
+// stade laisse active la génération précédente, même si une partie des liens a basculé (switchLinks), et
+// rien n'est ramassé. Après la bascule de tous les liens (finishOnTarget) : écrire l'état
 // de la cible et ramasser ; une erreur y est journalisée et reprise à la publication suivante, sans
 // changer l'état de la génération, qui est servie. L'appelant tient le verrou de la cible.
 
@@ -113,14 +114,18 @@ function recordCollect(deps: PublishDeps, target: PublishTarget, subject: string
   });
 }
 
-/** Générations à retirer : celles qui n'ont jamais basculé, et celles au-delà des K plus récentes servies. */
+/**
+ * Générations à retirer : celles qui n'ont jamais basculé, et celles au-delà des K plus récentes servies.
+ * Jamais celle que les liens désignent : elle n'est pas toujours parmi les plus récentes (les suivantes ont
+ * pu être purgées par un retrait, et la resynchronisation reprend la dernière utilisable).
+ */
 function generationsToRemove(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): number[] {
   const abandoned = abandonedGenerations(deps.db, target.name, built.channelId, built.number);
   const served = targetGenerations(deps.db, target.name, built.channelId).filter(
     (generation) => generation.state === 'active' || generation.state === 'superseded',
   );
   const beyondKept = served.slice(deps.generationsKept).map((generation) => generation.number);
-  return [...abandoned, ...beyondKept];
+  return [...abandoned, ...beyondKept].filter((number) => number !== built.number);
 }
 
 async function collectGenerations(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
@@ -143,6 +148,16 @@ async function collectPackages(deps: PublishDeps, target: PublishTarget, built: 
   }
 }
 
+/**
+ * Bascule les liens l'un après l'autre, chacun de façon atomique. Une panne au milieu laisse les suivants
+ * sur l'ancienne génération : l'erreur remonte, la génération passe à `failed` et l'ancienne reste
+ * `active`. Ces deux états interdisent le ramassage de l'une et de l'autre (et de leurs paquets) jusqu'à ce
+ * qu'une publication ou une resynchronisation ait basculé TOUS les liens.
+ */
+async function switchLinks(target: PublishTarget, built: BuiltGeneration): Promise<void> {
+  for (const link of built.links) await target.switchLink(link.path, link.target);
+}
+
 export async function pushUntilSwitch(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
   await target.prepare();
   const startedAt = deps.clock.now().getTime();
@@ -152,7 +167,7 @@ export async function pushUntilSwitch(deps: PublishDeps, target: PublishTarget, 
   await sendGeneration(target, built);
   await sendKeys(target, built);
   await target.writePrivate(privateFiles(deps));
-  await target.switchLink(built.link.path, built.link.target);
+  await switchLinks(target, built);
   // Limite connue : si cette transaction locale échouait après la bascule, la génération servie serait
   // notée `failed`. Sans danger : elle reste référencée, puis est ramassée à la bascule suivante.
   recordSwitch(deps, target, built);

@@ -320,6 +320,15 @@ export function referencedPackagePaths(db: Db, target: string): Set<string> {
 
 /** Générations actives sur une cible, par dépôt et canal (fichier d'état de la cible, dérive). */
 export function activeGenerationsOnTarget(db: Db, target: string): ActiveTargetGeneration[] {
+  return generationsOnTarget(db, target, ['active']);
+}
+
+/** Générations en envoi ou en échec sur une cible : une partie de leurs liens a pu basculer. */
+export function unfinishedGenerationsOnTarget(db: Db, target: string): ActiveTargetGeneration[] {
+  return generationsOnTarget(db, target, ['pushing', 'failed']);
+}
+
+function generationsOnTarget(db: Db, target: string, states: TargetGenerationState[]): ActiveTargetGeneration[] {
   const query = qb
     .selectFrom('target_generation')
     .innerJoin('channel', 'channel.id', 'target_generation.channel_id')
@@ -331,7 +340,7 @@ export function activeGenerationsOnTarget(db: Db, target: string): ActiveTargetG
       'target_generation.number as number',
     ])
     .where('target_generation.target', '=', target)
-    .where('target_generation.state', '=', 'active')
+    .where('target_generation.state', 'in', states)
     .orderBy('repository.name')
     .orderBy('channel.name');
   return all(db, query);

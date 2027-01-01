@@ -25,7 +25,7 @@ export function generationPaths(publisher: ChannelPublisher, generation: Generat
   const { repo, channel, number } = generation;
   return {
     directory: publisher.generationDirectory(repo.name, channel, number),
-    link: publisher.link(generation),
+    links: publisher.links(generation),
   };
 }
 
