@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LockmasterError } from './errors.js';
 import { MAX_REPOSITORY_NAME_LENGTH } from './repository-name.js';
+import { APK_ARCH } from './signing-key.js';
 
 // Protocole du socket du signataire (ADR-0009), partagé par src/signer/ et src/infra/signer-client/ :
 // une requête par connexion, message JSON précédé de sa longueur (4 octets big-endian), 16 Mio au
@@ -43,7 +44,7 @@ const archIndexContext = z.strictObject({
   repo: repositoryName,
   channel: channelName,
   generation: z.number().int().min(0),
-  arch: z.string().regex(/^[a-z0-9_]{1,32}$/),
+  arch: z.string().regex(APK_ARCH),
 });
 
 // Demandes de signature (ADR-0009) : chaque type a ses contrôles côté signataire. `context` est le

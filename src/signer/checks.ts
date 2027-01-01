@@ -5,6 +5,7 @@ import { canonicalJson } from '#domain/canonical-json.js';
 import { LockmasterError } from '#domain/errors.js';
 import { compileNamePatterns } from '#domain/name-patterns.js';
 import type { SignRequest } from '#domain/signer-protocol.js';
+import { MAX_SIGNED_NAME_LENGTH } from '#domain/signing-key.js';
 import { readApkIndexArchive } from '#formats/apk/signing-input.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { type ParsedRelease, parseRelease } from '#formats/deb/release.js';
@@ -39,8 +40,6 @@ export interface CheckLimits {
 }
 
 const DAY_MS = 86_400_000;
-/** Longueur maximale d'un nom de paquet signé (au-delà, il ne tiendrait plus dans l'entrée du journal). */
-const MAX_JOURNALED_NAME = 128;
 /** Noms comparés entre deux tours de la boucle d'événements. */
 const NAMES_PER_TURN = 500;
 
@@ -171,7 +170,7 @@ async function requireAllowedNames(
   const isAllowed = compileNamePatterns(key.identity?.allowedNames ?? []);
   let checked = 0;
   for (const name of new Set(names)) {
-    if (name.length > MAX_JOURNALED_NAME || !isAllowed(name)) {
+    if (name.length > MAX_SIGNED_NAME_LENGTH || !isAllowed(name)) {
       throw refuse('SIGNER_CHECK_NAME', 'nom de paquet hors des motifs liés à la clé');
     }
     checked += 1;

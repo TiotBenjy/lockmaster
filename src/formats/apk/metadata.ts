@@ -3,6 +3,7 @@
 // l'APKINDEX (M5) sont validés ici.
 
 import type { Relation } from '#domain/package.js';
+import { APK_ARCH } from '#domain/signing-key.js';
 import { FormatError } from '../common/errors.js';
 import { type PkgInfo, parseApkDependencies } from './pkginfo.js';
 import { isValidApkVersion } from './version.js';
@@ -21,8 +22,7 @@ export interface ApkMetadata {
   readonly control: Readonly<Record<string, string>>;
 }
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
-const ARCH = /^[a-z0-9_]+$/;
+export const APK_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const NUMBER = /^\d{1,15}$/;
 const NUMERIC_KEYS = ['size', 'builddate', 'provider_priority', 'replaces_priority'];
@@ -30,17 +30,17 @@ const NUMERIC_KEYS = ['size', 'builddate', 'provider_priority', 'replaces_priori
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `.PKGINFO : ${reason}`);
 
 export function readApkMetadata(info: PkgInfo): ApkMetadata {
-  const name = required(info, 'pkgname', NAME);
+  const name = required(info, 'pkgname', APK_NAME);
   const version = required(info, 'pkgver');
   if (!isValidApkVersion(version)) throw invalid('pkgver');
-  const arch = required(info, 'arch', ARCH);
+  const arch = required(info, 'arch', APK_ARCH);
   const datahash = required(info, 'datahash', SHA256_HEX);
   for (const key of NUMERIC_KEYS) {
     const value = info.get(key);
     if (value !== undefined && !NUMBER.test(value)) throw invalid(key);
   }
   const origin = info.get('origin');
-  if (origin !== undefined && !NAME.test(origin)) throw invalid('origin');
+  if (origin !== undefined && !APK_NAME.test(origin)) throw invalid('origin');
   const { depends, conflicts } = parseApkDependencies(info.all('depend'));
   const provides = parseApkDependencies(info.all('provides'));
   const replaces = parseApkDependencies(info.all('replaces'));
@@ -80,6 +80,10 @@ function required(info: PkgInfo, key: string, pattern?: RegExp): string {
 /** Champs bruts, une valeur par clé ; les clés répétables sont jointes par une espace (format APKINDEX). */
 function control(info: PkgInfo): Record<string, string> {
   const fields = new Map<string, string[]>();
-  for (const [key, value] of info.entries) fields.set(key, [...(fields.get(key) ?? []), value]);
+  for (const [key, value] of info.entries) {
+    const values = fields.get(key);
+    if (values === undefined) fields.set(key, [value]);
+    else values.push(value);
+  }
   return Object.fromEntries([...fields].map(([key, values]) => [key, values.join(' ')]));
 }

@@ -9,7 +9,7 @@ import {
 import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { ChannelPublisher, GenerationRef, PublishedKey } from './publisher.types.js';
+import type { ChannelPublisher, GenerationContent, GenerationRef, PublishedKey } from './publisher.types.js';
 import { publisherFor } from './publishers.js';
 import { assertEntriesStillPublishable } from './retire-guards.js';
 import { removeStaged, stagedDirectory, stagedFilesDigest, writeStaged } from './staging.js';
@@ -83,6 +83,16 @@ async function signAndVerify(
   return files;
 }
 
+/** Ce qui n'empêche pas de publier, mais que l'administrateur doit pouvoir expliquer. */
+function logIndexWarnings(deps: PublishDeps, repo: string, channel: string, content: GenerationContent): void {
+  for (const { packageId, fields } of content.omissions ?? []) {
+    deps.logger.warn({ event: 'publish.index.fields_omitted', repo, channel, packageId, fields });
+  }
+  for (const { arch, resolutionCost, threshold } of content.slowIndexes ?? []) {
+    deps.logger.warn({ event: 'publish.index.slow_for_clients', repo, channel, arch, resolutionCost, threshold });
+  }
+}
+
 export async function buildGeneration(
   deps: PublishDeps,
   repo: RepositoryRecord,
@@ -103,6 +113,7 @@ export async function buildGeneration(
   });
 
   assertNoPathCollision(deps, repo.id, content.entries);
+  logIndexWarnings(deps, repo.name, channel.name, content);
   const files = await signAndVerify(deps, publisher, generation, key, content.files);
 
   const paths = generationPaths(publisher, generation);
