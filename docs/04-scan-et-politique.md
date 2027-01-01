@@ -67,6 +67,26 @@ stateDiagram-v2
   setuid/setgid, périphériques, world-writable, chemins sensibles exécutés en root sans script.
 - APK (upload, import et miroir) : membre contrôle non relisible après un décalage de lecture
   (`docs/03` §4.3, ADR-0017) ; sinon refus de format, qu'aucune décision humaine ne lève.
+- Règles propres à chaque format : `src/modules/pipeline/format-rules/` (un fichier par format, `registry.ts`),
+  appelées par la réception (`reception-rules.ts`), les faits de la politique (`facts.ts`) et l'admission.
+  L'upload rpm et apk reste refusé (`PKG_FORMAT_UNSUPPORTED`) jusqu'au branchement de SEC-25.
+
+| | deb | rpm | apk |
+|---|---|---|---|
+| Architecture commune à toutes | `all` | `noarch` | `noarch` |
+| Fichier publié, sans collision (`PKG_PATH_COLLISION`) | sans epoch | sans epoch | version entière, aucune collision |
+| Comparaison de versions | dpkg | `rpmvercmp` sur epoch, version, release | apk-tools 2.14 |
+| Epoch (`epoch-change`) | oui | oui, absent = 0 | n'existe pas |
+| Paquet essentiel (`essential`) | `Essential`, `Protected` | pas de champ ; `/etc/dnf/protected.d/` relève de `sensitive-content` | pas de champ ; `/etc/apk/world` relève de `sensitive-content` |
+
+- **Un paquet que le signataire refuserait n'est ni reçu, ni admis dans un canal** : approuvé, il ferait échouer
+  toutes les publications suivantes. Contrôle fait à la réception (422) et refait à l'admission (`admission.ts`),
+  dans la transaction de l'approbation (409 pour une décision humaine, qui n'est alors pas enregistrée) :
+  - `PKG_CLAIM_NOT_ALLOWED` : nom hors des motifs du dépôt ou de plus de 128 caractères parmi le nom du paquet,
+    ses `Obsoletes` (rpm en mode `resign`), ses `provides` versionnés sans étiquette et ses `replaces` (apk) ;
+  - `PKG_NOT_SIGNABLE` (rpm en mode `resign`) : en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
+    `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères.
+  Limite connue : l'absence de `PAYLOADDIGEST`, que le signataire refuse aussi, n'est pas encore vue ici.
 
 ### 2.3 ClamAV (`src/modules/scan/clamd.ts`)
 
@@ -230,9 +250,10 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #   protected-name   nom présent dans un index de distribution indexé       -> review (4 yeux)
   #   name-not-owned   nom hors repository.allowed_names                       -> block
   #   epoch-change     changement d'epoch par rapport à la version précédente  -> review
-  #   shadowing        Obsoletes/Replaces/Provides/Conflicts/Breaks/install_if visant un nom
-  #                    protégé ou appartenant à un autre dépôt                 -> review
-  #   essential        Essential: yes / Protected: yes                         -> review
+  #   shadowing        Obsoletes/Replaces/Provides/Conflicts/Breaks/Supplements/Enhances/
+  #                    install_if visant un nom protégé ou appartenant à un autre dépôt,
+  #                    ou installation automatique liée à une capacité         -> review
+  #   essential        Essential: yes / Protected: yes (deb seulement)         -> review
   #   sensitive-content setuid/setgid, périphérique, cron, apt.conf.d, sudoers.d,
   #                    ld.so.preload, règles udev, unités systemd, profile.d,
   #                    dossier partagé fermé à tous (/, /etc, /usr/bin... ;
@@ -271,6 +292,17 @@ ni une politique de dépôt, ni un document propre rattaché par `repository.pol
 écarter. La seule exception est `overrides.repos.<dépôt>.allow_maintainer_scripts: true`, accordée
 explicitement à un dépôt (la modification de politique qui la pose passe par les 4 yeux, SEC-18) ; elle
 n'existe pas au niveau global.
+
+Noms visés (`shadows`) selon le format :
+- rpm : `Provides`, `Conflicts`, `Obsoletes`, `Supplements` et `Enhances`, chaque nom d'une dépendance riche
+  compris (`(openssl >= 3 and (bash or zsh))`). `openssl(x86-64)` désigne le paquet openssl.
+- apk : `provides`, `replaces`, conflits (`!nom` dans `depend`) et chaque condition d'`install_if`, négations
+  comprises.
+- Les capacités que les outils de construction écrivent d'eux-mêmes ne sont pas des noms de paquets et ne sont pas
+  comparées : `libfoo.so()(64bit)`, `config(x)`, `perl(X)`, chemins (rpm) ; `so:`, `cmd:`, `pc:`, chemins (apk).
+- Exception : dans `Supplements` et `install_if`, une telle capacité est toujours signalée, telle quelle. Elle fait
+  installer le paquet sans qu'on le demande, et `so:libc.musl-x86_64.so.1` ou `/bin/sh` désigne toute la flotte.
+- Limite : un `Conflicts` rpm ou un conflit apk sur une capacité n'est pas signalé.
 
 Waivers et 4 yeux : un waiver créé par le compte qui a déposé le paquet évalué (fait `uploaded_by`) ne
 neutralise rien pour ce paquet, sinon un maintainer qui cumule `pkg:upload` et `waiver:manage` approuverait

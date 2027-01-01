@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import type { PasswordHash } from '#crypto/password.js';
 import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
+import { createLocalAccount } from '#db/repos/accounts.js';
 import { listJobs } from '#db/repos/jobs.js';
+import { findPackageById } from '#db/repos/packages.js';
 import type { RepositoryRecord } from '#db/repos/repositories.js';
+import { putSetting } from '#db/repos/settings.js';
 import { tx } from '#db/tx.js';
 import type { ParsedPackage } from '#domain/package.js';
 import { admitToEntryChannel } from '#pipeline/admission.js';
+import { decidePackage } from '#pipeline/review.js';
 import { addParsedPackage, apkPackage, insertFormatRepository, rpmPackage } from '#test/helpers/format-repository.js';
 
 // Dernier contrôle avant le canal : un paquet que le signataire refuserait n'y entre jamais, quelle que soit la
@@ -49,5 +55,27 @@ describe('entrée dans le canal', () => {
     expect(admit(apk, await apkPackage([['provides', 'acme-tools=1.0']]))).toBe('stable');
     expect(entries()).toHaveLength(2);
     expect(listJobs(db, 'publish')).toHaveLength(2);
+  });
+
+  it('une approbation humaine refusée laisse le paquet en revue, sans décision', async () => {
+    const repo = insertFormatRepository(db, 'rpm');
+    const now = Date.now();
+    const accountId = '01KDH0000000000000000000RV';
+    createLocalAccount(db, { id: accountId, username: 'revue', passwordHash: 'scrypt$x' as PasswordHash, now });
+    // Le paquet n'a pas de déposant connu : sans ce réglage, les 4 yeux refuseraient avant l'admission.
+    putSetting(db, { key: 'review.allow_self_approval', value: '1', actor: null, now });
+    const parsed = await rpmPackage({}, { obsoletes: ['openssh-server'] });
+    const packageId = addParsedPackage(db, repo, parsed, 'pending_review');
+    let counter = 0;
+    const deps = { db, recorder: new SqliteAuditLog(db), newId: () => `id-${counter++}` };
+    const author = { accountId, actor: accountId, ip: null };
+    const reason = 'remplacement voulu par une équipe qui ne possède pas ce nom';
+    // Décision postérieure à l'entrée en revue, comme l'exige la base.
+    const decidedAt = Date.now() + 1000;
+    const decide = () => decidePackage(deps, { packageId, verdict: 'allow', reason, author, now: decidedAt });
+    expect(decide).toThrow(expect.objectContaining({ code: 'PKG_CLAIM_NOT_ALLOWED' }));
+    expect(findPackageById(db, packageId)?.state).toBe('pending_review');
+    expect(db.prepare('SELECT id FROM decision').all()).toEqual([]);
+    expect(entries()).toEqual([]);
   });
 });
