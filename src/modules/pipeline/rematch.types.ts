@@ -3,7 +3,7 @@ import type { Db } from '#db/connection.js';
 import type { RematchPackageLabel } from '#db/repos/rematch.types.js';
 import type { Tx } from '#db/tx.js';
 import type { IdGenerator } from '#domain/id.js';
-import type { PolicyDocument, PolicyVerdict } from '#domain/policy.types.js';
+import type { PolicyDocument, PolicyVerdict, RematchAction } from '#domain/policy.types.js';
 import type { Clock } from '#domain/ports.js';
 import type { Logger } from '#log';
 import type { VulnScanner } from '#scan/types.js';
@@ -12,9 +12,6 @@ import type { DecisionInput } from './transition.types.js';
 
 // Types du re-matching quotidien (docs/04 §5). Le code est dans rematch.ts (job), rematch-package.ts (un
 // paquet), rematch-facts.ts (faits de la politique) et rematch-report.ts (lecture des aggravations).
-
-/** Conduite d'un dépôt quand le re-matching aggrave le verdict d'un paquet publié. */
-export type RematchAction = 'notify' | 'retire';
 
 /** Verdict aggravé qui motive un retrait. */
 export type EscalatedVerdict = Extract<PolicyVerdict, 'review' | 'block'>;

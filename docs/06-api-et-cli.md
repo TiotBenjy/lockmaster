@@ -55,6 +55,7 @@ Règles transverses (détail : `docs/02` §3.5) :
 | POST | `/policy/simulate` `{document}` -> impact sur le catalogue actuel | `policy:manage` |
 | GET | `/vulns?kev=&severity=` ; GET `/vulns/:id` (paquets affectés) | `repo:read` |
 | GET | `/rematch/escalations?repo=` (aggravations du re-matching dans le catalogue publié) | `repo:read` (liste) |
+| GET | `/rematch/failures?repo=` (paquets publiés que le re-matching ne réévalue plus) | `repo:read` (liste) |
 
 Revue et waivers (M4) :
 - `GET /review?repo=&sort=age|severity` -> `{items}` : paquets en revue des dépôts visibles, avec
@@ -65,9 +66,12 @@ Revue et waivers (M4) :
   `REVIEW_NOT_DECIDABLE`, 422 `REVIEW_REASON_REQUIRED` ou `WAIVER_INVALID` (waiver invalide ou joint à un
   verdict autre que `allow`). Un paquet inconnu donne 403, comme un dépôt hors portée.
 - `GET /rematch/escalations?repo=` -> `{items}` : paquets encore approuvés des dépôts lisibles (`repo:read`)
-  dont le verdict rendu par le re-matching est plus sévère que celui accepté à l'approbation (`docs/04` §5),
-  avec verdicts, règle, date et règles déclenchées. Lecture seule ; la permission sur un dépôt au moins suffit
-  à la route (`anyRepo`).
+  dont la dernière évaluation du re-matching compte des couples règle-vulnérabilité de niveau revue ou
+  blocage absents de l'évaluation acceptée à l'approbation (`docs/04` §5), avec verdict, date, couples non
+  acceptés et règles déclenchées. `GET /rematch/failures?repo=` -> `{items}` : paquets encore approuvés dont
+  la série d'échecs du re-matching est ouverte, avec le code et la date du premier échec. Lecture seule ; la
+  permission sur un dépôt au moins suffit aux deux routes (`anyRepo`), un dépôt demandé mais non lisible rend
+  une liste vide.
 - `POST /waivers` `{vulnId, packageName?, repo?, reason, expiresAt}` -> 201 ; portée lue dans le corps
   (`repo` absent : waiver global, rôle global). `GET /waivers` rend aussi les waivers expirés ou
   révoqués (`active`). `DELETE /waivers/:id` -> 204, 409 `WAIVER_ALREADY_REVOKED`.

@@ -46,6 +46,7 @@ import { FsBlobs } from '#storage/fs-blobs.js';
 import { createApiServices } from '../api-services.js';
 import { publishTargets, targetEndpoints } from '../targets.js';
 import { createJobLanes } from './serve-lanes.js';
+import { rematchRetirement } from './serve-rematch.js';
 import { createServeScanners } from './serve-scanners.js';
 import type { ServeServiceOptions, ServeServices } from './serve-services.types.js';
 
@@ -227,6 +228,7 @@ export function createServeServices(
     newId,
     logger,
     vulns: scanners.vulns,
+    retirement: rematchRetirement({ recorder, newId }),
     notifyJobs: () => jobs.notify(),
   });
   const { jobs, pipelineJobs, rematchJobs } = createJobLanes({

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import type { AuditRecorder } from '#audit/types.js';
+import { rematchRetirement } from '#cli/commands/serve-rematch.js';
 import type { PasswordHash } from '#crypto/password.js';
 import { createLocalAccount } from '#db/repos/accounts.js';
 import { findPackageById } from '#db/repos/packages.js';
@@ -10,6 +11,8 @@ import type { Tx } from '#db/tx.js';
 import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import { createIdGenerator } from '#domain/id.js';
+import { DEFAULT_POLICY } from '#domain/policy-default.js';
+import { JobRunner } from '#jobs/runner.js';
 import { ingestPackage } from '#pipeline/ingest.js';
 import { runRematch } from '#pipeline/rematch.js';
 import type {
@@ -24,6 +27,9 @@ import { listRematchEscalations, listRematchFailures } from '#pipeline/rematch-r
 import { decidePackage } from '#pipeline/review.js';
 import { runPipeline } from '#pipeline/run.js';
 import { transitionPackage } from '#pipeline/transition.js';
+import { PUBLISH_JOB_KIND, publishJobHandler } from '#publish/job.js';
+import { RETIRE_JOB_KIND, retireJobHandler } from '#publish/retire-job.js';
+import { MemoryTarget } from '#test/fakes/memory-target.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { FakeVulnScanner } from '#test/fakes/vuln-scanner.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
@@ -490,6 +496,65 @@ describe('option retire', () => {
 
     expect(await runRematch(rematchDeps())).toMatchObject({ checked: 0 });
     expect(findPackageById(fx.db, id)?.state).toBe('pending_review');
+  });
+
+  it('de bout en bout : on_rematch = retire, paquet en revue, absent de la génération suivante', async () => {
+    const policy = { ...DEFAULT_POLICY, overrides: { repos: { [fx.repoName]: { on_rematch: 'retire' } } } };
+    fx.db
+      .prepare("INSERT INTO policy (id, name, document, version, updated_at) VALUES ('p1', 'global', ?, 1, 0)")
+      .run(JSON.stringify(policy));
+    const target = new MemoryTarget('memoire');
+    const publishDeps = fx.deps([target]);
+    const ids = systemIds();
+    const handlers = {
+      [PUBLISH_JOB_KIND]: publishJobHandler(publishDeps, ids),
+      [RETIRE_JOB_KIND]: retireJobHandler(publishDeps, ids),
+    };
+    // Les jobs du re-matching sont datés de son horloge, en avance d'une heure par passage (rematchDeps).
+    const clock = { now: () => new Date(Date.now() + 24 * HOUR) };
+    const jobs = new JobRunner({ db: fx.db, clock, logger: testDeps().logger, handlers });
+    const id = await approvedByPolicy();
+    await jobs.drain();
+    const channel = fx.db
+      .prepare(
+        'SELECT c.name FROM channel c JOIN repository r ON r.id = c.repo_id WHERE r.name = ? AND c.promote_from IS NULL',
+      )
+      .pluck()
+      .get(fx.repoName) as string;
+    const index = async () => {
+      const bytes = await target.readPublic(`apt/${fx.repoName}/dists/${channel}/main/binary-amd64/Packages`);
+      return new TextDecoder().decode(bytes ?? new Uint8Array());
+    };
+    expect(await index()).toContain('Package: acme-app');
+
+    declareKevCve('acme-app');
+    const recorder = new SqliteAuditLog(fx.db);
+    const deps = rematchDeps({ recorder, retirement: rematchRetirement({ recorder, newId: ids }) });
+    expect(await runRematch(deps)).toMatchObject({ escalated: 1, retired: 1 });
+
+    expect(findPackageById(fx.db, id)?.state).toBe('pending_review');
+    const queued = fx.db
+      .prepare("SELECT kind FROM job WHERE state = 'queued' AND kind IN (?, ?) ORDER BY kind")
+      .pluck()
+      .all(PUBLISH_JOB_KIND, RETIRE_JOB_KIND);
+    expect(queued).toEqual([PUBLISH_JOB_KIND, RETIRE_JOB_KIND]);
+    expect(audits('pkg.retire')).toEqual([expect.objectContaining({ cause: 'cve', to: 'pending_review' })]);
+    await jobs.drain();
+    expect(await index()).not.toContain('acme-app');
+  });
+
+  it('une aggravation présumée (catalogue KEV périmé) est notifiée, jamais retirée', async () => {
+    const id = await approvedByPolicy();
+    declareKevCve('acme-app');
+    fx.db.prepare("UPDATE feed_state SET fetched_at = 0 WHERE name = 'kev'").run();
+    const retirer = new TransitionRetirer();
+    const deps = rematchDeps({ retirement: retirement(retirer) });
+
+    expect(await runRematch(deps)).toMatchObject({ escalated: 1, retired: 0 });
+
+    expect(retirer.requests).toEqual([]);
+    expect(findPackageById(fx.db, id)?.state).toBe('approved');
+    expect(deps.escalations).toEqual([expect.objectContaining({ action: 'notify', to: 'review' })]);
   });
 
   it('un retrait en échec n écrit rien et sera repris au passage suivant', async () => {

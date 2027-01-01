@@ -19,22 +19,17 @@ import type {
   PolicyDocument,
   PolicyEvaluation,
   PolicyVerdict,
+  RematchAction,
   RuleMatch,
   TriggeredRule,
 } from '#domain/policy.types.js';
-import { unacceptedRules } from '#domain/rematch.js';
+import { hasCertainMotive, unacceptedRules } from '#domain/rematch.js';
 import type { SbomPackage } from '#scan/sbom.types.js';
 import { decisionOf, findingRows } from './policy-decision.js';
 import { currentPolicy } from './policy-store.js';
 import { policySummary, reviewRules } from './policy-summary.js';
 import type { ReviewRule } from './policy-summary.types.js';
-import type {
-  EscalatedVerdict,
-  RematchAction,
-  RematchDeps,
-  RematchEscalation,
-  RematchPackageOutcome,
-} from './rematch.types.js';
+import type { EscalatedVerdict, RematchDeps, RematchEscalation, RematchPackageOutcome } from './rematch.types.js';
 import { rematchFacts } from './rematch-facts.js';
 import { grypeStep } from './scan-steps.js';
 import type { GrypeOutcome } from './scan-steps.types.js';
@@ -47,7 +42,8 @@ import type { DecisionInput } from './transition.types.js';
 // Aggravation : un couple règle-vulnérabilité de niveau revue ou blocage absent de l'évaluation acceptée à
 // l'approbation (unacceptedRules), même au verdict déjà accepté : un paquet approuvé en revue pour ses scripts
 // mainteneur est aggravé par une nouvelle CVE critique. Elle n'est notifiée qu'une fois, au passage où ce couple
-// apparaît (absent aussi de l'évaluation précédente) ; sous `retire`, le paquet est retiré.
+// apparaît (absent aussi de l'évaluation précédente) ; sous `retire`, le paquet est retiré si l'un de ces
+// couples est établi par un fait connu (hasCertainMotive), sinon l'aggravation présumée est notifiée.
 //
 // Dédoublonnage, pour qu'un passage sans changement n'écrive rien : une analyse `grype` (et ses constats)
 // n'est écrite que si les constats diffèrent des derniers enregistrés, un résumé `policy` que s'il diffère du
@@ -103,6 +99,8 @@ interface Evaluated {
   readonly evaluation: PolicyEvaluation;
   /** Couples de niveau revue ou blocage absents de l'évaluation acceptée à l'approbation. */
   readonly unaccepted: readonly RuleMatch[];
+  /** L'un d'eux est établi par un fait connu : condition d'un retrait automatique. */
+  readonly isCertain: boolean;
   readonly startedAt: number;
   readonly now: number;
 }
@@ -159,7 +157,7 @@ class PackageRematch {
     const next = evaluation.verdict;
     // Une règle non acceptée est de niveau revue ou blocage, et le verdict est celui de la plus sévère.
     const escalated = asEscalated(next);
-    if (escalated !== undefined && unaccepted.length > 0 && action === 'retire') {
+    if (escalated !== undefined && this.#input.isCertain && action === 'retire') {
       return this.#escalate(recorded.latestVerdict, escalated, 'retire', unaccepted);
     }
     const fresh = unacceptedRules(unaccepted, recorded.latestRules);
@@ -263,7 +261,9 @@ async function evaluateCandidate(
   const findings = grype.findings.map((finding) => finding.policy);
   const matches = evaluateRules(policy, findings, facts, listActiveWaivers(deps.db, now), now);
   const evaluation = evaluationOf(matches);
-  return { candidate, policy, grype, evaluation, unaccepted: unacceptedRules(matches, accepted), startedAt, now };
+  const unaccepted = unacceptedRules(matches, accepted);
+  const isCertain = hasCertainMotive(unaccepted, facts);
+  return { candidate, policy, grype, evaluation, unaccepted, isCertain, startedAt, now };
 }
 
 /**
