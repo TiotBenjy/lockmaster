@@ -15,6 +15,7 @@ import {
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import { generationPaths } from './build.js';
+import { assertGenerationNotPurged } from './retire-guards.js';
 import type { PublishTarget } from './targets/types.js';
 import type { BuiltGeneration, PublishDeps, RepositoryKeys } from './types.js';
 
@@ -158,6 +159,7 @@ export async function pushUntilSwitch(
   built: BuiltGeneration,
   keys: RepositoryKeys,
 ): Promise<void> {
+  assertGenerationNotPurged(deps.db, built.channelId, built.number);
   await target.prepare();
   const startedAt = deps.clock.now().getTime();
   deps.transaction((t) => markTargetPushing(t, target.name, built.channelId, built.number, startedAt));
@@ -166,6 +168,7 @@ export async function pushUntilSwitch(
   await sendGeneration(target, built);
   await sendKeys(target, keys);
   await target.writePrivate(privateFiles(deps));
+  assertGenerationNotPurged(deps.db, built.channelId, built.number);
   await target.switchLink(built.link, built.linkTarget);
   // Limite connue : si cette transaction locale échouait après la bascule, la génération servie serait
   // notée `failed`. Sans danger : elle reste référencée, puis est ramassée à la bascule suivante.

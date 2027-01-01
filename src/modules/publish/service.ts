@@ -12,6 +12,7 @@ import { parseRelease } from '#formats/deb/release.js';
 import { buildGeneration, generationPaths, verifySignatures } from './build.js';
 import { channelLockKey, targetLockKey } from './locks.js';
 import { errorCode, errorKind, finishOnTarget, pushUntilSwitch } from './push.js';
+import { assertLatestGeneration } from './retire-guards.js';
 import { readStaged, removeStaged, stagedDirectory } from './staging.js';
 import type { BuiltGeneration, PublishDeps, PublishResult, TargetOutcome } from './types.js';
 
@@ -180,6 +181,7 @@ export async function resyncTarget(
     const { repo, channel } = findChannel(deps, repoName, channelName);
     const latest = keptGenerations(deps.db, channel.id)[0];
     if (latest === undefined) return null;
+    assertLatestGeneration(deps.db, channel.id, latest.number);
     // Une génération signée par une clé retirée ou remplacée depuis n'est jamais renvoyée : elle est
     // reconstruite (et la publication échoue tant que le dépôt n'a pas de clé active).
     const key = repo.signingKey;

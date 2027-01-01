@@ -1,32 +1,35 @@
 import { z } from 'zod';
 import { enqueueJob } from '#db/repos/jobs.js';
 import { findPackageById } from '#db/repos/packages.js';
-import { deleteTargetFile } from '#db/repos/publication.js';
+import { deleteTargetFile, setGenerationState } from '#db/repos/publication.js';
+import { listChannels } from '#db/repos/repositories.js';
 import { artifactPublications } from '#db/repos/retirement.js';
+import type { ArtifactPublication } from '#db/repos/retirement.types.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { JobHandler } from '#jobs/types.js';
-import { assertPublishedPath } from '#storage/paths.js';
+import { assertPoolPackagePath } from '#storage/paths.js';
+import { generationPaths } from './build.js';
+import { enqueuePublish } from './job.js';
 import { channelLockKey, targetLockKey } from './locks.js';
 import { errorCode, errorKind } from './push.js';
 import type { RetireCleanupResult } from './retire.types.js';
+import { removeStaged, stagedDirectory } from './staging.js';
 import type { PublishTarget } from './targets/types.js';
 import type { PublishDeps } from './types.js';
 
 // Suppression immédiate du fichier d'un paquet retiré sur toutes les cibles (docs/04 §5, ADR-0003), par le
-// job persistant `publish.retire` : idempotent (un chemin absent est ignoré), rejoué par la file tant
-// qu'une cible échoue. L'état du paquet a déjà changé dans la transaction du retrait : aucune génération
-// nouvelle ne le contient plus. Avant de supprimer, le job attend la fin de toute publication en cours de
-// chaque canal concerné (verrou du canal, ADR-0003) : une génération construite avant le retrait ne peut
-// plus renvoyer le fichier après sa suppression. Puis, cible par cible sous son verrou, suppression et
-// oubli du fichier (`target_file`) avec audit. Un échec est audité, journalisé et fait échouer le job.
+// job persistant `publish.retire` : idempotent (un chemin absent est ignoré), rejoué sans limite par la file
+// tant qu'une cible échoue (chaque échec est audité et journalisé). L'état du paquet a déjà changé dans la
+// transaction du retrait. Le job attend d'abord la fin de toute publication en cours des canaux du dépôt
+// (verrou de canal) ; il relit alors les générations qui publient le contenu, purge (avec audit) celles
+// qu'une publication en vol aurait enregistrées, supprime leur staging, puis, cible par cible sous son
+// verrou, supprime les fichiers et les oublie (`target_file`). Seuls sont supprimés des chemins que
+// `generation_entry` associe au contenu dans les canaux du dépôt du paquet, revalidés par paths.ts.
 
 export const RETIRE_JOB_KIND = 'publish.retire';
 
 const retirePayload = z.strictObject({ package: z.string().min(1).max(64) });
-
-/** Un fichier de paquet publié, jamais un dossier : `remove` d'une cible supprime récursivement. */
-const PACKAGE_FILE = /\.(deb|rpm|apk)$/;
 
 /** Met en file la suppression des fichiers d'un paquet retiré ; une seule attend à la fois par paquet. */
 export function enqueueRetireCleanup(t: Tx, request: { id: string; packageId: string; now: number }): boolean {
@@ -40,16 +43,66 @@ export function enqueueRetireCleanup(t: Tx, request: { id: string; packageId: st
   });
 }
 
-/** Chemins publiés du contenu du paquet, revalidés (invariant 4) avant toute suppression. */
-function retiredPaths(publications: readonly { path: string }[]): string[] {
-  const paths = [...new Set(publications.map((publication) => publication.path))].sort();
-  for (const path of paths) {
-    assertPublishedPath(path);
-    if (!PACKAGE_FILE.test(path)) {
-      throw new LockmasterError('RETIRE_PATH_REFUSED', 'chemin enregistré qui n est pas un fichier de paquet');
-    }
+/**
+ * Chemins publiés du contenu (un même contenu peut en avoir plusieurs), revalidés avant toute suppression
+ * (invariant 4) : fichier de paquet du pool de son dépôt, jamais un dossier (`remove` est récursif).
+ */
+function retiredPaths(publications: readonly Pick<ArtifactPublication, 'repoName' | 'path'>[]): string[] {
+  const paths = new Set<string>();
+  for (const publication of publications) paths.add(assertPoolPackagePath(publication.repoName, publication.path));
+  return [...paths].sort();
+}
+
+/** Barrière : toute publication en cours d'un canal du dépôt se termine avant la suite. */
+async function waitForChannelWriters(deps: PublishDeps, repoId: string): Promise<void> {
+  for (const channel of listChannels(deps.db, repoId)) {
+    await deps.locks.run(channelLockKey(channel.id), async () => undefined);
   }
-  return paths;
+}
+
+/**
+ * Purge, avec audit, les générations non purgées qui publient encore le contenu : une publication en vol
+ * pendant le retrait a pu en enregistrer une. Leur canal est republié.
+ */
+function purgeLateGenerations(
+  deps: PublishDeps,
+  newId: () => string,
+  packageId: string,
+  publications: readonly ArtifactPublication[],
+): void {
+  const late = new Map<string, ArtifactPublication>();
+  for (const publication of publications) {
+    if (publication.generationState === 'purged') continue;
+    late.set(`${publication.channelId}:${publication.number}`, publication);
+  }
+  if (late.size === 0) return;
+  const at = deps.clock.now().getTime();
+  deps.transaction((t) => {
+    const republished = new Set<string>();
+    for (const generation of late.values()) {
+      setGenerationState(t, generation.channelId, generation.number, 'purged');
+      deps.recorder.record(t, {
+        at,
+        actor: deps.actor,
+        ip: null,
+        action: 'publish.generation.purge',
+        target: `${generation.repoName}/${generation.channelName}`,
+        details: { number: generation.number, package: packageId, reason: 'retire' },
+      });
+      if (republished.has(generation.channelId)) continue;
+      republished.add(generation.channelId);
+      const request = { id: newId(), repo: generation.repoName, channel: generation.channelName, now: at };
+      enqueuePublish(t, { ...request, createdBy: null });
+    }
+  });
+}
+
+/** Le staging d'une génération purgée ne sert plus : jamais renvoyée ni réactivée. */
+async function removePurgedStaging(deps: PublishDeps, publications: readonly ArtifactPublication[]): Promise<void> {
+  for (const publication of publications) {
+    const { directory } = generationPaths(publication.repoName, publication.channelName, publication.number);
+    await removeStaged(stagedDirectory(deps.stagingDir, directory));
+  }
 }
 
 function recordRemoval(deps: PublishDeps, target: PublishTarget, packageId: string, paths: readonly string[]): void {
@@ -98,18 +151,21 @@ function isPublishableAgain(deps: PublishDeps, packageId: string): boolean {
  * Supprime de chaque cible les fichiers publiés d'un paquet retiré. Rend les chemins et les cibles traités ;
  * lève RETIRE_TARGET_FAILED si une cible a échoué (les autres sont traitées quand même).
  */
-export async function removeRetiredFiles(deps: PublishDeps, packageId: string): Promise<RetireCleanupResult> {
+export async function removeRetiredFiles(
+  deps: PublishDeps,
+  newId: () => string,
+  packageId: string,
+): Promise<RetireCleanupResult> {
   const record = findPackageById(deps.db, packageId);
   if (record === undefined) throw new LockmasterError('PKG_NOT_FOUND', 'paquet inconnu');
-  if (record.state === 'approved') return { paths: [], targets: [] };
+  await waitForChannelWriters(deps, record.repoId);
+  if (isPublishableAgain(deps, packageId)) return { paths: [], targets: [] };
+  // Relu après la barrière : une génération enregistrée pendant l'attente est comprise.
   const publications = artifactPublications(deps.db, record.repoId, record.artifact);
   const paths = retiredPaths(publications);
   if (paths.length === 0) return { paths, targets: [] };
-
-  // Barrière : toute publication en cours de ces canaux se termine avant la suppression.
-  for (const channelId of new Set(publications.map((publication) => publication.channelId))) {
-    await deps.locks.run(channelLockKey(channelId), async () => undefined);
-  }
+  purgeLateGenerations(deps, newId, packageId, publications);
+  await removePurgedStaging(deps, publications);
 
   const done: string[] = [];
   const failed: string[] = [];
@@ -136,9 +192,9 @@ export async function removeRetiredFiles(deps: PublishDeps, packageId: string): 
 }
 
 /** Job `publish.retire` : rejoué par la file (délai croissant) tant qu'une cible échoue. */
-export function retireJobHandler(deps: PublishDeps): JobHandler {
+export function retireJobHandler(deps: PublishDeps, newId: () => string): JobHandler {
   return async (job) => {
     const payload = retirePayload.parse(job.payload);
-    await removeRetiredFiles(deps, payload.package);
+    await removeRetiredFiles(deps, newId, payload.package);
   };
 }

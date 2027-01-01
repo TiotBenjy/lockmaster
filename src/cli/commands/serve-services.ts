@@ -179,9 +179,9 @@ export function createServeServices(
     [PUBLISH_JOB_KIND]: publishJobHandler(publishDeps, newId),
     [RESYNC_JOB_KIND]: resyncJobHandler(publishDeps, newId),
     [VERIFY_JOB_KIND]: verifyJobHandler({ publish: publishDeps, verify: verifyDeps, endpoints, newId }),
-    [RETIRE_JOB_KIND]: retireJobHandler(publishDeps),
+    [RETIRE_JOB_KIND]: retireJobHandler(publishDeps, newId),
   };
-  const jobs = new JobRunner({ db, clock, logger, handlers });
+  const jobs = new JobRunner({ db, clock, logger, handlers, unlimitedRetryKinds: [RETIRE_JOB_KIND] });
 
   const analyzer = new WorkerPool({
     size: config.limits.analysis_workers,

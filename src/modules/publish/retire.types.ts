@@ -51,6 +51,12 @@ export interface RetireOutcome {
   purged: number;
 }
 
+/** Génération marquée `purged` par un retrait : canal (nom) et numéro, repris dans l'audit. */
+export interface PurgedGeneration {
+  channel: string;
+  number: number;
+}
+
 /** Bilan de la suppression des fichiers d'un paquet retiré. */
 export interface RetireCleanupResult {
   /** Chemins supprimés (relatifs à public/). */

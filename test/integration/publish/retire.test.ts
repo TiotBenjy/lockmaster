@@ -107,7 +107,7 @@ function channelEntries(packageId: string): number {
 function runner(deps: PublishDeps): JobRunner {
   const handlers = {
     [PUBLISH_JOB_KIND]: publishJobHandler(deps, newId),
-    [RETIRE_JOB_KIND]: retireJobHandler(deps),
+    [RETIRE_JOB_KIND]: retireJobHandler(deps, newId),
   };
   return new JobRunner({ db: fx.db, clock: { now: () => new Date() }, logger: deps.logger, handlers });
 }
@@ -290,7 +290,7 @@ describe('retrait : publication et cibles', () => {
     const path = POOL(fx.repoName, 'acme-outil');
     retire(cve(id));
 
-    const result = await removeRetiredFiles(fx.deps([first, second]), id);
+    const result = await removeRetiredFiles(fx.deps([first, second]), newId, id);
 
     expect(result).toEqual({ paths: [path], targets: ['une', 'deux'] });
     expect(first.public.has(path)).toBe(false);
@@ -309,7 +309,7 @@ describe('retrait : publication et cibles', () => {
     const deps = fx.deps([broken, healthy], { logger });
     broken.failNext = 'remove';
 
-    const error = await removeRetiredFiles(deps, id).catch((caught: unknown) => caught);
+    const error = await removeRetiredFiles(deps, newId, id).catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(LockmasterError);
     expect((error as LockmasterError).code).toBe('RETIRE_TARGET_FAILED');
@@ -339,7 +339,7 @@ describe('retrait : publication et cibles', () => {
     retire(cve(id));
     broken.failNext = 'remove';
     const deps = fx.deps([broken]);
-    const handlers = { [RETIRE_JOB_KIND]: retireJobHandler(deps) };
+    const handlers = { [RETIRE_JOB_KIND]: retireJobHandler(deps, newId) };
     const jobs = new JobRunner({ db: fx.db, clock: { now: () => new Date() }, logger: deps.logger, handlers });
 
     await jobs.drain();
@@ -369,7 +369,7 @@ describe('retrait : publication et cibles', () => {
       ),
     );
 
-    const result = await removeRetiredFiles(fx.deps([target]), id);
+    const result = await removeRetiredFiles(fx.deps([target]), newId, id);
 
     expect(result).toEqual({ paths: [], targets: [] });
     expect(target.public.has(path)).toBe(true);
@@ -381,9 +381,9 @@ describe('retrait : publication et cibles', () => {
     retire(cve(id));
     tx(fx.db, (t) => t.prepare('UPDATE generation_entry SET path = ? WHERE number = 1').run(`apt/${fx.repoName}`));
 
-    const error = await removeRetiredFiles(fx.deps([target]), id).catch((caught: unknown) => caught);
+    const error = await removeRetiredFiles(fx.deps([target]), newId, id).catch((caught: unknown) => caught);
 
-    expect((error as LockmasterError).code).toBe('RETIRE_PATH_REFUSED');
+    expect((error as LockmasterError).code).toBe('PUBLISHED_PATH_INVALID');
     expect(target.public.has(`apt/${fx.repoName}/pool/main/a/acme-outil/acme-outil_1.0-1_amd64.deb`)).toBe(true);
   });
 });

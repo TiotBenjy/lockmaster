@@ -11,6 +11,7 @@ import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js';
 import { LockmasterError } from '#domain/errors.js';
 import { buildAptGeneration } from './apt/generation.js';
+import { assertEntriesStillPublishable } from './retire-guards.js';
 import { removeStaged, stagedDirectory, writeStaged } from './staging.js';
 import type { BuiltGeneration, PublishDeps } from './types.js';
 
@@ -164,6 +165,7 @@ function recordBuild(deps: PublishDeps, build: BuildRecord): void {
   // Paquets réellement publiés (après le filtre d'architecture de la génération).
   const packageCount = content.entries.length;
   deps.transaction((t) => {
+    assertEntriesStillPublishable(t, channel.id, content.entries);
     insertGeneration(t, {
       channelId: channel.id,
       number,

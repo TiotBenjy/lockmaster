@@ -8,7 +8,7 @@ import { LockmasterError } from '#domain/errors.js';
 import { transitionPackage } from '#pipeline/transition.js';
 import type { TransitionInput } from '#pipeline/transition.types.js';
 import { enqueuePublish } from './job.js';
-import type { RetireCause, RetireDeps, RetireOutcome, RetireRequest } from './retire.types.js';
+import type { PurgedGeneration, RetireCause, RetireDeps, RetireOutcome, RetireRequest } from './retire.types.js';
 import { enqueueRetireCleanup } from './retire-job.js';
 
 // Retrait d'un paquet publié (docs/04 §5, S11, ADR-0003), dans la transaction de l'appelant. L'état change
@@ -43,8 +43,8 @@ function transitionOf(request: RetireRequest): TransitionInput {
 }
 
 /** Marque `purged` les générations non purgées qui publient le contenu ; rend celles qui l'ont été. */
-function purgeGenerations(t: Tx, publications: readonly ArtifactPublication[]) {
-  const purged: { channel: string; number: number }[] = [];
+function purgeGenerations(t: Tx, publications: readonly ArtifactPublication[]): PurgedGeneration[] {
+  const purged: PurgedGeneration[] = [];
   const seen = new Set<string>();
   for (const publication of publications) {
     const key = `${publication.channelId}:${publication.number}`;
@@ -96,7 +96,9 @@ export function retirePackage(t: Tx, deps: RetireDeps, request: RetireRequest): 
     const publish = { id: deps.newId(), repo: channel.repoName, channel: channel.channelName, now: request.now };
     enqueuePublish(t, { ...publish, createdBy: null });
   }
-  if (publications.length > 0) enqueueRetireCleanup(t, cleanup);
+  // Sans condition : une génération en cours de construction peut encore contenir le paquet (le job la
+  // purge après avoir attendu les écrivains des canaux) ; le job est idempotent.
+  enqueueRetireCleanup(t, cleanup);
 
   const channelNames = republished.map((channel) => channel.channelName);
   deps.recorder.record(t, {
