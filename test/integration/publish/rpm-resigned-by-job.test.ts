@@ -2,7 +2,15 @@ import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { insertPackage } from '#db/repos/packages.js';
-import { publishablePackages, referencedPackagePaths } from '#db/repos/publication.js';
+import {
+  insertGeneration,
+  markTargetActive,
+  markTargetPushing,
+  publishablePackages,
+  referencedPackagePaths,
+  setGenerationState,
+} from '#db/repos/publication.js';
+import { listChannels } from '#db/repos/repositories.js';
 import { requestResignature } from '#db/repos/resignature.js';
 import { artifactFamily } from '#db/repos/retirement.js';
 import { tx } from '#db/tx.js';
@@ -25,6 +33,7 @@ import { InProcessAnalyzer } from '#test/fakes/package-analyzer.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { buildRpm } from '#test/fixtures/builders/rpm.js';
 import { testDeps } from '#test/helpers/deps.js';
+import { insertFormatRepository } from '#test/helpers/format-repository.js';
 import { advancePackage } from '#test/helpers/publish.js';
 import { createRpmPublishFixture, type RpmPublishFixture, rpmGenerators } from '#test/helpers/publish-rpm.js';
 import { OBSOLETES_TAGS } from '#test/helpers/resign.js';
@@ -207,5 +216,43 @@ describe('base altérée', () => {
     const blobs = { ...fx.base.blobs, source: () => new BufferSource(createHash('sha256').digest()) };
     const sources = rpmPublisherSources({ db: fx.base.db, blobs: Object.assign(Object.create(fx.base.blobs), blobs) });
     expect(await sources.resignedHeader(PACKAGE_ID)).toBeUndefined();
+  });
+});
+
+describe('deux dépôts dans la même base', () => {
+  it('refuse un paquet enregistré comme signé par la clé de l autre dépôt', async () => {
+    const { db } = fx.base;
+    const otherKey = insertFormatRepository(db, 'rpm').signingKey?.fingerprint;
+    expect(otherKey).toBeDefined();
+    await approve();
+    await runResignJob();
+    db.exec('DROP TRIGGER package_resignature_result_u');
+    db.prepare('UPDATE package_resignature SET key_fingerprint = ?').run(otherKey);
+    expect(await rpmPublisherSources(fx.base).resignedHeader(PACKAGE_ID)).toBeUndefined();
+  });
+
+  it('un paquet sain ne retient pas le même fichier, retiré de l autre dépôt', async () => {
+    const { db } = fx.base;
+    await approve();
+    await runResignJob();
+    const channelId = listChannels(db, insertFormatRepository(db, 'rpm').id)[0]?.id ?? '';
+    const path = 'rpm/autre/stable/x86_64/Packages/acme-outil.rpm';
+    tx(db, (t) => {
+      insertGeneration(t, {
+        channelId,
+        number: 1,
+        createdAt: 1,
+        keyFingerprint: 'a'.repeat(40),
+        packageCount: 1,
+        manifestSha256: 'b'.repeat(64),
+        filesSha256: 'c'.repeat(64),
+        entries: [{ path, artifact: current() }],
+      });
+      markTargetPushing(t, 'local', channelId, 1, 1);
+      markTargetActive(t, 'local', channelId, 1, 1);
+    });
+    expect(referencedPackagePaths(db, 'local').has(path)).toBe(true);
+    tx(db, (t) => setGenerationState(t, channelId, 1, 'purged'));
+    expect(referencedPackagePaths(db, 'local').has(path)).toBe(false);
   });
 });
