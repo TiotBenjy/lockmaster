@@ -1,207 +1,52 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import type { AuditRecorder } from '#audit/types.js';
 import { rematchRetirement } from '#cli/commands/serve-rematch.js';
-import type { PasswordHash } from '#crypto/password.js';
-import { createLocalAccount } from '#db/repos/accounts.js';
 import { findPackageById } from '#db/repos/packages.js';
 import { latestFindings } from '#db/repos/review.js';
 import { insertWaiver } from '#db/repos/waivers.js';
-import type { Tx } from '#db/tx.js';
 import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
-import { createIdGenerator } from '#domain/id.js';
 import { DEFAULT_POLICY } from '#domain/policy-default.js';
 import { JobRunner } from '#jobs/runner.js';
-import { ingestPackage } from '#pipeline/ingest.js';
 import { runRematch } from '#pipeline/rematch.js';
-import type {
-  RematchDeps,
-  RematchEscalation,
-  RematchFailure,
-  RematchRetirement,
-  RematchRetireRequest,
-  RematchRetirer,
-} from '#pipeline/rematch.types.js';
+import type { RematchRetirement, RematchRetirer } from '#pipeline/rematch.types.js';
 import { listRematchEscalations, listRematchFailures } from '#pipeline/rematch-report.js';
 import { decidePackage } from '#pipeline/review.js';
-import { runPipeline } from '#pipeline/run.js';
 import { transitionPackage } from '#pipeline/transition.js';
 import { PUBLISH_JOB_KIND, publishJobHandler } from '#publish/job.js';
 import { RETIRE_JOB_KIND, retireJobHandler } from '#publish/retire-job.js';
 import { MemoryTarget } from '#test/fakes/memory-target.js';
-import { FakeRandom } from '#test/fakes/random.js';
-import { FakeVulnScanner } from '#test/fakes/vuln-scanner.js';
-import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
+import type { FakeVulnScanner } from '#test/fakes/vuln-scanner.js';
 import { testDeps } from '#test/helpers/deps.js';
-import { ingestDeps, uploader } from '#test/helpers/ingest.js';
-import { pipelineDeps } from '#test/helpers/pipeline.js';
-import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
-import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
+import {
+  approvedAfterReview,
+  approvedByPolicy,
+  audits,
+  decisions,
+  declareCritical,
+  declareKevCve,
+  fx,
+  HOUR,
+  KEV_CVE,
+  REASON,
+  REVIEWER,
+  rematchDeps,
+  SECURITY,
+  systemIds,
+  TransitionRetirer,
+  UPLOADER,
+  useRematchFixture,
+  verdicts,
+  vulns,
+  written,
+} from '#test/helpers/rematch.js';
 
 // Re-matching quotidien (docs/04 §5) : paquets approuvés par le vrai pipeline, réanalysés par le faux Grype
 // avec une base qui change. Aggravation notifiée (paquet toujours publié) ou retrait, décision et audit dans
 // la transaction, idempotence, waivers, échec d'analyse signalé sans changement d'état.
 
-const HOUR = 3600 * 1000;
-const CI_TOKEN_ID = '01KDH0000000000000000000T1';
-const UPLOADER = uploader('01KDH0000000000000000000DP', `token:${CI_TOKEN_ID}`);
-const REVIEWER = '01KDH0000000000000000000RV';
-const SECURITY = '01KDH0000000000000000000SC';
-const KEV_CVE = 'CVE-2027-0001';
-const REASON = 'risque accepté après lecture du correctif amont';
-
-let signer: TestSigner;
-let fx: PublishFixture;
-let vulns: FakeVulnScanner;
-/** Décalage de l'horloge du re-matching : chaque passage a lieu après l'admission et après le précédent. */
-let offset = 0;
-
-beforeAll(async () => {
-  signer = await startTestSigner({ now: () => new Date() });
-});
-afterAll(() => signer.stop());
-beforeEach(async () => {
-  fx = await createPublishFixture(signer);
-  vulns = new FakeVulnScanner();
-  offset = 0;
-  for (const [id, username] of [
-    [UPLOADER.userId, 'ci'],
-    [REVIEWER, 'revue'],
-    [SECURITY, 'secu'],
-  ] as const) {
-    createLocalAccount(fx.db, { id, username, passwordHash: 'scrypt$x' as PasswordHash, now: 0 });
-  }
-  // Catalogue KEV chargé : la règle `kev` (block) rend un verdict certain.
-  fx.db.prepare("INSERT INTO feed_state (name, version, fetched_at) VALUES ('kev', '1', ?)").run(Date.now());
-  fx.db.prepare('INSERT INTO kev (cve_id) VALUES (?)').run(KEV_CVE);
-});
-afterEach(() => fx.close());
-
-function control(name: string): Record<string, string> {
-  const { Provides: _p, Conflicts: _c, Breaks: _b, Replaces: _r, ...rest } = DEFAULT_CONTROL;
-  return { ...rest, Package: name, Source: name, Version: '1.0' };
-}
-
-async function receive(name: string): Promise<string> {
-  const bytes = buildDeb({ control: control(name) });
-  async function* body(): AsyncIterable<Uint8Array> {
-    yield bytes;
-  }
-  const result = await ingestPackage(ingestDeps(fx), { repoName: fx.repoName, body: body(), uploader: UPLOADER });
-  return result.packageId;
-}
-
-const systemIds = () => createIdGenerator({ now: () => new Date() }, new FakeRandom('rematch-test'));
-
-/** Supprime un paquet auxiliaire : seul le paquet étudié reste approuvé. */
-function deletePackage(id: string): void {
-  tx(fx.db, (t) =>
-    transitionPackage(
-      t,
-      { recorder: new SqliteAuditLog(fx.db), newId: systemIds() },
-      { packageId: id, event: 'delete', actor: 'system', now: Date.now() },
-    ),
-  );
-}
-
-/** Paquet approuvé par la politique (`allow`) : nom déjà connu, aucune CVE à l'admission. */
-async function approvedByPolicy(name = 'acme-app'): Promise<string> {
-  const helper = await fx.addPackage(name, '0.9');
-  const id = await receive(name);
-  expect(await runPipeline(pipelineDeps(fx, { vulns }), id)).toMatchObject({ status: 'approved' });
-  deletePackage(helper);
-  return id;
-}
-
-/** Paquet approuvé par un humain après une revue (`new-name`). */
-async function approvedAfterReview(name = 'acme-new'): Promise<string> {
-  const id = await receive(name);
-  expect(await runPipeline(pipelineDeps(fx, { vulns }), id)).toEqual({ status: 'pending_review' });
-  const author = { accountId: REVIEWER, actor: REVIEWER, ip: null };
-  const deps = { db: fx.db, recorder: new SqliteAuditLog(fx.db), newId: systemIds() };
-  decidePackage(deps, { packageId: id, verdict: 'allow', reason: REASON, author, now: Date.now() });
-  return id;
-}
-
-function declareKevCve(name: string): void {
-  vulns.declare({ name, version: '1.0' }, [
-    { vulnId: KEV_CVE, severity: 'low', cvss: 3.1, fixState: 'not-fixed', fixVersions: [] },
-  ]);
-}
-
-function declareCritical(name: string): void {
-  vulns.declare({ name, version: '1.0' }, [
-    { vulnId: 'CVE-2027-0002', severity: 'critical', cvss: 9.8, fixState: 'not-fixed', fixVersions: [] },
-  ]);
-}
-
-interface TestRematch extends RematchDeps {
-  readonly escalations: RematchEscalation[];
-  readonly failures: RematchFailure[];
-  readonly logs: ReturnType<typeof testDeps>['logs'];
-}
-
-function rematchDeps(patch: Partial<RematchDeps> = {}): TestRematch {
-  offset += HOUR;
-  const clock = { now: () => new Date(Date.now() + offset) };
-  const escalations: RematchEscalation[] = [];
-  const failures: RematchFailure[] = [];
-  const { logger, logs } = testDeps();
-  return {
-    db: fx.db,
-    recorder: new SqliteAuditLog(fx.db),
-    clock,
-    newId: createIdGenerator(clock, new FakeRandom('rematch')),
-    logger,
-    vulns,
-    observer: {
-      escalated: (escalation) => escalations.push(escalation),
-      failed: (failure) => failures.push(failure),
-    },
-    notifyJobs: () => undefined,
-    escalations,
-    failures,
-    logs,
-    ...patch,
-  };
-}
-
-/** Retrait par la seule transition `rematch_retire` (la purge des cibles relève de publish/). */
-class TransitionRetirer implements RematchRetirer {
-  readonly requests: RematchRetireRequest[] = [];
-  failure: Error | undefined;
-
-  retire(t: Tx, request: RematchRetireRequest): void {
-    this.requests.push(request);
-    if (this.failure !== undefined) throw this.failure;
-    const deps = { recorder: new SqliteAuditLog(fx.db), newId: systemIds() };
-    const input = { packageId: request.packageId, now: request.now, decision: request.decision };
-    transitionPackage(t, deps, { ...input, event: 'rematch_retire', actor: 'system' });
-  }
-}
-
-function decisions(id: string): { verdict: string; source: string; rule_id: string | null }[] {
-  const query = 'SELECT verdict, source, rule_id FROM decision WHERE package_id = ? ORDER BY created_at, id';
-  return fx.db.prepare(query).all(id) as { verdict: string; source: string; rule_id: string | null }[];
-}
-
-function verdicts(id: string): string[] {
-  return decisions(id).map((decision) => decision.verdict);
-}
-
-function audits(action: string): Record<string, unknown>[] {
-  const rows = fx.db.prepare('SELECT details FROM audit_event WHERE action = ? ORDER BY seq').all(action) as {
-    details: string;
-  }[];
-  return rows.map((row) => JSON.parse(row.details) as Record<string, unknown>);
-}
-
-/** Lignes écrites par une analyse et une décision : ce qu'un passage sans changement ne doit pas toucher. */
-function written(): { scans: number; findings: number; decisions: number } {
-  const countOf = (table: string) => (fx.db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
-  return { scans: countOf('scan_run'), findings: countOf('finding'), decisions: countOf('decision') };
-}
+useRematchFixture();
 
 describe('aggravation notifiée (option notify, défaut)', () => {
   it('nouvelle CVE bloquante : décision, audit et notification, paquet toujours publié', async () => {
@@ -234,7 +79,7 @@ describe('aggravation notifiée (option notify, défaut)', () => {
     declareKevCve('acme-app');
     await runRematch(rematchDeps());
 
-    expect(listRematchEscalations(fx.db, () => true)).toEqual([
+    expect(listRematchEscalations(fx.db, { canSee: () => true, limit: 100 }).items).toEqual([
       expect.objectContaining({
         packageId: id,
         repo: fx.repoName,
@@ -242,10 +87,9 @@ describe('aggravation notifiée (option notify, défaut)', () => {
         version: '1.0',
         verdict: 'block',
         unaccepted: [{ ruleId: 'kev', vulnIds: [KEV_CVE], vulnCount: 1 }],
-        rules: [{ ruleId: 'kev', vulnIds: [KEV_CVE], vulnCount: 1 }],
       }),
     ]);
-    expect(listRematchEscalations(fx.db, () => false)).toEqual([]);
+    expect(listRematchEscalations(fx.db, { canSee: () => false, limit: 100 }).items).toEqual([]);
   });
 
   it('idempotent : un second passage sans changement n écrit ni décision, ni analyse, ni notification', async () => {
@@ -289,7 +133,7 @@ describe('aggravation notifiée (option notify, défaut)', () => {
     expect(audits('pkg.rematch_verdict')).toEqual([expect.objectContaining({ from: 'block', to: 'allow' })]);
     expect(deps.escalations).toEqual([]);
     expect(latestFindings(fx.db, id)).toEqual([]);
-    expect(listRematchEscalations(fx.db, () => true)).toEqual([]);
+    expect(listRematchEscalations(fx.db, { canSee: () => true, limit: 100 }).items).toEqual([]);
   });
 
   it('un waiver créé par le déposant ne neutralise rien (4 yeux)', async () => {
@@ -355,7 +199,7 @@ describe('paquet approuvé par un humain après une revue', () => {
     expect(await runRematch(deps)).toMatchObject({ escalated: 0, changed: 0 });
     expect(deps.escalations).toEqual([]);
     expect(verdicts(id)).toEqual(['review', 'allow']);
-    expect(listRematchEscalations(fx.db, () => true)).toEqual([]);
+    expect(listRematchEscalations(fx.db, { canSee: () => true, limit: 100 }).items).toEqual([]);
     expect(written().decisions).toBe(before.decisions);
   });
 
@@ -372,7 +216,7 @@ describe('paquet approuvé par un humain après une revue', () => {
       }),
     ]);
     expect(findPackageById(fx.db, id)?.state).toBe('approved');
-    expect(listRematchEscalations(fx.db, () => true)).toEqual([
+    expect(listRematchEscalations(fx.db, { canSee: () => true, limit: 100 }).items).toEqual([
       expect.objectContaining({
         packageId: id,
         verdict: 'review',
@@ -429,15 +273,15 @@ describe('échec de l analyse', () => {
     expect(first.failures).toEqual([expect.objectContaining({ packageId: id, code: 'GRYPE_BAD_OUTPUT' })]);
     expect(second.failures).toEqual([]);
     expect(findPackageById(fx.db, id)?.state).toBe('approved');
-    expect(listRematchFailures(fx.db, () => true)).toEqual([
+    expect(listRematchFailures(fx.db, { canSee: () => true, limit: 100 }).items).toEqual([
       expect.objectContaining({ packageId: id, repo: fx.repoName, code: 'GRYPE_BAD_OUTPUT' }),
     ]);
-    expect(listRematchFailures(fx.db, () => false)).toEqual([]);
+    expect(listRematchFailures(fx.db, { canSee: () => false, limit: 100 }).items).toEqual([]);
 
     vulns.failFor({ name: 'acme-app', version: '1.0' }, undefined);
     expect(await runRematch(rematchDeps())).toMatchObject({ escalated: 1, failed: 0 });
     expect(audits('pkg.rematch_recovered')).toHaveLength(1);
-    expect(listRematchFailures(fx.db, () => true)).toEqual([]);
+    expect(listRematchFailures(fx.db, { canSee: () => true, limit: 100 }).items).toEqual([]);
   });
 
   it('une panne de l analyseur commune à tous les paquets n est pas auditée paquet par paquet', async () => {
@@ -448,7 +292,7 @@ describe('échec de l analyse', () => {
     vulns.failure = undefined;
     expect(audits('pkg.rematch_failed')).toEqual([]);
     expect(deps.failures).toEqual([]);
-    expect(listRematchFailures(fx.db, () => true)).toEqual([]);
+    expect(listRematchFailures(fx.db, { canSee: () => true, limit: 100 }).items).toEqual([]);
   });
 
   it('rejouable : le passage suivant traite le paquet une fois l analyseur rétabli', async () => {

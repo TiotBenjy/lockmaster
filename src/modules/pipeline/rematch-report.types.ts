@@ -11,12 +11,13 @@ export interface RematchEscalationView {
   version: string;
   arch: string;
   /** Verdict de la dernière évaluation. */
-  verdict: PolicyVerdict;
+  verdict: Extract<PolicyVerdict, 'review' | 'block'>;
   escalatedAt: number;
-  /** Couples de niveau revue ou blocage absents de l'évaluation acceptée à l'approbation (listes bornées). */
-  unaccepted: ReviewRule[];
-  /** Règles déclenchées à la dernière évaluation ; null si son résumé est illisible. */
-  rules: ReviewRule[] | null;
+  /**
+   * Couples de niveau revue ou blocage absents de l'évaluation acceptée à l'approbation, regroupés par règle
+   * (listes bornées) ; null si l'état enregistré est illisible.
+   */
+  unaccepted: ReviewRule[] | null;
 }
 
 /** Paquet publié que le re-matching ne parvient plus à réévaluer. */
@@ -29,4 +30,17 @@ export interface RematchFailureView {
   /** Code stable du premier échec de la série. */
   code: string;
   failedAt: number;
+}
+
+/** Filtre d'un rapport : dépôts lisibles, dépôt demandé, nombre maximal de lignes. */
+export interface RematchReportQuery {
+  canSee: (repoName: string) => boolean;
+  repo?: string;
+  limit: number;
+}
+
+/** Page d'un rapport : lignes, et s'il en reste au-delà de la limite. */
+export interface RematchReport<T> {
+  items: T[];
+  truncated: boolean;
 }

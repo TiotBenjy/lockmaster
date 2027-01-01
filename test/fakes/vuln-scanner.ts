@@ -17,6 +17,8 @@ export class FakeVulnScanner implements VulnScanner {
   readonly scanned: CycloneDxBom[] = [];
   /** Erreur rendue par chaque appel, pour simuler une panne. */
   failure: LockmasterError | undefined;
+  /** Base qui déclare toute distribution en fin de vie, comme une base Grype altérée. */
+  endOfLife = false;
   readonly #findings = new Map<string, readonly VulnFinding[]>();
   readonly #failures = new Map<string, LockmasterError>();
 
@@ -50,7 +52,12 @@ export class FakeVulnScanner implements VulnScanner {
     if (failure !== undefined) throw failure;
     this.scanned.push(sbom);
     const findings = this.#findings.get(`${component.name}@${component.version}`) ?? [];
-    return { scannerVersion: 'fake', database: DATABASE, distroEndOfLife: distro === END_OF_LIFE_DISTRO, findings };
+    return {
+      scannerVersion: 'fake',
+      database: DATABASE,
+      distroEndOfLife: this.endOfLife || distro === END_OF_LIFE_DISTRO,
+      findings,
+    };
   }
 
   async dbStatus(signal?: AbortSignal): Promise<VulnDatabase> {

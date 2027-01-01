@@ -1,13 +1,26 @@
 import { enqueueJob } from '#db/repos/jobs.js';
-import { listRematchCandidates, openRematchFailures, REMATCH_FAILED_ACTION } from '#db/repos/rematch.js';
+import {
+  clearEscalation,
+  closeFailure,
+  listRematchCandidates,
+  openFailure,
+  openFailureIds,
+  staleRematchStates,
+} from '#db/repos/rematch.js';
 import type { RematchCandidate } from '#db/repos/rematch.types.js';
 import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { Clock } from '#domain/ports.js';
 import { FormatError } from '#formats/common/errors.js';
 import type { JobHandler } from '#jobs/types.js';
-import type { RematchDeps, RematchFailure, RematchPackageOutcome, RematchSummary } from './rematch.types.js';
-import { rematchPackage } from './rematch-package.js';
+import type {
+  RematchDeps,
+  RematchFailure,
+  RematchPackageOutcome,
+  RematchScheduleOptions,
+  RematchSummary,
+} from './rematch.types.js';
+import { REMATCH_FAILED_ACTION, REMATCH_RECOVERED_ACTION, rematchPackage } from './rematch-package.js';
 
 // Job `cve.rematch` (docs/04 §5) : chaque paquet approuvé est réanalysé à son tour (rematch-package.ts). Il suit
 // la mise à jour des bases : mis en file par un `grype.db_update` réussi, ou, sans mise à jour en ligne de la
@@ -26,6 +39,12 @@ export const REMATCH_JOB_KIND = 'cve.rematch';
 const ACTOR = 'system';
 /** Paquets en échec listés dans le bilan audité (le nombre total est toujours exact). */
 const MAX_LISTED_FAILURES = 20;
+/**
+ * Retraits au plus par passage, par défaut : une vague d'aggravations (vraie, ou provoquée par une base
+ * altérée) ne vide pas le catalogue en une nuit. Au-delà, les aggravations sont notifiées, et le passage
+ * suivant reprend les retraits restants.
+ */
+export const REMATCH_MAX_RETIREMENTS = 10;
 /** Échecs qui tiennent à l'environnement de l'analyseur, et non au paquet analysé. */
 const ENVIRONMENT_CODES: ReadonlySet<string> = new Set([
   'GRYPE_UNAVAILABLE',
@@ -51,14 +70,6 @@ export function enqueueRematch(t: Tx, request: { id: string; now: number; create
   });
 }
 
-export interface RematchScheduleOptions {
-  readonly db: RematchDeps['db'];
-  readonly clock: Clock;
-  readonly newId: () => string;
-  /** Réveille l'exécuteur du job. */
-  readonly notify: () => void;
-}
-
 /** Mise en file pour les jobs qui le précèdent (grype.db_update, feeds.refresh). */
 export function createRematchSchedule(options: RematchScheduleOptions): { enqueue(): void } {
   return {
@@ -76,7 +87,7 @@ function codeOf(error: unknown): string {
 }
 
 function emptySummary(): RematchSummary {
-  return { checked: 0, changed: 0, escalated: 0, retired: 0, skipped: 0, failed: 0, failures: [] };
+  return { checked: 0, changed: 0, escalated: 0, retired: 0, retireCapped: 0, skipped: 0, failed: 0, failures: [] };
 }
 
 function count(summary: RematchSummary, outcome: RematchPackageOutcome): void {
@@ -89,23 +100,47 @@ function count(summary: RematchSummary, outcome: RematchPackageOutcome): void {
   if (outcome.status !== 'escalated') return;
   summary.escalated++;
   if (outcome.escalation.action === 'retire') summary.retired++;
+  if (outcome.escalation.retireCapped) summary.retireCapped++;
 }
 
+/** Journal, réveil des jobs et observateur, après validation : une erreur n'y change plus rien d'écrit. */
 function reportEscalation(deps: RematchDeps, outcome: RematchPackageOutcome): void {
   if (outcome.status !== 'escalated') return;
   const { escalation } = outcome;
-  const { packageId, repoName, from, to, action } = escalation;
+  const { packageId, repoName, from, to, action, retireCapped } = escalation;
   deps.logger.warn({ event: 'cve.rematch.escalated', packageId, repo: repoName, from, to, action });
+  if (retireCapped) deps.logger.warn({ event: 'cve.rematch.retire_capped', packageId, repo: repoName });
   if (action === 'retire') deps.notifyJobs();
-  deps.observer?.escalated(escalation);
+  notifyObserver(deps, packageId, () => deps.observer?.escalated(escalation));
 }
 
-/** État d'un passage : bilan, séries d'échecs ouvertes avant lui, échecs de ce passage. */
+/** L'observateur (M8) est appelé hors transaction : sa panne est journalisée, jamais comptée comme un échec. */
+function notifyObserver(deps: RematchDeps, packageId: string, call: () => void): void {
+  try {
+    call();
+  } catch (error) {
+    deps.logger.error({ event: 'cve.rematch.observer_failed', packageId, code: codeOf(error) });
+  }
+}
+
+/** État d'un passage : bilan, séries d'échecs ouvertes avant lui, échecs de ce passage, plafond de retraits. */
 interface RematchRun {
   readonly summary: RematchSummary;
   readonly failing: ReadonlySet<string>;
   readonly failures: RematchFailure[];
+  readonly maxRetirements: number;
   succeeded: number;
+}
+
+function recordPackageFailure(deps: RematchDeps, candidate: RematchCandidate, run: RematchRun, error: unknown): void {
+  const code = codeOf(error);
+  const { summary } = run;
+  summary.checked++;
+  summary.failed++;
+  if (summary.failures.length < MAX_LISTED_FAILURES) summary.failures.push({ packageId: candidate.id, code });
+  const { id: packageId, repoName, name, version, arch } = candidate;
+  run.failures.push({ packageId, repoName, name, version, arch, code });
+  deps.logger.warn({ event: 'cve.rematch.failed', packageId, code });
 }
 
 async function rematchOne(
@@ -114,23 +149,19 @@ async function rematchOne(
   run: RematchRun,
   signal: AbortSignal | undefined,
 ): Promise<void> {
+  const options = { isFailing: run.failing.has(candidate.id), canRetire: run.summary.retired < run.maxRetirements };
+  let outcome: RematchPackageOutcome;
   try {
-    const outcome = await rematchPackage(deps, candidate, run.failing.has(candidate.id), signal);
-    count(run.summary, outcome);
-    if (outcome.status !== 'skipped') run.succeeded++;
-    reportEscalation(deps, outcome);
+    outcome = await rematchPackage(deps, candidate, options, signal);
   } catch (error) {
     // Arrêt du processus : le job est repris au démarrage suivant, depuis le début (rien n'est réécrit).
     if (signal?.aborted) throw error;
-    const code = codeOf(error);
-    const { summary } = run;
-    summary.checked++;
-    summary.failed++;
-    if (summary.failures.length < MAX_LISTED_FAILURES) summary.failures.push({ packageId: candidate.id, code });
-    const { id: packageId, repoName, name, version, arch } = candidate;
-    run.failures.push({ packageId, repoName, name, version, arch, code });
-    deps.logger.warn({ event: 'cve.rematch.failed', packageId, code });
+    recordPackageFailure(deps, candidate, run, error);
+    return;
   }
+  count(run.summary, outcome);
+  if (outcome.status !== 'skipped') run.succeeded++;
+  reportEscalation(deps, outcome);
 }
 
 /**
@@ -142,21 +173,45 @@ function isPackageFailure(failure: RematchFailure, run: RematchRun): boolean {
   return run.succeeded > 0;
 }
 
-/** Ouvre une série pour chaque paquet qui n'en avait pas : audit par paquet, puis observateur. */
+/** Ouvre une série pour chaque paquet qui n'en avait pas : état et audit dans une transaction, puis observateur. */
 function recordFailures(deps: RematchDeps, run: RematchRun, at: number): void {
   for (const failure of run.failures) {
     if (run.failing.has(failure.packageId)) continue;
     if (!isPackageFailure(failure, run)) continue;
-    const entry = { at, actor: ACTOR, ip: null, action: REMATCH_FAILED_ACTION, target: failure.packageId };
-    tx(deps.db, (t) => deps.recorder.record(t, { ...entry, details: { code: failure.code } }));
-    deps.observer?.failed(failure);
+    const { packageId, code } = failure;
+    const entry = { at, actor: ACTOR, ip: null, action: REMATCH_FAILED_ACTION, target: packageId };
+    tx(deps.db, (t) => {
+      openFailure(t, { packageId, code, failedAt: at });
+      deps.recorder.record(t, { ...entry, details: { code } });
+    });
+    notifyObserver(deps, packageId, () => deps.observer?.failed(failure));
   }
+}
+
+/** Ferme les séries et efface les aggravations des paquets qui ne sont plus approuvés. */
+function closeStaleStates(deps: RematchDeps): void {
+  const stale = staleRematchStates(deps.db);
+  const at = deps.clock.now().getTime();
+  tx(deps.db, (t) => {
+    for (const packageId of stale.escalations) clearEscalation(t, packageId);
+    for (const packageId of stale.failures) {
+      closeFailure(t, packageId);
+      const entry = { at, actor: ACTOR, ip: null, action: REMATCH_RECOVERED_ACTION, target: packageId };
+      deps.recorder.record(t, { ...entry, details: { reason: 'not_approved' } });
+    }
+  });
 }
 
 /** Réanalyse tous les paquets approuvés ; rend le bilan, journalisé et audité (`cve.rematch`). */
 export async function runRematch(deps: RematchDeps, signal?: AbortSignal): Promise<RematchSummary> {
-  const failing = new Set(openRematchFailures(deps.db).keys());
-  const run: RematchRun = { summary: emptySummary(), failing, failures: [], succeeded: 0 };
+  closeStaleStates(deps);
+  const run: RematchRun = {
+    summary: emptySummary(),
+    failing: openFailureIds(deps.db),
+    failures: [],
+    maxRetirements: deps.maxRetirementsPerRun ?? REMATCH_MAX_RETIREMENTS,
+    succeeded: 0,
+  };
   for (const candidate of listRematchCandidates(deps.db)) {
     if (signal?.aborted) throw new LockmasterError('REMATCH_ABORTED', 're-matching interrompu');
     await rematchOne(deps, candidate, run, signal);

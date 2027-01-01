@@ -9,7 +9,6 @@ import type { PackageFacts } from '#domain/policy.types.js';
 import { replayedIntegrityFacts } from '#domain/rematch.js';
 import { SELF_APPROVAL_SETTING } from '#domain/settings.js';
 import { nameAllowed } from '#domain/signing-key.js';
-import type { ReviewRule } from './policy-summary.types.js';
 
 // Faits de la politique au re-matching (docs/04 §5), sans relire le paquet. Recalculés : provenance et
 // déposant (waivers, 4 yeux), réglage mono-utilisateur, scripts mainteneur (résumé de l'analyse `format`), nom
@@ -38,18 +37,17 @@ function recordedMaintainerScripts(db: Db, packageId: string): boolean | null {
 }
 
 /**
- * `accepted` : règles de l'évaluation acceptée à l'approbation (null si son résumé manque ou est illisible).
+ * `acceptedRuleIds` : règles de l'évaluation acceptée à l'approbation (null si son résumé manque ou est
+ * illisible).
  */
 export function rematchFacts(
   db: Db,
   candidate: RematchCandidate,
-  accepted: readonly ReviewRule[] | null,
+  acceptedRuleIds: readonly string[] | null,
   distroEndOfLife: boolean,
 ): PackageFacts {
   const provenance = packageProvenance(db, candidate.id);
   if (provenance === undefined) throw new LockmasterError('PKG_NOT_FOUND', 'paquet inconnu');
-  let acceptedRuleIds: string[] | null = null;
-  if (accepted !== null) acceptedRuleIds = accepted.map((rule) => rule.ruleId);
   return {
     ...replayedIntegrityFacts(acceptedRuleIds),
     nameAllowed: nameAllowed(candidate.name, candidate.allowedNames),

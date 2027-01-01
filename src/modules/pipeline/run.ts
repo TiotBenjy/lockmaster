@@ -3,6 +3,7 @@ import { insertFindings } from '#db/repos/findings.js';
 import { enqueueJob } from '#db/repos/jobs.js';
 import { artifactSize, findPackageById } from '#db/repos/packages.js';
 import type { PackageRecord } from '#db/repos/packages.types.js';
+import { insertPolicyMatches } from '#db/repos/policy-matches.js';
 import { listRepositories, type RepositoryRecord } from '#db/repos/repositories.js';
 import { insertScanRun } from '#db/repos/scans.js';
 import type { NewScanRun, ScannerName } from '#db/repos/scans.types.js';
@@ -10,8 +11,10 @@ import { listActiveWaivers } from '#db/repos/waivers.js';
 import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
-import { evaluate } from '#domain/policy.js';
+import { evaluateRules, evaluationOf } from '#domain/policy.js';
 import type { PolicyEvaluation, PolicyVerdict } from '#domain/policy.types.js';
+import { policyCouples } from '#domain/policy-couples.js';
+import type { PolicyCouple } from '#domain/policy-couples.types.js';
 import { FormatError } from '#formats/common/errors.js';
 import type { JobHandler } from '#jobs/types.js';
 import { admitToEntryChannel } from './admission.js';
@@ -291,27 +294,28 @@ export async function runPipeline(
   const grype = await scanVulnerabilities(deps, run, parsed, repo);
   const policyStarted = run.now();
   let evaluation: PolicyEvaluation;
+  let couples: PolicyCouple[];
   try {
     const distroEndOfLife = grype.report.distroEndOfLife;
     const facts = packageFacts(deps.db, { id: packageId, repo, parsed, inventory: clamav.inventory, distroEndOfLife });
     const findings = grype.findings.map((finding) => finding.policy);
-    evaluation = evaluate(
-      currentPolicy(deps.db),
-      findings,
-      facts,
-      listActiveWaivers(deps.db, policyStarted),
-      policyStarted,
-    );
+    const waivers = listActiveWaivers(deps.db, policyStarted);
+    const matches = evaluateRules(currentPolicy(deps.db), findings, facts, waivers, policyStarted);
+    evaluation = evaluationOf(matches);
+    // Couples relus par le re-matching : ceux de l'évaluation acceptée à l'approbation (docs/04 §5).
+    couples = policyCouples(matches, facts);
   } catch (error) {
     return run.fail('policy', policyStarted, error);
   }
-  return concludePolicy(deps, run, { packageId, repo, evaluation, grype, grypeRunId: grype.runId, policyStarted });
+  const conclusion = { packageId, repo, evaluation, couples, grype, grypeRunId: grype.runId, policyStarted };
+  return concludePolicy(deps, run, conclusion);
 }
 
 interface PolicyConclusion {
   readonly packageId: string;
   readonly repo: RepositoryRecord;
   readonly evaluation: PolicyEvaluation;
+  readonly couples: readonly PolicyCouple[];
   readonly grype: GrypeOutcome;
   readonly grypeRunId: string;
   readonly policyStarted: number;
@@ -334,6 +338,7 @@ function concludePolicy(deps: PipelineDeps, run: PipelineRun, conclusion: Policy
         t,
         findingRows(grype.findings, { scanRunId: conclusion.grypeRunId, packageId, firstSeen: () => now }),
       );
+      insertPolicyMatches(t, policyRun.id, conclusion.couples);
       if (event === 'policy_allow') {
         const { repo } = conclusion;
         const admission = { packageId, repoId: repo.id, repoName: repo.name, by: null, now };

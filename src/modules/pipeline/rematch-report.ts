@@ -1,31 +1,28 @@
 import { z } from 'zod';
 import type { Db } from '#db/connection.js';
-import { approvedPackageIdentities, listLatestPolicySummaries, openRematchFailures } from '#db/repos/rematch.js';
-import { POLICY_VERDICTS } from '#domain/policy-values.js';
-import { reviewRules } from './policy-summary.js';
-import type { RematchEscalationView, RematchFailureView } from './rematch-report.types.js';
+import { listEscalationRows, listFailureRows } from '#db/repos/rematch.js';
+import { listRepositories } from '#db/repos/repositories.js';
+import type {
+  RematchEscalationView,
+  RematchFailureView,
+  RematchReport,
+  RematchReportQuery,
+} from './rematch-report.types.js';
 
-// Rapports du re-matching (docs/04 §5), en lecture seule, portée filtrée par dépôt (`canSee`) :
-// - aggravations : paquets encore approuvés dont la dernière évaluation compte des couples règle-vulnérabilité
-//   de niveau revue ou blocage absents de l'évaluation acceptée à l'approbation (le critère même du job, gardé
-//   dans le résumé `policy` qu'il écrit). Une aggravation ensuite adoucie (CVE disparue, waiver) en sort ;
-// - échecs : paquets encore approuvés dont la série d'échecs est ouverte, donc non réévalués.
+// Rapports du re-matching (docs/04 §5), en lecture seule, lus dans l'état que le job tient à jour
+// (rematch_escalation, rematch_failure) : aggravations en cours des paquets encore approuvés, et paquets
+// qu'il ne parvient plus à réévaluer. Filtrés par dépôt en SQL (dépôts lisibles, et celui demandé), les plus
+// récents d'abord, au plus `limit` lignes : `truncated` dit s'il en reste.
 
-const unacceptedSchema = z.object({
-  verdict: z.enum(POLICY_VERDICTS),
-  rematch: z.object({
-    unaccepted: z
-      .array(
-        z.object({
-          ruleId: z.string().max(64),
-          vulnIds: z.array(z.string().max(128)).max(64),
-          vulnCount: z.number().int().nonnegative(),
-        }),
-      )
-      .min(1)
-      .max(64),
-  }),
-});
+const unacceptedSchema = z
+  .array(
+    z.object({
+      ruleId: z.string().max(64),
+      vulnIds: z.array(z.string().max(128)).max(16),
+      vulnCount: z.number().int().nonnegative(),
+    }),
+  )
+  .max(16);
 
 function parseJson(raw: string): unknown {
   try {
@@ -35,35 +32,47 @@ function parseJson(raw: string): unknown {
   }
 }
 
-export function listRematchEscalations(db: Db, canSee: (repoName: string) => boolean): RematchEscalationView[] {
-  const views: RematchEscalationView[] = [];
-  for (const row of listLatestPolicySummaries(db)) {
-    if (!canSee(row.repoName)) continue;
-    const parsed = unacceptedSchema.safeParse(parseJson(row.summary));
-    if (!parsed.success) continue;
-    views.push({
+/** Dépôts du rapport : lisibles par l'appelant (une question par dépôt), et le seul demandé s'il y en a un. */
+function reportRepoIds(db: Db, query: RematchReportQuery): string[] {
+  return listRepositories(db)
+    .filter((repo) => query.repo === undefined || repo.name === query.repo)
+    .filter((repo) => query.canSee(repo.name))
+    .map((repo) => repo.id);
+}
+
+/** Une ligne de plus que demandé, pour savoir si la liste est tronquée. */
+function bounded<T>(rows: readonly T[], limit: number): RematchReport<T> {
+  return { items: rows.slice(0, limit), truncated: rows.length > limit };
+}
+
+export function listRematchEscalations(db: Db, query: RematchReportQuery): RematchReport<RematchEscalationView> {
+  const rows = listEscalationRows(db, { repoIds: reportRepoIds(db, query), limit: query.limit + 1 });
+  const views = rows.map((row) => {
+    const unaccepted = unacceptedSchema.safeParse(parseJson(row.unaccepted));
+    return {
       packageId: row.packageId,
       repo: row.repoName,
       name: row.name,
       version: row.version,
       arch: row.arch,
-      verdict: parsed.data.verdict,
-      escalatedAt: row.evaluatedAt,
-      unaccepted: parsed.data.rematch.unaccepted,
-      rules: reviewRules(row.summary),
-    });
-  }
-  return views;
+      verdict: row.verdict,
+      escalatedAt: row.escalatedAt,
+      unaccepted: unaccepted.success ? unaccepted.data : null,
+    };
+  });
+  return bounded(views, query.limit);
 }
 
-export function listRematchFailures(db: Db, canSee: (repoName: string) => boolean): RematchFailureView[] {
-  const marks = openRematchFailures(db);
-  const views: RematchFailureView[] = [];
-  for (const pkg of approvedPackageIdentities(db, [...marks.keys()])) {
-    const mark = marks.get(pkg.packageId);
-    if (mark === undefined || !canSee(pkg.repoName)) continue;
-    const { packageId, repoName, name, version, arch } = pkg;
-    views.push({ packageId, repo: repoName, name, version, arch, code: mark.code, failedAt: mark.failedAt });
-  }
-  return views;
+export function listRematchFailures(db: Db, query: RematchReportQuery): RematchReport<RematchFailureView> {
+  const rows = listFailureRows(db, { repoIds: reportRepoIds(db, query), limit: query.limit + 1 });
+  const views = rows.map((row) => ({
+    packageId: row.packageId,
+    repo: row.repoName,
+    name: row.name,
+    version: row.version,
+    arch: row.arch,
+    code: row.code,
+    failedAt: row.failedAt,
+  }));
+  return bounded(views, query.limit);
 }

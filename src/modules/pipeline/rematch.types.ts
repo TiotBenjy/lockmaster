@@ -48,6 +48,8 @@ export interface RematchEscalation extends RematchSubject {
   from: PolicyVerdict | null;
   to: EscalatedVerdict;
   action: RematchAction;
+  /** Retrait dû mais refusé : le plafond de retraits du passage était atteint. */
+  retireCapped: boolean;
   /**
    * Couples règle-vulnérabilité de niveau revue ou blocage absents de l'évaluation acceptée à l'approbation
    * (et, pour `notify`, du passage précédent) : ce qui motive l'aggravation. Listes bornées, total exact.
@@ -81,9 +83,23 @@ export interface RematchDeps {
   /** Partagé avec le pipeline (SerialVulnScanner) : une seule analyse Grype à la fois. */
   vulns: VulnScanner;
   retirement?: RematchRetirement;
+  /**
+   * Retraits au plus par passage (défaut REMATCH_MAX_RETIREMENTS, rematch.ts) : au-delà, le job cesse de
+   * retirer et notifie. Une vague d'aggravations, vraie ou provoquée, ne vide pas un dépôt en une nuit.
+   */
+  maxRetirementsPerRun?: number;
   observer?: RematchObserver;
   /** Réveille l'exécuteur de jobs : un retrait met des publications en file. */
   notifyJobs: () => void;
+}
+
+/** Mise en file de cve.rematch pour les jobs qui le précèdent (grype.db_update, feeds.refresh). */
+export interface RematchScheduleOptions {
+  readonly db: Db;
+  readonly clock: Clock;
+  readonly newId: () => string;
+  /** Réveille l'exécuteur du job. */
+  readonly notify: () => void;
 }
 
 /** Issue du re-matching d'un paquet. */
@@ -102,8 +118,10 @@ export interface RematchSummary {
   changed: number;
   escalated: number;
   retired: number;
+  /** Retraits dus mais notifiés seulement, le plafond du passage étant atteint. */
+  retireCapped: number;
   skipped: number;
   failed: number;
   /** Premiers paquets en échec, avec le code stable de l'erreur. */
-  failures: { packageId: string; code: string }[];
+  failures: Pick<RematchFailure, 'packageId' | 'code'>[];
 }
