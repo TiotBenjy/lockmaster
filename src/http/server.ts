@@ -8,7 +8,7 @@ import { registerAuthorization } from './authorize.js';
 import { BodyDeadlines } from './body-deadline.js';
 import { ConnectionLimiter } from './connection-limit.js';
 import { registerErrorHandlers, sendError } from './errors.js';
-import { assertRouteDeclared, type RouteDeclaration } from './route-guard.js';
+import { assertRepositoryScope, assertRouteDeclared, type RouteDeclaration } from './route-guard.js';
 import { applyBaselineHeaders, applyCommonHeaders, CSP_DIRECTIVES } from './security-headers.js';
 
 // Serveur HTTP de l'application (API, UI d'administration, sondes). Il ne sert aucun fichier de
@@ -99,7 +99,10 @@ export async function buildServer(deps: Deps, options: ServerOptions = {}): Prom
   const app = createFastify(deps, hsts);
 
   // Doit précéder tout enregistrement de route : une route non déclarée bloque le démarrage.
-  app.addHook('onRoute', (route) => assertRouteDeclared(route));
+  app.addHook('onRoute', (route) => {
+    assertRouteDeclared(route);
+    assertRepositoryScope(route);
+  });
   await app.register(helmet, {
     contentSecurityPolicy: { useDefaults: false, directives: CSP_DIRECTIVES },
     referrerPolicy: { policy: 'no-referrer' },

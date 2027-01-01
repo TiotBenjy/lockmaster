@@ -8,7 +8,8 @@
   sont **ignorés** sur `/api/v1` (pas de CSRF possible). L'UI n'appelle pas l'API JSON : elle a
   ses propres routes de formulaires/fragments sous `/` (même logique métier, autre transport).
 - Chaque route déclare `config: { perm: 'pkg:upload', repoParam: 'repo' }` ; un hook global
-  `onRoute` refuse le démarrage si une route n'a ni `perm` ni `public: true`.
+  `onRoute` refuse le démarrage si une route n'a ni `perm` ni `public: true`, ou si une permission à portée
+  dépôt n'a pas de résolveur de ressource (§2, SEC-11).
 - Pagination par curseur : `?limit=50&cursor=<opaque>` -> `{ items, nextCursor }`, `limit` <= 200.
 - Erreurs : `{ "error": { "code": "PKG_DUPLICATE", "message": "...", "requestId": "..." } }`.
   Codes HTTP : 400 validation, 401 non authentifié, 403 interdit, 404, 409 conflit,
@@ -30,6 +31,8 @@ Règles transverses (détail : `docs/02` §3.5) :
   `anyRepo` (liste, GET seulement : la permission sur un dépôt au moins suffit, le service filtre ensuite par
   dépôt) ou `scopeFromBody` (écriture dont le dépôt est dans le corps, illisible au contrôle d'accès : la
   permission sur un dépôt au moins, puis revérification obligatoire par le service, ainsi `POST /waivers`).
+  Une route volontairement globale malgré une permission à portée dépôt (création de dépôt,
+  `POST /targets/:name/resync`) déclare `globalScope: true` : la permission doit alors valoir globalement.
   `readAlternative` (GET seulement) accepte `system:read` global à la place de la permission.
 
 ### Paquets
