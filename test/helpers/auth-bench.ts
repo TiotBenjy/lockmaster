@@ -7,7 +7,7 @@ import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
 import { createLocalAccount } from '#db/repos/accounts.js';
 import { addGroupMember, ensureGroupRole, ensureLocalGroup } from '#db/repos/groups.js';
-import type { Role } from '#db/schema.js';
+import type { AccountTable, Role } from '#db/schema.js';
 import { tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
 import { FakeClock } from '#test/fakes/clock.js';
@@ -95,7 +95,9 @@ export class AuthBench {
     return { cookie: `__Host-lockmaster_session=${session.token}`, id: session.id };
   }
 
-  account(id: string): { failed_logins: number; locked_until: number | null; password_hash: string | null } {
+  account(
+    id: string,
+  ): Pick<AccountTable, 'locked_until' | 'password_hash' | 'last_login_at'> & { failed_logins: number } {
     return this.db
       .prepare('SELECT failed_logins, locked_until, password_hash, last_login_at FROM account WHERE id = ?')
       .get(id) as ReturnType<AuthBench['account']>;
