@@ -10,6 +10,7 @@ import { compareRpmEvr, parseRpmEvr } from '#formats/rpm/version.js';
 import { assertPublishedPath } from '#storage/paths.js';
 import { isTooLongForPackage } from './cited-name.js';
 import { assertSignedNames } from './signed-names.js';
+import { TargetCollector } from './target-collector.js';
 import type { FormatRules, RelationTargets, SignableCheck } from './types.js';
 
 // Règles RPM (docs/03 §3).
@@ -26,8 +27,11 @@ function requireIndex(index: PackageIndex | undefined): RpmIndex {
 }
 
 /** Noms et capacités cités, dépendances riches comprises. */
-function citedNames(relations: readonly RpmIndexRelation[]): string[] {
-  return relations.flatMap(({ name }) => (name.startsWith('(') ? richDependencyNames(name) : [name]));
+function* citedNames(relations: readonly RpmIndexRelation[]): Generator<string> {
+  for (const { name } of relations) {
+    if (name.startsWith('(')) yield* richDependencyNames(name);
+    else yield name;
+  }
 }
 
 /**
@@ -51,33 +55,40 @@ function packageNameOf(cited: string): string | undefined {
   return RPM_NAME.test(name) && !isSoname(name) ? name : undefined;
 }
 
-function packageNames(cited: readonly string[]): string[] {
-  return cited.map(packageNameOf).filter((name) => name !== undefined);
-}
-
 /**
  * Supplements fait installer le paquet dès que sa condition est présente, Conflicts et Obsoletes en évincent un
  * autre : une capacité y est toujours signalée, car elle peut désigner n'importe quel paquet installé. Dans
  * Provides, rpmbuild en écrit dans presque tout paquet ; seul un chemin (`/bin/sh`), qu'il n'écrit jamais, l'est.
  * Enhances n'a pas d'effet à lui seul.
+ *
+ * Plusieurs Supplements s'additionnent en OU : chaque nom doit appartenir au dépôt, même dans une dépendance riche
+ * `(a and b)`.
  */
 function relationTargets(parsed: ParsedPackage): RelationTargets {
   const { relations } = requireIndex(parsed.index);
-  const provided = citedNames(relations.provides);
-  const supplemented = citedNames(relations.supplements);
-  const evicted = citedNames([...relations.conflicts, ...relations.obsoletes]);
-  const installConditions = packageNames(supplemented);
-  const others = packageNames([...evicted, ...citedNames(relations.enhances)]);
-  return {
-    packages: [...packageNames(provided), ...installConditions, ...others],
-    mustBeOwned: installConditions,
-    unattributed: [
-      ...provided.filter((name) => name.startsWith('/')),
-      ...[...supplemented, ...evicted].filter((name) => packageNameOf(name) === undefined),
-    ],
-    // Plusieurs Supplements s'additionnent en OU. Une dépendance riche `(a and b)` garde la revue de chaque nom.
-    jointConditions: { cited: [], anchors: [] },
-  };
+  const collector = new TargetCollector();
+  for (const cited of collector.read(citedNames(relations.provides))) {
+    const name = packageNameOf(cited);
+    if (name !== undefined) collector.addPackage(name);
+    else if (cited.startsWith('/')) collector.addUnattributed(cited);
+  }
+  for (const cited of collector.read(citedNames(relations.supplements))) {
+    const name = packageNameOf(cited);
+    if (name === undefined) collector.addUnattributed(cited);
+    else collector.addOwnedPackage(name);
+  }
+  for (const evicting of [relations.conflicts, relations.obsoletes]) {
+    for (const cited of collector.read(citedNames(evicting))) {
+      const name = packageNameOf(cited);
+      if (name === undefined) collector.addUnattributed(cited);
+      else collector.addPackage(name);
+    }
+  }
+  for (const cited of collector.read(citedNames(relations.enhances))) {
+    const name = packageNameOf(cited);
+    if (name !== undefined) collector.addPackage(name);
+  }
+  return collector.targets();
 }
 
 const assertSignable: SignableCheck = (repo, { name, version, arch, index }) => {

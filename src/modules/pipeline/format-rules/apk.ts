@@ -1,12 +1,13 @@
 import type { ParsedPackage } from '#domain/package.js';
 import { APK_INDEX_CHECKSUM } from '#formats/apk/index-builder.js';
-import { parseApkDependencies } from '#formats/apk/pkginfo.js';
+import { parseDependency } from '#formats/apk/pkginfo.js';
 import { claimedNames } from '#formats/apk/signing-input.js';
 import { compareApkVersion } from '#formats/apk/version.js';
 import { assertPublishedPath } from '#storage/paths.js';
 import { isTooLongForPackage } from './cited-name.js';
 import { assertSignedNames } from './signed-names.js';
-import type { FormatRules, JointConditions, RelationTargets } from './types.js';
+import { relationNames, TargetCollector } from './target-collector.js';
+import type { FormatRules, RelationTargets } from './types.js';
 
 // Règles APK (docs/03 §4).
 
@@ -21,15 +22,14 @@ function isPackageName(name: string): boolean {
  * preuve : `!busybox=999` est remplie partout où busybox est installé. Le nom du paquet, ou un nom qu'il fournit, ne
  * dit rien des autres paquets installés.
  */
-function installConditions(parsed: ParsedPackage, provided: readonly string[]): JointConditions {
+function collectInstallConditions(parsed: ParsedPackage, collector: TargetCollector): void {
   const installIf = parsed.control['install_if'] ?? '';
-  const { depends, conflicts } = parseApkDependencies(installIf === '' ? [] : [installIf]);
-  const required = depends.map((relation) => relation.name);
-  const own = new Set([parsed.name, ...provided]);
-  return {
-    cited: [...required, ...conflicts.map((relation) => relation.name)],
-    anchors: required.filter((name) => isPackageName(name) && !own.has(name)),
-  };
+  if (installIf === '') return;
+  const own = new Set([parsed.name, ...relationNames(parsed.provides)]);
+  for (const token of collector.read(installIf.split(' '))) {
+    const { conflict, relation } = parseDependency(token);
+    collector.addCondition(relation.name, !conflict && isPackageName(relation.name) && !own.has(relation.name));
+  }
 }
 
 /**
@@ -37,16 +37,21 @@ function installConditions(parsed: ParsedPackage, provided: readonly string[]): 
  * partout ; seul un chemin (`/bin/sh`, fourni par trois paquets d'Alpine 3.22) est signalé.
  */
 function relationTargets(parsed: ParsedPackage): RelationTargets {
-  const provided = parsed.provides.map((relation) => relation.name);
-  const providedPaths = provided.filter((name) => name.startsWith('/'));
-  const evicted = parsed.conflicts.map((relation) => relation.name);
-  const replaced = parsed.replaces.map((relation) => relation.name);
-  return {
-    packages: [...provided, ...evicted, ...replaced].filter(isPackageName),
-    mustBeOwned: replaced.filter(isPackageName),
-    unattributed: [...providedPaths, ...[...evicted, ...replaced].filter((name) => !isPackageName(name))],
-    jointConditions: installConditions(parsed, provided),
-  };
+  const collector = new TargetCollector();
+  for (const name of collector.read(relationNames(parsed.provides))) {
+    if (isPackageName(name)) collector.addPackage(name);
+    else if (name.startsWith('/')) collector.addUnattributed(name);
+  }
+  for (const name of collector.read(relationNames(parsed.conflicts))) {
+    if (isPackageName(name)) collector.addPackage(name);
+    else collector.addUnattributed(name);
+  }
+  for (const name of collector.read(relationNames(parsed.replaces))) {
+    if (isPackageName(name)) collector.addOwnedPackage(name);
+    else collector.addUnattributed(name);
+  }
+  collectInstallConditions(parsed, collector);
+  return collector.targets();
 }
 
 export const apkRules: FormatRules = {

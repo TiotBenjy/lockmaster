@@ -152,6 +152,22 @@ describe('faits d un paquet rpm', () => {
     expect(() => factsOf(repo, tooMany)).toThrow(expect.objectContaining({ code: 'PKG_TOO_MANY_RELATIONS' }));
   });
 
+  it('arrête la lecture dès le plafond, sans parcourir une dépendance riche d un million de noms', async () => {
+    // Avant correction : environ trois secondes dans le fil principal, avant le refus.
+    for (const [version, text] of [
+      ['3.0', Array.from({ length: 1_300_000 }, (_, index) => `a${index}`).join(' or ')],
+      ['3.1', Array.from({ length: 1_300_000 }, () => 'a').join(' or ')],
+    ] as const) {
+      const parsed = await rpmPackage({ version });
+      if (parsed.index?.format !== 'rpm') throw new Error('index rpm attendu');
+      const relations = { ...parsed.index.relations, supplements: [{ name: `(${text})` }] };
+      const subject = { ...parsed, index: { ...parsed.index, relations } };
+      const started = performance.now();
+      expect(() => factsOf(repo, subject)).toThrow(expect.objectContaining({ code: 'PKG_TOO_MANY_RELATIONS' }));
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
+  });
+
   it('ne déclare jamais un paquet essentiel', async () => {
     expect(factsOf(repo, await rpmPackage()).essential).toBe(false);
   });

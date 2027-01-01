@@ -325,8 +325,9 @@ Noms visés (`shadows`) selon le format :
   celui qui la fournit. Il en va de même d'un nom de plus de 255 octets.
 - Dans `Provides`, les outils de construction en écrivent dans presque tout paquet : elles ne sont pas signalées,
   sauf un chemin (`/bin/sh`), rare dans les paquets officiels (mesure ci-dessous).
-- Un paquet qui vise plus de 10 000 noms distincts reste en `error` (`PKG_TOO_MANY_RELATIONS`, échec permanent) ;
-  102 au plus dans Rocky 9 et 10.
+- Un paquet qui vise plus de 10 000 noms distincts (102 au plus dans Rocky 9 et 10), ou qui en cite plus de 100 000
+  avec les répétitions et les capacités (13 772 au plus), reste en `error` (`PKG_TOO_MANY_RELATIONS`, échec
+  permanent). La lecture s'arrête au plafond.
 - Mesure (index du 2027-01-01) : Rocky 9, 12 542 paquets, aucun conflit sur une capacité, 52 avec un chemin fourni
   (0,4 %), 1 037 avec un `Supplements` sur un autre nom (8 %) ; Rocky 10, 8 924 paquets, 11, 44 et 966. Alpine 3.22,
   26 388 paquets : aucun conflit sur une capacité, 3 avec un chemin fourni ; 9 447 ont un `install_if`, dont 129

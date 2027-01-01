@@ -15,17 +15,17 @@ describe('noms d une dépendance riche', () => {
     ['(and and or)', ['and', 'or']],
   ];
   for (const [text, names] of cases) {
-    it(`lit ${text}`, () => expect(richDependencyNames(text)).toEqual(names));
+    it(`lit ${text}`, () => expect([...richDependencyNames(text)]).toEqual(names));
   }
 
   it('rend tout mot inattendu comme un nom, plutôt que de le taire', () => {
-    expect(richDependencyNames('(acme openssl')).toEqual(['acme', 'openssl']);
+    expect([...richDependencyNames('(acme openssl')]).toEqual(['acme', 'openssl']);
   });
 
   it('reste linéaire sur une entrée hostile de 64 Kio', () => {
     const started = performance.now();
-    richDependencyNames('('.repeat(65_536));
-    richDependencyNames(`a${'('.repeat(65_535)}`);
+    expect([...richDependencyNames('('.repeat(65_536))]).toHaveLength(0);
+    expect([...richDependencyNames(`a${'('.repeat(65_535)}`)]).toHaveLength(1);
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });

@@ -29,10 +29,10 @@ function endOfWord(text: string, start: number, stopsAtGroup: boolean): number {
 
 /**
  * Noms cités, dans l'ordre, répétitions comprises. Ne lève jamais : un mot inattendu est rendu comme un nom, pour
- * qu'une écriture mal formée ne cache pas ce qu'elle vise.
+ * qu'une écriture mal formée ne cache pas ce qu'elle vise. Rendus un à un : l'appelant arrête la lecture quand une
+ * dépendance en cite trop.
  */
-export function richDependencyNames(text: string): string[] {
-  const names: string[] = [];
+export function* richDependencyNames(text: string): Generator<string> {
   let expected: 'name' | 'operator' | 'version' = 'name';
   let position = 0;
   while (position < text.length) {
@@ -56,9 +56,8 @@ export function richDependencyNames(text: string): string[] {
     } else if (expected === 'operator' && OPERATORS.has(word)) {
       expected = 'name';
     } else {
-      names.push(word);
+      yield word;
       expected = 'operator';
     }
   }
-  return names;
 }

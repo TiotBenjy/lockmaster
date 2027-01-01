@@ -3,12 +3,13 @@ import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
 import { compareDebVersion, parseDebVersion } from '#formats/deb/version.js';
 import { debPoolPath } from '#storage/paths.js';
+import { relationNames, TargetCollector } from './target-collector.js';
 import type { FormatRules, RelationTargets } from './types.js';
 
 // Règles Debian (docs/03 §2).
 
 /** Noms d'un champ de relations brut : `a (>= 1), b:amd64 | c` donne a, b et c. */
-function relationNames(field: string | undefined): string[] {
+function rawRelationNames(field: string | undefined): string[] {
   if (field === undefined) return [];
   return field
     .split(/[,|]/)
@@ -18,9 +19,13 @@ function relationNames(field: string | undefined): string[] {
 
 /** Relations qui peuvent remplacer ou évincer un autre paquet (Breaks n'est lu que brut). */
 function relationTargets(parsed: ParsedPackage): RelationTargets {
-  const names = [...parsed.provides, ...parsed.conflicts, ...parsed.replaces].map((relation) => relation.name);
-  names.push(...relationNames(controlValue(parsed.control, 'Breaks')));
-  return { packages: names, mustBeOwned: [], unattributed: [], jointConditions: { cited: [], anchors: [] } };
+  const collector = new TargetCollector();
+  for (const relations of [parsed.provides, parsed.conflicts, parsed.replaces]) {
+    for (const name of collector.read(relationNames(relations))) collector.addPackage(name);
+  }
+  const broken = rawRelationNames(controlValue(parsed.control, 'Breaks'));
+  for (const name of collector.read(broken)) collector.addPackage(name);
+  return collector.targets();
 }
 
 export const debRules: FormatRules = {
