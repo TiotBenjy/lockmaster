@@ -315,15 +315,28 @@ Retrait (`src/modules/publish/retire.ts`, `retirePackage`), appelé dans la tran
   `already_retired` sans rien écrire, sinon une transition interdite lève `PKG_STATE_CONFLICT` : un paquet
   qui n'a jamais été `approved` n'est pas « retiré ».
 
-Le job `publish.retire` (`retire-job.ts`, dédoublonné par paquet) attend la fin de toute publication en
-cours des canaux concernés (verrou du canal), puis, cible par cible sous son verrou, supprime les fichiers
-publiés du paquet (chemins revalidés par `src/infra/storage/paths.ts`, fichiers de paquet seulement :
-`RETIRE_PATH_REFUSED` sinon) et les oublie (`target_file`), avec l'audit `publish.target.retire`. Il
-n'attend pas la nouvelle génération : la précédente, encore servie, n'a plus de fichier à livrer. Une cible
-en échec n'arrête pas les autres ; l'échec est audité (`publish.retire.failed`), journalisé (`event`
-`publish.retire.target_failed`) et lève `RETIRE_TARGET_FAILED`, et la file rejoue le job (suppression
-idempotente). Un paquet redevenu `approved` entre-temps (décision humaine) n'est plus touché. En secours,
-le ramassage ordinaire supprime aussi tout fichier qu'aucune génération non purgée ne référence.
+Le job `publish.retire` (`retire-job.ts`, dédoublonné par paquet, mis en file à chaque retrait) attend la
+fin de toute publication en cours des canaux du dépôt (verrou de canal). Il relit alors les générations qui
+publient le contenu, purge avec audit (`publish.generation.purge`, raison `retire`) celles qu'une
+publication en vol aurait enregistrées et republie leur canal, supprime le staging des générations purgées,
+puis, cible par cible sous son verrou, supprime les fichiers publiés du paquet et les oublie
+(`target_file`), avec l'audit `publish.target.retire`. Seuls sont supprimés des chemins que
+`generation_entry` associe au contenu dans les canaux du dépôt du paquet, revalidés par
+`assertPoolPackagePath` (`apt/<dépôt>/pool/.../*.deb` ; RPM et APK viendront avec leur publication).
+Il n'attend pas la nouvelle génération : la précédente, encore servie, n'a plus de fichier à livrer. Une
+cible en échec n'arrête pas les autres ; l'échec est audité (`publish.retire.failed`), journalisé (`event`
+`publish.retire.target_failed`) et lève `RETIRE_TARGET_FAILED`, et la file rejoue le job sans jamais
+l'abandonner (`unlimitedRetryKinds`). Un paquet redevenu `approved` entre-temps n'est plus touché.
+
+Le retrait ne prend aucun verrou de publication : une publication en vol relit donc la base
+(`retire-guards.ts`). L'enregistrement d'une génération est refusé si l'un de ses paquets n'est plus
+`approved` dans le canal (`PUBLISH_CONTENT_CHANGED`) ; l'envoi et chaque bascule sont refusés vers une
+génération purgée (`PUBLISH_GENERATION_PURGED`) ; une resynchronisation ne renvoie que la dernière génération
+construite du canal, sinon `PUBLISH_GENERATION_STALE` et une nouvelle publication est mise en file (jamais
+de retour silencieux à une génération plus ancienne). Un retrait entre deux bascules de la même génération
+est couvert par le job `publish.retire` et par la publication mise en file. Au ramassage, une génération
+purgée ne retient plus que les fichiers de ses paquets encore `approved` : le fichier du paquet retiré est
+libéré, ceux des paquets sains restent, et un snapshot garde les siens.
 
 ## 6. Mises à jour des bases
 
