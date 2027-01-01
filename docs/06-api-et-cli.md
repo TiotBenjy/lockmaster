@@ -83,12 +83,30 @@ Revue et waivers (M4) :
 |---|---|---|
 | GET/POST | `/repos` ; GET/PATCH/DELETE `/repos/:repo` (DELETE refusé si non vide) | `repo:read` / `repo:manage` |
 | GET/POST/DELETE | `/repos/:repo/credentials` (identifiants clients apt/dnf/apk, secret affiché une fois) | `repo:manage` R |
-| GET | `/repos/:repo/client-setup?client=apt|dnf|apk|dockerfile` | `repo:read` R |
+| GET | `/repos/:repo/client-setup?client=apt|dnf|apk&channel=&target=` | `repo:read` R |
 | GET/POST/PATCH/DELETE | `/sources`, `/sources/:id` | `source:manage` |
 | POST | `/sources/:id/refresh` (job) | `import:run` |
 | GET | `/sources/:id/search?q=` | `import:run` |
 | POST | `/sources/:id/resolve` `{packages:[...]}` -> plan (manquants, déjà présents, introuvables) | `import:run` |
 | POST | `/sources/:id/import` `{packages, withDependencies}` -> job | `import:run` |
+
+Configuration client (M5) : `GET /repos/:repo/client-setup` -> `{repo, target, client, channel,
+architectures, key, files, commands, warnings}`.
+- `files` : fichiers à écrire en entier, dans l'ordre, `{purpose, path, mode, content}` (clé publique
+  comprise) ; `commands` : `{purpose, command}`, la vérification de la clé en premier ; `key` :
+  emplacement, empreinte, empreinte telle que l'outil l'affiche, commande de vérification ; `warnings` :
+  `{code, message}`. Contenu par format : `docs/03` §2.5, §3.5 et §4.4.
+- `channel` : par défaut le dernier canal de la chaîne de promotion. `target` : par défaut la cible
+  principale (§3).
+- Dépôt privé : marqueurs `REMPLACER_IDENTIFIANT` et `REMPLACER_SECRET`, jamais un secret.
+- Erreurs : 400 requête mal formée ; 404 `CHANNEL_NOT_FOUND` ou `TARGET_NOT_FOUND` ; 409
+  `CLIENT_SETUP_KEY_UNAVAILABLE` (clé absente ou non active), `CLIENT_SETUP_NOT_PINNED` (motifs de noms
+  absents ou qui couvrent tout, pour apt et dnf ; motifs que dnf lirait autrement, `docs/03` §3.5), `CLIENT_SETUP_URL_INVALID` (`public_url` inutilisable),
+  `CLIENT_SETUP_NO_TARGET`, `REPO_ORIGIN_RESERVED` ou `REPO_DISTRO_UNSUPPORTED` ; 422 `CLIENT_SETUP_CLIENT_MISMATCH` (client
+  d'un autre format). Un dépôt inconnu donne 403, comme un dépôt hors portée.
+- `REPO_ORIGIN_RESERVED` ne touche qu'un dépôt créé avant ce contrôle avec l'Origin d'une distribution. L'Origin
+  fait partie de l'identité de la clé et ne se modifie pas : le dépôt doit être recréé avec une autre Origin.
+- La variante `dockerfile` de `docs/07` arrive avec l'interface (M6).
 
 ### Identités, accès, audit, système
 | Méthode | Chemin | Perm |
@@ -135,7 +153,7 @@ Les en-têtes HTTP (types MIME explicites, `Cache-Control` : `no-cache` pour
 `InRelease`/`Release`/`Packages`/`repomd.xml`/`APKINDEX.tar.gz`, `immutable` pour `by-hash/`,
 paquets et `repodata/<hash>-*`), la lecture seule et l'authentification sont dans
 `deploy/nginx/lockmaster-repo.conf`. `GET /api/v1/repos/:repo/client-setup` construit les instructions
-à partir du `public_url` de la cible principale (la première déclarée).
+à partir du `public_url` de la cible principale (la première déclarée), ou de celle que nomme `target`.
 
 Après chaque bascule, puis toutes les `publish.verify_interval`, `serve` vérifie chaque cible : fichier
 d'état comparé à la base, liens `dists/<suite>` vers la génération active, zone `private/` identique à
@@ -185,7 +203,8 @@ lockmaster repo create --name N --format deb|rpm|apk --distro D --arch A[,A...] 
                                     clé du dépôt générée par le signataire avec son identité (SEC-05),
                                     clé publique et certificat de révocation affichés une seule fois (SEC-06) ;
                                     canaux dans l'ordre de promotion (le premier reçoit les uploads) ; Origin
-                                    par défaut lockmaster-<nom> ; dépôt public par défaut jusqu'à M6 ;
+                                    par défaut lockmaster-<nom>, celle d'une distribution est refusée
+                                    (REPO_ORIGIN_RESERVED) ; dépôt public par défaut jusqu'à M6 ;
                                     --distro <nom>-<version numérique> d'une distribution couverte par
                                     l'analyse CVE pour le format (docs/04 §2.4), sinon refus
                                     REPO_DISTRO_UNSUPPORTED (debian-sid, alpine-edge, centos-stream-9, openSUSE)
