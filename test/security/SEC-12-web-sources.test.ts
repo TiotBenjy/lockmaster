@@ -12,7 +12,13 @@ const sources = readdirSync(WEB, { recursive: true, withFileTypes: true })
   .map((entry) => join(entry.parentPath, entry.name))
   .map((path) => ({ path: path.slice(REPO_ROOT.length + 1), code: readFileSync(path, 'utf8') }));
 
-const FORBIDDEN: ReadonlyArray<{ readonly name: string; readonly pattern: RegExp; readonly example: string }> = [
+interface ForbiddenPattern {
+  readonly name: string;
+  readonly pattern: RegExp;
+  readonly example: string;
+}
+
+const FORBIDDEN: readonly ForbiddenPattern[] = [
   { name: 'x-html', pattern: /x-html/, example: '<p x-html="a" />' },
   { name: 'HTML brut en JSX', pattern: /dangerouslySetInnerHTML/, example: '<p dangerouslySetInnerHTML={a} />' },
   {
@@ -24,13 +30,26 @@ const FORBIDDEN: ReadonlyArray<{ readonly name: string; readonly pattern: RegExp
   { name: 'style en ligne', pattern: /\sstyle=|<style\b/, example: '<p style="color:red" />' },
   { name: 'gestionnaire en ligne', pattern: /\son[a-zA-Z]+=/, example: '<p onclick="a()" />' },
   { name: 'évaluation htmx', pattern: /hx-on\b|hx-vars|["'`]js:/, example: '<p hx-on:click="a()" />' },
+  { name: 'URL javascript:', pattern: /javascript:/i, example: '<a href="javascript:a()" />' },
+  {
+    name: 'filtre de hx-trigger',
+    pattern: /hx-trigger["']?\s*[=:]\s*\{?\s*["'`][^"'`]*\[/,
+    example: '<p hx-trigger="click[event.ctrlKey]" />',
+  },
+  { name: 'attribut Alpine calculé', pattern: /`x-[^`]*\$\{/, example: `{ [\`x-on:\${name}\`]: "a" }` },
   { name: 'évaluation', pattern: /\beval\(|\bFunction\(/, example: 'new Function(a)' },
   { name: 'script en ligne', pattern: /<script(?![^>]*\ssrc=)/, example: '<script>{a}</script>' },
   { name: 'ressource tierce', pattern: /(?:src|href)=["']?\{?["'`]?(?:https?:)?\/\//, example: '<a href="//a" />' },
 ];
 
-// Nom, puis valeur : `x-on:click="toggle"`, `'x-on:submit.capture': 'validateForm'`, `x-data={expression}`.
-const ALPINE_ATTRIBUTE = /(?<![\w-])(x-[a-z]+(?:[:.][\w.:-]+)?)["']?(?:=|:\s)(\{|["'][^"']*["'])/g;
+// Code du navigateur : les échanges avec le serveur passent par htmx et son en-tête CSRF (ADR-0011 §4).
+const NETWORK = /\bfetch\b|\bXMLHttpRequest\b|\bsendBeacon\b|\bWebSocket\b|\bEventSource\b/;
+
+// Nom, puis valeur, en attribut (`x-on:click="toggle"`, `x-data={expression}`) ou en clé d'un objet étalé
+// (`'x-on:submit.capture': 'validateForm'`), dont la valeur est alors prise quelle que soit sa forme.
+const ALPINE_ATTRIBUTE = /(?<![\w-])(x-[a-z]+(?:[:.][\w.:-]+)?)["']?\]?(?:=|:\s+)(["'][^"']*["']|[^\s,}]+)/g;
+/** Noms d'icônes (`x-circle`), extraits du paquet Phosphor : ce ne sont pas des attributs. */
+const markup = sources.filter(({ path }) => path !== 'src/web/icons/generated.ts');
 const SIMPLE_NAME = /^["'](?:[A-Za-z]\w*)?["']$/;
 const SHORTHAND = /\s(?:@[a-z]+[\w.-]*|:[a-z][\w-]*)=["'{]/;
 
@@ -52,10 +71,19 @@ describe('SEC-12 : sources de src/web', () => {
     expect(sources.filter(({ code }) => pattern.test(code)).map(({ path }) => path)).toEqual([]);
   });
 
+  it("le code du navigateur n'ouvre aucune connexion", () => {
+    for (const call of ['fetch(a)', "window['fetch']", 'navigator.sendBeacon(a)', 'new EventSource(a)']) {
+      expect(NETWORK.test(call), call).toBe(true);
+    }
+    const client = sources.filter(({ path }) => path.startsWith('src/web/client/'));
+    expect(client.length).toBeGreaterThan(5);
+    expect(client.filter(({ code }) => NETWORK.test(code)).map(({ path }) => path)).toEqual([]);
+  });
+
   it('les attributs Alpine ne portent que des noms simples, en syntaxe longue', () => {
-    const attributes = sources.flatMap(({ code }) => [...code.matchAll(ALPINE_ATTRIBUTE)]);
+    const attributes = markup.flatMap(({ code }) => [...code.matchAll(ALPINE_ATTRIBUTE)]);
     expect(attributes.length).toBeGreaterThan(20);
-    expect(sources.flatMap(({ code }) => complexAlpineValues(code))).toEqual([]);
+    expect(markup.flatMap(({ code }) => complexAlpineValues(code))).toEqual([]);
     expect(sources.filter(({ code }) => SHORTHAND.test(code)).map(({ path }) => path)).toEqual([]);
   });
 
@@ -63,6 +91,10 @@ describe('SEC-12 : sources de src/web', () => {
     expect(complexAlpineValues('<p x-on:click="open = !open" />')).toHaveLength(1);
     expect(complexAlpineValues('<p x-data="{ open: false }" />')).toHaveLength(1);
     expect(complexAlpineValues('<p x-text={value} />')).toHaveLength(1);
+    for (const value of ['handler', '`a`', "isOpen ? 'a' : 'b'", "'open = !open'", '{ open: false }']) {
+      expect(complexAlpineValues(`const SCOPE = { 'x-on:click': ${value} };`), value).toHaveLength(1);
+    }
+    expect(complexAlpineValues("const SCOPE = { 'x-on:click': 'toggle', 'x-cloak': '' };")).toEqual([]);
     expect(SHORTHAND.test('<p @click="toggle" />')).toBe(true);
   });
 });
