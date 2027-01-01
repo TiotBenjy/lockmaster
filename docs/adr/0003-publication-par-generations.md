@@ -25,7 +25,7 @@ que ce que l'application lui publie.
       _gen/<suite>/000043/                  InRelease, Release, Release.gpg, <comp>/binary-<arch>/Packages{,.gz}, by-hash/
       dists/<suite> -> ../_gen/<suite>/000043       lien symbolique (suite = canal)
     rpm/<repo>/<channel>/<arch>/
-      Packages/<initiale>/<fichier>.rpm
+      Packages/<début du sha256>/<fichier>.rpm
       _gen/000043/                          repomd.xml, repomd.xml.asc, <sha256>-primary.xml.gz, ...
       repodata -> _gen/000043
     apk/<repo>/<channel>/<arch>/

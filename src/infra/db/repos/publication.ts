@@ -9,6 +9,7 @@ import type {
   GenerationRecord,
   GenerationState,
   NewGeneration,
+  PublishableIdentity,
   PublishablePackage,
   TargetGenerationRecord,
   TargetGenerationState,
@@ -18,38 +19,58 @@ import type {
 // enregistrée avec ses fichiers de paquets, puis son état est suivi sur chaque cible. Le publieur ne lit
 // que des paquets `approved` (double vérification, docs/02 §3.1).
 
-const PACKAGE_COLUMNS = [
+const IDENTITY_COLUMNS = [
   'package_version.id as id',
   'package_version.name as name',
   'package_version.version as version',
   'package_version.arch as arch',
+  'artifact.sha256 as sha256',
+  'artifact.size as size',
+] as const;
+
+const PACKAGE_COLUMNS = [
+  ...IDENTITY_COLUMNS,
   'package_version.source_name as sourceName',
   'package_version.metadata as metadata',
-  'artifact.sha256 as sha256',
   'artifact.sha512 as sha512',
   'artifact.sha1 as sha1',
   'artifact.md5 as md5',
-  'artifact.size as size',
 ] as const;
 
 /** Paquets `approved` du canal. Un paquet d'un autre dépôt n'y entre pas, même par une ligne altérée. */
 export function publishablePackages(db: Db, channelId: string): PublishablePackage[] {
-  const query = qb
+  return all(db, approvedPackages(channelId).select(PACKAGE_COLUMNS));
+}
+
+/** Mêmes paquets, sans charger leurs métadonnées. */
+export function publishableIdentities(db: Db, channelId: string): PublishableIdentity[] {
+  return all(db, approvedPackages(channelId).select(IDENTITY_COLUMNS));
+}
+
+function approvedPackages(channelId: string) {
+  return qb
     .selectFrom('channel_entry')
     .innerJoin('channel', 'channel.id', 'channel_entry.channel_id')
     .innerJoin('package_version', 'package_version.id', 'channel_entry.package_id')
     .innerJoin('artifact', 'artifact.sha256', 'package_version.artifact')
-    .select(PACKAGE_COLUMNS)
     .where('channel_entry.channel_id', '=', channelId)
     .where('package_version.state', '=', 'approved')
     .whereRef('package_version.repo_id', '=', 'channel.repo_id')
     .orderBy('package_version.id');
-  return all(db, query);
 }
 
 /** Paquets d'une génération enregistrée, pour reconstruire ses index (by-hash des générations suivantes). */
 export function generationPackages(db: Db, channelId: string, number: number): PublishablePackage[] {
-  const query = qb
+  return all(db, packagesOfGeneration(channelId, number).select(PACKAGE_COLUMNS));
+}
+
+/** Mêmes paquets, sans charger leurs métadonnées. */
+export function generationIdentities(db: Db, channelId: string, number: number): PublishableIdentity[] {
+  return all(db, packagesOfGeneration(channelId, number).select(IDENTITY_COLUMNS));
+}
+
+function packagesOfGeneration(channelId: string, number: number) {
+  return qb
     .selectFrom('generation_entry')
     .innerJoin('channel', 'channel.id', 'generation_entry.channel_id')
     .innerJoin('package_version', (join) =>
@@ -58,11 +79,9 @@ export function generationPackages(db: Db, channelId: string, number: number): P
         .onRef('package_version.repo_id', '=', 'channel.repo_id'),
     )
     .innerJoin('artifact', 'artifact.sha256', 'package_version.artifact')
-    .select(PACKAGE_COLUMNS)
     .where('generation_entry.channel_id', '=', channelId)
     .where('generation_entry.number', '=', number)
     .orderBy('package_version.id');
-  return all(db, query);
 }
 
 /** Fichiers de paquets d'une génération (chemin publié, blob, taille), triés par chemin. */

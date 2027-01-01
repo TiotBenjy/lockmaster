@@ -1,5 +1,5 @@
 import type { Db } from '#db/connection.js';
-import { keptGenerations, lastGenerationNumber, publishablePackages } from '#db/repos/publication.js';
+import { keptGenerations, lastGenerationNumber, publishableIdentities } from '#db/repos/publication.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { GenerationPackageEntry } from './publisher.types.js';
 
@@ -14,14 +14,15 @@ import type { GenerationPackageEntry } from './publisher.types.js';
 /**
  * Dans la transaction qui enregistre une génération : chaque fichier de paquet doit encore appartenir à un
  * paquet `approved` du canal. Sinon PUBLISH_CONTENT_CHANGED : rien n'est enregistré, et la publication mise
- * en file par le retrait reconstruira le canal.
+ * en file par le retrait reconstruira le canal. Les métadonnées ne sont pas chargées : des centaines de Mo pour un
+ * grand canal, lues en tenant la base et le fil principal.
  */
 export function assertEntriesStillPublishable(
   db: Db,
   channelId: string,
   entries: readonly Pick<GenerationPackageEntry, 'artifact'>[],
 ): void {
-  const publishable = new Set(publishablePackages(db, channelId).map((pkg) => pkg.sha256));
+  const publishable = new Set(publishableIdentities(db, channelId).map((pkg) => pkg.sha256));
   for (const entry of entries) {
     if (!publishable.has(entry.artifact)) {
       throw new LockmasterError('PUBLISH_CONTENT_CHANGED', 'un paquet de la génération a été retiré entre-temps');

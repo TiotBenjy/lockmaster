@@ -19,6 +19,9 @@ export interface PublishablePackage {
   size: number;
 }
 
+/** Paquet d'un canal sans ses métadonnées : ce qu'il faut pour le ranger dans un index et calculer son chemin. */
+export type PublishableIdentity = Pick<PublishablePackage, 'id' | 'name' | 'version' | 'arch' | 'sha256' | 'size'>;
+
 export type GenerationState = 'built' | 'active' | 'retained' | 'purged';
 
 export interface GenerationRecord {
