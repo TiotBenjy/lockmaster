@@ -15,7 +15,7 @@ import type { IndexCosts } from '#domain/index-budget.types.js';
 import type { ParsedPackage } from '#domain/package.js';
 import { DEFAULT_POLICY } from '#domain/policy-default.js';
 import { parsePolicy } from '#domain/policy-schema.js';
-import { INDEX_COST_JOB_KIND, indexCostJobHandler } from '#pipeline/index-cost-job.js';
+import { enqueueIndexCosts, INDEX_COST_JOB_KIND, indexCostJobHandler } from '#pipeline/index-cost-job.js';
 import { decidePackage, reviewQueue } from '#pipeline/review.js';
 import { runPipeline } from '#pipeline/run.js';
 import type { PackageAnalyzer } from '#pipeline/sandbox/types.js';
@@ -158,6 +158,18 @@ describe('approbation par la politique', () => {
   it('recalcule le coût des paquets déjà au canal, au lieu de bloquer le suivant', async () => {
     const repo = insertFormatRepository(fx.db, 'apk');
     const old = addListed(fx.db, repo, await apkVersion('0.1-r0'));
+    const { outcome } = await analyze(repo, await apkVersion('1.0-r0'), withoutDirectory);
+    expect(outcome).toEqual({ status: 'approved', channel: 'stable' });
+    expect(findIndexCosts(fx.db, old)).toEqual(FULL);
+  });
+
+  it('recalcule sur place quand le job de recalcul est dû mais attend encore son tour', async () => {
+    const repo = insertFormatRepository(fx.db, 'apk');
+    const old = addListed(fx.db, repo, await apkVersion('0.1-r0'));
+    const due = Date.now() - 1000;
+    tx(fx.db, (t) => enqueueIndexCosts(t, { id: 'recalcul', repoId: repo.id, now: due, createdBy: null }));
+    // Sixième tentative : il n'a plus sa priorité et passerait après toutes les analyses dues.
+    fx.db.prepare("UPDATE job SET attempts = 5 WHERE id = 'recalcul'").run();
     const { outcome } = await analyze(repo, await apkVersion('1.0-r0'), withoutDirectory);
     expect(outcome).toEqual({ status: 'approved', channel: 'stable' });
     expect(findIndexCosts(fx.db, old)).toEqual(FULL);

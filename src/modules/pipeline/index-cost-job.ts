@@ -1,7 +1,7 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { z } from 'zod';
 import { packagesWithoutCosts, recordIndexCosts } from '#db/repos/index-costs.js';
-import { enqueueJob, isJobQueued } from '#db/repos/jobs.js';
+import { enqueueJob, isJobDelayed } from '#db/repos/jobs.js';
 import { findArtifact, findPackageById, findPackageDescription } from '#db/repos/packages.js';
 import { findRepositoryById } from '#db/repos/repositories.js';
 import { type Tx, tx } from '#db/tx.js';
@@ -116,7 +116,8 @@ export async function completeIndexCosts(
 
 /**
  * Recalcul fait avant de juger un paquet. Après un échec, le rejeu revient au job : chaque envoi relirait sinon le même
- * paquet illisible. Tant que ce job attend, rien n'est lu ici, et un total incomplet reste une erreur pour l'appelant.
+ * paquet illisible. Jusqu'à l'échéance de ce job, rien n'est lu ici, et un total incomplet reste une erreur pour
+ * l'appelant. Une fois dû, il peut attendre son tour derrière d'autres analyses : le calcul se fait alors sur place.
  */
 export async function prepareIndexCosts(
   deps: IndexCostRequestDeps,
@@ -124,7 +125,7 @@ export async function prepareIndexCosts(
   signal?: AbortSignal,
 ): Promise<void> {
   const { db, newId, clock } = deps;
-  if (isJobQueued(db, dedupeKeyOf(repo.id))) return;
+  if (isJobDelayed(db, dedupeKeyOf(repo.id), clock.now().getTime())) return;
   const failures = await completeIndexCosts(deps, repo, signal);
   if (failures === 0) return;
   const now = clock.now().getTime() + RETRY_DELAY_MS;

@@ -79,9 +79,14 @@ export function enqueueJob(t: Tx, job: NewJob): boolean {
   return run(t, query).changes === 1;
 }
 
-/** Vrai si un job de cette clé attend son tour ou son rejeu ; un job en cours n'a plus cette clé. */
-export function isJobQueued(db: Db, dedupeKey: string): boolean {
-  const query = qb.selectFrom('job').select('id').where('dedupe_key', '=', dedupeKey).where('state', '=', 'queued');
+/** Vrai si un job de cette clé attend une échéance à venir ; faux s'il est déjà dû, ou en cours (clé mise de côté). */
+export function isJobDelayed(db: Db, dedupeKey: string, now: number): boolean {
+  const query = qb
+    .selectFrom('job')
+    .select('id')
+    .where('dedupe_key', '=', dedupeKey)
+    .where('state', '=', 'queued')
+    .where('run_after', '>', now);
   return first(db, query) !== undefined;
 }
 
