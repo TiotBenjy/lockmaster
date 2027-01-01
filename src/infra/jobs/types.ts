@@ -41,6 +41,11 @@ export interface JobRunnerOptions {
    * épuiser la mémoire : son délai croissant freine la boucle d'arrêts.
    */
   promptResumeKinds?: readonly string[];
+  /**
+   * Types que les types prioritaires ne doivent pas priver de l'exécuteur : après `after` jobs d'autres types, le plus
+   * ancien job dû de ceux-ci passe, quel que soit son nombre de tentatives.
+   */
+  reservedTurn?: { readonly kinds: readonly string[]; readonly after: number };
   /** Par type de job ; sans objet pour un type jamais abandonné (`unlimitedRetryKinds`). */
   onAbandoned?: Readonly<Record<string, JobAbandonHandler>>;
   /**

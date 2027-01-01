@@ -13,6 +13,9 @@ import type { JobLanes, JobLanesOptions } from './serve-lanes.types.js';
 // que les jobs de ses propres types (interruptedJobs). Tant que l'antivirus n'est pas prêt (sonde des limites,
 // canari SEC-14), l'exécuteur de pipeline.run ne prend aucun paquet : ils attendent en file, rien n'est conclu.
 
+/** Un tour sur cinq au plus : en panne, les re-signatures ne ralentissent guère un lot d'analyses. */
+const ANALYSES_PER_RESERVED_TURN = 4;
+
 /**
  * Re-matching CVE (docs/04 §5) : un passage réanalyse tout le catalogue publié. Son exécuteur ne traite que lui :
  * il ne retarde ni publication ni analyse d'envoi, et l'analyseur Grype partagé les alterne.
@@ -60,6 +63,8 @@ export function createJobLanes(options: JobLanesOptions): JobLanes {
       // Une file de re-signatures en panne, rejouées sans fin, ne retarde pas l'analyse d'un nouveau paquet. Un
       // recalcul demandé passe à son tour parmi les analyses : elles ont besoin de ces coûts.
       priorityKinds: [PIPELINE_JOB_KIND, INDEX_COST_JOB_KIND],
+      // Sans ce tour, un flot d'envois retiendrait un correctif RPM approuvé aussi longtemps qu'il dure.
+      reservedTurn: { kinds: [RESIGN_JOB_KIND, INDEX_COST_JOB_KIND], after: ANALYSES_PER_RESERVED_TURN },
     }),
     rematchJobs: rematchLane(options),
   };

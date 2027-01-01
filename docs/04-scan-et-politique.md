@@ -253,7 +253,10 @@ met en file le job `package.resign` dans la même transaction (clé de déduplic
 
 - **Exécuteur** : celui de `pipeline.run`, dont le job partage les workers et l'antivirus. Il ne prend aucun job tant que
   l'antivirus n'est pas prêt, et traite un job à la fois : une longue analyse retarde une re-signature, et
-  l'inverse. Une analyse due passe avant les re-signatures dues (cinq premiers essais). Le retrait d'un paquet (`publish.retire`) est sur l'autre exécuteur et n'attend pas.
+  l'inverse. Une analyse due passe avant les re-signatures dues (cinq premiers essais), mais après
+  quatre analyses de suite, la plus ancienne re-signature due passe : un flot d'envois ne retient pas un correctif
+  approuvé, et des re-signatures en panne prennent au plus un tour sur cinq. Le retrait d'un paquet
+  (`publish.retire`) est sur l'autre exécuteur et n'attend pas.
 - **Panne** (tout échec absent de la liste ci-dessous : signataire arrêté ou mal réglé, clé expirée ou retirée, date
   refusée, antivirus, disque plein, délai, signature datée après l'heure actuelle `RESIGN_CLOCK_SKEW`) : le paquet attend et le job est
   rejoué sans plafond, toutes les 30 s puis jusqu'à 15 min. L'attente se voit dans le journal à chaque essai
@@ -499,8 +502,8 @@ quand ils existeront :
   enregistrés. Une approbation humaine ne peut pas attendre cette lecture : elle est refusée (`INDEX_COST_UNKNOWN`) et
   met en file le job `repository.index-cost`, après lequel elle passe. Un RPM à re-signer est approuvé quand même,
   puisque sa re-signature fait le calcul et le contrôle. Un paquet illisible est journalisé (`index_cost.failed`) et
-  n'arrête pas les autres. Seul le job le relit ensuite, sans plafond d'essais, toutes les 15 min au plus ; tant que ce
-  job attend, le pipeline et la re-signature ne recalculent rien eux-mêmes. Tant que le coût manque, le pipeline met en
+  n'arrête pas les autres. Seul le job le relit ensuite, sans plafond d'essais, toutes les 15 min au plus ; jusqu'à son
+  échéance, le pipeline et la re-signature ne recalculent rien eux-mêmes. Tant que le coût manque, le pipeline met en
   revue les entrées de ce canal, et une re-signature attend sans rien faire signer. Publications et retraits
   continuent.
 - **Nouvelle voie d'entrée.** Ni la base ni `admitToEntryChannel` n'imposent ce contrôle : l'appelant le fait, dans sa

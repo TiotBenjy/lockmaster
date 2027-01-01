@@ -13,7 +13,8 @@ import type { JobRunnerOptions } from './types.js';
 // déclaré sans plafond (`unlimitedRetryKinds`). Seul le code d'erreur stable est enregistré. L'arrêt
 // annule le job en cours par AbortSignal ; il est repris au démarrage suivant. Un exécuteur peut être mis
 // en attente (`canClaim`) : ses jobs restent en file, sans tentative consommée. Les jobs dus sont pris du plus
-// ancien au plus récent, après les premiers essais des types prioritaires (`priorityKinds`).
+// ancien au plus récent, après les premiers essais des types prioritaires (`priorityKinds`), qui peuvent laisser un tour
+// régulier à d'autres types (`reservedTurn`).
 
 const BASE_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 15 * 60_000;
@@ -42,6 +43,8 @@ export class JobRunner {
   #timer: NodeJS.Timeout | undefined;
   #running: Promise<void> | undefined;
   #wakeRequested = false;
+  /** Jobs exécutés depuis le dernier d'un type à tour réservé (`reservedTurn`). */
+  #sinceReservedTurn = 0;
 
   constructor(options: JobRunnerOptions) {
     this.#options = options;
@@ -143,13 +146,31 @@ export class JobRunner {
     return now + retryDelay(job.attempts);
   }
 
+  /** Prochain job à exécuter : celui du tour réservé quand il est venu, sinon selon les priorités. */
+  #claim(t: Tx, now: number): JobRecord | undefined {
+    const { handlers, priorityKinds, promptResumeKinds, reservedTurn } = this.#options;
+    const handled = Object.keys(handlers);
+    if (reservedTurn !== undefined && this.#sinceReservedTurn >= reservedTurn.after) {
+      const reserved = handled.filter((kind) => reservedTurn.kinds.includes(kind));
+      const job = claimJob(t, reserved, now);
+      if (job !== undefined) return job;
+    }
+    return claimJob(t, handled, now, priorityKinds, promptResumeKinds);
+  }
+
+  #countTurn({ kind }: JobRecord): void {
+    const isReserved = this.#options.reservedTurn?.kinds.includes(kind) ?? false;
+    this.#sinceReservedTurn = isReserved ? 0 : this.#sinceReservedTurn + 1;
+  }
+
   async #runOne(): Promise<boolean> {
-    const { db, clock, logger, handlers, canClaim, priorityKinds, promptResumeKinds } = this.#options;
+    const { db, clock, logger, handlers, canClaim } = this.#options;
     const isOnHold = canClaim !== undefined && !canClaim();
     if (isOnHold) return false;
     const claimedAt = clock.now().getTime();
-    const job = tx(db, (t) => claimJob(t, Object.keys(handlers), claimedAt, priorityKinds, promptResumeKinds));
+    const job = tx(db, (t) => this.#claim(t, claimedAt));
     if (job === undefined) return false;
+    this.#countTurn(job);
     try {
       const handler = handlers[job.kind];
       if (handler === undefined) throw new LockmasterError('JOB_UNKNOWN_KIND', `type de job inconnu : ${job.kind}`);
