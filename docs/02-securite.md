@@ -127,6 +127,9 @@ Permissions atomiques (`src/modules/auth/permissions.ts`) :
   la ressource ; `import:run` sur `upstream_source.target_repo_id` ; `waiver:manage` sur
   `waiver.repo_id` (un waiver global, `repo_id` NULL, exige le rôle global correspondant).
   Résolution unique dans `src/modules/auth/scope.ts`, testée.
+- **Deux contrôles d'accès séparés** (`src/http/authorize.ts`) : sous `/api/v1`, `ApiAccess` ne lit que
+  l'en-tête `Authorization` (Bearer) ; ailleurs, `WebAccess` ne reçoit que l'en-tête `Cookie`. Un contrôle
+  absent refuse en 401 toute route non publique de sa famille.
 - **Les rôles s'attribuent uniquement à des groupes** (ADR-0010) : groupes **locaux** (gérés dans
   l'application) et groupes **d'annuaire** (Active Directory en LDAPS, ou claims OIDC). Droits
   effectifs = union des rôles des groupes du compte. Un rôle limité à un dépôt ne peut pas dépasser
