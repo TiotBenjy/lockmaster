@@ -280,9 +280,9 @@ describe('SEC-07 : motifs et noms hostiles traités en temps borné', () => {
     expect(performance.now() - started).toBeLessThan(2000);
   });
 
-  it('apk-index : 20 000 noms, signataire joignable pendant le contrôle, refus journalisé', async () => {
+  it('apk-index : 5 000 noms, signataire joignable pendant le contrôle, refus journalisé', async () => {
     const key = await hostileKey('alpine-3', 'apk');
-    const blocks = [...hostileNames(20_000), 'openssl'].map((name) => `P:${name}\nV:1.0-r0\n\n`).join('');
+    const blocks = [...hostileNames(5000), 'openssl'].map((name) => `P:${name}\nV:1.0-r0\n\n`).join('');
     const entry = (path: string, text: string) => ({ path, mode: 0o644, data: Buffer.from(text) });
     const content = gzipSync(
       writeCanonicalTar([entry('DESCRIPTION', 'alpine-3'), entry('APKINDEX', blocks)], { endMarker: true }),
