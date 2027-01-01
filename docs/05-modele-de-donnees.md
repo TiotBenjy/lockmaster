@@ -331,7 +331,8 @@ CREATE TABLE group_role (
 CREATE TABLE session (
   id_hash TEXT PRIMARY KEY,            -- SHA-256 de l'identifiant de session
   user_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
-  csrf_token TEXT NOT NULL, mfa_passed INTEGER NOT NULL DEFAULT 0,
+  csrf_token TEXT NOT NULL,            -- SHA-256 du jeton CSRF, lui-même dérivé de l'identifiant
+  mfa_passed INTEGER NOT NULL DEFAULT 0,
   mfa_method TEXT CHECK (mfa_method IN ('totp','recovery','idp')),  -- origine de la MFA (ADR-0010 §5)
   created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
   ip TEXT, user_agent TEXT,

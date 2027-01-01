@@ -8,7 +8,8 @@ import { sendError } from './errors.js';
 // `config.public: true` répond sans identifiants. Sous /api/v1, seul le jeton Bearer compte (les cookies
 // sont ignorés, docs/06 §1) ; le jeton, le compte et ses rôles sont relus en base à chaque requête.
 // Les autres routes (interface web) passent par leur propre contrôle d'accès, qui ne voit que les cookies
-// (le Bearer y est ignoré). Un contrôle non fourni refuse tout. Les requêtes sans route (404) passent :
+// (le Bearer y est ignoré) ; une session dont le second facteur est attendu n'atteint que les routes déclarées
+// `mfaPending` (SEC-10). Un contrôle non fourni refuse tout. Les requêtes sans route (404) passent :
 // elles aboutissent au seul gestionnaire 404 du serveur.
 
 declare module 'fastify' {
@@ -28,6 +29,11 @@ interface AccessControls {
 
 const API_PREFIX = '/api/v1/';
 
+/** Vrai pour une route de l'API, d'après l'URL déclarée de la route et non celle de la requête. */
+export function isApiRoute(request: FastifyRequest): boolean {
+  return request.routeOptions.url?.startsWith(API_PREFIX) === true;
+}
+
 /**
  * Nom de dépôt visé par la route : paramètre de l'URL (`repoParam`) ou dépôt de la ressource (`repoOf`) ;
  * null pour une permission globale, undefined pour une ressource inconnue.
@@ -46,8 +52,7 @@ export function registerAuthorization(app: FastifyInstance, controls: AccessCont
   app.decorateRequest('webPrincipal', null);
   app.addHook('onRequest', async (request, reply) => {
     if (request.is404 || request.routeOptions.config.public === true) return;
-    const isApiRoute = request.routeOptions.url?.startsWith(API_PREFIX) === true;
-    if (isApiRoute) return authorizeApi(controls.api, request, reply);
+    if (isApiRoute(request)) return authorizeApi(controls.api, request, reply);
     return authorizeWeb(controls.web, request, reply);
   });
 }
@@ -62,7 +67,11 @@ async function authorizeApi(access: ApiAccess | undefined, request: FastifyReque
 async function authorizeWeb(access: WebAccess | undefined, request: FastifyRequest, reply: FastifyReply) {
   const principal = access?.authenticate(request.headers.cookie) ?? null;
   if (access === undefined || principal === null) return sendError(reply, request, 401);
-  if (!isAllowed(access, principal, request)) return sendError(reply, request, 403);
+  const isOpenToAnySession = request.routeOptions.config.mfaPending === true;
+  if (!isOpenToAnySession) {
+    if (principal.mfaPending) return sendError(reply, request, 403, 'MFA_REQUIRED');
+    if (!isAllowed(access, principal, request)) return sendError(reply, request, 403);
+  }
   request.webPrincipal = principal;
 }
 

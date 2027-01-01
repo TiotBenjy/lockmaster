@@ -18,5 +18,6 @@
   "PackageFormat": "describePackageFormatContract",
   "PublishTarget": "describePublishTargetContract",
   "VulnDatabaseUpdater": "describeVulnDatabaseUpdaterContract",
-  "VulnScanner": "describeVulnScannerContract"
+  "VulnScanner": "describeVulnScannerContract",
+  "WebAccess": "describeWebAccessContract"
 }

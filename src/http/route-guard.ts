@@ -3,7 +3,8 @@ import { isRepositoryScoped } from '#auth/scope.js';
 import { LockmasterError } from '#domain/errors.js';
 
 // Autorisation refusée par défaut (CONVENTIONS.md, invariant 7) : chaque route déclare `config.perm`
-// (+ `repoParam` pour une portée dépôt) ou `config.public: true`. Appelée par le hook `onRoute` :
+// (+ `repoParam` pour une portée dépôt), `config.public: true`, ou `config.mfaPending: true` pour les deux routes
+// ouvertes à toute session. Appelée par le hook `onRoute` :
 // une route non déclarée empêche le démarrage du serveur. L'application à chaque requête est faite
 // par le hook `onRequest` de src/http/server.ts.
 
@@ -39,6 +40,11 @@ export interface RouteDeclaration {
    * doit valoir globalement, un rôle ou un jeton limité à un dépôt ne suffit pas.
    */
   globalScope?: true;
+  /**
+   * Route de l'interface web ouverte à toute session, même si son second facteur est attendu (SEC-10), sans
+   * permission. Réservée aux URL de `MFA_PENDING_URLS`.
+   */
+  mfaPending?: true;
 }
 
 interface RouteLike {
@@ -118,8 +124,25 @@ function assertLongBody(route: RouteLike, config: Record<string, unknown>): void
   if (isReadOnly(route)) throw reject(route, 'longBody sur une lecture');
 }
 
+/** SEC-10 : une session sans second facteur validé n'atteint rien d'autre. Liste fermée, à ne pas étendre. */
+const MFA_PENDING_URLS: ReadonlySet<string> = new Set(['/login/mfa', '/logout']);
+const EXCLUSIVE_WITH_MFA_PENDING = ['public', 'perm', ...SCOPE_KEYS, 'readAlternative', 'longBody'] as const;
+
+function assertMfaPending(route: RouteLike, config: Record<string, unknown>): void {
+  if (config['mfaPending'] !== true) throw reject(route, 'mfaPending doit valoir true ou être absent');
+  const other = EXCLUSIVE_WITH_MFA_PENDING.find((key) => config[key] !== undefined);
+  if (other !== undefined) throw reject(route, `mfaPending et ${other} sont exclusifs`);
+  if (!MFA_PENDING_URLS.has(route.url)) {
+    throw reject(route, `mfaPending réservé à ${[...MFA_PENDING_URLS].join(' et ')}`);
+  }
+}
+
 export function assertRouteDeclared(route: RouteLike): void {
   const config = (route.config ?? {}) as Record<string, unknown>;
+  if (config['mfaPending'] !== undefined) {
+    assertMfaPending(route, config);
+    return;
+  }
   const isPublic = config['public'];
   const perm = config['perm'];
   if (isPublic !== undefined && isPublic !== true) throw reject(route, 'public doit valoir true ou être absent');
