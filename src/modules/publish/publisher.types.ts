@@ -8,11 +8,8 @@ import type { SignerClient } from '#signer-client/client.js';
 // et verify.ts ; tout ce qui dépend du format passe par `ChannelPublisher`. Un format s'ajoute par une
 // implémentation inscrite dans publishers.ts, qui passe test/contracts/channel-publisher.contract.ts.
 
-/**
- * Signatures que les publieurs demandent au signataire. Celle d'un APKINDEX ne sert qu'au publieur APK, qui
- * refuse de publier si elle manque.
- */
-export type PublishSigner = Pick<SignerClient, 'signAptRelease'> & Partial<Pick<SignerClient, 'signApkIndex'>>;
+/** Signatures que les publieurs demandent au signataire. */
+export type PublishSigner = Pick<SignerClient, 'signAptRelease' | 'signApkIndex'>;
 
 /** Ce qu'un publieur a besoin de savoir du dépôt. */
 export type PublishedRepository = Pick<

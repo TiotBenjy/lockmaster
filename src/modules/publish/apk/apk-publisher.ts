@@ -75,7 +75,6 @@ export class ApkPublisher implements ChannelPublisher {
     const { repo, channel, number } = generation;
     if (repo.signingKey?.id !== keyId) throw keyUnavailable(`clé ${keyId} absente du dépôt ${repo.name}`);
     const keyFile = repositoryKeyFile(repo);
-    if (signer.signApkIndex === undefined) throw keyUnavailable('signataire sans signature APKINDEX');
     const signed = new Map<string, Uint8Array>();
     for (const arch of repo.archs) {
       const index = files.get(indexFile(arch));

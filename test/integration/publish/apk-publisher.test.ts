@@ -146,7 +146,7 @@ describe('publieur APK', () => {
     expect(`.SIGN.RSA256.${keyFile.slice('keys/'.length)}`.length).toBeLessThanOrEqual(99);
   });
 
-  it('refuse de signer avec une autre clé que celle du dépôt, ou sans signataire capable', async () => {
+  it('refuse de signer avec une autre clé que celle du dépôt, ou pour un dépôt sans clé', async () => {
     const fx = await apkFixture();
     const { files } = await build(fx);
     const keyId = activeKey(fx).id;
@@ -157,8 +157,6 @@ describe('publieur APK', () => {
     const withoutKey = { ...fx.repo(), signingKey: null };
     const keyless = { generation: { ...generation, repo: withoutKey }, keyId, files, signer: signer.client };
     await expect(fx.publisher.sign(keyless)).rejects.toMatchObject(unavailable);
-    const aptOnly = { signAptRelease: signer.client.signAptRelease };
-    await expect(fx.publisher.sign({ generation, keyId, files, signer: aptOnly })).rejects.toMatchObject(unavailable);
   });
 
   it('refuse tout paquet sans motif de noms pour le dépôt', async () => {
