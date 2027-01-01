@@ -10,8 +10,11 @@ export type GenerationExpiry =
   | { kind: 'unknown' }
   | ({ kind: 'dated' } & ValidityWindow);
 
-/** Raison d'une demande, écrite dans l'audit. */
-export type RenewalReason = 'valid_until' | 'expiry_unknown';
+/**
+ * Raison d'une demande, écrite dans l'audit. `generation_purged` : l'index cite un paquet retiré, il est
+ * remplacé sans attendre son échéance.
+ */
+export type RenewalReason = 'valid_until' | 'expiry_unknown' | 'generation_purged';
 
 export interface RenewalScheduleOptions {
   publish: PublishDeps;

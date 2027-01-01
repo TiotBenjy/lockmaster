@@ -1,5 +1,5 @@
 import { unfinishedJobs } from '#db/repos/jobs.js';
-import { keptGenerations, targetGenerations } from '#db/repos/publication.js';
+import { findGeneration, lastGeneration, targetGenerations } from '#db/repos/publication.js';
 import type { GenerationRecord } from '#db/repos/publication.types.js';
 import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js';
 import { listChannels, listRepositories } from '#db/repos/repositories.js';
@@ -19,18 +19,21 @@ import { hasElapsed, LATE_RATIO, RENEWAL_RATIO } from './validity.js';
 // L'échéance est lue dans les fichiers signés relus en staging, pas calculée depuis valid_until_days : c'est
 // celle que les clients appliquent, même si la configuration a changé depuis la publication. Le publieur la
 // donne (`expiresAt`), donc un format sans échéance est ignoré sans être nommé ici.
+//
+// Il rattrape aussi une publication abandonnée après un retrait (docs/04 §5) : une génération purgée cite un
+// paquet retiré, et la servir plus longtemps est pire que la laisser expirer.
 
 interface PublishedChannel {
   repo: RepositoryRecord;
   channel: ChannelRecord;
-  /** Dernière génération construite, même si aucune cible n'a encore basculé dessus. */
+  /** Dernière génération construite, même purgée, et même si aucune cible n'a encore basculé dessus. */
   latest: GenerationRecord;
-  generations: GenerationRecord[];
 }
 
 interface ServedGeneration {
   target: string;
   number: number;
+  isPurged: boolean;
   expiry: GenerationExpiry;
 }
 
@@ -38,10 +41,9 @@ function publishedChannels(deps: PublishDeps): PublishedChannel[] {
   const published: PublishedChannel[] = [];
   for (const repo of listRepositories(deps.db)) {
     for (const channel of listChannels(deps.db, repo.id)) {
-      const generations = keptGenerations(deps.db, channel.id);
-      const latest = generations[0];
-      if (channel.currentGeneration === null || latest === undefined) continue;
-      published.push({ repo, channel, latest, generations });
+      if (channel.currentGeneration === null) continue;
+      const latest = lastGeneration(deps.db, channel.id);
+      if (latest !== undefined) published.push({ repo, channel, latest });
     }
   }
   return published;
@@ -100,11 +102,11 @@ async function readServed(
   for (const { name: target } of deps.targets) {
     const number = servedNumber(deps, target, published.channel.id);
     if (number === null) continue;
-    const generation = published.generations.find((candidate) => candidate.number === number);
+    const generation = findGeneration(deps.db, published.channel.id, number);
     let expiry: GenerationExpiry = { kind: 'unknown' };
     if (number === published.latest.number) expiry = latestExpiry;
     else if (generation !== undefined) expiry = await readExpiry(deps, published, generation);
-    served.push({ target, number, expiry });
+    served.push({ target, number, isPurged: generation?.state === 'purged', expiry });
   }
   return served;
 }
@@ -121,8 +123,12 @@ function alertIfLate(deps: PublishDeps, { repo, channel }: PublishedChannel, ser
   );
 }
 
-const reasonOf = (expiry: GenerationExpiry): RenewalReason =>
-  expiry.kind === 'unknown' ? 'expiry_unknown' : 'valid_until';
+/** Raison de remplacer une génération, ou null s'il n'y a pas lieu de le faire maintenant. */
+function renewalReason(isPurged: boolean, expiry: GenerationExpiry, now: number): RenewalReason | null {
+  if (isPurged) return 'generation_purged';
+  if (!isRenewalDue(expiry, now)) return null;
+  return expiry.kind === 'unknown' ? 'expiry_unknown' : 'valid_until';
+}
 
 interface RenewalAudit {
   action: 'publish.request' | 'publish.target.resync';
@@ -151,9 +157,9 @@ function waitingTargets(deps: PublishDeps, repo: string, channel: string): Set<u
 }
 
 /**
- * Dernière génération à mi-validité : publication du canal. Sinon, resynchronisation des seules cibles restées
- * sur une génération plus ancienne, à mi-validité : republier à chaque passage pendant la panne d'une cible
- * empilerait des générations. Rend le nombre de jobs mis en file.
+ * Dernière génération purgée ou à mi-validité : publication du canal. Sinon, resynchronisation des seules cibles
+ * restées sur une génération plus ancienne, purgée ou à mi-validité : republier à chaque passage pendant la
+ * panne d'une cible empilerait des générations. Rend le nombre de jobs mis en file.
  */
 function requestRenewal(
   deps: PublishDeps,
@@ -167,12 +173,13 @@ function requestRenewal(
   const waiting = waitingTargets(deps, repo, channel);
   if (waiting === null) return 0;
   // Publié pendant la lecture du staging : ce qui a été lu ne vaut plus, le passage suivant décidera.
-  const isOutdated = keptGenerations(deps.db, published.channel.id)[0]?.number !== published.latest.number;
+  const isOutdated = lastGeneration(deps.db, published.channel.id)?.number !== published.latest.number;
   if (isOutdated) return 0;
 
   const now = deps.clock.now().getTime();
-  if (isRenewalDue(latestExpiry, now)) {
-    const details = { reason: reasonOf(latestExpiry), number: published.latest.number };
+  const reason = renewalReason(published.latest.state === 'purged', latestExpiry, now);
+  if (reason !== null) {
+    const details = { reason, number: published.latest.number };
     const audit = { action: 'publish.request' as const, target: `${repo}/${channel}`, details };
     const isQueued = requestJob(deps, audit, (t, at) =>
       enqueuePublish(t, { id: newId(), repo, channel, now: at, createdBy: null }),
@@ -181,10 +188,11 @@ function requestRenewal(
   }
 
   let count = 0;
-  for (const { target, number, expiry } of served) {
-    const isLagging = number !== published.latest.number && isRenewalDue(expiry, now);
-    if (!isLagging || waiting.has(target)) continue;
-    const details = { reason: reasonOf(expiry), repo, channel, number };
+  for (const { target, number, isPurged, expiry } of served) {
+    if (number === published.latest.number || waiting.has(target)) continue;
+    const lagReason = renewalReason(isPurged, expiry, now);
+    if (lagReason === null) continue;
+    const details = { reason: lagReason, repo, channel, number };
     const isQueued = requestJob(deps, { action: 'publish.target.resync', target, details }, (t, at) =>
       enqueueResync(t, { id: newId(), repo, channel, target, now: at, createdBy: null }),
     );

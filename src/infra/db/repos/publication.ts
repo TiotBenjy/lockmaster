@@ -101,15 +101,32 @@ export function keptGenerations(db: Db, channelId: string): GenerationRecord[] {
   return all(db, query).map(toGeneration);
 }
 
-/** Numéro de la dernière génération du canal, purgées comprises (0 si aucune). */
-export function lastGenerationNumber(db: Db, channelId: string): number {
+/** Dernière génération construite du canal, même purgée depuis ; undefined si aucune. */
+export function lastGeneration(db: Db, channelId: string): GenerationRecord | undefined {
   const query = qb
     .selectFrom('generation')
-    .select('number')
+    .selectAll()
     .where('channel_id', '=', channelId)
     .orderBy('number', 'desc')
     .limit(1);
-  return first(db, query)?.number ?? 0;
+  const row = first(db, query);
+  return row === undefined ? undefined : toGeneration(row);
+}
+
+/** Génération du canal, même purgée. */
+export function findGeneration(db: Db, channelId: string, number: number): GenerationRecord | undefined {
+  const query = qb
+    .selectFrom('generation')
+    .selectAll()
+    .where('channel_id', '=', channelId)
+    .where('number', '=', number);
+  const row = first(db, query);
+  return row === undefined ? undefined : toGeneration(row);
+}
+
+/** Numéro de la dernière génération du canal, purgées comprises (0 si aucune). */
+export function lastGenerationNumber(db: Db, channelId: string): number {
+  return lastGeneration(db, channelId)?.number ?? 0;
 }
 
 /** Enregistre une génération construite et vérifiée, avec ses fichiers de paquets. */
