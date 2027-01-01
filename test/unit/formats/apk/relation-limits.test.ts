@@ -9,9 +9,11 @@ import { buildApk, DEFAULT_PKGINFO } from '#test/fixtures/builders/apk.js';
 
 const RELATION_KEYS = ['depend', 'provides', 'install_if'];
 
-async function codeOf(key: string, values: readonly string[]): Promise<string> {
+const codeOf = (key: string, values: readonly string[]) => codeOfLines(values.map((value) => [key, value] as const));
+
+async function codeOfLines(lines: readonly (readonly [string, string])[]): Promise<string> {
   const base = DEFAULT_PKGINFO.filter(([name]) => !RELATION_KEYS.includes(name));
-  const bytes = buildApk({ pkginfo: [...base, ...values.map((value) => [key, value] as const)] });
+  const bytes = buildApk({ pkginfo: [...base, ...lines] });
   try {
     await apkFormat.parse(new BufferSource(bytes), { limits: DEFAULT_LIMITS });
     return 'aucune erreur';
@@ -35,6 +37,18 @@ describe("relations d'un paquet apk", () => {
   it('compte les relations écrites sur une seule ligne, et les conflits', async () => {
     expect(await codeOf('depend', [relations(513).join(' ')])).toBe('FORMAT_LIMIT_EXCEEDED');
     expect(await codeOf('depend', [...relations(512), '!ancien'])).toBe('FORMAT_LIMIT_EXCEEDED');
+  });
+
+  it('borne le produit du nombre de depend par celui de provides', async () => {
+    const both = (depends: number, provides: number) =>
+      codeOfLines([
+        ['depend', relations(depends).join(' ')],
+        ['provides', relations(provides).join(' ')],
+      ]);
+    expect(await both(512, 512)).toBe('aucune erreur');
+    expect(await both(128, 2048)).toBe('aucune erreur');
+    expect(await both(512, 513)).toBe('FORMAT_LIMIT_EXCEEDED');
+    expect(await both(129, 2048)).toBe('FORMAT_LIMIT_EXCEEDED');
   });
 
   it.each(RELATION_KEYS)('borne une relation de %s à 255 octets, version comprise', async (key) => {

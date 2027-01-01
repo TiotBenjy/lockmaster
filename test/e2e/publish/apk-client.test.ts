@@ -112,12 +112,12 @@ beforeAll(async () => {
   await fx.addPackage('acme-doc', '2.0_rc1-r1', { arch: 'noarch' });
   await fx.addPackage('acme-altere', '1.0-r0', { arch: ARCH, pkginfo: [['pkgdesc', description('original')]] });
   await fx.addPackage('acme-long', '1.0-r0', { arch: ARCH, pkginfo: [['pkgdesc', 'a'.repeat(5000)]] });
-  // Juste sous les bornes de relations : son seul poids dans l'index ne doit pas gêner les clients.
+  // À la borne du produit depend x provides : son seul poids dans l'index ne doit pas gêner les clients.
   await fx.addPackage('acme-lourd', '1.0-r0', {
     arch: ARCH,
     pkginfo: [
       ...Array.from({ length: 512 }, (_, index) => ['depend', `so:absent${index}.so`] as const),
-      ...Array.from({ length: 2048 }, (_, index) => ['provides', `so:fourni${index}.so=1`] as const),
+      ...Array.from({ length: 512 }, (_, index) => ['provides', `so:fourni${index}.so=1`] as const),
     ],
   });
   await fx.addPackage('acme-remplace', '1.0-r0', { arch: ARCH, pkginfo: [['replaces', REPLACES_AT_LIMIT]] });

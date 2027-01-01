@@ -31,12 +31,16 @@ export const MAX_INDEX_METADATA_BYTES = 2048;
 const MAX_RELATION_BYTES = DEFAULT_LIMITS.maxFieldBytes;
 
 /**
- * Nombre de relations par champ. Au chargement de l'index, chaque commande apk du client coûte (nombre de D:) x
- * (nombre de p:) pour chaque paquet, même jamais installé : 4000 x 4000 prennent 2,5 s, 512 x 2048 environ 0,1 s
- * (mesuré sur 2.14.4 et 2.14.12). Maximums des paquets officiels d'Alpine 3.20 et 3.22, main et community :
+ * Nombre de relations par champ. Maximums des paquets officiels d'Alpine 3.20 et 3.22, main et community :
  * 396, 1152 et 7.
  */
 const MAX_RELATIONS = { depend: 512, provides: 2048, install_if: 64 } as const;
+/**
+ * (nombre de D:) x (nombre de p:) d'un paquet : au chargement de l'index, c'est ce que chaque commande apk du
+ * client paie pour lui, même jamais installé. 4000 x 4000 prennent 2,5 s, soit environ 0,15 µs par paire (mesuré
+ * sur 2.14.4 et 2.14.12). Maximum officiel : 396 x 396 = 156 816.
+ */
+const MAX_RESOLUTION_COST = 262_144;
 /**
  * Une relation entière, version comprise : apk plante en signalant une dépendance absente de 300 octets
  * (« Segmentation fault »), pas de 256 (mesuré sur les mêmes versions). Maximum officiel : 212.
@@ -161,6 +165,19 @@ function assertReplacesLimits(replaces: string): void {
   assertEachRelationFits('replaces', replaces.split(' '));
 }
 
+/** Nombre de relations d'une ligne, 0 si elle est absente. */
+function relationCount(lines: ReadonlyMap<string, string>, letter: string): number {
+  const value = lines.get(letter);
+  if (value === undefined) return 0;
+  return value.split(' ').length;
+}
+
+function resolutionCostOf(lines: ReadonlyMap<string, string>): number {
+  const cost = relationCount(lines, 'D') * relationCount(lines, 'p');
+  if (cost > MAX_RESOLUTION_COST) throw exceeded(`depend x provides : plus de ${MAX_RESOLUTION_COST} paires`);
+  return cost;
+}
+
 function addRelations(lines: Map<string, string>, entry: ApkIndexEntry): void {
   for (const [letter, key] of RELATIONS) {
     const value = entry.control[key];
@@ -182,10 +199,11 @@ export function buildApkIndexBlock(entry: ApkIndexEntry): ApkIndexBlock {
   const lines = requiredLines(entry);
   const omitted = addTexts(lines, entry);
   addRelations(lines, entry);
+  const resolutionCost = resolutionCostOf(lines);
   assertReplacesLimits(entry.control['replaces'] ?? '');
   const written = LINE_ORDER.filter((letter) => lines.has(letter));
   const text = written.map((letter) => `${letter}:${lines.get(letter)}\n`).join('');
-  return { name: entry.name, version: entry.version, arch: entry.arch, text, omitted };
+  return { name: entry.name, version: entry.version, arch: entry.arch, text, omitted, resolutionCost };
 }
 
 function byCodeUnit(a: string, b: string): number {

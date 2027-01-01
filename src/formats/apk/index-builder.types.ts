@@ -13,6 +13,8 @@ export interface ApkIndexBlock extends Pick<ApkIndexEntry, 'name' | 'version' | 
   readonly text: string;
   /** Clés de .PKGINFO dont le texte n'a pas pu être écrit : informatives, sans effet sur la résolution. */
   readonly omitted: readonly string[];
+  /** Nombre de `D:` x nombre de `p:` : ce que le paquet coûte à chaque commande apk d'un client du canal. */
+  readonly resolutionCost: number;
 }
 
 /** Contenu d'un APKINDEX.tar.gz publié. */

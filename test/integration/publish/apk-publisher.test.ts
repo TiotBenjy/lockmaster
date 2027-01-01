@@ -214,6 +214,38 @@ describe('publieur APK', () => {
     expect(omissions).toEqual([{ packageId: 'apk-1', fields: ['pkgdesc'] }]);
   });
 
+  it('publie un index coûteux pour les clients, et le journalise par architecture', async () => {
+    const fx = await apkFixture();
+    const relations = (prefix: string) => Array.from({ length: 512 }, (_, index) => `so:${prefix}${index}`).join(' ');
+    const pkginfo = [
+      ['depend', relations('a')],
+      ['provides', relations('p')],
+    ] as const;
+    for (let index = 0; index < 16; index++) await fx.addPackage(`acme-lourd${index}`, '1.0-r0', { pkginfo });
+    const publish = async () => {
+      const { logger, logs } = testDeps();
+      const deps = fx.base.deps([new MemoryTarget('local')], { publishers: new Map([['apk', fx.publisher]]), logger });
+      expect((await publishChannel(deps, fx.repoName, 'stable')).targets).toMatchObject([{ status: 'active' }]);
+      return logs.lines.filter((line) => line['event'] === 'publish.index.slow_for_clients');
+    };
+    // Exactement au seuil : rien à signaler.
+    expect(await publish()).toEqual([]);
+    const oneMore = [
+      ['depend', 'so:a'],
+      ['provides', 'so:p'],
+    ] as const;
+    await fx.addPackage('acme-leger', '1.0-r0', { pkginfo: oneMore });
+    expect(await publish()).toEqual([
+      expect.objectContaining({
+        repo: fx.repoName,
+        channel: 'stable',
+        arch: 'x86_64',
+        resolutionCost: 4_194_305,
+        threshold: 4_194_304,
+      }),
+    ]);
+  });
+
   it('refuse une génération qui ne correspond pas exactement aux architectures du dépôt', async () => {
     const fx = await apkFixture();
     await fx.addPackage('acme-outil', '1.0-r0');

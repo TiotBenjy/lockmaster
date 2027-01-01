@@ -14,6 +14,7 @@ import type {
   GenerationPackageEntry,
   IndexOmission,
   PublishedRepository,
+  SlowIndex,
 } from '../publisher.types.js';
 import type { ApkPublisherOptions } from './types.js';
 
@@ -22,6 +23,12 @@ import type { ApkPublisherOptions } from './types.js';
 // que nomme `A:`, donc un seul fichier sous `noarch/` sert toutes les architectures.
 
 const NOARCH = 'noarch';
+/**
+ * Somme des `D:` x `p:` des paquets d'un index au-delà de laquelle la publication le signale : environ 0,6 s par
+ * commande apk. Le plus gros index officiel (community d'Alpine 3.22, 20 741 paquets) totalise 731 437. Jamais un
+ * refus : le canal resterait bloqué, correctifs compris ; la limite relève de l'admission et de la promotion.
+ */
+const SLOW_INDEX_COST = 4_194_304;
 const controlSchema = z.record(z.string(), z.string());
 
 /** Fichier d'index d'une architecture, relatif au dossier de la génération. */
@@ -119,9 +126,12 @@ export function buildApkGeneration(
   entries.sort(byPath);
 
   const files = new Map<string, Uint8Array>();
+  const slowIndexes: SlowIndex[] = [];
   for (const arch of repo.archs) {
     const listed = blocks.filter((block) => belongsToIndex(block.arch, arch));
     files.set(indexFile(arch), buildApkIndexArchive(indexDescription(repo.name), listed));
+    const resolutionCost = listed.reduce((total, block) => total + block.resolutionCost, 0);
+    if (resolutionCost > SLOW_INDEX_COST) slowIndexes.push({ arch, resolutionCost, threshold: SLOW_INDEX_COST });
   }
-  return { files, entries, manifestSha256: manifestOf(packages), omissions };
+  return { files, entries, manifestSha256: manifestOf(packages), omissions, slowIndexes };
 }

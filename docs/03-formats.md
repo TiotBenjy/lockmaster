@@ -454,10 +454,14 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   Les autres lignes ont leur propre tampon (un nom de fichier) ou aucun (`triggers`).
 - Limite connue, non couverte : ce tampon n'est pas vidé pour un paquet sans aucun dossier. Les `replaces` de tels
   paquets s'additionnent sur le client ; à 768 octets chacun, le septième installé tronque la base.
-- Un paquet est donc refusé dès sa lecture au-delà de 512 `depend`, 2048 `provides`, 64 `install_if`, 768 octets de
-  `replaces`, ou si une relation de ces quatre champs dépasse 255 octets, version comprise. Maximums relevés le 2027-01-01 dans les index officiels (main et
-  community, 24 171 paquets en 3.20 et 26 388 en 3.22) : 396, 1152, 7 et 212 octets. Le pire paquet admis coûte
-  environ 0,1 s ; le coût s'additionne d'un paquet à l'autre du canal.
+- Un paquet est donc refusé dès sa lecture au-delà de 512 `depend`, 2048 `provides`, 64 `install_if`, 262 144 pour
+  le produit `depend` x `provides`, 768 octets de `replaces`, ou si une relation de ces quatre champs dépasse 255
+  octets, version comprise. Maximums relevés le 2027-01-01 dans les index officiels (main et community, 24 171
+  paquets en 3.20 et 26 388 en 3.22) : 396 `depend`, 1152 `provides`, 7 `install_if`, 156 816 pour le produit, 212
+  octets pour une relation. Le pire paquet admis coûte environ 0,04 s à chaque commande apk.
+- Ce coût s'additionne d'un paquet à l'autre du canal. Au-delà de 4 194 304 pour un index (environ 0,6 s ; 731 437
+  pour le plus gros index officiel), la publication le signale (`publish.index.slow_for_clients`) sans échouer : un
+  refus bloquerait le canal, correctifs compris.
 - Champ qui ne peut pas être écrit (trop long, séparateur de ligne U+2028 ou U+2029, mot `ustar`) : un texte
   informatif (`T: U: L: o: m: c:`) est omis, le paquet reste publié et l'omission est journalisée
   (`publish.index.fields_omitted`) ; apk s'en passe. L'identité et les relations ne sont jamais omises : le

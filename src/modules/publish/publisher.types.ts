@@ -61,6 +61,14 @@ export interface IndexOmission {
   fields: readonly string[];
 }
 
+/** Index dont la lecture ralentit chaque commande des clients ; il est publié quand même. */
+export interface SlowIndex {
+  arch: string;
+  /** Coût total de ses paquets, dans l'unité du format. */
+  resolutionCost: number;
+  threshold: number;
+}
+
 /** Contenu d'une génération avant signature. */
 export interface GenerationContent {
   /** Chemins relatifs au dossier de la génération. */
@@ -70,6 +78,8 @@ export interface GenerationContent {
   manifestSha256: string;
   /** À journaliser : un paquet publié sans une partie de sa description. */
   omissions?: readonly IndexOmission[];
+  /** À journaliser : un canal dont les index sont devenus coûteux pour les clients. */
+  slowIndexes?: readonly SlowIndex[];
 }
 
 export interface SignatureRequest {
