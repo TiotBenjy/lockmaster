@@ -10,8 +10,7 @@ import { type Db, databasePath, isInitialized, openDatabase, ping } from '#db/co
 import { migrateDatabase } from '#db/migrations.js';
 import { activeAuditKey } from '#db/repos/signing-keys.js';
 import { LockmasterError } from '#domain/errors.js';
-import { registerApiRoutes } from '#http/api/routes.js';
-import { registerAuthRoutes } from '#http/auth/routes.js';
+import { registerRoutes } from '#http/routes.js';
 import { buildServer } from '#http/server.js';
 import type { Logger } from '#log';
 import { EventLoopMonitor } from '#process/event-loop.js';
@@ -103,9 +102,9 @@ export async function startServer(config: Config, options: ServeServiceOptions =
       readinessChecks: [() => monitor.healthy(), () => ping(db), () => services.scanners.clamavReady()],
       access: services.access,
       webAccess: services.web.access,
-      register: async (instance) => {
-        await registerApiRoutes(instance, services.api);
-        await registerAuthRoutes(instance, services.web.auth);
+      register: (instance) => {
+        const { auth, identity } = services.web;
+        return registerRoutes(instance, { api: services.api, auth, identity });
       },
     });
     await listen(app, config.http.listen);
@@ -120,6 +119,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
     services.startFeedsRefresh();
     services.startReviewSlaChecks();
     services.web.sessionPurge.start();
+    services.web.requestSweep.start();
     // Premier passage tout de suite : il signe le premier point (après init) ou un point dû.
     void checkpoints.tick();
     return {
@@ -134,6 +134,7 @@ export async function startServer(config: Config, options: ServeServiceOptions =
         services.stopFeedsRefresh();
         services.stopReviewSlaChecks();
         services.web.sessionPurge.stop();
+        services.web.requestSweep.stop();
         await services.scanners.stop();
         await services.jobs.stop();
         await services.pipelineJobs.stop();
