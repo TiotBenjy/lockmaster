@@ -117,6 +117,7 @@ services:
       NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
       NGINX_ENVSUBST_FILTER: ^NGINX_LOCAL_
     volumes:
+      - ./proxy/nginx-main.conf:/etc/nginx/nginx.conf:ro,z
       - ./proxy/nginx-container.conf.template:/etc/nginx/templates/default.conf.template:ro,z
       - ./proxy/tls:/etc/nginx/tls:ro,z
     read_only: true
@@ -150,7 +151,8 @@ networks:
     ipam:
       config:
         # Sous-réseau fixe pour que le proxy ait une adresse fixe. Les autres conteneurs sont servis dans
-        # ip_range, qui l'exclut : aucun ne peut prendre l'adresse déclarée de confiance.
+        # ip_range, qui l'exclut : aucun ne la reçoit automatiquement. Ne raccorder aucun autre conteneur à
+        # ce réseau : il pourrait demander cette adresse, qui est de confiance.
         - subnet: ${LOCKMASTER_EGRESS_SUBNET:-10.213.77.0/24}
           ip_range: ${LOCKMASTER_EGRESS_RANGE:-10.213.77.0/25}
   repo:   {}                                # nginx <-> flotte, sans route vers lockmaster ni clamav

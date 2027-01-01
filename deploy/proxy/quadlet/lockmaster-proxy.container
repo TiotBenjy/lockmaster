@@ -11,13 +11,14 @@ ContainerName=proxy
 Image=docker.io/nginxinc/nginx-unprivileged@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8
 User=101
 Group=101
-Network=lockmaster-egress.network
+Network=lockmaster-admin.network
 # Adresse fixe, à déclarer seule dans http.trusted_proxies.
-IP=10.213.77.250
+IP=10.213.78.250
 # Sockets hérités de systemd (IPv4 puis IPv6), dans l'ordre des ListenStream.
 Environment="NGINX=3;4;"
 Environment=NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 Environment=NGINX_ENVSUBST_FILTER=^NGINX_LOCAL_
+Volume=%h/nginx/admin-main.conf:/etc/nginx/nginx.conf:ro,z
 Volume=%h/nginx/admin.conf.template:/etc/nginx/templates/default.conf.template:ro,z
 Volume=%h/nginx/admin-tls:/etc/nginx/tls:ro,z
 ReadOnly=true

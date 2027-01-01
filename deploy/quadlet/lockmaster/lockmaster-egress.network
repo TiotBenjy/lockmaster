@@ -1,7 +1,3 @@
-# Sorties de l'application (dépôts amont, SMTP, cibles rsync, OIDC), publication du port d'admin et proxy
-# d'administration (deploy/proxy/quadlet/).
+# Sorties de l'application (dépôts amont, SMTP, cibles rsync, OIDC) et publication du port d'admin.
 [Network]
 NetworkName=lockmaster-egress
-# Sous-réseau fixe pour l'adresse du proxy ; IPRange l'exclut de ce qui est attribué aux autres conteneurs.
-Subnet=10.213.77.0/24
-IPRange=10.213.77.0/25

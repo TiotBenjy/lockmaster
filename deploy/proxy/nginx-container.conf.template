@@ -15,8 +15,25 @@ upstream lockmaster_app {
     server lockmaster:8080 resolve;
 }
 
-# Par adresse de client. En HTTP/2, chaque requête en cours compte pour une.
-limit_conn_zone $binary_remote_addr zone=per_client:10m;
+# Client d'une connexion, comme l'application le compte : l'IPv4, ou le /64 d'une IPv6 (un seul poste peut
+# en prendre toutes les adresses). Les motifs portent sur l'adresse binaire. Une IPv4 mappée
+# (::ffff:a.b.c.d, socket commun aux deux familles) est reconnue d'abord : sans cela, toutes les IPv4
+# partageraient le même /64.
+map $binary_remote_addr $client_key {
+    default $binary_remote_addr;
+    "~(?s)^\x00{10}\xff\xff(?<mapped4>.{4})$" $mapped4;
+    "~(?s)^(?<net64>.{8}).{8}$" $net64;
+}
+
+# En HTTP/2, chaque requête en cours compte pour une. Une connexion dont les en-têtes ne sont pas complets
+# n'est pas comptée : la borner au pare-feu de l'hôte (docs/08 §4).
+limit_conn_zone $client_key zone=per_client:10m;
+
+# Ni chaîne de requête ni Referer : ils portent des secrets (codes OIDC, liens de réinitialisation) que
+# l'application retire aussi de son journal.
+log_format lockmaster_admin_json escape=json
+    '{"t":"$time_iso8601","ip":"$remote_addr","method":"$request_method","path":"$uri",'
+    '"status":$status,"bytes":$body_bytes_sent,"upstream_status":"$upstream_status","ua":"$http_user_agent"}';
 
 server {
     listen 9443 ssl;
@@ -24,9 +41,16 @@ server {
     http2 on;
     server_tokens off;
 
+    access_log /var/log/nginx/access.log lockmaster_admin_json;
+    # Au niveau « error » et en dessous, nginx joint à ses messages la ligne de requête et le Referer : les
+    # échecs de relais et les refus de limit_conn se lisent dans le journal d'accès (statuts 502, 504, 429).
+    error_log /var/log/nginx/error.log crit;
+
     ssl_certificate     /etc/nginx/tls/admin.crt;
     ssl_certificate_key /etc/nginx/tls/admin.key;
     ssl_protocols       TLSv1.2 TLSv1.3;
+    # TLS 1.2 : échange ECDHE et chiffrement authentifié seulement (les suites de TLS 1.3 le sont toutes).
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
     ssl_session_cache   shared:admin_tls:5m;
 
     limit_conn per_client 64;
@@ -47,6 +71,8 @@ server {
         # proxy, et la progression des tâches (SSE) arrive sans retard.
         proxy_request_buffering off;
         proxy_buffering         off;
+        # Application injoignable : répondre vite (60 s par défaut).
+        proxy_connect_timeout 5s;
         # Aligné sur http.request_timeout (15 min).
         proxy_send_timeout 15m;
         proxy_read_timeout 15m;

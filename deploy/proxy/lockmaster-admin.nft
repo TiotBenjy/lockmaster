@@ -1,0 +1,16 @@
+# Connexions simultanées par source sur le port d'administration (docs/08 §4) : nginx ne compte pas celles
+# dont les en-têtes sont incomplets. IPv4, ou /64 IPv6. Table à part, chargée par `nft -f` en root ; elle
+# ne survit pas au redémarrage tant qu'elle n'est pas ajoutée à la configuration nftables de l'hôte.
+# admin_port : 9443 (conteneurs), 443 (nginx sur l'hôte).
+define admin_port = 9443
+
+table inet lockmaster_admin {
+    set open4 { type ipv4_addr; size 65535; flags dynamic; }
+    set open6 { type ipv6_addr; size 65535; flags dynamic; }
+    chain admin_port {
+        # prerouting, avant la traduction d'adresses : le port publié par Docker est encore celui de l'hôte.
+        type filter hook prerouting priority -150; policy accept;
+        tcp dport $admin_port ct state new add @open4 { ip saddr ct count over 128 } reject with tcp reset
+        tcp dport $admin_port ct state new add @open6 { ip6 saddr and ffff:ffff:ffff:ffff:: ct count over 128 } reject with tcp reset
+    }
+}
