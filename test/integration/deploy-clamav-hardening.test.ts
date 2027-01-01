@@ -123,3 +123,15 @@ describe('quadlets : clamav et clamav-update', () => {
     expect(update).not.toContain('clamav-db.volume:/var/lib/clamav:ro');
   });
 });
+
+describe('quadlet repo : nginx ne reçoit que le groupe du compte lockmaster', () => {
+  const repo = codeLines(quadlet('repo.container')).join('\n');
+
+  it("nginx garde un UID de subuid (pas de keep-id) et rejoint le groupe 10101 projeté depuis le groupe hôte", () => {
+    expect(repo).not.toMatch(/^UserNS=/m);
+    expect(repo).toMatch(/^User=101$/m);
+    expect(repo).toMatch(/^GIDMap=10101:0:1$/m);
+    expect(repo).toMatch(/^GroupAdd=10101$/m);
+    expect(repo).not.toMatch(/^UIDMap=\d+:0:/m);
+  });
+});
