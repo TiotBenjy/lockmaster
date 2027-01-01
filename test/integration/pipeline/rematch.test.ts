@@ -430,3 +430,16 @@ describe('audit dans la transaction (invariant 9)', () => {
     expect(decisions(id)).toHaveLength(1);
   });
 });
+
+describe('arrêt du processus', () => {
+  it('un passage annulé s arrête sans bilan : le job sera repris au démarrage suivant', async () => {
+    await approvedByPolicy();
+    declareKevCve('acme-app');
+    const before = written();
+
+    await expect(runRematch(rematchDeps(), AbortSignal.abort())).rejects.toMatchObject({ code: 'REMATCH_ABORTED' });
+
+    expect(written()).toEqual(before);
+    expect(audits('cve.rematch')).toEqual([]);
+  });
+});

@@ -107,6 +107,7 @@ async function rematchOne(
 export async function runRematch(deps: RematchDeps, signal?: AbortSignal): Promise<RematchSummary> {
   const summary = emptySummary();
   for (const candidate of listRematchCandidates(deps.db)) {
+    if (signal?.aborted) throw new LockmasterError('REMATCH_ABORTED', 're-matching interrompu');
     await rematchOne(deps, candidate, summary, signal);
   }
   const at = deps.clock.now().getTime();
