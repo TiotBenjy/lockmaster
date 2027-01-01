@@ -106,6 +106,9 @@ export interface ChannelPublisher {
    * Si le format signe le nom du canal, lève aussi quand ce n'est pas celui de `generation` : la clé est
    * commune aux canaux du dépôt, donc une signature valide ne prouve pas le canal. Appelée après la signature,
    * puis avant tout renvoi d'une génération relue en staging.
+   *
+   * Le code distingue, sur un staging intact, une signature refusée (`OPENPGP_*`, `PUBLISH_SIGNATURE_INVALID`,
+   * `APK_KEY_INVALID` : le job est rejoué) de tout autre refus (la génération est reconstruite).
    */
   verifySignatures(
     files: ReadonlyMap<string, Uint8Array>,
