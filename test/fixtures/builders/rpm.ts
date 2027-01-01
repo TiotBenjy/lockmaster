@@ -124,6 +124,8 @@ export interface RpmSpec {
   /** Tags par défaut retirés. */
   readonly omit?: readonly number[];
   readonly files?: readonly CpioFile[];
+  /** Payload avant compression, à la place de l'archive cpio de `files`. */
+  readonly payload?: Uint8Array;
   readonly compression?: FixtureCompression;
   /** Nom écrit dans PAYLOADCOMPRESSOR (défaut : celui de la compression ; null pour ne rien écrire). */
   readonly compressorName?: string | null;
@@ -196,9 +198,13 @@ export function defaultTags(spec: RpmSpec, files: readonly CpioFile[]): RpmTag[]
   return tags;
 }
 
-export function buildRpm(spec: RpmSpec = {}): Uint8Array {
-  const files = spec.files ?? [{ name: './usr/bin/hello', data: '#!/bin/sh\necho bonjour\n', mode: 0o100755 }];
-  const payload = compress(buildCpio(files), spec.compression ?? 'gzip');
+const DEFAULT_FILES: readonly CpioFile[] = [
+  { name: './usr/bin/hello', data: '#!/bin/sh\necho bonjour\n', mode: 0o100755 },
+];
+
+function mainHeaderAndPayload(spec: RpmSpec): { header: Uint8Array; payload: Uint8Array } {
+  const files = spec.files ?? DEFAULT_FILES;
+  const payload = rpmPayload(spec).stored;
   const payloadDigest = createHash('sha256').update(payload).digest('hex');
   const mainTags = merge(
     [
@@ -209,7 +215,26 @@ export function buildRpm(spec: RpmSpec = {}): Uint8Array {
     spec.tags ?? [],
     spec.omit ?? [],
   );
-  const header = buildHeader(mainTags, 63, spec.headerOptions);
+  return { header: buildHeader(mainTags, 63, spec.headerOptions), payload };
+}
+
+/** Payload d'un paquet de test, décompressé et tel que stocké : base des empreintes de ses tags. */
+export function rpmPayload(spec: RpmSpec = {}): { plain: Uint8Array; stored: Uint8Array } {
+  const plain = spec.payload ?? buildCpio(spec.files ?? DEFAULT_FILES);
+  return { plain, stored: compress(plain, spec.compression ?? 'gzip') };
+}
+
+/** En-tête principal seul, magie comprise : ce qui est présenté au signataire (`rpm-header`). */
+export function buildMainHeader(spec: RpmSpec = {}): Uint8Array {
+  return mainHeaderAndPayload(spec).header;
+}
+
+/** En-tête de signature aux empreintes justes, complété à un multiple de 8 octets, et les tags donnés en plus. */
+export function buildSignatureHeader(
+  header: Uint8Array,
+  payload: Uint8Array,
+  spec: Pick<RpmSpec, 'signatureTags' | 'signatureOmit' | 'signatureOptions'> = {},
+): Uint8Array {
   const signature = buildHeader(
     merge(
       [
@@ -223,6 +248,11 @@ export function buildRpm(spec: RpmSpec = {}): Uint8Array {
     62,
     spec.signatureOptions,
   );
+  return Buffer.concat([signature, Buffer.alloc((8 - (signature.length % 8)) % 8)]);
+}
+
+export function buildRpm(spec: RpmSpec = {}): Uint8Array {
+  const { header, payload } = mainHeaderAndPayload(spec);
   const lead = Buffer.alloc(96);
   Buffer.from(spec.lead?.magic ?? Uint8Array.of(0xed, 0xab, 0xee, 0xdb)).copy(lead, 0);
   lead[4] = spec.lead?.major ?? 3;
@@ -232,6 +262,6 @@ export function buildRpm(spec: RpmSpec = {}): Uint8Array {
   lead.write('hello-2.10-3.el9', 10, 66, 'latin1');
   lead.writeUInt16BE(1, 76);
   lead.writeUInt16BE(spec.lead?.signatureType ?? 5, 78);
-  const padding = Buffer.alloc((8 - (signature.length % 8)) % 8);
-  return Buffer.concat([lead, signature, padding, header, payload, spec.trailing ?? new Uint8Array(0)]);
+  const signature = buildSignatureHeader(header, payload, spec);
+  return Buffer.concat([lead, signature, header, payload, spec.trailing ?? new Uint8Array(0)]);
 }
