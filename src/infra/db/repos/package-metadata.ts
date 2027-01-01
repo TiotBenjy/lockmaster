@@ -6,16 +6,21 @@ import { z } from 'zod';
 import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
 import type { RpmIndex, RpmIndexRelation } from '#domain/package-index.types.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import type { PackageMetadata } from './package-metadata.types.js';
 
 const count = z.number().int().nonnegative();
 
+/** Bornes de l'analyse, revérifiées : une valeur démesurée rendrait l'index du dépôt illisible. */
+const versionPart = z.string().min(1).max(DEFAULT_LIMITS.rpmMaxRelationVersionBytes);
+const MAX_EPOCH = 0xffffffff;
+
 const relationSchema = z.strictObject({
-  name: z.string().min(1),
+  name: z.string().min(1).max(DEFAULT_LIMITS.maxFieldBytes),
   operator: z.enum(['lt', 'le', 'eq', 'ge', 'gt']).exactOptional(),
-  epoch: count.exactOptional(),
-  version: z.string().min(1).exactOptional(),
-  release: z.string().min(1).exactOptional(),
+  epoch: count.max(MAX_EPOCH).exactOptional(),
+  version: versionPart.exactOptional(),
+  release: versionPart.exactOptional(),
   pre: z.literal(true).exactOptional(),
 }) satisfies z.ZodType<RpmIndexRelation>;
 

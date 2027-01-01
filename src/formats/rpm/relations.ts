@@ -61,6 +61,10 @@ export function readRelations(header: RpmHeader, kind: RpmRelationKind, limits: 
     if (sense === 0 && version === '') return { relation: { name }, flags: flag };
     const operator = SENSES.get(sense);
     if (operator === undefined || version === '') throw invalid('sens de comparaison');
+    // Une seule valeur démesurée rend primary.xml illisible pour libxml2, donc tout le dépôt pour dnf.
+    if (Buffer.byteLength(version) > limits.rpmMaxRelationVersionBytes) {
+      throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'en-tête RPM : version de relation trop longue');
+    }
     parseRpmEvr(version);
     return { relation: { name, operator, version }, flags: flag };
   });

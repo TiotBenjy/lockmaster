@@ -30,6 +30,13 @@ export interface FormatLimits {
   readonly rpmMaxStoreBytes: number;
   /** En-tête RPM : nombre maximal d'entrées d'une liste de relations (13 770 dans le noyau de Rocky 10). */
   readonly rpmMaxRelations: number;
+  /**
+   * RPM : nom du fichier publié (`<nom>-<version>-<release>.<arch>.rpm`) et SOURCERPM. 255 octets est la
+   * longueur maximale d'un nom de fichier sous Linux, et d'un segment de chemin publié ; 92 au plus dans le corpus.
+   */
+  readonly rpmMaxFileNameBytes: number;
+  /** RPM : version d'une relation (144 octets au plus dans le corpus, docs/03 §3.3). */
+  readonly rpmMaxRelationVersionBytes: number;
   /** Nombre maximal de fichiers installés par un paquet (liste RPM, data.tar, données apk). */
   readonly maxInstalledFiles: number;
   /** Fenêtre zstd maximale (log2), passée à `ZSTD_d_windowLogMax` (SEC-22). */
@@ -49,6 +56,8 @@ export const DEFAULT_LIMITS: Readonly<FormatLimits> = Object.freeze({
   rpmMaxIndexEntries: 65_536,
   rpmMaxStoreBytes: 64 * MiB,
   rpmMaxRelations: 100_000,
+  rpmMaxFileNameBytes: 255,
+  rpmMaxRelationVersionBytes: KiB,
   maxInstalledFiles: 500_000,
   zstdWindowLog: 27,
   xzMaxDictionaryBytes: 64 * MiB,

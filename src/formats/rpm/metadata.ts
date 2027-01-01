@@ -48,14 +48,17 @@ const COMPRESSORS: Readonly<Record<string, string>> = {
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM : ${reason}`);
 
 export function readRpmMetadata(header: RpmHeader, limits: FormatLimits): RpmMetadata {
-  const name = required(header, TAG.NAME, RPM_NAME);
-  const version = required(header, TAG.VERSION, /^[A-Za-z0-9._+~^]+$/);
-  const release = required(header, TAG.RELEASE, /^[A-Za-z0-9._+~^]+$/);
-  const arch = required(header, TAG.ARCH, RPM_ARCH);
+  const maxBytes = limits.rpmMaxFileNameBytes;
+  const name = required(header, TAG.NAME, RPM_NAME, maxBytes);
+  const version = required(header, TAG.VERSION, /^[A-Za-z0-9._+~^]+$/, maxBytes);
+  const release = required(header, TAG.RELEASE, /^[A-Za-z0-9._+~^]+$/, maxBytes);
+  const arch = required(header, TAG.ARCH, RPM_ARCH, maxBytes);
+  // Un paquet accepté doit pouvoir être publié sous son nom.
+  requireLength(`${name}-${version}-${release}.${arch}.rpm`, maxBytes, 'nom du fichier publié');
   const epochs = header.uint32(TAG.EPOCH);
   if (epochs.length > 1) throw invalid('EPOCH');
   const epoch = epochs[0];
-  const source = SOURCE_RPM.exec(required(header, TAG.SOURCERPM, /^.+$/));
+  const source = SOURCE_RPM.exec(required(header, TAG.SOURCERPM, /^.+$/, maxBytes));
   if (source === null) throw invalid('SOURCERPM');
   return {
     name,
@@ -76,10 +79,17 @@ export function readRpmMetadata(header: RpmHeader, limits: FormatLimits): RpmMet
   };
 }
 
-function required(header: RpmHeader, tag: number, pattern: RegExp): string {
+function required(header: RpmHeader, tag: number, pattern: RegExp, maxBytes: number): string {
   const value = header.string(tag);
-  if (value === undefined || !pattern.test(value)) throw invalid(`tag ${tag} absent ou invalide`);
+  if (value === undefined) throw invalid(`tag ${tag} absent ou invalide`);
+  requireLength(value, maxBytes, `tag ${tag}`);
+  if (!pattern.test(value)) throw invalid(`tag ${tag} absent ou invalide`);
   return value;
+}
+
+function requireLength(value: string, maxBytes: number, label: string): void {
+  if (Buffer.byteLength(value) <= maxBytes) return;
+  throw new FormatError('FORMAT_LIMIT_EXCEEDED', `en-tête RPM : ${label} de plus de ${maxBytes} octets`);
 }
 
 function files(header: RpmHeader, limits: FormatLimits): string[] {
