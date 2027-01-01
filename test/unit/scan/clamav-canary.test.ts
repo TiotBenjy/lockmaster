@@ -234,6 +234,19 @@ describe('canari ClamAV', () => {
     await vi.waitFor(() => expect(clamd.scans).toBeGreaterThan(afterSecond));
   });
 
+  it('repart dans les 30 s si l horloge recule après un passage réussi', async () => {
+    vi.useFakeTimers();
+    const clamd = fakeClamd();
+    const { canary } = canaryWith(clamd);
+    running.push(canary);
+    canary.start();
+    await vi.waitFor(() => expect(canary.passed()).toBe(true));
+    const afterFirst = clamd.scans;
+    vi.setSystemTime(Date.now() - 24 * 3600 * 1000);
+    await vi.advanceTimersByTimeAsync(CANARY_RETRY_MS);
+    await vi.waitFor(() => expect(clamd.scans).toBeGreaterThan(afterFirst));
+  });
+
   it('s arrête proprement : le canari en cours est annulé et aucun autre ne part', async () => {
     let release: () => void = () => {};
     const blocked = new Promise<void>((resolve) => {

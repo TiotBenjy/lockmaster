@@ -108,10 +108,15 @@ export class ClamavCanary {
     this.#timer.unref();
   }
 
-  /** Un passage est dû s'il n'est pas réussi pour la preuve courante, ou si canary_interval est écoulé. */
+  /**
+   * Un passage est dû s'il n'est pas réussi pour la preuve courante, si canary_interval est écoulé, ou si
+   * l'horloge a reculé depuis le dernier passage réussi (sinon le canari attendrait qu'elle rattrape l'écart).
+   */
   #isDue(): boolean {
     if (!this.passed()) return true;
-    return this.#options.clock.now().getTime() - this.#passedAt >= this.#options.intervalMs;
+    const elapsed = this.#options.clock.now().getTime() - this.#passedAt;
+    const clockWentBack = elapsed < 0;
+    return clockWentBack || elapsed >= this.#options.intervalMs;
   }
 
   async #runOnce(): Promise<void> {
