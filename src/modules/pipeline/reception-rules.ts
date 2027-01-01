@@ -16,7 +16,7 @@ export function assertAccepted(repo: RepositoryRecord, parsed: ParsedPackage): v
   }
   const archAccepted = parsed.arch === rules.anyArch || repo.archs.includes(parsed.arch);
   if (!archAccepted) throw new LockmasterError('PKG_ARCH_NOT_ALLOWED', 'architecture non publiée par le dépôt');
-  rules.assertSignable(repo, parsed);
+  rules.assertSignable?.(repo, parsed);
 }
 
 /**

@@ -10,8 +10,12 @@ import type { RepositoryRecord } from '#db/repos/repositories.js';
 import { putSetting } from '#db/repos/settings.js';
 import { tx } from '#db/tx.js';
 import type { ParsedPackage } from '#domain/package.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { parseDeb } from '#formats/deb/format.js';
 import { admitToEntryChannel } from '#pipeline/admission.js';
 import { decidePackage } from '#pipeline/review.js';
+import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { addParsedPackage, apkPackage, insertFormatRepository, rpmPackage } from '#test/helpers/format-repository.js';
 
 // Dernier contrôle avant le canal : un paquet que le signataire refuserait n'y entre jamais, quelle que soit la
@@ -55,6 +59,15 @@ describe('entrée dans le canal', () => {
     expect(admit(apk, await apkPackage([['provides', 'acme-tools=1.0']]))).toBe('stable');
     expect(entries()).toHaveLength(2);
     expect(listJobs(db, 'publish')).toHaveLength(2);
+  });
+
+  it('admet un deb sans relire ses métadonnées, que le signataire ne voit pas', async () => {
+    const repo = insertFormatRepository(db, 'deb');
+    const source = new BufferSource(buildDeb({ control: { ...DEFAULT_CONTROL, Package: 'acme-app' } }));
+    const packageId = addParsedPackage(db, repo, await parseDeb(source, { limits: DEFAULT_LIMITS }), 'approved');
+    db.prepare(`UPDATE package_version SET metadata = '[]' WHERE id = ?`).run(packageId);
+    const input = { packageId, repoId: repo.id, repoName: repo.name, by: null, now: Date.now() };
+    expect(tx(db, (t) => admitToEntryChannel(t, () => 'job-deb', input))).toBe('stable');
   });
 
   it('une approbation humaine refusée laisse le paquet en revue, sans décision', async () => {

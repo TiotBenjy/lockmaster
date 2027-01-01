@@ -25,9 +25,11 @@ export function entryChannel(t: Tx, repoId: string): { id: string; name: string 
 function assertSignable(t: Tx, input: AdmissionInput): void {
   const repo = findRepository(t, input.repoName);
   if (repo === undefined) throw new LockmasterError('REPO_NOT_FOUND', 'dépôt inconnu');
+  const check = FORMAT_RULES[repo.format].assertSignable;
+  if (check === null) return;
   const pkg = findPackageDescription(t, input.packageId);
   if (pkg === undefined) throw new LockmasterError('PKG_NOT_FOUND', 'paquet inconnu');
-  FORMAT_RULES[repo.format].assertSignable(repo, pkg);
+  check(repo, pkg);
 }
 
 /** Ajoute le paquet à son canal d'entrée et met en file sa publication ; rend le nom du canal. */

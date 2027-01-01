@@ -37,5 +37,5 @@ export const debRules: FormatRules = {
   relationTargets,
   isEssential: (parsed) => declaresEssential(parsed.control),
   // Seul le fichier Release est signé : le signataire n'y voit aucun nom de paquet.
-  assertSignable: () => undefined,
+  assertSignable: null,
 };

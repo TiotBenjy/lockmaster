@@ -28,6 +28,15 @@ export interface RelationTargets {
   readonly unattributed: readonly string[];
 }
 
+/**
+ * Lève PKG_CLAIM_NOT_ALLOWED ou PKG_NOT_SIGNABLE si le signataire refuserait ce paquet, ou l'index qui le liste
+ * (ADR-0009) : approuvé, il bloquerait les publications suivantes de son canal.
+ */
+export type SignableCheck = (
+  repo: Pick<RepositoryRecord, 'allowedNames' | 'signMode'>,
+  pkg: PackageDescription,
+) => void;
+
 export interface FormatRules {
   readonly format: PackageFormatName;
 
@@ -51,9 +60,6 @@ export interface FormatRules {
   /** Vrai si le gestionnaire de paquets refuserait ensuite de retirer ce paquet, sur sa seule déclaration. */
   isEssential(parsed: ParsedPackage): boolean;
 
-  /**
-   * Lève PKG_CLAIM_NOT_ALLOWED ou PKG_NOT_SIGNABLE si le signataire refuserait ce paquet, ou l'index qui le
-   * liste (ADR-0009) : approuvé, il bloquerait les publications suivantes de son canal.
-   */
-  assertSignable(repo: Pick<RepositoryRecord, 'allowedNames' | 'signMode'>, pkg: PackageDescription): void;
+  /** `null` si le signataire ne voit rien du paquet : ses métadonnées n'ont alors pas à être relues. */
+  readonly assertSignable: SignableCheck | null;
 }

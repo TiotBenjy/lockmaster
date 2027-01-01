@@ -39,7 +39,8 @@ stateDiagram-v2
   décision et transition dans la même transaction). Un paquet trouvé en `validating` ou `scanning` au
   redémarrage repasse par `error` (`fail`, motif `resumed`) puis `retry` : rien n'est sauté. Un échec
   transitoire (clamd injoignable, délai) est rejoué par la file de jobs ; un échec permanent (worker
-  d'analyse terminé, limite atteinte, distribution inconnue de Grype, format invalide) laisse le paquet
+  d'analyse terminé, limite atteinte, distribution inconnue de Grype, format invalide, paquet que le
+  signataire refuserait ou qui vise trop de noms) laisse le paquet
   en `error` jusqu'à une nouvelle analyse demandée. `approved` entre dans le canal d'entrée
   (`admission.ts`) et déclenche la publication.
 - La file de jobs traite un job à la fois : une analyse longue retarde les publications en attente.
@@ -81,7 +82,8 @@ stateDiagram-v2
 
 - **Un paquet que le signataire refuserait n'est ni reçu, ni admis dans un canal** : approuvé, il ferait échouer
   toutes les publications suivantes. Contrôle fait à la réception (422) et refait à l'admission (`admission.ts`),
-  dans la transaction de l'approbation (409 pour une décision humaine, qui n'est alors pas enregistrée) :
+  dans la transaction de l'approbation (409 pour une décision humaine, qui n'est alors pas enregistrée). Le
+  pipeline le fait aussi avant la politique : le paquet finit en `error`, échec permanent, sans passer en revue. Codes :
   - `PKG_CLAIM_NOT_ALLOWED` : nom hors des motifs du dépôt ou de plus de 128 caractères parmi le nom du paquet,
     ses `Obsoletes` (rpm en mode `resign`), ses `provides` versionnés sans étiquette et ses `replaces` (apk) ;
   - `PKG_NOT_SIGNABLE` (rpm en mode `resign`) : en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,

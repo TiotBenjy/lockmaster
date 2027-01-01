@@ -1,4 +1,3 @@
-import type { PackageDescription } from '#db/repos/packages.types.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
 import type { PackageIndex, RpmIndex, RpmIndexRelation } from '#domain/package-index.types.js';
@@ -11,7 +10,7 @@ import { compareRpmEvr, parseRpmEvr } from '#formats/rpm/version.js';
 import { assertPublishedPath } from '#storage/paths.js';
 import { isTooLongForPackage } from './cited-name.js';
 import { assertSignedNames } from './signed-names.js';
-import type { FormatRules, RelationTargets } from './types.js';
+import type { FormatRules, RelationTargets, SignableCheck } from './types.js';
 
 // Règles RPM (docs/03 §3).
 
@@ -79,10 +78,7 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
   };
 }
 
-function assertSignable(
-  repo: Parameters<FormatRules['assertSignable']>[0],
-  { name, version, arch, index }: PackageDescription,
-): void {
+const assertSignable: SignableCheck = (repo, { name, version, arch, index }) => {
   // En mode preserve, l'en-tête garde sa signature d'origine : le signataire ne le voit pas.
   if (repo.signMode !== 'resign') return;
   const { headerRange, relations } = requireIndex(index);
@@ -97,7 +93,7 @@ function assertSignable(
     throw new LockmasterError('PKG_NOT_SIGNABLE', 'en-tête RPM que le signataire refuserait', { cause: error });
   }
   assertSignedNames([name, ...obsoletes], repo.allowedNames);
-}
+};
 
 export const rpmRules: FormatRules = {
   format: 'rpm',
