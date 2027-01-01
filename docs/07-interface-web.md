@@ -42,7 +42,7 @@ liste de contrôle avant livraison : `docs/12` §12.
 - Langue : français (chaînes dans `src/web/i18n/fr.ts`, structure prête pour `en`).
 - Liens, actions de formulaire et redirections : type `InternalPath` (`src/domain/internal-path.ts`), obtenu
   par `internalPath()` pour un chemin composé par l'application, par `parseInternalPath()` pour une valeur
-  reçue (`next`, `HX-Redirect`). Une URL d'une autre origine ou `javascript:` est refusée.
+  reçue (`next`, `HX-Redirect`). Une URL d'une autre origine, `javascript:` ou un segment `.` ou `..` est refusé.
 - Globales du navigateur (`document`, `location`, `name`...) : permises dans `src/web/client/` seulement
   (`biome.browser-globals.json`).
 - Aucun contenu de paquet (description, changelog, scripts) n'est rendu autrement qu'en texte

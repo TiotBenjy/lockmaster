@@ -10,12 +10,20 @@ import type { InternalPath } from './internal-path.types.js';
  */
 const INTERNAL_PATH = /^\/(?!\/)[\x21-\x5b\x5d-\x7e]*$/;
 
-function isInternalPath(value: string): value is InternalPath {
-  return INTERNAL_PATH.test(value);
+/**
+ * Segment `.` ou `..`, point encodé ou non, avant la requête et le fragment. L'analyse d'URL les résout :
+ * `/..//hote` y devient `//hote`, qui désigne une autre origine si le résultat est réutilisé comme lien.
+ */
+const DOT_SEGMENT = /^[^?#]*\/(?:\.|%2e){1,2}(?:[/?#]|$)/i;
+
+/** `unknown` : un paramètre répété arrive en tableau, que `RegExp.test` convertirait en chaîne. */
+function isInternalPath(value: unknown): value is InternalPath {
+  if (typeof value !== 'string') return false;
+  return INTERNAL_PATH.test(value) && !DOT_SEGMENT.test(value);
 }
 
 /** Valeur reçue (paramètre `next`) : null si ce n'est pas un chemin interne. */
-export function parseInternalPath(value: string): InternalPath | null {
+export function parseInternalPath(value: unknown): InternalPath | null {
   return isInternalPath(value) ? value : null;
 }
 
