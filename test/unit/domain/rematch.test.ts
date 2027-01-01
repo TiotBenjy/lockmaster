@@ -1,51 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import type { IntegrityRuleId, PolicyVerdict, RuleMatch } from '#domain/policy.types.js';
+import type { IntegrityRuleId, RuleMatch } from '#domain/policy.types.js';
 import { integrityMatches } from '#domain/policy-integrity.js';
 import { INTEGRITY_RULE_IDS } from '#domain/policy-values.js';
-import { isBlockingEscalation, replayedIntegrityFacts, unacceptedRules } from '#domain/rematch.js';
+import { replayedIntegrityFacts, unacceptedRules } from '#domain/rematch.js';
 import { facts } from '#test/fixtures/policy.js';
 
 // Re-matching quotidien (docs/04 §5) : ce qui compte comme une aggravation à notifier, et les règles
-// intégrées rejouées telles qu'évaluées à l'admission (aucun binaire relu).
-
-describe('isBlockingEscalation', () => {
-  const escalations: [PolicyVerdict | null, PolicyVerdict][] = [
-    ['allow', 'review'],
-    ['allow', 'block'],
-    ['warn', 'review'],
-    ['warn', 'block'],
-    ['review', 'block'],
-    [null, 'review'],
-    [null, 'block'],
-  ];
-  it.each(escalations)('%s -> %s est une aggravation', (previous, next) => {
-    expect(isBlockingEscalation(previous, next)).toBe(true);
-  });
-
-  const others: [PolicyVerdict | null, PolicyVerdict][] = [
-    ['allow', 'allow'],
-    ['allow', 'warn'],
-    ['warn', 'allow'],
-    ['review', 'review'],
-    ['block', 'block'],
-    ['block', 'review'],
-    ['review', 'allow'],
-    ['block', 'warn'],
-    [null, 'allow'],
-    [null, 'warn'],
-  ];
-  it.each(others)('%s -> %s n est pas une aggravation', (previous, next) => {
-    expect(isBlockingEscalation(previous, next)).toBe(false);
-  });
-});
+// intégrées rejouées telles qu'évaluées à l'approbation (aucun binaire relu).
 
 /** Règles intégrées recalculées au re-matching, jamais rejouées : elles ont leur propre fait. */
-const RECOMPUTED: readonly IntegrityRuleId[] = ['maintainer-scripts', 'distro-eol'];
+const RECOMPUTED: readonly IntegrityRuleId[] = ['maintainer-scripts', 'distro-eol', 'name-not-owned'];
 const REPLAYED = INTEGRITY_RULE_IDS.filter((id) => !RECOMPUTED.includes(id));
 const NONE = { allowMaintainerScripts: false };
 
 function triggeredBy(ruleIds: readonly string[] | null): string[] {
-  const subject = facts({ ...replayedIntegrityFacts(ruleIds), hasMaintainerScripts: false, distroEndOfLife: false });
+  const recomputed = { hasMaintainerScripts: false, distroEndOfLife: false, nameAllowed: true };
+  const subject = facts({ ...replayedIntegrityFacts(ruleIds), ...recomputed });
   return integrityMatches(subject, NONE).map((match) => match.ruleId);
 }
 
@@ -73,8 +43,13 @@ describe('unacceptedRules', () => {
   const newName: RuleMatch = { ruleId: 'new-name', verdict: 'review', vulnIds: [] };
 
   it('rend les couples règle-vulnérabilité de niveau review ou block absents des règles acceptées', () => {
-    const accepted = [{ ruleId: 'kev', vulnIds: ['CVE-2027-0001'] }, { ruleId: 'new-name', vulnIds: [] }];
-    expect(unacceptedRules([kev, high, newName], accepted)).toEqual([{ ruleId: 'kev', vulnIds: ['CVE-2027-0002'] }]);
+    const accepted = [
+      { ruleId: 'kev', vulnIds: ['CVE-2027-0001'] },
+      { ruleId: 'new-name', vulnIds: [] },
+    ];
+    expect(unacceptedRules([kev, high, newName], accepted)).toEqual([
+      { ruleId: 'kev', verdict: 'block', vulnIds: ['CVE-2027-0002'] },
+    ]);
   });
 
   it('ignore les règles qui laissent le paquet publiable (allow, warn)', () => {
@@ -82,14 +57,11 @@ describe('unacceptedRules', () => {
   });
 
   it('compte une règle sans vulnérabilité absente des règles acceptées', () => {
-    expect(unacceptedRules([newName], [{ ruleId: 'kev', vulnIds: [] }])).toEqual([{ ruleId: 'new-name', vulnIds: [] }]);
+    expect(unacceptedRules([newName], [{ ruleId: 'kev', vulnIds: [] }])).toEqual([newName]);
   });
 
   it('tient tout pour nouveau si les règles acceptées sont illisibles', () => {
-    expect(unacceptedRules([kev, newName], null)).toEqual([
-      { ruleId: 'kev', vulnIds: kev.vulnIds },
-      { ruleId: 'new-name', vulnIds: [] },
-    ]);
+    expect(unacceptedRules([kev, newName], null)).toEqual([kev, newName]);
   });
 
   it('compare les identifiants sans casse, comme les waivers', () => {

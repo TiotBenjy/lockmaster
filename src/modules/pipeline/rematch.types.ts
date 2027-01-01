@@ -1,5 +1,6 @@
 import type { AuditRecorder } from '#audit/types.js';
 import type { Db } from '#db/connection.js';
+import type { RematchPackageLabel } from '#db/repos/rematch.types.js';
 import type { Tx } from '#db/tx.js';
 import type { IdGenerator } from '#domain/id.js';
 import type { PolicyDocument, PolicyVerdict } from '#domain/policy.types.js';
@@ -41,27 +42,37 @@ export interface RematchRetirement {
   retirer: RematchRetirer;
 }
 
+/** Paquet visé par une aggravation ou un échec, tel que le reçoit l'observateur. */
+export type RematchSubject = RematchPackageLabel;
+
 /** Aggravation enregistrée : ce que reçoit l'observateur et ce que garde l'audit `pkg.rematch_escalated`. */
-export interface RematchEscalation {
-  packageId: string;
-  repoName: string;
-  name: string;
-  version: string;
-  arch: string;
+export interface RematchEscalation extends RematchSubject {
   /** Dernier verdict de politique enregistré avant ce passage (null : aucun). */
   from: PolicyVerdict | null;
   to: EscalatedVerdict;
   action: RematchAction;
-  /** Règles déclenchées, vulnérabilités listées bornées. */
+  /**
+   * Couples règle-vulnérabilité de niveau revue ou blocage absents de l'évaluation acceptée à l'approbation
+   * (et, pour `notify`, du passage précédent) : ce qui motive l'aggravation. Listes bornées, total exact.
+   */
+  unaccepted: ReviewRule[];
+  /** Toutes les règles déclenchées, listes bornées. */
   rules: ReviewRule[];
 }
 
+/** Premier échec d'une série pour un paquet : son état ne change pas, mais il n'est plus réévalué. */
+export interface RematchFailure extends RematchSubject {
+  code: string;
+}
+
 /**
- * Prévenu de chaque aggravation une fois la transaction validée. Point d'extension des notifications de M8
- * (e-mail, webhooks) ; aucun envoi n'existe encore.
+ * Prévenu une fois la transaction validée. Point d'extension des notifications de M8 (e-mail, webhooks) ;
+ * aucun envoi n'existe encore.
  */
 export interface RematchObserver {
   escalated(escalation: RematchEscalation): void;
+  /** Premier échec d'une série ; les passages suivants en échec ne le rappellent pas. */
+  failed(failure: RematchFailure): void;
 }
 
 export interface RematchDeps {
@@ -85,7 +96,7 @@ export type RematchPackageOutcome =
   /** Verdict changé sans aggravation (adouci, ou resté publiable) : décision enregistrée. */
   | { status: 'changed'; verdict: PolicyVerdict }
   | { status: 'escalated'; escalation: RematchEscalation }
-  /** Le paquet n'est plus approuvé (supprimé, retiré entre-temps) : rien n'est écrit. */
+  /** Le paquet n'est plus approuvé, a été réapprouvé ou l'horloge a reculé : rien n'est écrit. */
   | { status: 'skipped' };
 
 /** Bilan d'un passage, journalisé et audité (`cve.rematch`). */

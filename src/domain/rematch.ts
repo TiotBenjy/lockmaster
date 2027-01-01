@@ -1,29 +1,13 @@
 import type { ContentInventory } from './content-inventory.js';
 import type { PolicyVerdict, RuleMatch, TriggeredRule } from './policy.types.js';
-import { POLICY_VERDICTS } from './policy-values.js';
 import type { ReplayedIntegrityFacts, ReplayedRuleId } from './rematch.types.js';
 import { sameVulnerability } from './vulnerability-id.js';
 
 // Re-matching quotidien (docs/04 §5), partie pure : ce qui compte comme une aggravation à signaler, et les
-// faits qui rejouent les règles intégrées de l'admission sans relire le paquet.
+// faits qui rejouent les règles intégrées de l'approbation sans relire le paquet.
 
 /** Verdicts qui retirent un paquet de la publication s'ils sont rendus à l'admission. */
 const UNPUBLISHABLE: ReadonlySet<PolicyVerdict> = new Set(['review', 'block']);
-
-function rank(verdict: PolicyVerdict): number {
-  return POLICY_VERDICTS.indexOf(verdict);
-}
-
-/**
- * Vrai si `next` retiendrait le paquet (revue ou blocage) et qu'il est plus sévère que `previous`, dernier
- * verdict de politique enregistré (null : aucun). `allow -> warn` n'en est pas une : le paquet resterait
- * publiable. Un paquet approuvé par un humain après une revue part de `review` : seul `block` l'aggrave.
- */
-export function isBlockingEscalation(previous: PolicyVerdict | null, next: PolicyVerdict): boolean {
-  if (!UNPUBLISHABLE.has(next)) return false;
-  if (previous === null) return true;
-  return rank(next) > rank(previous);
-}
 
 const EMPTY_CONTENT: ContentInventory = {
   entries: 0,
@@ -43,7 +27,6 @@ const EMPTY_CONTENT: ContentInventory = {
 const UNKNOWN_FACTS: ReplayedIntegrityFacts = {
   isNewName: null,
   isProtectedName: null,
-  nameAllowed: null,
   epochChanged: null,
   shadows: null,
   essential: null,
@@ -52,8 +35,8 @@ const UNKNOWN_FACTS: ReplayedIntegrityFacts = {
 };
 
 /**
- * Faits qui redéclenchent exactement les règles intégrées relevées à l'admission (`triggered` du dernier
- * scan_run `policy`), et aucune autre. Une règle déclenchée est rejouée par un fait inconnu quand la valeur
+ * Faits qui redéclenchent exactement les règles intégrées relevées à l'approbation (`triggered` du scan_run
+ * `policy` accepté), et aucune autre. Une règle déclenchée est rejouée par un fait inconnu quand la valeur
  * d'origine n'a pas été gardée (noms visés, inventaire) : le moteur la déclenche de même.
  */
 export function replayedIntegrityFacts(triggeredRuleIds: readonly string[] | null): ReplayedIntegrityFacts {
@@ -62,7 +45,6 @@ export function replayedIntegrityFacts(triggeredRuleIds: readonly string[] | nul
   return {
     isNewName: was('new-name'),
     isProtectedName: was('protected-name'),
-    nameAllowed: !was('name-not-owned'),
     epochChanged: was('epoch-change'),
     shadows: was('shadowing') ? null : [],
     essential: was('essential'),
@@ -80,14 +62,14 @@ function isAccepted(ruleId: string, vulnId: string | null, accepted: readonly Tr
 }
 
 /** Part nouvelle d'une règle déclenchée : ses vulnérabilités non acceptées, ou la règle de paquet entière. */
-function unacceptedPart(match: RuleMatch, accepted: readonly TriggeredRule[] | null): TriggeredRule | undefined {
+function unacceptedPart(match: RuleMatch, accepted: readonly TriggeredRule[] | null): RuleMatch | undefined {
   if (match.vulnIds.length === 0) {
     if (isAccepted(match.ruleId, null, accepted)) return undefined;
-    return { ruleId: match.ruleId, vulnIds: [] };
+    return match;
   }
   const vulnIds = match.vulnIds.filter((vulnId) => !isAccepted(match.ruleId, vulnId, accepted));
   if (vulnIds.length === 0) return undefined;
-  return { ruleId: match.ruleId, vulnIds };
+  return { ruleId: match.ruleId, verdict: match.verdict, vulnIds };
 }
 
 /**
@@ -96,11 +78,8 @@ function unacceptedPart(match: RuleMatch, accepted: readonly TriggeredRule[] | n
  * approuvé en `review` pour ses scripts mainteneur est ainsi aggravé par une nouvelle CVE critique, au même
  * verdict. `accepted` illisible (null) : tout est nouveau (fail closed).
  */
-export function unacceptedRules(
-  matches: readonly RuleMatch[],
-  accepted: readonly TriggeredRule[] | null,
-): TriggeredRule[] {
-  const unaccepted: TriggeredRule[] = [];
+export function unacceptedRules(matches: readonly RuleMatch[], accepted: readonly TriggeredRule[] | null): RuleMatch[] {
+  const unaccepted: RuleMatch[] = [];
   for (const match of matches) {
     if (!UNPUBLISHABLE.has(match.verdict)) continue;
     const part = unacceptedPart(match, accepted);

@@ -2,20 +2,32 @@ import { insertDecision } from '#db/repos/decisions.js';
 import { insertFindings } from '#db/repos/findings.js';
 import type { NewFinding } from '#db/repos/findings.types.js';
 import { findPackageById } from '#db/repos/packages.js';
-import { firstSeenByVulnerability, policyVerdicts } from '#db/repos/rematch.js';
-import type { PolicyVerdicts, RematchCandidate } from '#db/repos/rematch.types.js';
+import {
+  acceptedPolicySummary,
+  firstSeenByVulnerability,
+  latestPolicyVerdict,
+  REMATCH_RECOVERED_ACTION,
+} from '#db/repos/rematch.js';
+import type { RematchCandidate } from '#db/repos/rematch.types.js';
 import { latestFindings, latestScanSummary } from '#db/repos/review.js';
 import type { FindingRow } from '#db/repos/review.types.js';
 import { insertScanRun } from '#db/repos/scans.js';
 import { listActiveWaivers } from '#db/repos/waivers.js';
 import { type Tx, tx } from '#db/tx.js';
-import { evaluate } from '#domain/policy.js';
-import type { PolicyDocument, PolicyEvaluation, PolicyVerdict } from '#domain/policy.types.js';
-import { isBlockingEscalation } from '#domain/rematch.js';
+import { evaluateRules, evaluationOf } from '#domain/policy.js';
+import type {
+  PolicyDocument,
+  PolicyEvaluation,
+  PolicyVerdict,
+  RuleMatch,
+  TriggeredRule,
+} from '#domain/policy.types.js';
+import { unacceptedRules } from '#domain/rematch.js';
 import type { SbomPackage } from '#scan/sbom.types.js';
 import { decisionOf, findingRows } from './policy-decision.js';
 import { currentPolicy } from './policy-store.js';
-import { policySummary } from './policy-summary.js';
+import { policySummary, reviewRules } from './policy-summary.js';
+import type { ReviewRule } from './policy-summary.types.js';
 import type {
   EscalatedVerdict,
   RematchAction,
@@ -32,13 +44,17 @@ import type { DecisionInput } from './transition.types.js';
 // analyse Grype, enrichissement KEV/EPSS, réévaluation de la politique, puis une seule transaction : nouveaux
 // constats, résumé de politique, décision et audit (invariant 9), retrait éventuel.
 //
+// Aggravation : un couple règle-vulnérabilité de niveau revue ou blocage absent de l'évaluation acceptée à
+// l'approbation (unacceptedRules), même au verdict déjà accepté : un paquet approuvé en revue pour ses scripts
+// mainteneur est aggravé par une nouvelle CVE critique. Elle n'est notifiée qu'une fois, au passage où ce couple
+// apparaît (absent aussi de l'évaluation précédente) ; sous `retire`, le paquet est retiré.
+//
 // Dédoublonnage, pour qu'un passage sans changement n'écrive rien : une analyse `grype` (et ses constats)
 // n'est écrite que si les constats diffèrent des derniers enregistrés, un résumé `policy` que s'il diffère du
-// dernier, une décision que si le verdict diffère du dernier verdict de politique. Une aggravation n'est
-// signalée qu'une fois : quand le verdict devient plus sévère que le précédent ET que celui de l'approbation.
+// dernier, une décision que si le verdict diffère du dernier verdict de politique.
 
 const ACTOR = 'system';
-/** Bornes de l'audit (16 Kio au plus) : règles et vulnérabilités listées, avec le total exact. */
+/** Bornes de l'audit : règles et vulnérabilités listées, avec le total exact. */
 const MAX_AUDITED_RULES = 16;
 const MAX_AUDITED_VULNS = 10;
 
@@ -72,8 +88,8 @@ function asEscalated(verdict: PolicyVerdict): EscalatedVerdict | undefined {
   return undefined;
 }
 
-function auditedRules(evaluation: PolicyEvaluation): RematchEscalation['rules'] {
-  return evaluation.triggered.slice(0, MAX_AUDITED_RULES).map((rule) => ({
+function auditedRules(rules: readonly TriggeredRule[]): ReviewRule[] {
+  return rules.slice(0, MAX_AUDITED_RULES).map((rule) => ({
     ruleId: rule.ruleId,
     vulnIds: rule.vulnIds.slice(0, MAX_AUDITED_VULNS),
     vulnCount: rule.vulnIds.length,
@@ -85,8 +101,17 @@ interface Evaluated {
   readonly policy: PolicyDocument;
   readonly grype: GrypeOutcome;
   readonly evaluation: PolicyEvaluation;
+  /** Couples de niveau revue ou blocage absents de l'évaluation acceptée à l'approbation. */
+  readonly unaccepted: readonly RuleMatch[];
   readonly startedAt: number;
   readonly now: number;
+}
+
+/** Ce que la transaction relit avant de décider. */
+interface Recorded {
+  readonly latestVerdict: PolicyVerdict | null;
+  /** Règles de l'évaluation précédente (null : résumé absent ou illisible). */
+  readonly latestRules: readonly ReviewRule[] | null;
 }
 
 class PackageRematch {
@@ -116,31 +141,49 @@ class PackageRematch {
     insertFindings(this.#t, rows);
   }
 
-  /** Nouveau résumé `policy` (relu par la revue et par le passage suivant), s'il a changé. */
+  /**
+   * Nouveau résumé `policy` (relu par la revue, par le passage suivant et par le rapport), s'il a changé. Les
+   * couples non acceptés n'y figurent que s'il y en a : sans eux, le résumé reste celui de l'admission.
+   */
   writePolicySummary(): void {
-    const { candidate, evaluation, now } = this.#input;
-    const summary = policySummary(evaluation);
+    const { candidate, evaluation, unaccepted, now } = this.#input;
+    let summary: Record<string, unknown> = policySummary(evaluation);
+    if (unaccepted.length > 0) summary = { ...summary, rematch: { unaccepted: auditedRules(unaccepted) } };
     if (latestScanSummary(this.#t, candidate.id, 'policy') === JSON.stringify(summary)) return;
     const fields = { scannerVersion: null, dbVersion: null, summary };
     insertScanRun(this.#t, this.#scanRun(this.#deps.newId(), 'policy', now, fields));
   }
 
-  decide(verdicts: PolicyVerdicts, action: RematchAction): RematchPackageOutcome {
-    const next = this.#input.evaluation.verdict;
+  decide(recorded: Recorded, action: RematchAction): RematchPackageOutcome {
+    const { evaluation, unaccepted } = this.#input;
+    const next = evaluation.verdict;
+    // Une règle non acceptée est de niveau revue ou blocage, et le verdict est celui de la plus sévère.
     const escalated = asEscalated(next);
-    const isEscalatedSinceApproval = isBlockingEscalation(verdicts.approved, next);
-    if (escalated !== undefined && action === 'retire' && isEscalatedSinceApproval) {
-      return this.#escalate(verdicts.latest, escalated, action);
+    if (escalated !== undefined && unaccepted.length > 0 && action === 'retire') {
+      return this.#escalate(recorded.latestVerdict, escalated, 'retire', unaccepted);
     }
-    const isNewEscalation = isEscalatedSinceApproval && isBlockingEscalation(verdicts.latest, next);
-    if (escalated !== undefined && isNewEscalation) return this.#escalate(verdicts.latest, escalated, 'notify');
-    if (next === verdicts.latest) return { status: 'unchanged' };
+    const fresh = unacceptedRules(unaccepted, recorded.latestRules);
+    if (escalated !== undefined && fresh.length > 0) {
+      return this.#escalate(recorded.latestVerdict, escalated, 'notify', fresh);
+    }
+    if (next === recorded.latestVerdict) return { status: 'unchanged' };
     this.#insertDecision();
-    this.#audit('pkg.rematch_verdict', { from: verdicts.latest, to: next, rule: this.#decision().ruleId ?? null });
+    const rule = this.#decision().ruleId ?? null;
+    this.#audit('pkg.rematch_verdict', { from: recorded.latestVerdict, to: next, rule });
     return { status: 'changed', verdict: next };
   }
 
-  #escalate(from: PolicyVerdict | null, to: EscalatedVerdict, action: RematchAction): RematchPackageOutcome {
+  /** Fin d'une série d'échecs : le paquet est de nouveau réévalué. */
+  recordRecovery(): void {
+    this.#audit(REMATCH_RECOVERED_ACTION, {});
+  }
+
+  #escalate(
+    from: PolicyVerdict | null,
+    to: EscalatedVerdict,
+    action: RematchAction,
+    motives: readonly RuleMatch[],
+  ): RematchPackageOutcome {
     const { candidate, evaluation, now } = this.#input;
     const decision = this.#decision();
     if (action === 'retire') {
@@ -150,7 +193,7 @@ class PackageRematch {
         now,
         decision: { ...decision, verdict: to },
       });
-    } else {
+    } else if (to !== from) {
       this.#insertDecision();
     }
     const escalation: RematchEscalation = {
@@ -162,10 +205,11 @@ class PackageRematch {
       from,
       to,
       action,
-      rules: auditedRules(evaluation),
+      unaccepted: auditedRules(motives),
+      rules: auditedRules(evaluation.triggered),
     };
-    const { rules } = escalation;
-    this.#audit('pkg.rematch_escalated', { from, to, action, rule: decision.ruleId ?? null, rules });
+    const { unaccepted, rules } = escalation;
+    this.#audit('pkg.rematch_escalated', { from, to, action, rule: decision.ruleId ?? null, unaccepted, rules });
     return { status: 'escalated', escalation };
   }
 
@@ -214,30 +258,49 @@ async function evaluateCandidate(
   const grype = await grypeStep(deps, sbomPackage(candidate), candidate.distro, signal);
   const now = deps.clock.now().getTime();
   const policy = currentPolicy(deps.db);
-  const facts = rematchFacts(deps.db, candidate, grype.report.distroEndOfLife);
+  const accepted = reviewRules(acceptedPolicySummary(deps.db, candidate.id));
+  const facts = rematchFacts(deps.db, candidate, accepted, grype.report.distroEndOfLife);
   const findings = grype.findings.map((finding) => finding.policy);
-  const evaluation = evaluate(policy, findings, facts, listActiveWaivers(deps.db, now), now);
-  return { candidate, policy, grype, evaluation, startedAt, now };
+  const matches = evaluateRules(policy, findings, facts, listActiveWaivers(deps.db, now), now);
+  const evaluation = evaluationOf(matches);
+  return { candidate, policy, grype, evaluation, unaccepted: unacceptedRules(matches, accepted), startedAt, now };
+}
+
+/**
+ * Vrai si le paquet est toujours dans l'état évalué : approuvé, sans nouvelle approbation depuis la lecture
+ * (retiré puis réapprouvé pendant l'analyse), et sans recul de l'horloge (une décision datée d'avant
+ * `updated_at` passerait pour acceptée à l'approbation).
+ */
+function isStillEvaluated(t: Tx, input: Evaluated): boolean {
+  const pkg = findPackageById(t, input.candidate.id);
+  if (pkg?.state !== 'approved') return false;
+  if (pkg.updatedAt !== input.candidate.updatedAt) return false;
+  return input.now >= pkg.updatedAt;
 }
 
 /**
  * Réanalyse un paquet approuvé. Une erreur (analyse, politique illisible, retrait refusé) remonte et annule
- * tout ce que le paquet aurait écrit : son état ne change pas et le passage suivant le reprendra.
+ * tout ce que le paquet aurait écrit : son état ne change pas et le passage suivant le reprendra. `isFailing` :
+ * une série d'échecs est ouverte pour ce paquet, qu'un passage réussi ferme (audit `pkg.rematch_recovered`).
  */
 export async function rematchPackage(
   deps: RematchDeps,
   candidate: RematchCandidate,
+  isFailing: boolean,
   signal?: AbortSignal,
 ): Promise<RematchPackageOutcome> {
   const input = await evaluateCandidate(deps, candidate, signal);
   const action = deps.retirement?.actionFor(input.policy, candidate.repoName) ?? 'notify';
   return tx(deps.db, (t) => {
-    // Relu dans la transaction : un paquet supprimé ou retiré pendant l'analyse n'est plus touché.
-    if (findPackageById(t, candidate.id)?.state !== 'approved') return { status: 'skipped' };
+    if (!isStillEvaluated(t, input)) return { status: 'skipped' };
     const rematch = new PackageRematch(deps, input, t);
-    const verdicts = policyVerdicts(t, candidate.id);
+    const recorded: Recorded = {
+      latestVerdict: latestPolicyVerdict(t, candidate.id),
+      latestRules: reviewRules(latestScanSummary(t, candidate.id, 'policy')),
+    };
+    if (isFailing) rematch.recordRecovery();
     rematch.writeFindings();
     rematch.writePolicySummary();
-    return rematch.decide(verdicts, action);
+    return rematch.decide(recorded, action);
   });
 }
