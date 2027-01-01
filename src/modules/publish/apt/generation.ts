@@ -120,6 +120,11 @@ export function manifestOf(packages: readonly PublishablePackage[]): string {
   return sha256(encoder.encode(digests.join('\n')));
 }
 
+/** Label publié : propre au canal, pour l'épinglage côté client (docs/03 §2.4). */
+export function releaseLabel(originLabel: string, suite: string): string {
+  return `${originLabel} ${suite}`;
+}
+
 export function buildAptGeneration(input: AptGenerationInput): AptGenerationContent {
   const { repo, suite } = input;
   // Un paquet d'une architecture que le dépôt ne publie pas ne serait dans aucun index : il n'est pas
@@ -129,7 +134,7 @@ export function buildAptGeneration(input: AptGenerationInput): AptGenerationCont
 
   const release = buildRelease({
     origin: repo.originLabel,
-    label: `${repo.originLabel} ${suite}`,
+    label: releaseLabel(repo.originLabel, suite),
     suite,
     codename: repo.codename,
     date: input.date,

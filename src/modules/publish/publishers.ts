@@ -7,12 +7,6 @@ import type { ChannelPublisher, ChannelPublishers } from './publisher.types.js';
 
 export const CHANNEL_PUBLISHERS: ChannelPublishers = new Map([['deb', new AptPublisher()]]);
 
-/** Dossiers de public/ que l'application remplit : les clés, et la racine de chaque format inscrit. */
-export function managedRoots(publishers: ChannelPublishers | undefined): string[] {
-  const roots = [...(publishers ?? CHANNEL_PUBLISHERS).values()].map((publisher) => publisher.publicRoot);
-  return [...new Set([...roots, 'keys'])];
-}
-
 export function publisherFor(publishers: ChannelPublishers | undefined, format: RepoFormat): ChannelPublisher {
   const publisher = (publishers ?? CHANNEL_PUBLISHERS).get(format);
   if (publisher === undefined) {
