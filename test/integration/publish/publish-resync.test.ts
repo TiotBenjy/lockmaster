@@ -1,4 +1,4 @@
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { listJobs } from '#db/repos/jobs.js';
@@ -163,6 +163,52 @@ describe('staging corrompu à la resynchronisation', () => {
       expect(rebuilt.targets).toEqual([{ target: 'panne', status: 'active', number: 2 }]);
     },
   );
+});
+
+describe('audit d un staging invalide', () => {
+  const invalidStagings = () =>
+    fx.db.prepare("SELECT target, details FROM audit_event WHERE action = 'publish.staging.invalid'").all();
+
+  async function resyncAfter(corrupt: (directory: string) => void): Promise<void> {
+    await fx.addPackage('acme-outil', '1.0-1');
+    const broken = new MemoryTarget('panne');
+    broken.failNext = 'prepare';
+    const deps = fx.deps([broken]);
+    await publishChannel(deps, fx.repoName, 'stable');
+    corrupt(join(fx.stagingDir, `apt/${fx.repoName}/_gen/stable/000001`));
+    const payload = { target: 'panne', repo: fx.repoName, channel: 'stable' };
+    await resyncJobHandler(deps, ids)(job(RESYNC_JOB_KIND, payload), new AbortController().signal);
+    expect(listJobs(fx.db, 'publish')).toHaveLength(1);
+  }
+
+  const entry = (code: string) => ({
+    target: `${fx.repoName}/stable`,
+    details: JSON.stringify({ code, number: 1 }),
+  });
+
+  it('garde la trace d un index falsifié, alors que le job réussit', async () => {
+    await resyncAfter((directory) => writeFileSync(join(directory, 'main/binary-amd64/Packages'), 'corrompu'));
+    expect(invalidStagings()).toEqual([entry('PUBLISH_STAGING_INVALID')]);
+  });
+
+  it('garde le code d origine d une signature refusée', async () => {
+    await resyncAfter((directory) => writeFileSync(join(directory, 'InRelease'), 'corrompu'));
+    expect(invalidStagings()).toEqual([entry('OPENPGP_SIGNATURE_INVALID')]);
+  });
+
+  it('refuse une génération valide d un autre canal, copiée à la place', async () => {
+    await publishChannel(fx.deps([new MemoryTarget('autre')]), fx.repoName, 'testing');
+    await resyncAfter((directory) => {
+      rmSync(directory, { recursive: true });
+      cpSync(join(fx.stagingDir, `apt/${fx.repoName}/_gen/testing/000001`), directory, { recursive: true });
+    });
+    expect(invalidStagings()).toEqual([entry('PUBLISH_STAGING_INVALID')]);
+  });
+
+  it('garde la trace d un lien posé dans le staging', async () => {
+    await resyncAfter((directory) => symlinkSync('/etc/passwd', join(directory, 'fuite')));
+    expect(invalidStagings()).toEqual([entry('PUBLISH_STAGING_INVALID')]);
+  });
 });
 
 describe('clé du dépôt à la resynchronisation', () => {

@@ -102,9 +102,17 @@ export interface ChannelPublisher {
 
   /**
    * Lève si une signature manque, est invalide à la date `now`, ou ne couvre pas exactement les index de
-   * `files`, y compris ceux qu'un fichier signé ne désigne que par leur empreinte (Packages, primary.xml). Appelée après la signature, puis avant tout renvoi d'une génération relue en staging.
+   * `files`, y compris ceux qu'un fichier signé ne désigne que par leur empreinte (Packages, primary.xml).
+   * Si le format signe le nom du canal, lève aussi quand ce n'est pas celui de `generation` : la clé est
+   * commune aux canaux du dépôt, donc une signature valide ne prouve pas le canal. Appelée après la signature,
+   * puis avant tout renvoi d'une génération relue en staging.
    */
-  verifySignatures(files: ReadonlyMap<string, Uint8Array>, publicKey: string, now: Date): Promise<void>;
+  verifySignatures(
+    files: ReadonlyMap<string, Uint8Array>,
+    publicKey: string,
+    now: Date,
+    generation: GenerationRef,
+  ): Promise<void>;
 
   /** Date après laquelle les clients refusent la génération, ou null si le format n'en a pas. */
   expiresAt(files: ReadonlyMap<string, Uint8Array>): Date | null;

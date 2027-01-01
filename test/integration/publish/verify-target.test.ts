@@ -102,6 +102,12 @@ describe('dérive', () => {
     expect(check.problems).toContainEqual({ kind: 'unexpected-entry', path: `apt/${fx.repoName}/fuite` });
   });
 
+  it.each(['rpm', 'apk', 'snapshots', 'keys'])('signale un lien posé dans %s/, servi par nginx', async (root) => {
+    target.public.set(`${root}/fuite`, { kind: 'link', target: '../../private/htpasswd/x' });
+    const check = await verifyTarget(verifyDeps(), target, endpoint);
+    expect(check.problems).toEqual([{ kind: 'unexpected-entry', path: `${root}/fuite` }]);
+  });
+
   it('signale une zone privée modifiée', async () => {
     target.private.set('htpasswd/intrus.htpasswd', new TextEncoder().encode('x:$6$y'));
     expect(kinds((await verifyTarget(verifyDeps(), target, endpoint)).problems)).toEqual(['private']);
