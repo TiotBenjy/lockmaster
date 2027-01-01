@@ -753,6 +753,12 @@ CREATE TRIGGER master_key_check_no_delete BEFORE DELETE ON master_key_check BEGI
 - `download_stat` est alimenté par `src/modules/stats/` : journaux d'accès JSON envoyés par nginx en syslog
   UDP (ADR-0008), filtrés (sources autorisées, statut 200/206, chemins de paquets uniquement),
   agrégés en mémoire et écrits toutes les 60 s. Facultatif : vide si nginx n'envoie rien.
+- `generation.state = 'purged'` : génération ramassée, ou retirée pour sécurité parce qu'elle publiait un
+  paquet retiré (docs/04 §5, ADR-0003). Elle n'est plus envoyée, basculée, renvoyée ni réactivée, et un
+  `snapshot` qui l'épingle est purgé avec elle : l'état du snapshot se déduit de celui de sa génération,
+  sans colonne propre. Au ramassage, elle ne retient plus que les fichiers de ses paquets encore
+  `approved` (jamais celui d'un paquet retiré). L'option de retrait d'un dépôt (`on_rematch`) vit dans le
+  document de politique (`policy.document`, `overrides.repos.<dépôt>`), pas dans `repository`.
 - `repository.require_auth` et `repo_credential` pilotent ce que l'application publie dans
   `private/` sur les cibles (htpasswd, marqueur public) ; nginx applique (ADR-0008).
 - Les champs `*_enc` sont chiffrés par `src/infra/crypto/seal.ts` (AES-256-GCM, AAD = nom de table +

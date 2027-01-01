@@ -19,7 +19,7 @@ que ce que l'application lui publie.
 ```
 <racine de la cible>/                       ex. /srv/lockmaster-repo
   public/                                   <- racine web de nginx (lecture seule pour nginx)
-    keys/                                   clés publiques actives (APT .gpg/.asc, RPM-GPG-KEY-lockmaster, <keyname>.rsa.pub)
+    keys/                                   clés publiques actives (APT .gpg/.asc, RPM-GPG-KEY-lockmaster-<repo>, <keyname>.rsa.pub)
     apt/<repo>/
       pool/<component>/<p>/<source>/<fichier>.deb   fichiers immuables, jamais réécrits
       _gen/<suite>/000043/                  InRelease, Release, Release.gpg, <comp>/binary-<arch>/Packages{,.gz}, by-hash/
@@ -157,6 +157,10 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
 - **Retrait de sécurité** (malware découvert après coup, CVE avec option `retire`) : nouvelle
   génération sans le paquet, **suppression immédiate du fichier** sur toutes les cibles, et les
   générations/snapshots qui le référençaient sont marqués `purged` (plus de rollback vers elles).
+  Précision du 2027-01-01 : l'état change et les générations sont purgées dans une transaction, puis la
+  nouvelle génération (job `publish`) et la suppression sur les cibles (job `publish.retire`, rejoué tant
+  qu'une cible échoue) suivent par la file ; la suppression n'attend pas la nouvelle génération. Détail :
+  `docs/04` §5.
 
 ## Conséquences
 
