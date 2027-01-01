@@ -36,7 +36,12 @@ function codeOf(error: unknown): string {
   return 'FEED_FAILED';
 }
 
-/** Un échec est signalé comme celui d'un flux, puis relancé : la file rejoue le job avec un délai croissant. */
+/**
+ * Un échec est signalé comme celui d'un flux, puis relancé : la file rejoue le job avec un délai croissant.
+ * Réussie ou non, la mise à jour prévient la suite de la chaîne (re-matching, docs/04 §5) : une panne du
+ * téléchargement ne suspend pas la réévaluation, et GRYPE_DB_STALE l'arrête si la base installée est trop
+ * vieille. L'échec de cette suite est journalisé sans faire rejouer une mise à jour déjà faite.
+ */
 export function grypeDbUpdateJobHandler(deps: GrypeDbUpdateJobDeps): JobHandler {
   return async (_job, signal) => {
     try {
@@ -45,7 +50,17 @@ export function grypeDbUpdateJobHandler(deps: GrypeDbUpdateJobDeps): JobHandler 
       const code = codeOf(error);
       deps.logger.warn({ event: 'feeds.failed', feed: 'grype', code });
       deps.observer?.feedFailed('grype', code);
+      followUp(deps);
       throw error;
     }
+    followUp(deps);
   };
+}
+
+function followUp(deps: GrypeDbUpdateJobDeps): void {
+  try {
+    deps.databasesUpdated?.();
+  } catch (error) {
+    deps.logger.error({ event: 'feeds.followup_failed', code: codeOf(error) });
+  }
 }
