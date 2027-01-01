@@ -229,8 +229,12 @@ export function buildMainHeader(spec: RpmSpec = {}): Uint8Array {
   return mainHeaderAndPayload(spec).header;
 }
 
-export function buildRpm(spec: RpmSpec = {}): Uint8Array {
-  const { header, payload } = mainHeaderAndPayload(spec);
+/** En-tête de signature aux empreintes justes, complété à un multiple de 8 octets, et les tags donnés en plus. */
+export function buildSignatureHeader(
+  header: Uint8Array,
+  payload: Uint8Array,
+  spec: Pick<RpmSpec, 'signatureTags' | 'signatureOmit' | 'signatureOptions'> = {},
+): Uint8Array {
   const signature = buildHeader(
     merge(
       [
@@ -244,6 +248,11 @@ export function buildRpm(spec: RpmSpec = {}): Uint8Array {
     62,
     spec.signatureOptions,
   );
+  return Buffer.concat([signature, Buffer.alloc((8 - (signature.length % 8)) % 8)]);
+}
+
+export function buildRpm(spec: RpmSpec = {}): Uint8Array {
+  const { header, payload } = mainHeaderAndPayload(spec);
   const lead = Buffer.alloc(96);
   Buffer.from(spec.lead?.magic ?? Uint8Array.of(0xed, 0xab, 0xee, 0xdb)).copy(lead, 0);
   lead[4] = spec.lead?.major ?? 3;
@@ -253,6 +262,6 @@ export function buildRpm(spec: RpmSpec = {}): Uint8Array {
   lead.write('hello-2.10-3.el9', 10, 66, 'latin1');
   lead.writeUInt16BE(1, 76);
   lead.writeUInt16BE(spec.lead?.signatureType ?? 5, 78);
-  const padding = Buffer.alloc((8 - (signature.length % 8)) % 8);
-  return Buffer.concat([lead, signature, padding, header, payload, spec.trailing ?? new Uint8Array(0)]);
+  const signature = buildSignatureHeader(header, payload, spec);
+  return Buffer.concat([lead, signature, header, payload, spec.trailing ?? new Uint8Array(0)]);
 }

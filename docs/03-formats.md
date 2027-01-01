@@ -303,13 +303,13 @@ dans le `.repo` ; apk : identifiants dans l'URL de `/etc/apk/repositories` (`htt
     La demande `rpm-header` du signataire rend le paquet de signature binaire à y placer. Il couvre l'en-tête
     principal entier, magie de 8 octets comprise, comme `SHA256HEADER`. L'en-tête doit porter `PAYLOADDIGEST` en
     SHA-256 et faire au plus 11,25 Mio ; son nom et ses `Obsoletes` (1 000 au plus) doivent être conformes
-    aux motifs de la clé (ADR-0009, précision du 2027-01-01). `RSAHEADER` est réservé aux signatures RSA (format_v4.md de rpm) ; le
-    tag d'une signature Ed25519 reste à vérifier.
+    aux motifs de la clé (ADR-0009, précision du 2027-01-01). `RSAHEADER` est réservé aux
+    signatures RSA (format_v4.md de rpm) ; le tag d'une signature Ed25519 reste à vérifier.
     Le paquet re-signé est un **nouveau blob** (nouveau sha256) ; l'original est conservé et lié.
     Compatibilité : clés **RSA 4096** par défaut (RHEL 9/10 n'acceptent pas toutes les courbes).
-    Ce mode est validé en e2e par `rpm -K` et `dnf install` sur Rocky 9 et Rocky 10.
-    Reste à régler : `rpmkeys --import` de rpm 4.16 (Rocky 9) refuse les clés à sous-clé de signature écrites
-    par OpenPGP.js (ADR-0009, même précision).
+    Ce mode doit être validé en e2e par `rpm -K` et `dnf install` sur Rocky 9 et Rocky 10.
+    Déjà vérifié sur les deux : un paquet portant la signature du signataire passe `rpmkeys -K` avec sa clé
+    importée (`test/e2e/publish/signer-rpm.test.ts`).
 
 ### 3.5 Configuration client
 

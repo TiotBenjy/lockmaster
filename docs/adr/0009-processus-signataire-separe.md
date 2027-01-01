@@ -289,6 +289,11 @@ et le signataire rend la main tous les 500 noms : l'échéance de la demande et 
 alors que `docs/03` en admet 64 à la lecture. Le client refuse au-delà avec `SIGNER_CONTENT_TOO_LARGE`, sans
 envoyer la demande. Un tel paquet ne peut pas être publié en mode `resign` ; la limite n'est pas relevée.
 
+**Vérifié par le client** (Rocky 9 et 10, rpm 4.16 et 4.19) : la clé du signataire est importée par `rpmkeys --import`,
+et un paquet de rpmbuild dont `RSAHEADER` est la réponse à `rpm-header` passe `rpmkeys -K`. Il est refusé sans cette
+clé, ou si l'en-tête change, même avec des empreintes recalculées. rpm 4.16 refuse les clés créées avant la
+correction de la sous-clé (docs/03 §5) : une telle clé est à remplacer par rotation.
+
 **Risques résiduels** :
 - **Scriptlets** : le contrôle des noms n'empêche pas l'exécution de code en root. Un paquet au nom autorisé, signé
   à la demande d'une application compromise, exécute ses scriptlets sur chaque hôte qui l'installe.
@@ -310,9 +315,5 @@ envoyer la demande. Un tel paquet ne peut pas être publié en mode `resign` ; l
   compromise, qui contourne la revue.
 - **Rejeu et canal** : ni repomd.xml ni l'en-tête ne portent de canal ; le contexte journalisé est déclaré par
   l'application (SEC-05).
-- **Import de la clé par rpm 4.16 (Rocky 9), à régler avant `rpm -K`** : `rpmkeys --import` y refuse les clés
-  générées aujourd'hui. OpenPGP.js écrit la signature croisée de la sous-clé (sous-paquet 32) dans la zone
-  hachée ; rpm 4.16 ne l'accepte que dans la zone non hachée, où gpg l'écrit. Constaté par comparaison de clés ne
-  différant que par ce point ; une clé sans sous-clé est acceptée. rpm 4.19 (Rocky 10) accepte les deux.
 
 **Taille du code** : `src/signer/` passe de 1 981 à 2 065 lignes, au-delà de l'objectif de 2 000.
