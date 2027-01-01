@@ -30,6 +30,17 @@ export function escapeXmlAttribute(value: string): string {
   return removeInvalidXmlCharacters(value).replace(/[&<>"'\t\n\r]/g, (character) => ENTITIES[character] ?? '');
 }
 
+/**
+ * Octets d'une valeur une fois échappée, calculés sans construire le texte : une limite sur la taille de
+ * l'index se vérifie avant de dépenser la mémoire.
+ */
+export function escapedXmlBytes(value: string, context: 'text' | 'attribute'): number {
+  const escaped = context === 'text' ? /[&<>\r]/g : /[&<>"'\t\n\r]/g;
+  let bytes = Buffer.byteLength(value);
+  for (const [character] of value.matchAll(escaped)) bytes += (ENTITIES[character] ?? character).length - 1;
+  return bytes;
+}
+
 /** Attributs dans l'ordre donné, précédés d'une espace ; une valeur `undefined` n'est pas écrite. */
 function attributeList(attributes: Readonly<Record<string, string | number | undefined>>): string {
   let text = '';

@@ -359,11 +359,19 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
   | Version d'une relation (`rpmMaxRelationVersionBytes`) | 1024 octets | 144 |
   | Nom d'une relation (`maxFieldBytes`) | 64 Kio | 618 |
   | Relations, les huit listes ensemble (`rpmMaxRelations`) | 100 000 | 13 788 |
-  | Chemin installé (`rpmMaxPathBytes`) | 4096 octets | 234 |
-  | Total des chemins d'un paquet (`rpmMaxPathsBytes`) | 64 Mio | 12 027 690 octets |
+  | Noms et versions de relations, écrits dans le XML (`rpmMaxRelationsXmlBytes`) | 8 Mio | 518 080 octets |
+  | Chemin installé (`rpmMaxPathBytes`) | 4096 octets | 279 |
+  | Chemins d'un paquet, écrits dans le XML (`rpmMaxPathsXmlBytes`) | 24 Mio | 12 027 690 octets |
   | Fichiers (`maxInstalledFiles`) | 500 000 | 89 038 |
   | Résumé, description, licence, groupe, URL, vendeur, mainteneur, hôte (`maxFieldBytes`) | 64 Kio | 3097 |
   | Auteur et texte d'un changelog, coupés (`maxFieldBytes`) | 64 Kio | 46 656 |
+
+  Les deux totaux comptent les octets **après** échappement (`&` en prend cinq) : un paquet de 234 Ko, au
+  long dossier en `&` partagé par 16 000 fichiers, donnait sinon 326 Mo de `primary.xml`. Au pire, un paquet
+  accepté ajoute environ 51 Mo à `primary.xml` et 35 Mo à `filelists.xml`. Le corpus de ce tableau ajoute à
+  §3.1 les 13 137 paquets `debuginfo` et `debugsource` de Rocky 9 et 10, tous acceptés.
+- Ces bornes valent pour un paquet. Plusieurs paquets extrêmes dans un même canal s'additionnent : un total
+  par canal est à vérifier à la publication (`src/modules/publish/rpm/`, pas encore écrit).
 - Filtres de `requires` repris de createrepo_c (`src/parsehdr.c`) : `rpmlib(...)`, fichier primaire
   du paquet lui-même, dépendance que le paquet fournit à l'identique, répétition.
 - Écarts voulus avec createrepo_c :

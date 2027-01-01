@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { emptyElement, escapeXmlAttribute, escapeXmlText, textElement } from '#formats/rpm/xml.js';
+import { emptyElement, escapedXmlBytes, escapeXmlAttribute, escapeXmlText, textElement } from '#formats/rpm/xml.js';
 
 // Échappement XML 1.0 des métadonnées RPM (docs/03 §3.3).
 
@@ -41,6 +41,16 @@ describe('échappement XML', () => {
 
   it('retire les caractères interdits même échappés', () => {
     expect(escapeXmlText('a\u0000\u0007\u001f\ufffe\uffff\ud800b')).toBe('ab');
+  });
+
+  it('compte les octets du texte échappé sans le construire', async () => {
+    await fc.assert(
+      fc.property(anyText, (text) => {
+        const allowed = allowedOnly(text);
+        expect(escapedXmlBytes(allowed, 'text')).toBe(Buffer.byteLength(escapeXmlText(allowed)));
+        expect(escapedXmlBytes(allowed, 'attribute')).toBe(Buffer.byteLength(escapeXmlAttribute(allowed)));
+      }),
+    );
   });
 
   it('écrit attributs et contenu, sans attribut absent', () => {

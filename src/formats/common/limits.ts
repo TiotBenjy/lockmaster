@@ -37,13 +37,16 @@ export interface FormatLimits {
   readonly rpmMaxFileNameBytes: number;
   /** RPM : version d'une relation (144 octets au plus dans le corpus, docs/03 §3.3). */
   readonly rpmMaxRelationVersionBytes: number;
-  /** RPM : chemin installé (PATH_MAX de Linux ; 234 octets au plus dans le corpus). */
+  /** RPM : chemin installé (PATH_MAX de Linux ; 279 octets au plus dans le corpus). */
   readonly rpmMaxPathBytes: number;
   /**
-   * RPM : total des chemins installés d'un paquet. L'en-tête n'écrit qu'une fois un dossier partagé par
-   * mille fichiers, filelists.xml le répète mille fois. 12 Mo au plus dans le corpus (java-*-src).
+   * RPM : total des chemins d'un paquet, en octets écrits dans le XML (après échappement). L'en-tête n'écrit
+   * qu'une fois un dossier partagé par mille fichiers, l'index le répète mille fois, et `&` y prend cinq
+   * octets. 12 Mo au plus dans le corpus (java-*-src).
    */
-  readonly rpmMaxPathsBytes: number;
+  readonly rpmMaxPathsXmlBytes: number;
+  /** RPM : total des noms et versions de relations, compté de même (518 Ko au plus, noyau de Rocky 10). */
+  readonly rpmMaxRelationsXmlBytes: number;
   /** Nombre maximal de fichiers installés par un paquet (liste RPM, data.tar, données apk). */
   readonly maxInstalledFiles: number;
   /** Fenêtre zstd maximale (log2), passée à `ZSTD_d_windowLogMax` (SEC-22). */
@@ -66,7 +69,8 @@ export const DEFAULT_LIMITS: Readonly<FormatLimits> = Object.freeze({
   rpmMaxFileNameBytes: 255,
   rpmMaxRelationVersionBytes: KiB,
   rpmMaxPathBytes: 4 * KiB,
-  rpmMaxPathsBytes: 64 * MiB,
+  rpmMaxPathsXmlBytes: 24 * MiB,
+  rpmMaxRelationsXmlBytes: 8 * MiB,
   maxInstalledFiles: 500_000,
   zstdWindowLog: 27,
   xzMaxDictionaryBytes: 64 * MiB,

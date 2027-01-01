@@ -6,13 +6,13 @@ import { type RpmSpec, type RpmTag, TYPE } from './builders/rpm.js';
 // test. Les chemins passent par `bin/`, donc figurent aussi dans primary.xml (cr_is_primary).
 
 const FILES = 500_000;
-/** Chemins de 4096 octets ; les autres en font 134, pour un total juste sous 64 Mio. */
-const LONG_PATHS = 27;
+/** Chemins de 4096 octets, environ 20 Kio une fois échappés ; les autres en font 46. Total sous 24 Mio. */
+const LONG_PATHS = 106;
 const RELATIONS = 100_000;
 const FIELD_BYTES = 65_536;
 const VERSION_BYTES = 1024;
-/** Autres noms : longs, mais l'en-tête entier doit tenir dans rpmMaxStoreBytes. */
-const NAME_BYTES = 300;
+/** Autres noms : 52 octets et la version `1.0-1`, pour un total échappé juste sous 8 Mio. */
+const NAME_BYTES = 52;
 const MODE_FILE = 0o100644;
 const MODE_DIRECTORY = 0o040755;
 
@@ -47,10 +47,9 @@ function relationTags(kind: RpmRelationKind): RpmTag[] {
   ];
 }
 
-/** `filler` : caractère des chemins ; `&` donne le plus gros XML possible. */
-function fileTags(filler: string): RpmTag[] {
-  const shared = `/srv/bin/${filler.repeat(118)}/`;
-  const longNames = numbers(LONG_PATHS).map((index) => `${index}-`.padEnd(4096 - '/srv/bin/'.length, filler));
+function fileTags(): RpmTag[] {
+  const shared = '/srv/bin/&&&&&&/';
+  const longNames = numbers(LONG_PATHS).map((index) => `${index}-`.padEnd(4096 - '/srv/bin/'.length, '&'));
   // rpm limite un nom à 255 octets à l'installation, pas dans l'en-tête.
   const names = [...longNames, ...numbers(FILES - LONG_PATHS).map((index) => String(index).padStart(6, '0'))];
   return [
@@ -61,7 +60,7 @@ function fileTags(filler: string): RpmTag[] {
   ];
 }
 
-export function rpmAtLimits(filler: string): RpmSpec {
+export function rpmAtLimits(): RpmSpec {
   const field = '&'.repeat(FIELD_BYTES);
   const changelogs = numbers(12);
   return {
@@ -69,7 +68,7 @@ export function rpmAtLimits(filler: string): RpmSpec {
     arch: 'noarch',
     tags: [
       ...KINDS.flatMap(relationTags),
-      ...fileTags(filler),
+      ...fileTags(),
       { tag: 1004, type: TYPE.I18N, value: [field] },
       { tag: 1005, type: TYPE.I18N, value: [field] },
       { tag: 1007, type: TYPE.STRING, value: field },

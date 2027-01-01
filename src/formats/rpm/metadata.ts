@@ -10,9 +10,10 @@ import type { FormatLimits } from '../common/limits.js';
 import { hasForbiddenCharacter, type TextRules } from '../common/text.js';
 import type { RpmHeader } from './header.js';
 import { DIRECTORY_TYPE, FILE_TYPE_MASK, perFile } from './inventory.js';
-import { checkRelationCount, readRelations } from './relations.js';
+import { checkRelationTotals, readRelations } from './relations.js';
 import { SCRIPTLETS, TAG } from './tags.js';
 import { formatRpmEvr } from './version.js';
+import { escapedXmlBytes } from './xml.js';
 
 export interface RpmMetadata {
   readonly name: string;
@@ -60,7 +61,7 @@ export function readRpmMetadata(header: RpmHeader, limits: FormatLimits): RpmMet
   const epoch = epochs[0];
   const source = SOURCE_RPM.exec(required(header, TAG.SOURCERPM, /^.+$/, maxBytes));
   if (source === null) throw invalid('SOURCERPM');
-  checkRelationCount(header, limits);
+  checkRelationTotals(header, limits);
   return {
     name,
     version: formatRpmEvr({ epoch, version, release }),
@@ -114,7 +115,7 @@ function files(header: RpmHeader, limits: FormatLimits): string[] {
   return paths;
 }
 
-/** Tailles des chemins calculées avant de les construire : un long dossier partagé se multiplie. */
+/** Tailles calculées avant de construire les chemins : un long dossier partagé se multiplie. */
 function checkPathSizes(
   dirnames: readonly string[],
   basenames: readonly string[],
@@ -122,13 +123,15 @@ function checkPathSizes(
   limits: FormatLimits,
 ): void {
   const directoryBytes = dirnames.map((directory) => Buffer.byteLength(directory));
-  let total = 0;
+  const directoryXmlBytes = dirnames.map((directory) => escapedXmlBytes(directory, 'text'));
+  let xmlBytes = 0;
   basenames.forEach((basename, position) => {
-    const directory = directoryBytes[atNumber(indexes, position)];
+    const index = atNumber(indexes, position);
+    const directory = directoryBytes[index];
     if (directory === undefined) throw invalid('indice de dossier hors limites');
     const bytes = directory + Buffer.byteLength(basename);
-    total += bytes;
-    if (bytes > limits.rpmMaxPathBytes || total > limits.rpmMaxPathsBytes) {
+    xmlBytes += atNumber(directoryXmlBytes, index) + escapedXmlBytes(basename, 'text');
+    if (bytes > limits.rpmMaxPathBytes || xmlBytes > limits.rpmMaxPathsXmlBytes) {
       throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'en-tête RPM : chemins installés trop longs');
     }
   });

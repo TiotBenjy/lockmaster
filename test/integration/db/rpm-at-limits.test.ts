@@ -26,7 +26,7 @@ describe('paquet rpm à toutes les limites', () => {
     db = openDatabase(':memory:', { create: true });
     migrateDatabase(db, 0);
     db.pragma('foreign_keys = OFF');
-    const parsed = await parseRpm(new BufferSource(buildRpm(rpmAtLimits('&'))), { limits: DEFAULT_LIMITS });
+    const parsed = await parseRpm(new BufferSource(buildRpm(rpmAtLimits())), { limits: DEFAULT_LIMITS });
     tx(db, (t) => insertPackage(t, { id: 'P', repoId: 'R', parsed, state: 'received', uploadedBy: null, now: 1 }));
     const row = db.prepare('SELECT metadata, files FROM package_version').get() as { metadata: string; files: string };
     const { control, index, files } = readPackageMetadata(row);
@@ -36,6 +36,19 @@ describe('paquet rpm à toutes les limites', () => {
   }, 120_000);
 
   afterAll(() => db.close());
+
+  it('approche à moins de 1 % les bornes sur le texte XML', () => {
+    const escapedBytes = (text: string): number => Buffer.byteLength(text.replaceAll('&', '&amp;'));
+    let paths = 0;
+    for (const path of entry.files) paths += escapedBytes(path);
+    let relations = 0;
+    for (const { name, version = '', release } of Object.values(entry.index?.relations ?? {}).flat()) {
+      relations += escapedBytes(name) + version.length;
+      if (release !== undefined) relations += release.length + 1;
+    }
+    expect(paths / (24 * 1024 * 1024)).toBeGreaterThan(0.99);
+    expect(relations / (8 * 1024 * 1024)).toBeGreaterThan(0.99);
+  });
 
   it.each([
     ['primary', rpmPrimaryXml, '<file', 500_000],

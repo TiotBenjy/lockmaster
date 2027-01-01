@@ -10,6 +10,7 @@ import type { RpmHeader } from './header.js';
 import type { RawRelation } from './relations.types.js';
 import { TAG } from './tags.js';
 import { parseRpmEvr } from './version.js';
+import { escapedXmlBytes } from './xml.js';
 
 interface RelationTags {
   readonly name: number;
@@ -40,12 +41,17 @@ const SENSE_MASK = 15;
 
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM : ${reason}`);
 
-/** Total des huit listes : bornée seule, chaque liste laisserait un paquet en porter huit fois plus. */
-export function checkRelationCount(header: RpmHeader, limits: FormatLimits): void {
-  let total = 0;
-  for (const tags of Object.values(RELATION_TAGS)) total += header.strings(tags.name).length;
-  if (total > limits.rpmMaxRelations) {
-    throw new FormatError('FORMAT_LIMIT_EXCEEDED', `paquet RPM de plus de ${limits.rpmMaxRelations} relations`);
+/** Totaux des huit listes, nombre et octets : bornée seule, chaque liste laisserait un paquet en porter huit fois plus. */
+export function checkRelationTotals(header: RpmHeader, limits: FormatLimits): void {
+  let count = 0;
+  let xmlBytes = 0;
+  for (const tags of Object.values(RELATION_TAGS)) {
+    const names = header.strings(tags.name);
+    count += names.length;
+    for (const text of [...names, ...header.strings(tags.version)]) xmlBytes += escapedXmlBytes(text, 'attribute');
+  }
+  if (count > limits.rpmMaxRelations || xmlBytes > limits.rpmMaxRelationsXmlBytes) {
+    throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'paquet RPM : trop de relations, ou noms trop longs au total');
   }
 }
 

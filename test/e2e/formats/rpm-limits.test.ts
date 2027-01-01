@@ -38,7 +38,7 @@ mkdir -p /ours/repodata
 dnf -q download --arch noarch --destdir /ours ${WITNESS} >/dev/null
 mv /ours/${WITNESS}-*.rpm /ours/${WITNESS}.rpm`);
     const entries = [
-      await entryFor(buildRpm(rpmAtLimits('&')), 'limites.rpm'),
+      await entryFor(buildRpm(rpmAtLimits()), 'limites.rpm'),
       await entryFor(await box.read(`/ours/${WITNESS}.rpm`), `${WITNESS}.rpm`),
     ];
     const documents = { primary: rpmPrimaryXml, filelists: rpmFilelistsXml, other: rpmOtherXml };

@@ -86,9 +86,26 @@ describe('chemins installés', () => {
   });
 
   it('borne le total des octets de chemins, dossier partagé compté pour chaque fichier', async () => {
-    const limits = { ...DEFAULT_LIMITS, rpmMaxPathsBytes: 1000 };
+    const limits = { ...DEFAULT_LIMITS, rpmMaxPathsXmlBytes: 1000 };
     expect(await codeOf(shared(99, 10), limits)).toBe('aucune erreur');
     expect(await codeOf(shared(99, 11), limits)).toBe(LIMIT);
+  });
+
+  it('compte les octets écrits dans le XML, après échappement', async () => {
+    // `/&<>/` s'écrit sur 15 octets, `é` sur 2.
+    const tags = (name: string): RpmTag[] => [
+      { tag: 1117, type: TYPE.STRING_ARRAY, value: [name] },
+      { tag: 1118, type: TYPE.STRING_ARRAY, value: ['/&<>/'] },
+    ];
+    const limits = { ...DEFAULT_LIMITS, rpmMaxPathsXmlBytes: 17 };
+    expect(await codeOf({ tags: tags('é') }, limits)).toBe('aucune erreur');
+    expect(await codeOf({ tags: tags('éa') }, limits)).toBe(LIMIT);
+  });
+
+  it('refuse 16 000 chemins de 4 Kio en `&`, petit paquet au très gros index', async () => {
+    const directory = { tag: 1118, type: TYPE.STRING_ARRAY, value: [`/${'&'.repeat(4093)}/`] };
+    const others = (shared(4095, 16_000).tags ?? []).filter((tag) => tag.tag !== 1118);
+    expect(await codeOf({ tags: [...others, directory] })).toBe(LIMIT);
   });
 
   it('refuse un long dossier partagé par 100 000 fichiers', async () => {
@@ -113,6 +130,23 @@ describe('textes et nombre de relations', () => {
     };
     expect(await codeOf({ tags: field(65_536) })).toBe('aucune erreur');
     expect(await codeOf({ tags: field(65_537) })).toBe(LIMIT);
+  });
+
+  it('borne les octets de relations écrits dans le XML, noms et versions, toutes listes ensemble', async () => {
+    // Une relation forte et une faible : `&"` s'écrit sur 11 octets, `'<>` sur 14, `1.0` sur 3.
+    const spec: RpmSpec = {
+      omit: [1047, 1112, 1113, 1049, 1048, 1050, 1090, 1114, 1115],
+      tags: [
+        { tag: 1054, type: TYPE.STRING_ARRAY, value: ['&"'] },
+        { tag: 1055, type: TYPE.STRING_ARRAY, value: ['1.0'] },
+        { tag: 5049, type: TYPE.STRING_ARRAY, value: ["'<>"] },
+        { tag: 5050, type: TYPE.STRING_ARRAY, value: ['1.0'] },
+        { tag: 5051, type: TYPE.INT32, value: [8] },
+      ],
+    };
+    const exact = 11 + 3 + 14 + 3;
+    expect(await codeOf(spec, { ...DEFAULT_LIMITS, rpmMaxRelationsXmlBytes: exact })).toBe('aucune erreur');
+    expect(await codeOf(spec, { ...DEFAULT_LIMITS, rpmMaxRelationsXmlBytes: exact - 1 })).toBe(LIMIT);
   });
 
   it('borne le total des relations du paquet, relations faibles comprises', async () => {
