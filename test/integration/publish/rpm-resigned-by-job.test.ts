@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { insertPackage } from '#db/repos/packages.js';
-import { publishablePackages } from '#db/repos/publication.js';
+import { publishablePackages, referencedPackagePaths } from '#db/repos/publication.js';
 import { requestResignature } from '#db/repos/resignature.js';
 import { artifactFamily } from '#db/repos/retirement.js';
 import { tx } from '#db/tx.js';
@@ -168,6 +168,18 @@ describe('paquet re-signé par le job', () => {
     });
     expect(current()).toBe(resigned);
     expect(artifactFamily(fx.base.db, resigned)).toEqual(new Set([original, resigned]));
+  });
+
+  it('un ancien fichier encore servi par une génération purgée est gardé, jusqu au retrait du paquet', async () => {
+    await approve();
+    await runResignJob();
+    const first = current();
+    await publish();
+    await resignAgain();
+    fx.base.db.prepare("UPDATE generation SET state = 'purged' WHERE number = 1").run();
+    expect(referencedPackagePaths(fx.base.db, 'local').has(pathOf(first))).toBe(true);
+    retire();
+    expect(referencedPackagePaths(fx.base.db, 'local').has(pathOf(first))).toBe(false);
   });
 });
 
