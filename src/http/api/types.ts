@@ -1,6 +1,6 @@
 import type { ApiPrincipal } from '#auth/api-tokens.types.js';
 import type { IngestInput, IngestResult } from '#pipeline/ingest.types.js';
-import type { RematchEscalationView } from '#pipeline/rematch-report.types.js';
+import type { RematchEscalationView, RematchFailureView } from '#pipeline/rematch-report.types.js';
 import type {
   DecisionWaiverRequest,
   ReviewDecisionResult,
@@ -39,6 +39,7 @@ export interface ApiServices {
   revokeWaiver(principal: ApiPrincipal, ip: string | null, id: string): void;
   /** Aggravations du re-matching dans les dépôts lisibles par l'appelant (repo:read), `repo` pour filtrer. */
   rematchEscalations(principal: ApiPrincipal, repo: string | undefined): RematchEscalationView[];
+  rematchFailures(principal: ApiPrincipal, repo: string | undefined): RematchFailureView[];
 }
 
 export interface DecisionRequest {

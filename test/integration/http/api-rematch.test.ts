@@ -6,7 +6,6 @@ import { createApiToken } from '#auth/api-tokens.js';
 import { createApiServices } from '#cli/api-services.js';
 import type { PasswordHash } from '#crypto/password.js';
 import { createLocalAccount } from '#db/repos/accounts.js';
-import { insertDecision } from '#db/repos/decisions.js';
 import { addGroupMember, ensureGroupRole, ensureLocalGroup } from '#db/repos/groups.js';
 import { findRepository } from '#db/repos/repositories.js';
 import { insertScanRun } from '#db/repos/scans.js';
@@ -26,8 +25,8 @@ import { ingestDeps, uploader } from '#test/helpers/ingest.js';
 import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
 import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
-// Rapport des aggravations du re-matching par l'API (docs/06 §2, docs/04 §5) : lecture seule, `repo:read`,
-// filtrée par dépôt visible.
+// Rapports du re-matching par l'API (docs/06 §2, docs/04 §5) : lecture seule, `repo:read`, filtrés par dépôt
+// visible.
 
 let signer: TestSigner;
 let fx: PublishFixture;
@@ -93,8 +92,8 @@ function scanRun(packageId: string, scanner: 'format' | 'clamav' | 'grype' | 'po
 }
 
 let packageCounter = 0;
-/** Paquet approuvé par la politique, puis aggravé en `block` par un re-matching (décision et résumé). */
-async function escalated(repoName: string): Promise<string> {
+/** Paquet approuvé par la politique. */
+async function approved(repoName: string): Promise<string> {
   packageCounter++;
   const bytes = buildDeb({ control: { ...DEFAULT_CONTROL, Package: `acme-app${packageCounter}`, Version: '1.0' } });
   async function* body(): AsyncIterable<Uint8Array> {
@@ -107,20 +106,32 @@ async function escalated(repoName: string): Promise<string> {
   transition(id, 'start_scanning');
   for (const scanner of ['format', 'clamav', 'grype'] as const) scanRun(id, scanner, Date.now());
   transition(id, 'policy_allow', { verdict: 'allow', ruleId: 'default', reason: 'politique : default' });
-  const later = Date.now() + 60_000;
-  const triggered = [{ ruleId: 'kev', vulnIds: ['CVE-2027-0001'], vulnCount: 1 }];
-  scanRun(id, 'policy', later, { verdict: 'block', triggered });
-  const decision = { id: ids(), packageId: id, verdict: 'block' as const, source: 'policy' as const };
-  tx(fx.db, (t) => insertDecision(t, { ...decision, ruleId: 'kev', actor: null, reason: 're-matching', now: later }));
   return id;
 }
 
-const escalations = (token: string | undefined, query = '') =>
+/** Paquet approuvé, puis aggravé en `block` par un re-matching (résumé `policy` qu'il écrit). */
+async function escalated(repoName: string): Promise<string> {
+  const id = await approved(repoName);
+  const rules = [{ ruleId: 'kev', vulnIds: ['CVE-2027-0001'], vulnCount: 1 }];
+  scanRun(id, 'policy', Date.now() + 60_000, { verdict: 'block', triggered: rules, rematch: { unaccepted: rules } });
+  return id;
+}
+
+/** Paquet approuvé dont la série d'échecs du re-matching est ouverte. */
+async function failing(repoName: string): Promise<string> {
+  const id = await approved(repoName);
+  const entry = { at: Date.now(), actor: 'system', ip: null, action: 'pkg.rematch_failed', target: id };
+  tx(fx.db, (t) => new SqliteAuditLog(fx.db).record(t, { ...entry, details: { code: 'GRYPE_BAD_OUTPUT' } }));
+  return id;
+}
+
+const report = (kind: 'escalations' | 'failures', token: string | undefined, query = '') =>
   app.inject({
     method: 'GET',
-    url: `/api/v1/rematch/escalations${query}`,
+    url: `/api/v1/rematch/${kind}${query}`,
     headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
   });
+const escalations = (token: string | undefined, query = '') => report('escalations', token, query);
 
 describe('GET /api/v1/rematch/escalations', () => {
   it('montre les aggravations des dépôts lisibles seulement', async () => {
@@ -135,9 +146,8 @@ describe('GET /api/v1/rematch/escalations', () => {
         expect.objectContaining({
           packageId: own,
           repo: fx.repoName,
-          approvedVerdict: 'allow',
           verdict: 'block',
-          ruleId: 'kev',
+          unaccepted: [{ ruleId: 'kev', vulnIds: ['CVE-2027-0001'], vulnCount: 1 }],
           rules: [{ ruleId: 'kev', vulnIds: ['CVE-2027-0001'], vulnCount: 1 }],
         }),
       ],
@@ -155,8 +165,38 @@ describe('GET /api/v1/rematch/escalations', () => {
     expect((await escalations(auditor, '?repo=Pas%20un%20nom')).statusCode).toBe(400);
   });
 
+  it('rend une liste vide pour un dépôt demandé mais non lisible', async () => {
+    await escalated('autre');
+    const reader = tokenOf('reader', ['repo:read'], fx.repoName).token;
+    expect((await escalations(reader, '?repo=autre')).json()).toEqual({ items: [] });
+  });
+
   it('refuse un appel sans jeton (401) et un jeton sans repo:read (403)', async () => {
     expect((await escalations(undefined)).statusCode).toBe(401);
     expect((await escalations(tokenOf('uploader', ['pkg:upload']).token)).statusCode).toBe(403);
+  });
+});
+
+describe('GET /api/v1/rematch/failures', () => {
+  it('montre les paquets non réévalués des dépôts lisibles seulement, filtrés par dépôt', async () => {
+    const own = await failing(fx.repoName);
+    await failing('autre');
+
+    const reader = tokenOf('reader', ['repo:read'], fx.repoName).token;
+    const response = await report('failures', reader);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      items: [expect.objectContaining({ packageId: own, repo: fx.repoName, code: 'GRYPE_BAD_OUTPUT' })],
+    });
+    const auditor = tokenOf('auditor', ['repo:read']).token;
+    expect((await report('failures', auditor)).json().items).toHaveLength(2);
+    expect((await report('failures', auditor, '?repo=autre')).json().items).toHaveLength(1);
+    expect((await report('failures', auditor, '?x=1')).statusCode).toBe(400);
+  });
+
+  it('refuse un appel sans jeton (401) et un jeton sans repo:read (403)', async () => {
+    expect((await report('failures', undefined)).statusCode).toBe(401);
+    expect((await report('failures', tokenOf('uploader', ['pkg:upload']).token)).statusCode).toBe(403);
   });
 });

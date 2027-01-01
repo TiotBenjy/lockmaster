@@ -4,7 +4,7 @@ import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { ApiServices } from '#http/api/types.js';
 import { ingestPackage } from '#pipeline/ingest.js';
-import { listRematchEscalations } from '#pipeline/rematch-report.js';
+import { listRematchEscalations, listRematchFailures } from '#pipeline/rematch-report.js';
 import { decidePackage, packageRepository, reviewQueue } from '#pipeline/review.js';
 import { createWaiver, listWaiverViews, revokeWaiverById, waiverRepository } from '#pipeline/waivers.js';
 import { requestTargetResync } from '#publish/requests.js';
@@ -19,6 +19,13 @@ function authorOf(principal: ApiPrincipal, ip: string | null) {
 
 export function createApiServices(parts: ApiServicesParts): ApiServices {
   const { db, recorder, clock, newId, access, endpoints } = parts;
+  /** Dépôts lisibles par ce jeton, restreints au dépôt demandé s'il y en a un. */
+  function readableRepos(principal: ApiPrincipal, repo: string | undefined) {
+    return (repoName: string) => {
+      if (repo !== undefined && repoName !== repo) return false;
+      return access.allows(principal, 'repo:read', repoName);
+    };
+  }
   const targetNames = endpoints.map((endpoint) => endpoint.name);
   const now = () => clock.now().getTime();
   /** Écriture permise sur ce dépôt (null : globale), ou lecture globale de supervision (docs/06 §1). */
@@ -82,11 +89,10 @@ export function createApiServices(parts: ApiServicesParts): ApiServices {
       tx(db, (t) => revokeWaiverById(t, { recorder, newId }, id, authorOf(principal, ip), at));
     },
     rematchEscalations(principal, repo) {
-      const isWanted = (repoName: string) => repo === undefined || repoName === repo;
-      return listRematchEscalations(
-        db,
-        (repoName) => isWanted(repoName) && access.allows(principal, 'repo:read', repoName),
-      );
+      return listRematchEscalations(db, readableRepos(principal, repo));
+    },
+    rematchFailures(principal, repo) {
+      return listRematchFailures(db, readableRepos(principal, repo));
     },
   };
 }
