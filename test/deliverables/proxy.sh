@@ -38,8 +38,15 @@ for port in $ports; do
   if ss -Hltn "sport = :$port" | grep -q .; then die "port $port déjà utilisé"; fi
 done
 
-if [ "$engine" = docker ] && ! docker image inspect "$image" >/dev/null 2>&1; then
-  podman save "$image" | docker load -q >/dev/null
+# L'image de l'application doit déjà exister ici : compose irait sinon la chercher sur le registre, et le test
+# porterait sur une autre construction que celle du dépôt.
+if ! "$engine" image inspect "$image" >/dev/null 2>&1; then
+  # Docker reçoit par save/load l'image construite par podman (pnpm image).
+  if [ "$engine" = docker ] && podman image inspect "$image" >/dev/null 2>&1; then
+    podman save "$image" | docker load -q >/dev/null
+  else
+    die "image $image absente : la construire (pnpm image) ou la désigner par LOCKMASTER_IMAGE"
+  fi
 fi
 
 mkdir -p "$out"
