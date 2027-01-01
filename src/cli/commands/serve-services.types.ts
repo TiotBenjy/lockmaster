@@ -1,6 +1,7 @@
 import type { ApiAccess } from '#auth/api-access.types.js';
 import type { ApiServices } from '#http/api/types.js';
 import type { JobRunner } from '#jobs/runner.js';
+import type { MalwareScanner, VulnScanner } from '#scan/types.js';
 
 // Types de l'assemblage des services de `serve`. Le code est dans serve-services.ts.
 
@@ -11,12 +12,26 @@ export interface ServeServiceOptions {
    * de l'environnement ne le pose (A9, garde dans scripts/check-forbidden.mjs).
    */
   approveWithoutScanForTests?: boolean;
+  /** Analyseurs à la place de clamd et de Grype, pour les tests qui démarrent le serveur dans leur processus. */
+  scanners?: Pick<ServeScanners, 'malware' | 'vulns'>;
+}
+
+/** Analyseurs du pipeline et surveillance de clamd (serve-scanners.ts). */
+export interface ServeScanners {
+  malware: MalwareScanner;
+  vulns: VulnScanner;
+  /** Sonde des limites de clamd réussie : condition de /readyz et de toute analyse antivirus. */
+  clamavReady(): boolean;
+  start(): void;
+  stop(): Promise<void>;
 }
 
 export interface ServeServices {
   access: ApiAccess;
   api: ApiServices;
   jobs: JobRunner;
+  /** Exécuteur du seul job pipeline.run : une analyse longue ne retarde pas les publications. */
+  pipelineJobs: JobRunner;
   /** Exécuteur du seul job grype.db_update, absent si la base Grype n'est pas mise à jour en ligne. */
   grypeJobs: JobRunner | undefined;
   /** Démarre et arrête la vérification périodique des cibles (publish.verify_interval). */
@@ -30,4 +45,6 @@ export interface ServeServices {
   stopReviewSlaChecks(): void;
   /** Arrête les workers d'analyse (fin de `serve`). */
   closeAnalyzer(): Promise<void>;
+  /** Analyseurs du pipeline ; leur surveillance démarre avec `serve` et conditionne /readyz. */
+  scanners: ServeScanners;
 }

@@ -1,0 +1,16 @@
+import type { JobRunner } from '#jobs/runner.js';
+import type { JobHandler, JobRunnerOptions } from '#jobs/types.js';
+
+// Types des exécuteurs de jobs de `serve`. Le code est dans serve-lanes.ts.
+
+export interface JobLanesOptions extends Pick<JobRunnerOptions, 'db' | 'clock' | 'logger'> {
+  /** Jobs de l'exécuteur principal (publication, vérification, flux) ; jamais pipeline.run. */
+  main: JobRunnerOptions['handlers'];
+  /** Traitement de pipeline.run, sur son propre exécuteur. */
+  pipeline: JobHandler;
+}
+
+export interface JobLanes {
+  jobs: JobRunner;
+  pipelineJobs: JobRunner;
+}

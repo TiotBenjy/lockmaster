@@ -331,19 +331,31 @@ liste exacte dans `docs/03` §4.3, dont bourrage nul, clés pax d'abuild et `.PK
 aucun refus sur 235 paquets officiels, dont 144 à scripts. Reste à prouver en M5 : une lecture décalée
 qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
 
-- [ ] Machine à états + table de vérité testée ; jobs persistants (`jobs/`) avec reprise
-- [ ] Pool de `worker_threads` pour l'analyse des paquets (`resourceLimits`, échéance, recréation) ;
+- [x] Machine à états + table de vérité testée ; jobs persistants (`jobs/`) avec reprise
+      (2026-12-31 : job `pipeline.run` enfilé à la réception, reprise d'un paquet resté en `validating`
+      ou `scanning`, retry qui repart de la validation, idempotence, testés. 2027-01-01 : intégré, avec
+      son propre exécuteur de jobs (une analyse longue ne retient pas les publications) ; revue de
+      sécurité au verdict OK.)
+- [x] Pool de `worker_threads` pour l'analyse des paquets (`resourceLimits`, échéance, recréation) ;
       test : bombe de décompression et paquet qui boucle -> worker terminé, paquet en `error`,
       application toujours disponible
       (2026-12-30 : pool fait et branché sur la réception, où un worker terminé refuse l'upload
       sans rien enregistrer ; tests de la boucle, de la mémoire épuisée et de la bombe avec le fil
-      principal disponible. Reste le passage en `error` au scan, avec le pipeline.)
+      principal disponible. 2026-12-31 : au scan, un worker terminé mène le paquet à `error` sans
+      rejouer le job, testé dans `test/integration/pipeline/run.test.ts`. 2027-01-01 : intégré.)
 - [x] Client clamd `zINSTREAM` (tests réels avec EICAR dans un conteneur clamav, ADR-0016) ; fail-closed
       (2026-12-30 : EICAR détecté par le clamd de l'image épinglée chargé d'une base de test ; revue de
       sécurité au verdict OK. Restent au branchement dans le pipeline : `AlertExceedsMax yes` et limites
       de clamd >= `max_stream_bytes` dans compose et les quadlets, sonde de dépassement dans `/readyz`
       et `doctor` avant toute publication, test `test/security/SEC-01*` ; puis canari périodique et
-      durcissement du service clamav, dernière tâche de M4.)
+      durcissement du service clamav, dernière tâche de M4. 2026-12-31 : branché dans le pipeline,
+      chaque flux analysé, `deploy/clamav/clamd.conf` (4000M, `AlertExceedsMax yes`, socket seul),
+      sonde au démarrage et chaque jour qui bloque `/readyz` et l'antivirus, SEC-01 en `test/security/`
+      et e2e du pipeline avec le vrai clamd. 2027-01-01 : la sonde prouve l'alerte en récursion (1024 tar
+      imbriqués) et en nombre de fichiers, tout flux plus long que la taille éprouvée est refusé
+      (`CLAMAV_STREAM_TOO_LARGE`), nouvelle sonde quand la version de clamd change ; limites connues dans
+      `docs/04` §2.3. Restent `doctor` (commande absente), le canari SEC-14 et le durcissement du service
+      clamav.)
 - [x] SBOM CycloneDX + client grype (`execFile`, timeout, zod sur la sortie) ; base locale
       (2026-12-31 : SBOM deb/rpm/apk, client isolé et fail closed éprouvé contre Grype 0.120.1 et sa base
       officielle, SEC-15 en `test/security/`, revue de sécurité au verdict OK. Restent au branchement dans
@@ -356,17 +368,20 @@ qui déborde dans le membre de données (ADR-0017, précision du 2026-12-30).
       en une transaction auditée, refus d'une réduction de plus de moitié, job quotidien ; un flux non relu
       depuis 7 jours vaut inconnu (fait `null`, donc revue) ; revue de sécurité au verdict OK. La mise à jour
       de la base Grype est faite à part (voir le critère du client Grype).)
-- [ ] Moteur de politique pur + document par défaut + tables de cas ; décisions enregistrées
+- [x] Moteur de politique pur + document par défaut + tables de cas ; décisions enregistrées
       (2026-12-31 : moteur pur, règles intégrées SEC-02 dont `maintainer-scripts`, document par défaut,
       tables de cas et propriétés, SEC-02 en `test/security/`, revue de sécurité au verdict OK. Reste
-      l'enregistrement des décisions, avec le pipeline.)
-- [ ] File de revue (API), décisions humaines justifiées, waivers à expiration, 4 yeux (SQL + test)
+      l'enregistrement des décisions, avec le pipeline. 2026-12-31 : décision, scan_run `policy` et
+      transition dans la même transaction, faits du paquet calculés depuis la base, waivers actifs, règle
+      `distro-eol`. 2027-01-01 : intégré ; champs de contrôle `Essential`, `Protected` et `Breaks` lus
+      sans tenir compte de la casse ; revue de sécurité au verdict OK.)
+- [x] File de revue (API), décisions humaines justifiées, waivers à expiration, 4 yeux (SQL + test)
       (2026-12-31 : service et routes `/review`, `/packages/:id/decisions`, `/waivers` ; 4 yeux
       applicatifs et SQL testés, y compris par le jeton du déposant ; malware et format non levables ;
       waivers datés au plus un an, révocables, audités ; SLA journalisé chaque heure ; revue de sécurité au
-      verdict OK. Restent l'écriture par le pipeline des résumés `maintainerScripts` et `triggered` lus par la file,
-      la lecture des waivers actifs par le moteur de politique, la notification SLA (M8) et la page de
-      revue (M6).)
+      verdict OK. 2027-01-01 : le pipeline écrit les résumés `maintainerScripts` et `triggered` (au plus
+      1000 vulnérabilités listées par règle, résumé illisible signalé), le moteur lit les waivers actifs.
+      Relèvent d'autres jalons : la notification SLA (M8) et la page de revue (M6).)
 - [ ] Re-matching quotidien ; notifications « nouvelle CVE bloquante sur paquet publié »
 - [ ] Suppression du drapeau de test de M3 ; e2e : EICAR rejeté, paquet vulnérable en revue puis approuvé par un second utilisateur
 

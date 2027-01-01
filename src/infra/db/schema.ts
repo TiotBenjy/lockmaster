@@ -111,7 +111,8 @@ export interface FindingTable {
   cvss: number | null;
   epss: number | null;
   epss_percentile: number | null;
-  in_kev: Generated<Bit>;
+  /** NULL : appartenance au catalogue KEV inconnue (0004_finding_kev_unknown). */
+  in_kev: Bit | null;
   fix_state: string | null;
   fix_versions: string | null;
   first_seen: number;

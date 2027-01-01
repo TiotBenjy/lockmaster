@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { createDeps, systemClock } from '#app';
 import { scheduleCheckpoints } from '#audit/checkpoint-schedule.js';
@@ -15,6 +16,7 @@ import type { Logger } from '#log';
 import { EventLoopMonitor } from '#process/event-loop.js';
 import { installProcessHandlers } from '#process/lifecycle.js';
 import { createSignerClient } from '#signer-client/client.js';
+import { purgeTmpDirectory } from '#storage/tmp-purge.js';
 import { type CommandContext, loadContextConfig } from '../context.js';
 import { createServeServices } from './serve-services.js';
 import type { ServeServiceOptions } from './serve-services.types.js';
@@ -74,8 +76,16 @@ export interface RunningServer {
 }
 
 export async function startServer(config: Config, options: ServeServiceOptions = {}): Promise<RunningServer> {
-  const db = preflight(config);
   const deps = createDeps(config);
+  const db = preflight(config);
+  // Après les contrôles de démarrage (data_dir est bien une installation), avant la file de jobs et
+  // l'écoute HTTP : restes d'un arrêt brutal (docs/08 §4 bis).
+  try {
+    await purgeTmpDirectory({ dir: join(config.server.data_dir, 'tmp'), clock: deps.clock, logger: deps.logger });
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   const monitor = new EventLoopMonitor({ thresholdMs: EVENT_LOOP_THRESHOLD_MS });
   // Annule une demande de signature en cours à l'arrêt : sinon SIGTERM attendrait signer.timeout.
   const stopping = new AbortController();
@@ -89,14 +99,16 @@ export async function startServer(config: Config, options: ServeServiceOptions =
   monitor.start();
   try {
     const app = await buildServer(deps, {
-      readinessChecks: [() => monitor.healthy(), () => ping(db)],
+      readinessChecks: [() => monitor.healthy(), () => ping(db), () => services.scanners.clamavReady()],
       access: services.access,
       register: (instance) => registerApiRoutes(instance, services.api),
     });
     await listen(app, config.http.listen);
     deps.logger.info({ event: 'server.listening', ...config.http.listen }, 'lockmaster listening');
     checkpoints.start();
+    services.scanners.start();
     services.jobs.start();
+    services.pipelineJobs.start();
     services.grypeJobs?.start();
     services.startTargetChecks();
     services.startFeedsRefresh();
@@ -114,7 +126,9 @@ export async function startServer(config: Config, options: ServeServiceOptions =
         services.stopTargetChecks();
         services.stopFeedsRefresh();
         services.stopReviewSlaChecks();
+        await services.scanners.stop();
         await services.jobs.stop();
+        await services.pipelineJobs.stop();
         await services.grypeJobs?.stop();
         await services.closeAnalyzer();
         await checkpoints.stop();
@@ -124,7 +138,9 @@ export async function startServer(config: Config, options: ServeServiceOptions =
     };
   } catch (error) {
     stopping.abort();
+    await services.scanners.stop();
     await services.jobs.stop();
+    await services.pipelineJobs.stop();
     await services.grypeJobs?.stop();
     await services.closeAnalyzer();
     await checkpoints.stop();
