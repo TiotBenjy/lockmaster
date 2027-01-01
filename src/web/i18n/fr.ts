@@ -49,6 +49,9 @@ export const fr = {
     negligible: 'Négligeable',
     unknown: 'Inconnue',
   },
+  time: {
+    unknown: 'Date inconnue',
+  },
   flash: {
     dismiss: 'Fermer le message',
   },

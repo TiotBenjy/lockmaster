@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { internalPath } from '#domain/internal-path.js';
 import { find } from '#test/helpers/alpine.js';
+import { REPO_ROOT } from '#test/helpers/run-script.js';
 import { show } from '#test/helpers/web.js';
 import { Badge } from '#web/components/Badge.js';
 import { Button } from '#web/components/Button.js';
@@ -173,6 +176,51 @@ describe('Time', () => {
     expect(text('time')).toBe('25 oct. 2026, 13:03');
     expect(find('time').getAttribute('datetime')).toBe('2026-10-25T12:03:00.000Z');
     expect(find('time').getAttribute('title')).toBe(relative);
+  });
+});
+
+describe('Time, valeurs invalides', () => {
+  const now = Date.UTC(2026, 9, 25);
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, 8_640_000_000_000_001, -8_640_000_000_000_001])(
+    'date hors plage (%d) : texte neutre',
+    async (at) => {
+      await show(<Time at={at} now={now} />);
+      expect(document.body.textContent).toBe('Date inconnue');
+      expect(document.querySelector('time')).toBeNull();
+    },
+  );
+
+  it.each([Number.NaN, Number.NEGATIVE_INFINITY])(
+    'instant de référence invalide (%d) : date sans infobulle',
+    async (bad) => {
+      await show(<Time at={now} now={bad} timeZone="UTC" />);
+      expect(text('time')).toBe('25 oct. 2026, 00:00');
+      expect(find('time').hasAttribute('title')).toBe(false);
+    },
+  );
+});
+
+describe('texte sur une ligne', () => {
+  it('dates, nombres et badges ne se coupent pas ; une cellule de texte le peut', async () => {
+    const columns: readonly Column<number>[] = [
+      { key: 'at', header: 'Date', cell: (at) => <Time at={at} now={at} /> },
+      { key: 'size', header: 'Taille', isNumeric: true, cell: () => '12 Mo' },
+      { key: 'state', header: 'État', cell: () => <StateBadge state="scanning" /> },
+      { key: 'name', header: 'Nom', cell: () => 'un nom long' },
+    ];
+    const row = Date.UTC(2026, 9, 25);
+    await show(<Table label="Paquets" columns={columns} rows={[row]} rowKey={String} empty={<p />} />);
+    const sheet = document.createElement('style');
+    sheet.textContent = readFileSync(join(REPO_ROOT, 'src/web/static/app.css'), 'utf8').replace(/^@import.*$/m, '');
+    document.head.append(sheet);
+    try {
+      const wrapping = (selector: string) => getComputedStyle(find(selector)).whiteSpace;
+      for (const selector of ['td time', 'td.numeric', 'td .badge'])
+        expect(wrapping(selector), selector).toBe('nowrap');
+      expect(wrapping('td:last-child')).not.toBe('nowrap');
+    } finally {
+      sheet.remove();
+    }
   });
 });
 

@@ -675,6 +675,12 @@ main:focus {
 
 .table .numeric {
   text-align: right;
+  white-space: nowrap;
+}
+
+/* Comme les badges, une date reste sur une ligne : la région du tableau défile. */
+time {
+  white-space: nowrap;
 }
 
 /* Une version ne se coupe pas dans une colonne étroite : c'est la région qui défile. */

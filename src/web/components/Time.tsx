@@ -1,3 +1,5 @@
+import { fr } from '../i18n/fr.js';
+
 interface TimeProps {
   /** Instants en millisecondes depuis l'époque Unix. */
   readonly at: number;
@@ -24,11 +26,13 @@ function formatAbsolute(date: Date, timeZone: string | undefined): string {
   return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(date);
 }
 
-/** Date absolue, avec la date relative en infobulle. */
+/** Date absolue, avec la date relative en infobulle. Une date illisible n'empêche pas d'afficher la page. */
 export function Time({ at, now, timeZone }: TimeProps) {
   const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return <span>{fr.time.unknown}</span>;
+  const difference = at - now;
   return (
-    <time datetime={date.toISOString()} title={formatRelative(at - now)}>
+    <time datetime={date.toISOString()} title={Number.isFinite(difference) ? formatRelative(difference) : undefined}>
       {formatAbsolute(date, timeZone)}
     </time>
   );
