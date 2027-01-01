@@ -1,4 +1,4 @@
-import { claimJob, completeJob, failJob, requeueRunningJobs } from '#db/repos/jobs.js';
+import { claimJob, completeJob, failJob, interruptedJobs, resumeInterruptedJob } from '#db/repos/jobs.js';
 import type { JobRecord } from '#db/repos/jobs.types.js';
 import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
@@ -6,7 +6,8 @@ import type { JobRunnerOptions } from './types.js';
 
 // Exécution des jobs persistants (docs/01 §4) : un job à la fois par exécuteur. Un exécuteur ne traite que
 // les types de ses gestionnaires : un job long (mise à jour de la base Grype) a son propre exécuteur et ne
-// retarde pas les autres. Reprise au démarrage (running -> queued), pour ces seuls types. Un échec est
+// retarde pas les autres. Reprise au démarrage (running -> queued), pour ces seuls types, avec le délai d'un échec
+// dès la deuxième tentative interrompue. Un échec est
 // rejoué avec un délai croissant (30 s, 1 min, 2 min... plafonné à 15 min) : une cible en panne est
 // retentée sans bloquer la file. Après le maximum de tentatives, le job est abandonné, sauf pour un type
 // déclaré sans plafond (`unlimitedRetryKinds`). Seul le code d'erreur stable est enregistré. L'arrêt
@@ -48,10 +49,27 @@ export class JobRunner {
   }
 
   start(): void {
-    const { db, clock, logger, handlers } = this.#options;
-    const requeued = tx(db, (t) => requeueRunningJobs(t, Object.keys(handlers), clock.now().getTime()));
-    if (requeued > 0) logger.info({ event: 'jobs.requeued', count: requeued });
+    this.#resumeInterrupted();
     this.#schedule(0);
+  }
+
+  /**
+   * Jobs que l'arrêt brutal du processus a interrompus. Le premier arrêt est sans doute celui de la machine : reprise
+   * immédiate. Ensuite, c'est peut-être le job qui arrête le processus (mémoire épuisée) : il attend comme après un
+   * échec, pour laisser passer les autres.
+   */
+  #resumeInterrupted(): void {
+    const { db, clock, logger, handlers } = this.#options;
+    const now = clock.now().getTime();
+    const interrupted = tx(db, (t) => {
+      const jobs = interruptedJobs(t, Object.keys(handlers));
+      return jobs.map((job) => {
+        const retryAt = job.attempts <= 1 ? now : this.#retryAt(job, now);
+        resumeInterruptedJob(t, job, now, retryAt);
+        return { jobId: job.id, kind: job.kind, attempts: job.attempts, retryAt };
+      });
+    });
+    for (const job of interrupted) logger.warn({ event: 'jobs.interrupted', ...job });
   }
 
   /** Demande un passage immédiat (job ajouté). */

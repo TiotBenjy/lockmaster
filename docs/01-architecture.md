@@ -197,6 +197,10 @@ Promotion par lot (toutes les versions d'un snapshot de `testing`) possible.
     nombre de connexions (total et par client), délai court de réception du corps hors uploads
     (`docs/02` §3.6) ; upload reçu en flux vers `tmp/` avec hachage à la volée.
   - Mémoire bornée (`--max-old-space-size` dans l'unité et l'image) et file d'attente bornée.
+- Un job interrompu par un arrêt brutal est repris aussitôt la première fois, puis avec le délai d'un échec (1 min à
+  la deuxième tentative, 15 min au plus) et le même plafond de tentatives : un job qui épuise la mémoire ne tourne pas
+  en boucle et laisse passer les autres, retraits compris. Une demande identique hérite de ses tentatives et de son
+  délai. Trace : `jobs.interrupted`, erreur `JOB_INTERRUPTED`.
 - Au démarrage : jobs `running` -> `queued` (reprise), `tmp/` et `staging/` purgés, comparaison de
   l'état de chaque cible (`.lockmaster-target.json`) avec `target_generation` (sinon republication).
 
