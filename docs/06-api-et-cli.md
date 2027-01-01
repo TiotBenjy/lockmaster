@@ -28,7 +28,7 @@ Règles transverses (détail : `docs/02` §3.5) :
 - Portée déclarée par la route et vérifiée par le crochet d'autorisation avant le gestionnaire :
   `repoParam` (paramètre de l'URL), `repoOf` (dépôt de la ressource, par exemple celui du paquet de
   `/packages/:id/decisions` ; null = global, ressource inconnue = 403 comme un dépôt interdit) ou
-  `anyRepo` (liste, GET seulement : la permission sur un dépôt au moins suffit, le service filtre ensuite par
+  `anyRepo` (liste, GET sur une URL sans paramètre : la permission sur un dépôt au moins suffit, le service filtre ensuite par
   dépôt) ou `scopeFromBody` (écriture dont le dépôt est dans le corps, illisible au contrôle d'accès : la
   permission sur un dépôt au moins, puis revérification obligatoire par le service, ainsi `POST /waivers`).
   Une route volontairement globale malgré une permission à portée dépôt (création de dépôt,

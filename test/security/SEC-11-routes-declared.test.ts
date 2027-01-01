@@ -23,6 +23,18 @@ describe('SEC-11 : déclaration des routes au démarrage', () => {
     expect(outcome).toMatch(/packages\/:id.*portée dépôt/);
   });
 
+  // Une URL paramétrée vise une ressource précise : « un dépôt au moins » ne dit rien de son dépôt.
+  it.each(['/api/v1/packages/:id', '/api/v1/repos/:repo/packages', '/api/v1/packages/*'])(
+    'refuse de démarrer avec anyRepo sur %s',
+    async (url) => {
+      const register = (instance: FastifyInstance) => {
+        instance.get(url, { config: { perm: 'repo:read', anyRepo: true } }, async () => 'ok');
+      };
+      const outcome = await buildServer(testDeps(), { register }).then(() => 'démarré', String);
+      expect(outcome).toMatch(/anyRepo sur une URL paramétrée/);
+    },
+  );
+
   it("les routes de l'API sont déclarées ; seul l'envoi de paquet a un corps long, seule la resynchronisation est globale", async () => {
     const longBody: string[] = [];
     const globalScope: string[] = [];

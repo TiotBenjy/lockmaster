@@ -17,7 +17,10 @@ export interface RouteDeclaration {
    * globale, undefined pour une ressource inconnue (refusée comme un dépôt interdit).
    */
   repoOf?: (params: unknown) => string | null | undefined;
-  /** Liste filtrée par dépôt (GET seulement) : la permission doit valoir sur un dépôt au moins ; le service filtre. */
+  /**
+   * Liste filtrée par dépôt (GET, URL sans paramètre) : la permission doit valoir sur un dépôt au moins ; le
+   * service filtre.
+   */
   anyRepo?: true;
   /**
    * Écriture dont le dépôt visé est dans le corps, encore illisible au contrôle d'accès : la permission doit
@@ -54,6 +57,11 @@ function hasParam(url: string, name: string): boolean {
   return url.split('/').some((segment) => segment === `:${name}` || segment.startsWith(`:${name}(`));
 }
 
+/** Vrai si l'URL contient un paramètre (`:id`) ou un joker (`*`). */
+function isParametric(url: string): boolean {
+  return url.includes(':') || url.includes('*');
+}
+
 const SCOPE_KEYS = ['repoParam', 'repoOf', 'anyRepo', 'scopeFromBody'] as const;
 
 function isReadOnly(route: RouteLike): boolean {
@@ -73,6 +81,8 @@ function assertScope(route: RouteLike, config: Record<string, unknown>): void {
   if (anyRepo !== undefined && anyRepo !== true) throw reject(route, 'anyRepo doit valoir true ou être absent');
   // Une écriture vise un dépôt précis : « un dépôt au moins » n'y suffit jamais sans revérification déclarée.
   if (anyRepo === true && !isReadOnly(route)) throw reject(route, 'anyRepo sur une écriture');
+  // SEC-11 : une URL paramétrée vise une ressource précise, dont il faut résoudre le dépôt.
+  if (anyRepo === true && isParametric(route.url)) throw reject(route, 'anyRepo sur une URL paramétrée');
   if (scopeFromBody !== undefined && scopeFromBody !== true) {
     throw reject(route, 'scopeFromBody doit valoir true ou être absent');
   }
