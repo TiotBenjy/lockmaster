@@ -135,6 +135,21 @@ describe('createRepository', () => {
     expect(JSON.stringify(db.prepare('SELECT * FROM audit_event').all())).not.toContain('REVOCATION');
   });
 
+  it.each([
+    ['deb', {}],
+    ['rpm', { distro: 'rocky-9', codename: null, archs: ['x86_64'] }],
+    ['apk', { distro: 'alpine-3.20', codename: null, archs: ['x86_64'] }],
+  ] as const)('crée un dépôt %s au nom le plus long (64 caractères) avec sa clé', async (format, patch) => {
+    const name = `${format}-${'n'.repeat(60)}`;
+    expect(name).toHaveLength(64);
+    const input = { ...definition({ format, ...patch }), name, originLabel: `lockmaster-${name}` };
+    const { fingerprint } = await createRepository(serviceDeps(), input);
+    const stored = findRepository(db, name);
+    expect(stored?.signingKey?.fingerprint).toBe(fingerprint);
+    const remote = (await signer.client.listKeys()).find((key) => key.id === stored?.signingKey?.id);
+    expect(remote?.identity?.repoName).toBe(name);
+  });
+
   it('refuse un dépôt existant sans demander de clé (REPO_EXISTS)', async () => {
     const input = definition();
     await createRepository(serviceDeps(), { ...input, keyAlgorithm: 'ed25519' });

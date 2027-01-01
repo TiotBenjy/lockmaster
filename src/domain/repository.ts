@@ -1,6 +1,9 @@
 import { isDistributionName, supportedDistro, supportedDistroNames } from './distribution.js';
 import { LockmasterError } from './errors.js';
+import { isRepositoryName } from './repository-name.js';
 import type { RepoFormat } from './signing-key.js';
+
+export { isRepositoryName };
 
 // Dépôts et canaux (docs/03 §1, docs/05 repository/channel) : règles pures de validation, première
 // barrière avant les contraintes SQL. Les noms servent dans des URL et des chemins publiés (ADR-0003) :
@@ -25,8 +28,6 @@ export interface RepositoryDefinition {
   public: boolean;
 }
 
-// docs/05 §Notes : `^[a-z0-9][a-z0-9.-]*$`, sans « .. », 64 caractères au plus.
-const REPO_NAME = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 // Canal : sert de suite APT et de segment de chemin (CHECK SQL de la table channel).
 const CHANNEL_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 // Composant et architecture : segments de chemin publiés (`<comp>/binary-<arch>`).
@@ -41,10 +42,6 @@ const NAME_PATTERN = /^[A-Za-z0-9*+._-]{1,128}$/;
 const MAX_LIST = 32;
 
 const invalid = (reason: string) => new LockmasterError('REPO_INVALID', `dépôt : ${reason}`);
-
-export function isRepositoryName(value: string): boolean {
-  return REPO_NAME.test(value) && !value.includes('..');
-}
 
 export function isChannelName(value: string): boolean {
   return CHANNEL_NAME.test(value);
