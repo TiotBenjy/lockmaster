@@ -1,4 +1,4 @@
-import { enqueueJob } from '#db/repos/jobs.js';
+import { enqueueJob, hasJobSince } from '#db/repos/jobs.js';
 import {
   clearEscalation,
   closeFailure,
@@ -8,6 +8,7 @@ import {
   staleRematchStates,
 } from '#db/repos/rematch.js';
 import type { RematchCandidate } from '#db/repos/rematch.types.js';
+import { pruneRematchRetirements } from '#db/repos/rematch-retirements.js';
 import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { Clock } from '#domain/ports.js';
@@ -20,11 +21,16 @@ import type {
   RematchScheduleOptions,
   RematchSummary,
 } from './rematch.types.js';
-import { REMATCH_FAILED_ACTION, REMATCH_RECOVERED_ACTION, rematchPackage } from './rematch-package.js';
+import {
+  REMATCH_FAILED_ACTION,
+  REMATCH_RECOVERED_ACTION,
+  REMATCH_RETIREMENT_WINDOW_MS,
+  rematchPackage,
+} from './rematch-package.js';
 
 // Job `cve.rematch` (docs/04 §5) : chaque paquet approuvé est réanalysé à son tour (rematch-package.ts). Il suit
-// la mise à jour des bases : mis en file par un `grype.db_update` réussi, ou, sans mise à jour en ligne de la
-// base Grype, à la fin de `feeds.refresh`. Son exécuteur ne traite que lui, et l'analyseur est partagé avec le
+// la mise à jour des bases, réussie ou non : mis en file par `grype.db_update`, ou, sans mise à jour en ligne de
+// la base Grype, à la fin de `feeds.refresh`, une fois par cycle quotidien (REMATCH_CYCLE_MS). Son exécuteur ne traite que lui, et l'analyseur est partagé avec le
 // pipeline (une analyse Grype à la fois) : il ne retarde ni publication ni retrait. L'échec d'un paquet est
 // journalisé, compté et audité dans le bilan, sans arrêter les autres ni changer l'état du paquet ; le job reste
 // rejouable (un passage sans changement n'écrit rien).
@@ -40,11 +46,17 @@ const ACTOR = 'system';
 /** Paquets en échec listés dans le bilan audité (le nombre total est toujours exact). */
 const MAX_LISTED_FAILURES = 20;
 /**
- * Retraits au plus par passage, par défaut : une vague d'aggravations (vraie, ou provoquée par une base
- * altérée) ne vide pas le catalogue en une nuit. Au-delà, les aggravations sont notifiées, et le passage
- * suivant reprend les retraits restants.
+ * Retraits automatiques au plus sur 24 heures glissantes, par défaut : une vague d'aggravations (vraie, ou
+ * provoquée par une base altérée) ne vide pas le catalogue en une nuit. Au-delà, les aggravations sont
+ * notifiées, et les retraits restants reprennent quand la fenêtre le permet.
  */
 export const REMATCH_MAX_RETIREMENTS = 10;
+/**
+ * Un passage automatique par cycle quotidien : les tentatives rejouées de grype.db_update et de feeds.refresh
+ * (jusqu'à une cinquantaine sur une dizaine d'heures) ne relancent pas une analyse complète du catalogue.
+ * Un peu moins de 24 heures, pour que le cycle du lendemain ne soit jamais sauté.
+ */
+export const REMATCH_CYCLE_MS = 20 * 3_600_000;
 /** Échecs qui tiennent à l'environnement de l'analyseur, et non au paquet analysé. */
 const ENVIRONMENT_CODES: ReadonlySet<string> = new Set([
   'GRYPE_UNAVAILABLE',
@@ -70,12 +82,19 @@ export function enqueueRematch(t: Tx, request: { id: string; now: number; create
   });
 }
 
-/** Mise en file pour les jobs qui le précèdent (grype.db_update, feeds.refresh). */
+/**
+ * Mise en file pour les jobs qui le précèdent (grype.db_update, feeds.refresh), au plus une fois par cycle :
+ * rien si un passage a été mis en file depuis moins de REMATCH_CYCLE_MS.
+ */
 export function createRematchSchedule(options: RematchScheduleOptions): { enqueue(): void } {
   return {
     enqueue() {
-      const request = { id: options.newId(), now: options.clock.now().getTime(), createdBy: null };
-      const queued = tx(options.db, (t) => enqueueRematch(t, request));
+      const now = options.clock.now().getTime();
+      const request = { id: options.newId(), now, createdBy: null };
+      const queued = tx(options.db, (t) => {
+        if (hasJobSince(t, REMATCH_JOB_KIND, now - REMATCH_CYCLE_MS)) return false;
+        return enqueueRematch(t, request);
+      });
       if (queued) options.notify();
     },
   };
@@ -149,7 +168,7 @@ async function rematchOne(
   run: RematchRun,
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const options = { isFailing: run.failing.has(candidate.id), canRetire: run.summary.retired < run.maxRetirements };
+  const options = { isFailing: run.failing.has(candidate.id), maxRetirements: run.maxRetirements };
   let outcome: RematchPackageOutcome;
   try {
     outcome = await rematchPackage(deps, candidate, options, signal);
@@ -188,11 +207,15 @@ function recordFailures(deps: RematchDeps, run: RematchRun, at: number): void {
   }
 }
 
-/** Ferme les séries et efface les aggravations des paquets qui ne sont plus approuvés. */
+/**
+ * Ferme les séries et efface les aggravations des paquets qui ne sont plus approuvés ; oublie les retraits
+ * sortis de la fenêtre du plafond.
+ */
 function closeStaleStates(deps: RematchDeps): void {
   const stale = staleRematchStates(deps.db);
   const at = deps.clock.now().getTime();
   tx(deps.db, (t) => {
+    pruneRematchRetirements(t, at - REMATCH_RETIREMENT_WINDOW_MS);
     for (const packageId of stale.escalations) clearEscalation(t, packageId);
     for (const packageId of stale.failures) {
       closeFailure(t, packageId);
@@ -209,7 +232,7 @@ export async function runRematch(deps: RematchDeps, signal?: AbortSignal): Promi
     summary: emptySummary(),
     failing: openFailureIds(deps.db),
     failures: [],
-    maxRetirements: deps.maxRetirementsPerRun ?? REMATCH_MAX_RETIREMENTS,
+    maxRetirements: deps.maxRetirementsPerDay ?? REMATCH_MAX_RETIREMENTS,
     succeeded: 0,
   };
   for (const candidate of listRematchCandidates(deps.db)) {

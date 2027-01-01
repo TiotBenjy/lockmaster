@@ -12,6 +12,7 @@ import {
   saveEscalation,
 } from '#db/repos/rematch.js';
 import type { RematchCandidate } from '#db/repos/rematch.types.js';
+import { countRematchRetirementsSince, recordRematchRetirement } from '#db/repos/rematch-retirements.js';
 import { latestFindings } from '#db/repos/review.js';
 import type { FindingRow } from '#db/repos/review.types.js';
 import { insertScanRun } from '#db/repos/scans.js';
@@ -43,6 +44,8 @@ const ACTOR = 'system';
 /** Audits qui ouvrent et ferment une série d'échecs du re-matching d'un paquet. */
 export const REMATCH_FAILED_ACTION = 'pkg.rematch_failed';
 export const REMATCH_RECOVERED_ACTION = 'pkg.rematch_recovered';
+/** Fenêtre glissante du plafond de retraits automatiques. */
+export const REMATCH_RETIREMENT_WINDOW_MS = 24 * 3_600_000;
 
 /** Empreinte d'un constat : tout ce qui change son sens pour la politique ou le relecteur. */
 function findingKey(finding: Omit<FindingRow, 'fixVersions'>, fixVersions: string | null): string {
@@ -124,14 +127,22 @@ class PackageRematch {
     // Un couple non accepté est de niveau revue ou blocage, et le verdict est celui de la plus sévère.
     const escalated = asEscalated(next);
     const isRetireDue = escalated !== undefined && action === 'retire' && hasRetireMotive(unaccepted);
-    if (isRetireDue && options.canRetire) return this.#escalate(from, escalated, 'retire', unaccepted, false);
-    if (isRetireDue) return this.#escalate(from, escalated, 'notify', unaccepted, true);
+    if (isRetireDue && this.#canRetire(options)) return this.#escalate(from, escalated, 'retire', unaccepted, false);
+    // Retrait retenu par le plafond : notifié comme toute aggravation, une fois, au passage où son couple
+    // apparaît ; le paquet reste en attente de retrait jusqu'à ce que la fenêtre le permette.
     const fresh = unacceptedCouples(unaccepted, recorded.latestCouples);
-    if (escalated !== undefined && fresh.length > 0) return this.#escalate(from, escalated, 'notify', fresh, false);
+    if (escalated !== undefined && fresh.length > 0)
+      return this.#escalate(from, escalated, 'notify', fresh, isRetireDue);
     if (next === from) return { status: 'unchanged' };
     this.#insertDecision();
     this.#audit('pkg.rematch_verdict', { from, to: next, rule: this.#decision().ruleId ?? null });
     return { status: 'changed', verdict: next };
+  }
+
+  /** Plafond des retraits automatiques, compté en base sur la fenêtre glissante : rejeux et passages compris. */
+  #canRetire(options: RematchPackageOptions): boolean {
+    const since = this.#input.now - REMATCH_RETIREMENT_WINDOW_MS;
+    return countRematchRetirementsSince(this.#t, since) < options.maxRetirements;
   }
 
   /** Fin d'une série d'échecs : le paquet est de nouveau réévalué. */
@@ -153,6 +164,7 @@ class PackageRematch {
       // La transition `rematch_retire` du retrait insère elle-même la décision (docs/04 §1).
       const request = { packageId: candidate.id, now, decision: { ...decision, verdict: to } };
       this.#deps.retirement?.retirer.retire(this.#t, request);
+      recordRematchRetirement(this.#t, candidate.id, now);
     } else if (to !== from) {
       this.#insertDecision();
     }

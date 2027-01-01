@@ -33,6 +33,6 @@ export interface RematchRecorded {
 export interface RematchPackageOptions {
   /** Série d'échecs ouverte, qu'un passage réussi ferme. */
   readonly isFailing: boolean;
-  /** Le plafond de retraits du passage n'est pas atteint. */
-  readonly canRetire: boolean;
+  /** Retraits automatiques au plus sur la fenêtre REMATCH_RETIREMENT_WINDOW_MS. */
+  readonly maxRetirements: number;
 }

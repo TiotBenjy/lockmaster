@@ -214,7 +214,7 @@ describe('retrait borné', () => {
     declareKevCve('acme-app');
     declareKevCve('acme-other');
     const retirer = new TransitionRetirer();
-    const deps = rematchDeps({ retirement: retirement(retirer), maxRetirementsPerRun: 1 });
+    const deps = rematchDeps({ retirement: retirement(retirer), maxRetirementsPerDay: 1 });
 
     expect(await runRematch(deps)).toMatchObject({ escalated: 2, retired: 1, retireCapped: 1 });
     const states = [first, second].map((id) => findPackageById(fx.db, id)?.state).sort();

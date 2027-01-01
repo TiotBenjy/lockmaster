@@ -84,10 +84,11 @@ export interface RematchDeps {
   vulns: VulnScanner;
   retirement?: RematchRetirement;
   /**
-   * Retraits au plus par passage (défaut REMATCH_MAX_RETIREMENTS, rematch.ts) : au-delà, le job cesse de
-   * retirer et notifie. Une vague d'aggravations, vraie ou provoquée, ne vide pas un dépôt en une nuit.
+   * Retraits automatiques au plus sur 24 heures glissantes, comptés en base (défaut REMATCH_MAX_RETIREMENTS,
+   * rematch.ts) : au-delà, le job cesse de retirer et notifie. Une vague d'aggravations, vraie ou provoquée,
+   * ne vide pas un dépôt en une nuit, même sur des passages répétés.
    */
-  maxRetirementsPerRun?: number;
+  maxRetirementsPerDay?: number;
   observer?: RematchObserver;
   /** Réveille l'exécuteur de jobs : un retrait met des publications en file. */
   notifyJobs: () => void;
