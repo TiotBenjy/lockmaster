@@ -421,6 +421,13 @@ du signataire (ADR-0009, amendement du 2026-12-19), avec leurs contrôles et leu
 (demande non conforme refusée et journalisée). Ils servent les deux premières cases ci-dessous et
 sont validés par `rpm -K` et `dnf` (`gpgcheck=1`, `repo_gpgcheck=1`).
 
+Re-signature (`docs/04` §2.5), à faire à l'ouverture de l'upload rpm :
+- un upload dans un dépôt rpm en mode `preserve` est refusé tant que la signature d'origine n'est pas vérifiée
+  (`docs/03` §3.4), et un RPM sans `PAYLOADDIGEST` est refusé dès la réception en mode `resign` ;
+- un même fichier envoyé de nouveau est reconnu, qu'il soit l'original ou l'artefact re-signé.
+
+À placer dans un jalon : `POST /packages/:id/rescan` (`docs/06`), seule sortie prévue de l'état `error`.
+
 Reporté de M1 (revue du parseur rpm) : le parseur exige l'UTF-8 strict dans toutes les chaînes de
 l'en-tête (fail-closed) ; vérifier sur un corpus de vrais paquets Rocky 9 et 10 qu'aucun n'est refusé.
 

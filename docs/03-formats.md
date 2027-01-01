@@ -465,10 +465,11 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     sur ce paquet, y compris si `PAYLOADDIGESTALT` rend son en-tête valable pour un second payload (voir plus haut).
     Il peut aussi fausser le `MD5` et la taille décompressée écrits dans l'en-tête de signature, que rien ne signe,
     et les champs de `parsed` que l'étape 2 ne compare pas : l'appelant n'en tire ni décision ni métadonnée. L'analyse ClamAV de l'étape 6 reste due.
-    La re-signature aura sa propre échéance, fonction de la taille du paquet, avec une marge : la décompression
+    Échéances : celle du pool d'analyse (`limits.analysis_timeout`, 15 min par défaut) pour l'inspection, qui décompresse ;
+    une minute plus 1 s par 5 Mo pour l'écriture et la preuve des étapes 4 et 5. La décompression
     bzip2 est projetée à 85 s pour 1 Gio décompressé, au-delà des 30 s de la réception, et une machine chargée a mis
     jusqu'à 19,5 s pour 128 Mio, soit environ 156 s pour 1 Gio au même rythme. Un échec ou un dépassement
-    laisse le paquet non publié.
+    laisse le paquet non publié (`docs/04` §2.5).
     Le lead et l'en-tête de signature sont entièrement réécrits : rien de l'ancien n'est repris, puisque rien ne le
     signe. Tags écrits : `RSAHEADER`, `SHA1HEADER`, `SHA256HEADER`, `SIZE`, `MD5`, `PAYLOADSIZE` (1007, taille du
     payload décompressé), ou `LONGSIZE` et `LONGARCHIVESIZE` (271) si une taille dépasse 32 bits. Sont donc
@@ -477,7 +478,8 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     des paquets de Rocky 10 en portent. Un hôte qui imposerait les signatures IMA de la distribution ne les
     trouverait plus dans un paquet re-signé (effet non testé) ; `preserve` les garde.
     Vérifié en e2e sur Rocky 9 et 10 par `rpmkeys -K` et `dnf install` avec `gpgcheck=1`, sur des paquets de
-    rpmbuild et de la distribution (`test/e2e/publish/resign-rpm.test.ts`). Pas encore branché au pipeline.
+    rpmbuild et de la distribution (`test/e2e/publish/resign-rpm.test.ts`). Le job `package.resign` du pipeline applique cet ordre (`docs/04` §2.5) ;
+    l'upload des RPM n'est pas encore ouvert.
 
 ### 3.5 Configuration client
 
