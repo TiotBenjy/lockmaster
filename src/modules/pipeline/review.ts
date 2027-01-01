@@ -8,12 +8,13 @@ import type { FindingRow, PendingPackageRow } from '#db/repos/review.types.js';
 import { getSetting } from '#db/repos/settings.js';
 import { type Tx, tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { PolicyDocument, Severity, TriggeredRule } from '#domain/policy.types.js';
+import type { PolicyDocument, Severity } from '#domain/policy.types.js';
 import { policyForRepository } from '#domain/policy-repository.js';
 import { SEVERITIES } from '#domain/policy-values.js';
 import type { Logger } from '#log';
 import { admitToEntryChannel, entryChannel } from './admission.js';
 import { currentPolicy } from './policy-store.js';
+import { reviewRules } from './policy-summary.js';
 import type {
   ReviewDecisionInput,
   ReviewDecisionResult,
@@ -35,9 +36,6 @@ const HOUR_MS = 3600 * 1000;
 const SELF_APPROVAL_SETTING = 'review.allow_self_approval';
 
 const formatSummarySchema = z.object({ maintainerScripts: z.array(z.string().max(64)).max(32) });
-const policySummarySchema = z.object({
-  triggered: z.array(z.object({ ruleId: z.string().max(64), vulnIds: z.array(z.string().max(80)).max(1000) })).max(64),
-});
 
 function parsedSummary<T>(raw: string | undefined, schema: z.ZodType<T>): T | undefined {
   if (raw === undefined) return undefined;
@@ -63,8 +61,7 @@ function reviewItem(db: Db, policy: PolicyDocument, row: PendingPackageRow, now:
   const reviewHours = policyForRepository(policy, row.repoName).sla.review_hours;
   const slaDueAt = row.updatedAt + reviewHours * HOUR_MS;
   const scripts = parsedSummary(latestScanSummary(db, row.id, 'format'), formatSummarySchema);
-  const evaluation = parsedSummary(latestScanSummary(db, row.id, 'policy'), policySummarySchema);
-  const rules: TriggeredRule[] = evaluation?.triggered ?? [];
+  const rules = reviewRules(latestScanSummary(db, row.id, 'policy'));
   return {
     id: row.id,
     repo: row.repoName,

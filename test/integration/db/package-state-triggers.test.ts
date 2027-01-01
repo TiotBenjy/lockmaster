@@ -206,7 +206,11 @@ describe('migration 0003 sur une base au schéma 2 remplie', () => {
            VALUES ('p', 'r', ?, 'hello', '1.0', 'amd64', '{}', 'received', 'upload', 'u', 0, 0)`,
         )
         .run('f'.repeat(64));
-      expect(migrateDatabase(old, NOW)).toEqual(['0003_package_state']);
+      expect(migrateDatabase(old, NOW)).toEqual([
+        '0003_package_state',
+        '0004_finding_kev_unknown',
+        '0005_repository_apk_sign_mode',
+      ]);
       expect(old.pragma('integrity_check', { simple: true })).toBe('ok');
       expect(old.pragma('foreign_key_check')).toEqual([]);
       expect(old.prepare('SELECT state, rejection, validation_started_at FROM package_version').all()).toEqual([

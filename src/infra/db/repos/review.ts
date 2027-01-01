@@ -45,6 +45,12 @@ export function latestScanSummary(db: Db, packageId: string, scanner: ScannerNam
   return latestScanRun(db, packageId, scanner)?.summary;
 }
 
+/** NULL : catalogue KEV inconnu à l'analyse, jamais lu comme « non » (0004_finding_kev_unknown). */
+function kevFact(inKev: 0 | 1 | null): boolean | null {
+  if (inKev === null) return null;
+  return inKev === 1;
+}
+
 /** Constats de la dernière analyse CVE du paquet. */
 export function latestFindings(db: Db, packageId: string): FindingRow[] {
   const scan = latestScanRun(db, packageId, 'grype');
@@ -60,7 +66,7 @@ export function latestFindings(db: Db, packageId: string): FindingRow[] {
     cvss: row.cvss,
     epss: row.epss,
     epssPercentile: row.epss_percentile,
-    inKev: row.in_kev === 1,
+    inKev: kevFact(row.in_kev),
     fixState: row.fix_state,
     fixVersions: row.fix_versions,
   }));

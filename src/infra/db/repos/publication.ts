@@ -320,7 +320,23 @@ export function referencedPackagePaths(db: Db, target: string): Set<string> {
 
 /** Générations actives sur une cible, par dépôt et canal (fichier d'état de la cible, dérive). */
 export function activeGenerationsOnTarget(db: Db, target: string): ActiveTargetGeneration[] {
-  const query = qb
+  return all(db, generationsOnTarget(target).where('target_generation.state', '=', 'active'));
+}
+
+/**
+ * Générations en envoi ou en échec qui n'ont jamais été actives sur la cible : une partie de leurs liens a
+ * pu basculer. Une génération déjà activée n'en est pas, même si sa resynchronisation vient d'échouer : son
+ * lien la sert toujours et cette dérive doit rester signalée.
+ */
+export function unfinishedGenerationsOnTarget(db: Db, target: string): ActiveTargetGeneration[] {
+  const query = generationsOnTarget(target)
+    .where('target_generation.state', 'in', ['pushing', 'failed'])
+    .where('target_generation.activated_at', 'is', null);
+  return all(db, query);
+}
+
+function generationsOnTarget(target: string) {
+  return qb
     .selectFrom('target_generation')
     .innerJoin('channel', 'channel.id', 'target_generation.channel_id')
     .innerJoin('repository', 'repository.id', 'channel.repo_id')
@@ -331,10 +347,8 @@ export function activeGenerationsOnTarget(db: Db, target: string): ActiveTargetG
       'target_generation.number as number',
     ])
     .where('target_generation.target', '=', target)
-    .where('target_generation.state', '=', 'active')
     .orderBy('repository.name')
     .orderBy('channel.name');
-  return all(db, query);
 }
 
 /** Noms des dépôts publics (sans authentification) : marqueurs private/public-repos/<repo>. */

@@ -4,7 +4,7 @@ import { listJobs } from '#db/repos/jobs.js';
 import { tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
 import { RESYNC_JOB_KIND, VERIFY_JOB_KIND, verifyJobHandler } from '#publish/job.js';
-import { publishChannel } from '#publish/service.js';
+import { publishChannel, resyncTarget } from '#publish/service.js';
 import { verifyTarget } from '#publish/verify.js';
 import type { HttpProbe, TargetEndpoint, VerifyDeps } from '#publish/verify.types.js';
 import { MemoryTarget } from '#test/fakes/memory-target.js';
@@ -102,6 +102,12 @@ describe('dérive', () => {
     expect(check.problems).toContainEqual({ kind: 'unexpected-entry', path: `apt/${fx.repoName}/fuite` });
   });
 
+  it.each(['rpm', 'apk', 'snapshots', 'keys'])('signale un lien posé dans %s/, servi par nginx', async (root) => {
+    target.public.set(`${root}/fuite`, { kind: 'link', target: '../../private/htpasswd/x' });
+    const check = await verifyTarget(verifyDeps(), target, endpoint);
+    expect(check.problems).toEqual([{ kind: 'unexpected-entry', path: `${root}/fuite` }]);
+  });
+
   it('signale une zone privée modifiée', async () => {
     target.private.set('htpasswd/intrus.htpasswd', new TextEncoder().encode('x:$6$y'));
     expect(kinds((await verifyTarget(verifyDeps(), target, endpoint)).problems)).toEqual(['private']);
@@ -113,6 +119,17 @@ describe('dérive', () => {
     const absent: HttpProbe = { get: async () => null };
     const check = await verifyTarget(verifyDeps(absent), target, endpoint);
     expect(check).toMatchObject({ verifiedChannels: 0, problems: [{ kind: 'http' }] });
+  });
+
+  it('signale encore le lien d une génération déjà activée dont la resynchronisation échoue', async () => {
+    const inRelease = `apt/${fx.repoName}/_gen/stable/000001/InRelease`;
+    target.public.set(inRelease, { kind: 'file', data: new TextEncoder().encode('altéré') });
+    const outcome = await resyncTarget(fx.deps([target]), 'local', fx.repoName, 'stable');
+    expect(outcome).toMatchObject({ status: 'failed', code: 'TARGET_DRIFT' });
+    // La publication d'un autre canal réécrit le fichier d'état : lui non plus ne signale plus rien.
+    await publishChannel(fx.deps([target]), fx.repoName, 'testing');
+    const check = await verifyTarget(verifyDeps(), target, endpoint);
+    expect(check.problems).toEqual([{ kind: 'unexpected-entry', path: suiteLink() }]);
   });
 
   it('signale une cible illisible sans lever', async () => {
