@@ -196,9 +196,13 @@ export function defaultTags(spec: RpmSpec, files: readonly CpioFile[]): RpmTag[]
   return tags;
 }
 
+const DEFAULT_FILES: readonly CpioFile[] = [
+  { name: './usr/bin/hello', data: '#!/bin/sh\necho bonjour\n', mode: 0o100755 },
+];
+
 function mainHeaderAndPayload(spec: RpmSpec): { header: Uint8Array; payload: Uint8Array } {
-  const files = spec.files ?? [{ name: './usr/bin/hello', data: '#!/bin/sh\necho bonjour\n', mode: 0o100755 }];
-  const payload = compress(buildCpio(files), spec.compression ?? 'gzip');
+  const files = spec.files ?? DEFAULT_FILES;
+  const payload = rpmPayload(spec).stored;
   const payloadDigest = createHash('sha256').update(payload).digest('hex');
   const mainTags = merge(
     [
@@ -210,6 +214,12 @@ function mainHeaderAndPayload(spec: RpmSpec): { header: Uint8Array; payload: Uin
     spec.omit ?? [],
   );
   return { header: buildHeader(mainTags, 63, spec.headerOptions), payload };
+}
+
+/** Payload d'un paquet de test, décompressé et tel que stocké : base des empreintes de ses tags. */
+export function rpmPayload(spec: RpmSpec = {}): { plain: Uint8Array; stored: Uint8Array } {
+  const plain = buildCpio(spec.files ?? DEFAULT_FILES);
+  return { plain, stored: compress(plain, spec.compression ?? 'gzip') };
 }
 
 /** En-tête principal seul, magie comprise : ce qui est présenté au signataire (`rpm-header`). */

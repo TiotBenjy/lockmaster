@@ -23,6 +23,18 @@ describe('en-tête RPM présenté au signataire', () => {
       version: '2:2.10-3.el9',
       arch: 'x86_64',
       obsoletes: ['hello-legacy'],
+      payloadDigests: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    });
+  });
+
+  it('rend chaque empreinte de payload, à journaliser : le signataire ne voit pas le payload', () => {
+    const tags = [
+      { tag: 5097, type: TYPE.STRING_ARRAY, value: ['a'.repeat(64)] },
+      { tag: 5122, type: TYPE.STRING, value: 'b'.repeat(128) },
+    ];
+    expect(claims(buildMainHeader({ tags })).payloadDigests).toMatchObject({
+      sha256Alt: 'a'.repeat(64),
+      sha512Alt: 'b'.repeat(128),
     });
   });
 
@@ -44,6 +56,11 @@ describe('en-tête RPM présenté au signataire', () => {
     ['version trop longue pour le journal', { version: '1'.repeat(300) }],
     ['architecture trop longue pour le journal', { arch: 'x'.repeat(33) }],
     ['nom invalide', { name: '../hello' }],
+    [
+      'deux PAYLOADDIGESTALT',
+      { tags: [{ tag: 5097, type: TYPE.STRING_ARRAY, value: ['a'.repeat(64), 'b'.repeat(64)] }] },
+    ],
+    ['PAYLOADDIGESTALT mal formé', { tags: [{ tag: 5097, type: TYPE.STRING_ARRAY, value: ['abc'] }] }],
   ])('refuse : %s', (_label, spec) => {
     expect(codeOf(() => claims(buildMainHeader(spec)))).toBe('FORMAT_INVALID');
   });

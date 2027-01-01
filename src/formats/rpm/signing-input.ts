@@ -7,28 +7,27 @@ import { FormatError, throwIfAborted } from '../common/errors.js';
 import type { ParseOptions } from '../package-format.js';
 import { parseRpmHeader, type RpmHeader } from './header.js';
 import { readRpmMetadata } from './metadata.js';
+import { readPayloadDigests } from './payload-digests.js';
+import type { PayloadDigests } from './payload-digests.types.js';
 import type { RpmHeaderClaims } from './signing-input.types.js';
-import { PGP_HASH_SHA256, TAG } from './tags.js';
+import { TAG } from './tags.js';
 
 /** Bornes des champs journalisés avec la signature (le nom est borné par le signataire). */
 const MAX_VERSION_LENGTH = 256;
 const MAX_ARCH_LENGTH = 32;
-const SHA256 = /^[0-9a-f]{64}$/;
 
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM à signer : ${reason}`);
 
 /**
- * Le payload n'est lié à la signature que par l'empreinte inscrite dans l'en-tête : sans elle, le même
- * en-tête signé accepterait un autre payload. rpmbuild l'écrit depuis rpm 4.14, comme SHA256HEADER, déjà
- * exigé à l'upload.
+ * Empreintes qui lient le payload à la signature ; PAYLOADDIGEST est obligatoire (écrit par rpmbuild depuis rpm
+ * 4.14, comme SHA256HEADER, déjà exigé à l'upload). Il ne suffit pas : rpm admet aussi un payload dont
+ * l'empreinte est dans PAYLOADDIGESTALT (payload-digests.ts). Le signataire ne voit pas le payload : la réception
+ * compare ces valeurs, ici elles sont seulement rendues pour le journal.
  */
-function requirePayloadDigest(header: RpmHeader): void {
-  const digests = header.strings(TAG.PAYLOADDIGEST);
-  const algorithms = header.uint32(TAG.PAYLOADDIGESTALGO);
-  const isSha256 = algorithms.length === 1 && algorithms[0] === PGP_HASH_SHA256;
-  if (!isSha256 || digests.length !== 1 || !SHA256.test(String(digests[0]))) {
-    throw invalid('PAYLOADDIGEST SHA-256 absent');
-  }
+function requiredPayloadDigests(header: RpmHeader): PayloadDigests {
+  const digests = readPayloadDigests(header);
+  if (digests.sha256 === undefined) throw invalid('PAYLOADDIGEST SHA-256 absent');
+  return digests;
 }
 
 /**
@@ -41,10 +40,10 @@ export function readRpmHeaderClaims(bytes: Uint8Array, options: ParseOptions): R
   if (header.byteLength !== bytes.length) throw invalid("octets après la fin de l'en-tête");
   // Un paquet source porte SOURCEPACKAGE et n'a pas de SOURCERPM (exigé par readRpmMetadata).
   if (header.has(TAG.SOURCEPACKAGE)) throw invalid('paquet source');
-  requirePayloadDigest(header);
+  const payloadDigests = requiredPayloadDigests(header);
   const { name, version, arch, replaces } = readRpmMetadata(header, options.limits);
   if (version.length > MAX_VERSION_LENGTH || arch.length > MAX_ARCH_LENGTH) {
     throw invalid('version ou architecture trop longue');
   }
-  return { name, version, arch, obsoletes: replaces.map((relation) => relation.name) };
+  return { name, version, arch, obsoletes: replaces.map((relation) => relation.name), payloadDigests };
 }

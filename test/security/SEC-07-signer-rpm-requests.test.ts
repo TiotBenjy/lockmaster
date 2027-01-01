@@ -123,7 +123,8 @@ describe('SEC-07 : rpm-repomd', () => {
 
 describe('SEC-07 : rpm-header', () => {
   it('conforme : paquet de signature OpenPGP v4 seul, SHA-256 ou plus, vérifiable, journalisé', async () => {
-    const header = buildMainHeader({ epoch: 1 });
+    const tags = [{ tag: 5097, type: TYPE.STRING_ARRAY, value: ['e'.repeat(64)] }];
+    const header = buildMainHeader({ epoch: 1, tags });
     const bytes = await signer.client.signRpmHeader(rpmKey.id, header, HEADER_CONTEXT);
     const signature = await openpgp.readSignature({ binarySignature: bytes });
     expect(signature.packets).toHaveLength(1);
@@ -138,7 +139,13 @@ describe('SEC-07 : rpm-header', () => {
       kind: 'rpm-header',
       keyId: rpmKey.id,
       contentSha256: sha256(header),
-      request: { repo: 'rocky-9', name: 'hello', version: '1:2.10-3.el9', arch: 'x86_64' },
+      request: {
+        repo: 'rocky-9',
+        name: 'hello',
+        version: '1:2.10-3.el9',
+        arch: 'x86_64',
+        payloadDigests: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/), sha256Alt: 'e'.repeat(64) },
+      },
       outcome: 'signed',
     });
   });

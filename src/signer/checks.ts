@@ -218,13 +218,13 @@ async function rpmHeader(
   requireKey(key, 'repo', 'openpgp', 'rpm');
   requireRepo(request.context, key);
   const content = Buffer.from(request.content, 'base64');
-  const { name, version, arch, obsoletes } = await readStrictly('en-tête RPM', () =>
+  const { name, version, arch, obsoletes, payloadDigests } = await readStrictly('en-tête RPM', () =>
     readRpmHeaderClaims(content, { limits: DEFAULT_LIMITS, signal }),
   );
   for (const claimed of [name, ...obsoletes]) requireAllowedName(claimed, key);
   return {
     content,
-    request: { ...request.context, name, version, arch },
+    request: { ...request.context, name, version, arch, payloadDigests },
     sign: async (privateKey, at) => ({
       signature: Buffer.from(await detachSignBinary(privateKey, content, at)).toString('base64'),
     }),
