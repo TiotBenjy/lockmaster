@@ -59,6 +59,16 @@ const TX_FORGERIES = [
   /\btype\s+[\w$]+(?:\s*<[^>]*>)?\s*=\s*Tx\b/,
 ];
 
+/** Fichiers de `serve` qui transmettent les analyseurs de test de startServer jusqu'au pipeline. */
+const SERVE_FILES =
+  /^src\/cli\/commands\/(serve|serve-services|serve-services\.types|serve-scanners|serve-scanners\.types)\.ts$/;
+const SERVE_OPTION_USES = [
+  [/\bServeServiceOptions\b/, 'ServeServiceOptions'],
+  [/\boptions\s*\.\s*scanners\b/, 'options.scanners'],
+  [/\bcreateServeServices\s*\(/, 'createServeServices'],
+  [/\bcreateServeScanners\s*\(/, 'createServeScanners'],
+];
+
 // Texte dont les commentaires sont remplacés par des espaces (fins de ligne gardées) : le code qui suit un
 // commentaire sur la même ligne reste contrôlé. Les chaînes sont reconnues pour ne pas prendre `'http://'`
 // ou `'--'` pour un commentaire. SQL : commentaires `--` et en bloc, chaînes '...' et "..." ; TypeScript :
@@ -157,14 +167,31 @@ for (const rel of walk(root)) {
   }
   // Les options de startServer remplacent clamd et Grype par des faux : seuls les tests les passent. Dans src/,
   // l'appel ne donne que la configuration (un objet construit ou lu ailleurs y glisserait des faux sans bruit).
-  if (startServerCallsWithOptions(code) > 0) {
+  if (startServerCallsWithOptions(code) > 0 || isIndirectStartServer(code)) {
     findings.push(
       `${rel} : startServer appelé avec des options dans src/ : analyseurs de test réservés aux tests (piège A9)`,
     );
   }
+  // Les mêmes options passent par ServeServiceOptions jusqu'à createServeServices puis createServeScanners :
+  // seuls les fichiers de serve les manipulent.
+  if (!SERVE_FILES.test(rel)) {
+    for (const [pattern, name] of SERVE_OPTION_USES) {
+      if (pattern.test(code)) findings.push(`${rel} : ${name} réservé aux fichiers de serve (piège A9)`);
+    }
+  }
   for (const [pattern, message] of rules) {
     if (pattern.test(text)) findings.push(`${rel} : ${message}`);
   }
+}
+
+/**
+ * startServer appelé autrement que directement, qui échapperait au compte des arguments : arguments étalés
+ * (`startServer(...args)`), `.call`, `.apply`, `.bind`, ou fonction reprise sous un autre nom.
+ */
+function isIndirectStartServer(code) {
+  const spread = /\bstartServer\s*\(\s*\.\.\./.test(code);
+  const notCalled = /\bstartServer\b(?!\s*\()/.test(code);
+  return spread || notCalled;
 }
 
 /** Appels `startServer(...)` (hors déclaration) qui passent plus d'un argument : virgule au premier niveau. */
