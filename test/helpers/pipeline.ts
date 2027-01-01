@@ -36,6 +36,7 @@ export function pipelineDeps(fx: PublishFixture, patch: Partial<PipelineDeps> = 
     malware: new FakeMalwareScanner(),
     vulns: new FakeVulnScanner(),
     clamavReady: () => true,
+    clamavEpoch: () => 0,
     notifyJobs: () => {
       notifications++;
     },

@@ -145,7 +145,11 @@ export function setGenerationState(t: Tx, channelId: string, number: number, sta
   run(t, query);
 }
 
-/** La génération `number` devient l'actuelle du canal ; l'ancienne active est conservée. */
+/**
+ * La génération `number` devient l'actuelle du canal ; l'ancienne active est conservée. Une génération
+ * purgée entre-temps (retrait d'un paquet pendant son envoi) le reste : elle ne redevient jamais une cible
+ * de rollback.
+ */
 export function activateGeneration(t: Tx, channelId: string, number: number): void {
   const retirePrevious = qb
     .updateTable('generation')
@@ -154,7 +158,13 @@ export function activateGeneration(t: Tx, channelId: string, number: number): vo
     .where('state', '=', 'active')
     .where('number', '<>', number);
   run(t, retirePrevious);
-  setGenerationState(t, channelId, number, 'active');
+  const activate = qb
+    .updateTable('generation')
+    .set({ state: 'active' })
+    .where('channel_id', '=', channelId)
+    .where('number', '=', number)
+    .where('state', '<>', 'purged');
+  run(t, activate);
   run(t, qb.updateTable('channel').set({ current_generation: number }).where('id', '=', channelId));
 }
 
@@ -291,7 +301,10 @@ const STATES_ON_TARGET: TargetGenerationState[] = ['pushing', 'active', 'superse
 
 /**
  * Chemins de paquets encore référencés sur une cible : par une génération qu'elle garde, quel que soit
- * le canal, ou par un snapshot (M8).
+ * le canal, ou par un snapshot (M8). Dans une génération purgée, seuls les paquets encore `approved`
+ * retiennent leur fichier : un retrait de sécurité (ADR-0003) libère le fichier du paquet retiré sans
+ * libérer ceux des paquets sains de la même génération, et un snapshot d'une génération purgée par le
+ * ramassage ordinaire garde ses paquets.
  */
 export function referencedPackagePaths(db: Db, target: string): Set<string> {
   const byTargetGenerations = qb
@@ -301,10 +314,22 @@ export function referencedPackagePaths(db: Db, target: string): Set<string> {
         .onRef('target_generation.channel_id', '=', 'generation_entry.channel_id')
         .onRef('target_generation.number', '=', 'generation_entry.number'),
     )
+    .innerJoin('generation', (join) =>
+      join
+        .onRef('generation.channel_id', '=', 'generation_entry.channel_id')
+        .onRef('generation.number', '=', 'generation_entry.number'),
+    )
+    .innerJoin('channel', 'channel.id', 'generation_entry.channel_id')
+    .leftJoin('package_version', (join) =>
+      join
+        .onRef('package_version.artifact', '=', 'generation_entry.artifact')
+        .onRef('package_version.repo_id', '=', 'channel.repo_id'),
+    )
     .select('generation_entry.path')
     .distinct()
     .where('target_generation.target', '=', target)
-    .where('target_generation.state', 'in', STATES_ON_TARGET);
+    .where('target_generation.state', 'in', STATES_ON_TARGET)
+    .where((eb) => eb.or([eb('generation.state', '<>', 'purged'), eb('package_version.state', '=', 'approved')]));
   const bySnapshots = qb
     .selectFrom('generation_entry')
     .innerJoin('snapshot', (join) =>
@@ -312,8 +337,20 @@ export function referencedPackagePaths(db: Db, target: string): Set<string> {
         .onRef('snapshot.channel_id', '=', 'generation_entry.channel_id')
         .onRef('snapshot.number', '=', 'generation_entry.number'),
     )
+    .innerJoin('generation', (join) =>
+      join
+        .onRef('generation.channel_id', '=', 'generation_entry.channel_id')
+        .onRef('generation.number', '=', 'generation_entry.number'),
+    )
+    .innerJoin('channel', 'channel.id', 'generation_entry.channel_id')
+    .leftJoin('package_version', (join) =>
+      join
+        .onRef('package_version.artifact', '=', 'generation_entry.artifact')
+        .onRef('package_version.repo_id', '=', 'channel.repo_id'),
+    )
     .select('generation_entry.path')
-    .distinct();
+    .distinct()
+    .where((eb) => eb.or([eb('generation.state', '<>', 'purged'), eb('package_version.state', '=', 'approved')]));
   const paths = new Set<string>();
   for (const row of all(db, byTargetGenerations)) paths.add(row.path);
   for (const row of all(db, bySnapshots)) paths.add(row.path);

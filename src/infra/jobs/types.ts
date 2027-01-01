@@ -17,4 +17,14 @@ export interface JobRunnerOptions {
   pollMs?: number;
   /** Nombre maximal de tentatives avant abandon (état failed). */
   maxAttempts?: number;
+  /**
+   * Types jamais abandonnés, rejoués indéfiniment au délai plafonné : ceux dont l'abandon laisserait un
+   * risque en place (retrait d'un paquet des cibles). Chaque échec reste visible par son propre signal.
+   */
+  unlimitedRetryKinds?: readonly string[];
+  /**
+   * Condition de prise d'un job, relue avant chaque prise : fausse, les jobs attendent en file sans tentative
+   * consommée, jusqu'à la scrutation suivante où elle est vraie (antivirus non prêt, SEC-14).
+   */
+  canClaim?: () => boolean;
 }

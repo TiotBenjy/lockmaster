@@ -6,7 +6,10 @@ import type { MalwareScanner, VulnScanner } from '#scan/types.js';
 // Types de l'assemblage des services de `serve`. Le code est dans serve-services.ts.
 
 export interface ServeServiceOptions {
-  /** Analyseurs à la place de clamd et de Grype, pour les tests qui démarrent le serveur dans leur processus. */
+  /**
+   * Analyseurs à la place de clamd et de Grype, pour les tests qui démarrent le serveur dans leur processus ;
+   * le faux clamd passe lui aussi par la sonde des limites et le canari.
+   */
   scanners?: Pick<ServeScanners, 'malware' | 'vulns'>;
 }
 
@@ -14,8 +17,13 @@ export interface ServeServiceOptions {
 export interface ServeScanners {
   malware: MalwareScanner;
   vulns: VulnScanner;
-  /** Sonde des limites de clamd réussie : condition de /readyz et de toute analyse antivirus. */
+  /**
+   * Sonde des limites de clamd et canari (SEC-14) réussis : condition de /readyz, de la prise d'un paquet par
+   * pipeline.run et de tout verdict antivirus « propre ».
+   */
   clamavReady(): boolean;
+  /** Époque de disponibilité de l'antivirus : une analyse qui la voit changer ne conclut pas « propre ». */
+  clamavEpoch(): number;
   start(): void;
   stop(): Promise<void>;
 }
