@@ -95,14 +95,14 @@ describe('noms que le signataire contrôle', () => {
     expect(() => assertAccepted(everything, parsed)).toThrow(refusal('PKG_NOT_SIGNABLE'));
   });
 
-  it('refuse un provides versionné ou un replaces apk hors des motifs', async () => {
-    for (const line of [
-      ['provides', 'openssl=99'],
-      ['replaces', 'openssl'],
-    ] as const) {
-      const parsed = await apkPackage([line]);
-      expect(() => assertAccepted(apk, parsed)).toThrow(refusal('PKG_CLAIM_NOT_ALLOWED'));
-    }
+  it('refuse un provides versionné apk hors des motifs', async () => {
+    const parsed = await apkPackage([['provides', 'openssl=99']]);
+    expect(() => assertAccepted(apk, parsed)).toThrow(refusal('PKG_CLAIM_NOT_ALLOWED'));
+  });
+
+  it('accepte un replaces apk hors des motifs, absent de l index : il relève de la revue', async () => {
+    const parsed = await apkPackage([['replaces', 'openssl']]);
+    expect(() => assertAccepted(apk, parsed)).not.toThrow();
   });
 
   it('accepte, comme le signataire, un provides sans version ou à étiquette', async () => {

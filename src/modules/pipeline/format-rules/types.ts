@@ -16,10 +16,11 @@ export interface RelationTargets {
   /** Noms de paquets, à comparer aux noms protégés ou possédés par un autre dépôt. */
   readonly packages: readonly string[];
   /**
-   * Ceux de `packages` qui conditionnent une installation automatique : signalés dès que le dépôt ne les possède
-   * pas, même si aucun index amont ne les connaît. `glibc` ou `busybox` désigne toute la flotte.
+   * Ceux de `packages` qui conditionnent une installation automatique, ou dont apk laisse écraser les fichiers
+   * (`replaces`) : signalés dès que le dépôt ne les possède pas, même si aucun index amont ne les connaît.
+   * `glibc` ou `busybox` désigne toute la flotte.
    */
-  readonly installConditions: readonly string[];
+  readonly mustBeOwned: readonly string[];
   /**
    * Ce que rien ne rattache à un paquet (`so:libc.musl-x86_64.so.1`, `config(openssl)`, `/bin/sh`), visé par une
    * relation qui fait installer, évince ou remplace : toujours signalé, car il peut s'agir d'un composant présent

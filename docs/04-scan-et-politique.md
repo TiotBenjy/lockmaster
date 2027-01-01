@@ -85,7 +85,8 @@ stateDiagram-v2
   dans la transaction de l'approbation (409 pour une décision humaine, qui n'est alors pas enregistrée). Le
   pipeline le fait aussi avant la politique : le paquet finit en `error`, échec permanent, sans passer en revue. Codes :
   - `PKG_CLAIM_NOT_ALLOWED` : nom hors des motifs du dépôt ou de plus de 128 caractères parmi le nom du paquet,
-    ses `Obsoletes` (rpm en mode `resign`), ses `provides` versionnés sans étiquette et ses `replaces` (apk) ;
+    ses `Obsoletes` (rpm en mode `resign`), ses `provides` versionnés sans étiquette (apk ;
+    `replaces` n'est pas dans l'index, il part en revue, §3) ;
   - `PKG_NOT_SIGNABLE` (rpm en mode `resign`) : en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
     `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères.
   Limite connue : l'absence de `PAYLOADDIGEST`, que le signataire refuse aussi, n'est pas encore vue ici.
@@ -302,12 +303,12 @@ Noms visés (`shadows`) selon le format :
 - apk : `provides`, `replaces`, conflits (`!nom` dans `depend`) et chaque condition d'`install_if`, négations
   comprises.
 - Un nom visé est signalé s'il est protégé ou possédé par un autre dépôt. Une condition de `Supplements` ou
-  d'`install_if` l'est dès qu'elle est hors des motifs du dépôt, qu'un index amont la connaisse ou non : `glibc` ou
-  `busybox` ferait installer le paquet sur toute la flotte.
+  d'`install_if`, ou un nom de `replaces` (apk), l'est dès qu'il est hors des motifs du dépôt, qu'un index amont le
+  connaisse ou non : `glibc` ou `busybox` ferait installer le paquet sur toute la flotte, ou écraser ses fichiers.
 - Une capacité (`libfoo.so()(64bit)`, `config(x)`, `perl(X)`, chemin en rpm ; `so:`, `cmd:`, `pc:`, chemin en apk)
   ne désigne aucun paquet par son nom. Elle est toujours signalée, telle quelle, dans `Supplements`, `Conflicts` et
-  `Obsoletes` (rpm), `install_if` et les conflits (apk) : elle y fait installer le paquet ou évince celui qui la
-  fournit. Il en va de même d'un nom de plus de 255 octets.
+  `Obsoletes` (rpm), `install_if`, `replaces` et les conflits (apk) : elle y fait installer le paquet ou évince
+  celui qui la fournit. Il en va de même d'un nom de plus de 255 octets.
 - Dans `Provides`, les outils de construction en écrivent dans presque tout paquet : elles ne sont pas signalées,
   sauf un chemin en rpm (`/bin/sh`), que rpmbuild n'écrit jamais de lui-même.
 - Un paquet qui vise plus de 10 000 noms distincts reste en `error` (`PKG_TOO_MANY_RELATIONS`, échec permanent) ;

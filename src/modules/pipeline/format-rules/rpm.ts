@@ -70,7 +70,7 @@ function relationTargets(parsed: ParsedPackage): RelationTargets {
   const others = packageNames([...evicted, ...citedNames(relations.enhances)]);
   return {
     packages: [...packageNames(provided), ...installConditions, ...others],
-    installConditions,
+    mustBeOwned: installConditions,
     unattributed: [
       ...provided.filter((name) => name.startsWith('/')),
       ...[...supplemented, ...evicted].filter((name) => packageNameOf(name) === undefined),

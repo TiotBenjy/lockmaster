@@ -25,12 +25,13 @@ function installConditions(parsed: ParsedPackage): string[] {
 /** Une étiquette ou un chemin en conflit évince le paquet qui le fournit ; dans provides, abuild en écrit partout. */
 function relationTargets(parsed: ParsedPackage): RelationTargets {
   const provided = parsed.provides.map((relation) => relation.name);
-  const evicted = [...parsed.conflicts, ...parsed.replaces].map((relation) => relation.name);
-  const conditions = installConditions(parsed);
+  const evicted = parsed.conflicts.map((relation) => relation.name);
+  const replaced = parsed.replaces.map((relation) => relation.name);
+  const mustBeOwned = [...replaced, ...installConditions(parsed)];
   return {
-    packages: [...provided, ...evicted, ...conditions].filter(isPackageName),
-    installConditions: conditions.filter(isPackageName),
-    unattributed: [...evicted, ...conditions].filter((name) => !isPackageName(name)),
+    packages: [...provided, ...evicted, ...mustBeOwned].filter(isPackageName),
+    mustBeOwned: mustBeOwned.filter(isPackageName),
+    unattributed: [...evicted, ...mustBeOwned].filter((name) => !isPackageName(name)),
   };
 }
 
@@ -45,9 +46,9 @@ export const apkRules: FormatRules = {
   // `sensitive-content`.
   isEssential: () => false,
   // Le paquet n'est pas signé (ADR-0017), mais le signataire contrôle chaque nom revendiqué dans l'APKINDEX :
-  // un seul hors des motifs fait refuser l'index entier.
+  // un seul hors des motifs fait refuser l'index entier. `replaces` n'y est pas écrit : il relève de la revue.
   assertSignable(repo, { name, control }) {
-    const claims = claimedNames(control['provides'] ?? '', control['replaces'] ?? '');
+    const claims = claimedNames(control['provides'] ?? '', '');
     assertSignedNames([name, ...claims], repo.allowedNames);
   },
 };

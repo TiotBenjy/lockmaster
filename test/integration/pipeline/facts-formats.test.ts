@@ -205,6 +205,10 @@ describe('faits d un paquet apk', () => {
     expect(await shadows(['install_if', 'busybox acme-tools !glibc'])).toEqual(['busybox', 'glibc']);
   });
 
+  it('signale un replaces sur un nom que le dépôt ne possède pas, sans index amont', async () => {
+    expect(await shadows(['replaces', 'busybox acme-old'])).toEqual(['busybox']);
+  });
+
   it('signale un nom trop long pour un paquet, visé par un conflit ou install_if', async () => {
     const longest = `acme-${'a'.repeat(250)}`;
     expect(await shadows(['depend', `!${longest} !${longest}a`])).toEqual([`${longest}a`]);

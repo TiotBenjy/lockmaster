@@ -162,9 +162,9 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
      couvert par `C:` ; un serveur de dépôt compromis peut décaler cette lecture vers un en-tête caché dans
      un script revu et approuvé. Tout `.apk` reçu dont le membre contrôle serait relisible autrement est
      refusé à la validation (ADR-0017, décision 3).
-  6. **Noms revendiqués** : un rpm re-signé dont un `Obsoletes`, ou un apk dont un `provides` versionné ou un
-     `replaces`, sort des motifs du dépôt est refusé à la réception et à l'admission, comme le ferait le
-     signataire (`docs/04` §2.2).
+  6. **Noms revendiqués** : un rpm re-signé dont un `Obsoletes`, ou un apk dont un `provides` versionné, sort des
+     motifs du dépôt est refusé à la réception et à l'admission, comme le ferait le signataire (`docs/04` §2.2). Un
+     `replaces` apk hors des motifs part en revue.
 - **Test** : chacun des cas 1 à 3 aboutit à `pending_review`, le cas 5 à un refus de format ; e2e : un
   `openssl` 99.0 interne n'est pas installé par `apt upgrade` sur un client configuré selon la page.
 - **Résiduel** : un paquet légitime de l'équipe propriétaire avec un script hostile n'est arrêté que par
