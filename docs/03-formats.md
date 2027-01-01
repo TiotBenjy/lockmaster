@@ -74,6 +74,15 @@ apk-tools `test/version.data`) : copier les fichiers de données de test avec le
 2. `control.tar.*` : décompresser **en flux borné** (<= 10 MiB décompressé), lire `./control`
    (obligatoire), noter la présence de `preinst`, `postinst`, `prerm`, `postrm`, `config`,
    `triggers`. Rejeter liens symboliques/durs et chemins absolus dans `control.tar`.
+   `control.tar` et `data.tar` stockés doivent être consommés jusqu'au dernier octet, comme le payload d'un RPM
+   (§3.1) : des octets après la fin du flux compressé échapperaient à l'antivirus, et le dpkg d'Ubuntu 22.04
+   lirait une trame zstd v0.7 placée là, que le décodeur de Node ignore. Restent admis le remplissage nul du
+   tar **dans** le flux et l'octet d'alignement d'`ar`. Vérifié sur 1 000 paquets tirés au hasard de chacune des
+   Debian 12, Debian 13 et Ubuntu 22.04 : aucun n'a d'octets après le flux (2027-01-01).
+   Quatre suites restent admises sans figurer dans le flux décompressé, car le décodeur les compte comme lues :
+   1 à 3 octets qui commencent une magie zstd, une trame zstd « à sauter » (contenu libre), le remplissage nul
+   d'un xz par multiples de 4, et le champ `FEXTRA` d'un en-tête gzip (apk compris). Aucun client essayé (dpkg
+   d'Ubuntu 22.04, Debian 12 et 13, apk 3.20 et 3.22) n'en installe rien, et l'antivirus reçoit aussi le fichier brut.
 3. `data.tar.*` : jamais extrait et inutile pour publier, mais décompressé en flux pour l'antivirus
    (SEC-01). Pendant cette même lecture, l'inventaire des entrées est **obligatoire** (pas une
    option) : fichiers setuid/setgid, périphériques, fichiers world-writable, capacités et autres
@@ -559,7 +568,9 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
    `install_if` est validé et gardé brut (signal SEC-02). Sans `origin`, la source est le paquet.
 5. `datahash` = SHA-256 de **tout ce qui suit le membre contrôle** (un ou plusieurs membres de
    données), comparé en flux. Un paquet sans `datahash` (ancien format où la signature couvre aussi
-   les données) est refusé.
+   les données) est refusé. Ces membres se suivent sans octet intercalé ni final : des octets nuls arrêtent
+   la décompression en silence, donc l'analyse, et sont refusés (apk 3.20 et 3.22 répond `IO ERROR`). Aucun des
+   2 000 paquets tirés au hasard d'Alpine 3.20 et 3.22 n'en a.
 6. Identifiant `C:` de l'APKINDEX = `Q1` + base64(SHA-1 du membre contrôle compressé)
    (`ParsedPackage.indexChecksum`), indépendant du membre signature.
 7. Flux internes pour l'antivirus (SEC-01) : `control.tar` puis `data.tar` décompressés ; des octets

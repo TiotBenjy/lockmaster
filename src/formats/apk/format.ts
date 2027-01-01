@@ -44,6 +44,7 @@ export async function* apkInnerStreams(source: ByteSource, options: ParseOptions
   const data = decompress(source.stream(layout.dataStart, size, options.signal), 'gzip', {
     maxOutputBytes: decompressionBudget(options.limits, size, Number.POSITIVE_INFINITY),
     limits: options.limits,
+    inputBytes: size,
     signal: options.signal,
   });
   // Fin d'archive facultative, comme pour le membre contrôle : le membre gzip borne déjà le flux.
