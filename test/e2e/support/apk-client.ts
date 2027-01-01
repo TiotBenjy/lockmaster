@@ -1,6 +1,6 @@
 // Client apk des tests e2e : un conteneur Alpine 3.20 ou 3.22 (images épinglées) qui ne connaît que le dépôt
-// de test, configuré comme le recommande docs/03 §4.4 : dépôt étiqueté, clé déposée hors bande sous son nom
-// exact. Les dépôts Alpine par défaut sont retirés : le test ne dépend pas d'Internet.
+// de test, configuré par les fichiers que rend la configuration client (docs/03 §4.4) : dépôt étiqueté, clé
+// sous son nom exact. Les dépôts Alpine par défaut sont retirés : le test ne dépend pas d'Internet.
 
 import { readFile } from 'node:fs/promises';
 import type { ApkClient, ApkClientOptions, ApkCommandResult } from './apk-client.types.js';
@@ -26,9 +26,12 @@ async function run(container: Container, args: readonly string[]): Promise<ApkCo
 }
 
 async function prepareContainer(container: Container, options: ApkClientOptions): Promise<void> {
-  await container.sh(`cat > /etc/apk/keys/${safeWord(options.publicKey.file)}`, options.publicKey.text);
   await container.sh('cat >> /etc/ssl/certs/ca-certificates.crt', await readFile(options.caPath));
-  await container.sh('cat > /etc/apk/repositories', `@${options.tag} ${options.repositoryUrl}\n`);
+  await container.sh(': > /etc/apk/repositories && mkdir -p /etc/apk/repositories.d');
+  for (const { path, mode, content } of options.files) {
+    const file = safeWord(path);
+    await container.sh(`cat > ${file} && chmod ${mode} ${file}`, content);
+  }
 }
 
 export async function startApkClient(options: ApkClientOptions): Promise<ApkClient> {

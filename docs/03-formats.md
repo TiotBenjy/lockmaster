@@ -500,8 +500,23 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
 grep -v '^-----' /etc/apk/keys/<keyname>.rsa.pub | base64 -d | sha256sum
 # Dépôt ÉTIQUETÉ (SEC-02) : ses paquets ne sont installés que s'ils sont demandés avec @<repo>.
 echo "@<repo> https://repo.example.com/apk/<repo>/stable" > /etc/apk/repositories.d/lockmaster-<repo>.list
-apk update && apk add monpaquet@<repo>
+apk --cache-max-age 0 update && apk add monpaquet@<repo>
 ```
+
+`--cache-max-age 0` est nécessaire pour voir tout de suite un correctif ou un retrait. Règle d'apk-tools
+(`apk_cache_download`, `src/database.c`) : un index en cache depuis au plus `cache_max_age` est repris sans
+aucune requête au serveur, soit 4 heures par défaut (`4*60*60`, même fichier).
+- `apk add` et `apk upgrade` suivent cette règle dans toutes les versions lues (2.14.4, 2.14.9, 2.14.10 et
+  2.14.12 à 2.14.15).
+- `apk update` seul y échappe en 2.14.4 (`.forced_force = APK_FORCE_REFRESH`, `src/app_update.c`), plus à partir
+  de 2.14.9 : il pose `cache_max_age = 0` (`src/apk.c`), relu ensuite comme « valeur par défaut ». L'option
+  `--cache-max-age 0` donne -1, qui désactive bien le cache.
+- Une mise à jour planifiée enchaîne donc `apk --cache-max-age 0 update` et `apk upgrade`. Avec `upgrade`,
+  l'option seule ne suffit pas en 2.14.4, où 0 vaut aussi « par défaut ».
+- Aucun en-tête HTTP du serveur ne change ce délai, puisqu'aucune requête ne part.
+
+Relevé sur 2.14.4 et 2.14.12 en comptant les requêtes reçues par nginx ; `test/e2e/publish/apk-client.test.ts`
+vérifie qu'un correctif et un retrait sont vus aussitôt avec la commande de la configuration client.
 
 Le dépôt a son propre fichier sous `/etc/apk/repositories.d/` : il se remplace en entier, sans ligne en
 double dans `/etc/apk/repositories`. apk n'y lit que les fichiers `.list` (vérifié sur apk-tools 2.14.4 et

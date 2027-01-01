@@ -1,5 +1,6 @@
 // Types du client apk des tests e2e (implémentation : apk-client.ts).
 
+import type { ClientFile } from '#domain/client-setup.types.js';
 import type { AptCommandResult } from './apt-client.types.js';
 
 export type ApkClientDistribution = 'ALPINE_3_20' | 'ALPINE_3_22';
@@ -11,12 +12,8 @@ export interface ApkClientOptions {
   readonly distribution: ApkClientDistribution;
   /** Réseau du serveur de dépôt (RepoServer.network). */
   readonly network: string;
-  /** URL du canal, ex. `https://<nginx>:8443/apk/<repo>/stable`. */
-  readonly repositoryUrl: string;
-  /** Étiquette du dépôt : ses paquets ne s'installent que demandés avec `@<tag>` (SEC-02). */
-  readonly tag: string;
-  /** Clé publique du dépôt (PEM), déposée sous ce nom exact dans le trousseau d'apk. */
-  readonly publicKey: { readonly file: string; readonly text: string };
+  /** Fichiers à écrire sur le client, tels que la configuration client les rend (clé, dépôt étiqueté). */
+  readonly files: readonly ClientFile[];
   /** Chemin hôte du certificat de test du serveur (RepoServer.caPath). */
   readonly caPath: string;
 }

@@ -5,10 +5,14 @@
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { chmodSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { signApk } from '#crypto/apk-rsa.js';
+import { removeChannelEntry } from '#db/repos/packages.js';
+import { publishablePackages } from '#db/repos/publication.js';
+import { tx } from '#db/tx.js';
+import { buildClientSetup } from '#domain/client-setup.js';
 import { readSignedApkIndex, signedApkIndex } from '#formats/apk/index-signature.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { publishChannel } from '#publish/service.js';
@@ -26,22 +30,17 @@ import { startRepoServer } from '../support/repo-server.js';
 import type { RepoServer } from '../support/repo-server.types.js';
 
 const SETUP_TIMEOUT = 540_000;
-const TAG = 'interne';
 const DISTRIBUTIONS: readonly ApkClientDistribution[] = ['ALPINE_3_20', 'ALPINE_3_22'];
 /** Architecture des conteneurs, celle de l'hôte. */
 const ARCH = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
-
-/**
- * `apk update` d'apk-tools 2.14.12 (Alpine 3.22) garde un index téléchargé depuis moins de 4 heures, sans
- * interroger le serveur ; celui de 2.14.4 (3.20) le retélécharge toujours.
- */
-const REFRESH = ['--force-refresh', 'update'] as const;
 
 let root: string;
 let signer: TestSigner;
 let fx: ApkPublishFixture;
 let server: RepoServer;
 let keyFile: string;
+/** Commande de rafraîchissement rendue par la configuration client, sans le mot `apk`. */
+let refresh: readonly string[];
 const clients = new Map<ApkClientDistribution, ApkClient>();
 
 /** Clé RSA jetable, générée en mémoire pour le test. */
@@ -58,6 +57,14 @@ async function publish(): Promise<void> {
   const deps = fx.base.deps([], { targets: [target], publishers: new Map([['apk', fx.publisher]]) });
   const result = await publishChannel(deps, fx.repoName, 'stable');
   expect(result.targets).toMatchObject([{ status: 'active' }]);
+}
+
+function removeFromChannel(name: string): void {
+  const { db } = fx.base;
+  const channelId = fx.channel().id;
+  const pkg = publishablePackages(db, channelId).find((candidate) => candidate.name === name);
+  if (pkg === undefined) throw new Error(`paquet absent : ${name}`);
+  tx(db, (t) => removeChannelEntry(t, channelId, pkg.id));
 }
 
 function clientOf(distribution: ApkClientDistribution): ApkClient {
@@ -106,15 +113,20 @@ beforeAll(async () => {
   server = await startRepoServer({ root });
   const repositoryKey = fx.repo().signingKey;
   if (repositoryKey === null) throw new Error('clé absente');
-  const [path = ''] = (await fx.publisher.keyFiles(fx.repoName, repositoryKey)).keys();
-  keyFile = path.replace(/^keys\//, '');
+  const setup = buildClientSetup({
+    repository: { ...fx.repo(), channels: ['stable', 'testing'] },
+    channel: 'stable',
+    key: repositoryKey,
+    publicUrl: server.url,
+  });
+  keyFile = basename(setup.key.path);
+  const command = setup.commands.find(({ purpose }) => purpose === 'refresh')?.command ?? '';
+  refresh = command.replace(/^apk /, '').split(' ');
   for (const distribution of DISTRIBUTIONS) {
     const client = await startApkClient({
       distribution,
       network: server.network,
-      repositoryUrl: `${server.url}/${channelPath()}`,
-      tag: TAG,
-      publicKey: { file: keyFile, text: repositoryKey.publicKey },
+      files: setup.files,
       caPath: server.caPath,
     });
     clients.set(distribution, client);
@@ -142,7 +154,7 @@ describe('dépôt APK servi par nginx', () => {
 describe.each(DISTRIBUTIONS)('%s', (distribution) => {
   it("lit l'index et n'installe un paquet que demandé avec l'étiquette du dépôt", async () => {
     const client = clientOf(distribution);
-    const update = await client.apk(...REFRESH);
+    const update = await client.apk(...refresh);
     expect(update.exitCode, update.output).toBe(0);
     expect(update.output).toContain(`Lockmaster ${fx.repoName}`);
     expect((await client.apk('add', 'acme-outil')).exitCode).not.toBe(0);
@@ -159,14 +171,14 @@ describe.each(DISTRIBUTIONS)('%s', (distribution) => {
     expect(fromFile.exitCode).not.toBe(0);
     expect(fromFile.output).toContain('UNTRUSTED signature');
 
-    const install = await client.apk('add', `acme-outil@${TAG}`);
+    const install = await client.apk('add', `acme-outil@${fx.repoName}`);
     expect(install.exitCode, install.output).toBe(0);
     expect(await installedVersion(client, 'acme-outil')).toBe('1.0-r0');
   });
 
   it('installe un paquet noarch, et un paquet dont la description est omise car trop longue', async () => {
     const client = clientOf(distribution);
-    const install = await client.apk('add', `acme-doc@${TAG}`, `acme-long@${TAG}`);
+    const install = await client.apk('add', `acme-doc@${fx.repoName}`, `acme-long@${fx.repoName}`);
     expect(install.exitCode, install.output).toBe(0);
     expect(await installedVersion(client, 'acme-doc')).toBe('2.0_rc1-r1');
     expect(await installedVersion(client, 'acme-long')).toBe('1.0-r0');
@@ -176,14 +188,14 @@ describe.each(DISTRIBUTIONS)('%s', (distribution) => {
     const client = clientOf(distribution);
     const path = published(`${channelPath()}/${ARCH}/acme-altere-1.0-r0.apk`);
     await withServed(path, sameSizePackage('acme-altere', '1.0-r0', readFileSync(path)), async () => {
-      const install = await client.apk('add', `acme-altere@${TAG}`);
+      const install = await client.apk('add', `acme-altere@${fx.repoName}`);
       expect(install.exitCode, install.output).not.toBe(0);
       expect(install.output).toMatch(/acme-altere-1\.0-r0: BAD signature/);
       expect(await installedVersion(client, 'acme-altere')).toBeUndefined();
     });
     // Témoin : l'original, une fois remis en place, s'installe.
     await client.apk('del', 'acme-altere');
-    const install = await client.apk('add', `acme-altere@${TAG}`);
+    const install = await client.apk('add', `acme-altere@${fx.repoName}`);
     expect(install.exitCode, install.output).toBe(0);
     await client.apk('del', 'acme-altere');
     expect(await installedVersion(client, 'acme-altere')).toBeUndefined();
@@ -207,13 +219,13 @@ describe.each(DISTRIBUTIONS)('%s', (distribution) => {
     ];
     for (const [label, data, reason] of cases) {
       await withServed(indexPath(), data, async () => {
-        const install = await client.apk('--no-cache', 'add', `acme-altere@${TAG}`);
+        const install = await client.apk('--no-cache', 'add', `acme-altere@${fx.repoName}`);
         expect(install.exitCode, `${label}\n${install.output}`).not.toBe(0);
         expect(install.output, label).toMatch(reason);
         expect(await installedVersion(client, 'acme-altere'), label).toBeUndefined();
       });
     }
-    expect((await client.apk(...REFRESH)).exitCode).toBe(0);
+    expect((await client.apk(...refresh)).exitCode).toBe(0);
   });
 });
 
@@ -222,17 +234,25 @@ describe("bascule d'une génération à l'autre", () => {
     const generation = () => /\/(\d{6})\//.exec(readlinkSync(indexPath()))?.[1];
     expect(generation()).toBe('000001');
     await fx.addPackage('acme-outil', '1.1-r0', { arch: ARCH, originKey });
+    removeFromChannel('acme-long');
     await publish();
     expect(generation()).toBe('000002');
     expect(gunzipSync(readFileSync(indexPath())).toString('latin1')).toContain('V:1.1-r0');
     for (const [distribution, client] of clients) {
       // Index de la première génération encore en cache : ses paquets sont toujours servis.
-      const fromOldIndex = await client.apk('add', `acme-altere@${TAG}`);
+      const fromOldIndex = await client.apk('add', `acme-altere@${fx.repoName}`);
       expect(fromOldIndex.exitCode, `${distribution}\n${fromOldIndex.output}`).toBe(0);
-      expect((await client.apk(...REFRESH)).exitCode, distribution).toBe(0);
+      // Témoin : sans rafraîchissement, apk garde son index jusqu'à 4 heures et ne voit pas le correctif.
+      expect((await client.apk('upgrade')).exitCode, distribution).toBe(0);
+      expect(await installedVersion(client, 'acme-outil'), distribution).toBe('1.0-r0');
+      expect((await client.apk(...refresh)).exitCode, distribution).toBe(0);
       const upgrade = await client.apk('upgrade');
       expect(upgrade.exitCode, `${distribution}\n${upgrade.output}`).toBe(0);
       expect(await installedVersion(client, 'acme-outil'), distribution).toBe('1.1-r0');
+      // Paquet retiré du canal : il ne s'installe plus.
+      await client.apk('del', 'acme-long');
+      expect((await client.apk('add', `acme-long@${fx.repoName}`)).exitCode, distribution).not.toBe(0);
+      expect(await installedVersion(client, 'acme-long'), distribution).toBeUndefined();
     }
   });
 });
