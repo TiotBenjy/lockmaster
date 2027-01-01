@@ -1,24 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClamdScanner } from '#scan/clamd.js';
 import { probeClamdLimits } from '#scan/clamd-probe.js';
-import { startClamd } from '../support/clamd-server.js';
+import { deployedClamdLimits, startClamd } from '../support/clamd-server.js';
 import type { ClamdLimits, ClamdServer } from '../support/clamd-server.types.js';
-
-/** Limites de la configuration livrée (deploy/clamav/clamd.conf), lues dans le fichier. */
-function deployedLimits(): ClamdLimits {
-  const conf = readFileSync(join(import.meta.dirname, '../../../deploy/clamav/clamd.conf'), 'utf8');
-  const value = (name: string) => new RegExp(`^${name} (\\S+)$`, 'm').exec(conf)?.[1] ?? '';
-  return {
-    streamMaxLength: value('StreamMaxLength'),
-    maxScanSize: value('MaxScanSize'),
-    maxFileSize: value('MaxFileSize'),
-    alertExceedsMax: value('AlertExceedsMax') === 'yes',
-    maxRecursion: Number(value('MaxRecursion')),
-    maxFiles: Number(value('MaxFiles')),
-  };
-}
 
 // Sonde des limites (docs/04 §2.3) face au clamd de l'image épinglée : un clamd qui signale le dépassement
 // est déclaré sûr, celui qui répond « OK » au-delà d'une de ses limites (taille, récursion, nombre de
@@ -91,4 +75,4 @@ describeClamd(
   { status: 'verified' },
 );
 
-describeClamd('clamd configuré comme deploy/clamav/clamd.conf', deployedLimits(), { status: 'verified' });
+describeClamd('clamd configuré comme deploy/clamav/clamd.conf', deployedClamdLimits(), { status: 'verified' });

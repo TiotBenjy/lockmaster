@@ -13,10 +13,10 @@ import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { parseDeb } from '#formats/deb/format.js';
 import { KeyedLocks } from '#publish/locks.js';
+import type { PublishTarget } from '#publish/targets/types.js';
 import type { PublishDeps } from '#publish/types.js';
 import { createRepository } from '#repos/create.js';
 import { MemoryBlobs } from '#test/fakes/blobs.js';
-import type { MemoryTarget } from '#test/fakes/memory-target.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { testDeps } from '#test/helpers/deps.js';
@@ -40,7 +40,7 @@ export interface PublishFixture {
   blobs: MemoryBlobs;
   stagingDir: string;
   repoName: string;
-  deps(targets: MemoryTarget[], patch?: Partial<PublishDeps>): PublishDeps;
+  deps(targets: PublishTarget[], patch?: Partial<PublishDeps>): PublishDeps;
   channel(name?: string): { id: string; name: string; currentGeneration: number | null };
   addPackage(name: string, version: string, options?: PackageOptions): Promise<string>;
   createDebRepository(name: string): Promise<void>;
@@ -146,7 +146,7 @@ export async function createPublishFixture(signer: TestSigner): Promise<PublishF
     return id;
   }
 
-  function deps(targets: MemoryTarget[], patch: Partial<PublishDeps> = {}): PublishDeps {
+  function deps(targets: PublishTarget[], patch: Partial<PublishDeps> = {}): PublishDeps {
     return {
       db,
       transaction: (fn) => tx(db, fn),

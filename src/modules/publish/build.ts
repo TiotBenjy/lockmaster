@@ -11,6 +11,7 @@ import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js'
 import { LockmasterError } from '#domain/errors.js';
 import type { ChannelPublisher, GenerationRef, PublishedKey } from './publisher.types.js';
 import { publisherFor } from './publishers.js';
+import { assertEntriesStillPublishable } from './retire-guards.js';
 import { removeStaged, stagedDirectory, stagedFilesDigest, writeStaged } from './staging.js';
 import type { BuiltGeneration, PublishDeps } from './types.js';
 
@@ -149,6 +150,7 @@ function recordBuild(deps: PublishDeps, build: BuildRecord): void {
   const packageCount = content.entries.length;
   const filesSha256 = stagedFilesDigest(files);
   deps.transaction((t) => {
+    assertEntriesStillPublishable(t, channel.id, content.entries);
     insertGeneration(t, {
       channelId: channel.id,
       number,
