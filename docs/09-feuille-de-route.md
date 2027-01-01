@@ -421,6 +421,10 @@ du signataire (ADR-0009, amendement du 2026-12-19), avec leurs contrôles et leu
 (demande non conforme refusée et journalisée). Ils servent les deux premières cases ci-dessous et
 sont validés par `rpm -K` et `dnf` (`gpgcheck=1`, `repo_gpgcheck=1`).
 
+**Prérequis bloquant de l'ouverture de l'envoi rpm et apk : le retrait par un opérateur** (`DELETE /packages/:id`,
+`docs/06`). Un canal qui atteint un budget (`docs/04` §3.1) n'accepte plus de paquet qui l'alourdit, et seul le
+re-matching retire aujourd'hui un paquet d'un canal : sans cette route, un canal plein n'a pas d'issue.
+
 Re-signature (`docs/04` §2.5), à faire à l'ouverture de l'upload rpm :
 - un même fichier envoyé de nouveau est reconnu, qu'il soit l'original ou l'artefact re-signé.
 

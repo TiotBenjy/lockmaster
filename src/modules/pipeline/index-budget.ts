@@ -55,11 +55,11 @@ export function findBudgetOverrun(
   return null;
 }
 
-/** Phrase destinée à l'opérateur : ce qui déborde, de combien, et comment faire entrer le paquet. */
+/** Phrase destinée à l'opérateur : ce qui déborde, de combien, et ce que le paquet attend. */
 export function describeOverrun({ budget, channel, arch, used, cost }: IndexBudgetOverrun): string {
   return (
     `canal ${channel} plein pour ${arch} : ${used} + ${cost} dépasse ${budget.limit} (${COST_LABELS[budget.kind]}) ; ` +
-    "retirer d'autres paquets du canal, puis approuver de nouveau celui-ci"
+    "le paquet reste en revue tant que d'autres paquets n'ont pas été retirés du canal"
   );
 }
 

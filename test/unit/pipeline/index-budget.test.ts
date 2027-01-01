@@ -105,7 +105,7 @@ describe('refus', () => {
     const refused = () => assertWithinBudgets(usage, APK, directoryless('acme-x'));
     expect(refused).toThrow(expect.objectContaining({ code: 'CHANNEL_BUDGET_EXCEEDED' }));
     expect(refused).toThrow(
-      /stable plein pour x86_64 : 16 \+ 1 dépasse 16 \(paquets sans dossier.*approuver de nouveau/,
+      /stable plein pour x86_64 : 16 \+ 1 dépasse 16 \(paquets sans dossier.*en revue tant que d'autres paquets n'ont pas été retirés du canal/,
     );
   });
 
