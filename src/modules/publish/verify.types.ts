@@ -29,7 +29,7 @@ export interface TargetEndpoint {
 
 /**
  * Écart constaté sur une cible :
- * - `unavailable` : cible illisible ;
+ * - `unavailable` : cible illisible, ou sans public/ ou private/ (volume non monté) : aucune resynchronisation ;
  * - `state` : `.lockmaster-target.json` absent, différent de la base ou remplacé par un lien ;
  * - `link` : lien de génération (`dists/<suite>` pour APT) absent ou qui ne pointe pas vers la génération active ;
  * - `unexpected-entry` : lien ou fichier spécial que l'application n'a pas créé, racine servie remplacée par

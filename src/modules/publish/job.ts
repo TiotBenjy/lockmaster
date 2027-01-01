@@ -97,8 +97,10 @@ export function verifyJobHandler(options: VerifyJobOptions): JobHandler {
     const endpoint = options.endpoints.find((candidate) => candidate.name === payload.target);
     if (target === undefined || endpoint === undefined) return;
     const check = await verifyTarget(options.verify, target, endpoint, signal);
+    // Cible illisible (volume non monté) : un envoi recréerait l'arborescence sous le point de montage.
+    const isUnavailable = check.problems.some((problem) => problem.kind === 'unavailable');
     const needsResync = check.problems.some((problem) => REPAIRABLE.has(problem.kind));
-    if (!needsResync) return;
+    if (isUnavailable || !needsResync) return;
     const now = options.publish.clock.now().getTime();
     options.publish.transaction((t) => {
       for (const active of activeGenerationsOnTarget(options.publish.db, target.name)) {

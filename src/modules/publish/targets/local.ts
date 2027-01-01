@@ -32,6 +32,8 @@ const DIR_MODE = 0o750;
 const STATE_FILE = '.lockmaster-target.json';
 
 const drift = (reason: string) => new LockmasterError('TARGET_DRIFT', `cible locale : ${reason}`);
+const zoneMissing = (zone: string) =>
+  new LockmasterError('TARGET_ZONE_MISSING', `cible locale : ${zone} absent (volume non monté, ou prepare non fait)`);
 const errno = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const tmpName = () => `.tmp-${randomBytes(12).toString('hex')}`;
 
@@ -109,10 +111,13 @@ export class LocalTarget implements PublishTarget {
     this.#private = join(options.root, 'private');
   }
 
-  /** La zone (public/ ou private/) doit être un vrai dossier, revérifié à chaque opération. */
+  /**
+   * La zone (public/ ou private/) doit être un vrai dossier, revérifié à chaque opération. Absente, ce n'est pas
+   * une dérive : le volume n'est sans doute pas monté, et réparer écrirait sous le point de montage.
+   */
   async #zone(base: string): Promise<void> {
     const stats = await lstat(base).catch((error) =>
-      Promise.reject(errno(error) === 'ENOENT' ? drift(`${base} absent (prepare non fait ?)`) : error),
+      Promise.reject(errno(error) === 'ENOENT' ? zoneMissing(base) : error),
     );
     if (!stats.isDirectory()) throw drift(`${base} n'est pas un dossier`);
   }

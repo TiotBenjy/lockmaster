@@ -27,6 +27,10 @@ export interface InventoryEntry {
   linkTarget?: string;
 }
 
+/**
+ * Après `prepare`, une lecture distingue une zone (public/ ou private/) absente, TARGET_ZONE_MISSING (cible
+ * indisponible, rien à réparer), d'une zone remplacée par un lien ou un fichier, TARGET_DRIFT.
+ */
 export interface PublishTarget {
   readonly name: string;
 
