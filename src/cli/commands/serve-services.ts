@@ -13,6 +13,7 @@ import { createOutboundHttp } from '#net/client.js';
 import type { IngestDeps } from '#pipeline/ingest.types.js';
 import { BlobClaims, UploadQuota } from '#pipeline/limits.js';
 import { createRematchSchedule, rematchJobHandler } from '#pipeline/rematch.js';
+import { resignJobHandler } from '#pipeline/resign.js';
 import { reportOverdueReviews } from '#pipeline/review.js';
 import { pipelineJobHandler } from '#pipeline/run.js';
 import { WorkerPool } from '#pipeline/sandbox/pool.js';
@@ -198,7 +199,7 @@ export function createServeServices(
     deadlineMs: config.limits.analysis_timeout,
   });
   const scanners = createServeScanners(deps, options);
-  const pipeline = pipelineJobHandler({
+  const analysisDeps = {
     db,
     recorder,
     clock,
@@ -208,11 +209,18 @@ export function createServeServices(
     analyzer,
     formatLimits: formatLimits(config),
     malware: scanners.malware,
-    vulns: scanners.vulns,
     clamavReady: () => scanners.clamavReady(),
     clamavEpoch: () => scanners.clamavEpoch(),
     notifyJobs: () => jobs.notify(),
-  });
+  };
+  const pipeline = pipelineJobHandler({ ...analysisDeps, vulns: scanners.vulns });
+  const storageDeps = {
+    disk: createDiskSpace(dataDir),
+    minFreeDiskBytes: config.limits.min_free_disk_bytes,
+    // Communs à la réception et à la re-signature : aucune ne supprime un blob que l'autre est en train d'écrire.
+    claims: new BlobClaims(),
+  };
+  const resign = resignJobHandler({ ...analysisDeps, ...storageDeps, signer, inspector: analyzer });
   const main = {
     [FEEDS_REFRESH_JOB_KIND]: feeds.handler,
     [PUBLISH_JOB_KIND]: publishJobHandler(publishDeps, newId),
@@ -240,6 +248,7 @@ export function createServeServices(
     logger,
     main,
     pipeline,
+    resign,
     pipelineReady,
     rematch,
     unlimitedRetryKinds,
@@ -268,9 +277,7 @@ export function createServeServices(
     formatLimits: formatLimits(config),
     analyzer,
     quota: new UploadQuota(config.limits.upload_bytes_per_principal_per_day, clock),
-    disk: createDiskSpace(dataDir),
-    minFreeDiskBytes: config.limits.min_free_disk_bytes,
-    claims: new BlobClaims(),
+    ...storageDeps,
   };
   const access = createApiAccess({ db, clock, maxDirectoryStalenessMs: config.auth.directory.max_staleness });
   const api = createApiServices({

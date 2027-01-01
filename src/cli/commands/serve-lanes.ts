@@ -1,6 +1,8 @@
 import { LockmasterError } from '#domain/errors.js';
 import { JobRunner } from '#jobs/runner.js';
+import type { JobRunnerOptions } from '#jobs/types.js';
 import { REMATCH_JOB_KIND } from '#pipeline/rematch.js';
+import { RESIGN_JOB_KIND } from '#pipeline/resign-request.js';
 import { PIPELINE_JOB_KIND } from '#pipeline/run.js';
 import type { JobLanes, JobLanesOptions } from './serve-lanes.types.js';
 
@@ -23,11 +25,17 @@ function rematchLane(options: JobLanesOptions): JobRunner {
   return new JobRunner({ db, clock, logger, handlers: { [REMATCH_JOB_KIND]: rematch } });
 }
 
+/** Analyse d'un paquet et re-signature d'un RPM approuvé (docs/04 §2.5) : mêmes workers, même antivirus. */
+function pipelineHandlers({ pipeline, resign }: JobLanesOptions): JobRunnerOptions['handlers'] {
+  if (resign === undefined) return { [PIPELINE_JOB_KIND]: pipeline };
+  return { [PIPELINE_JOB_KIND]: pipeline, [RESIGN_JOB_KIND]: resign };
+}
+
 export function createJobLanes(options: JobLanesOptions): JobLanes {
-  const { db, clock, logger, main, pipeline, pipelineReady } = options;
+  const { db, clock, logger, main, pipelineReady } = options;
   const { unlimitedRetryKinds = [], priorityKinds = [] } = options;
-  if (PIPELINE_JOB_KIND in main) {
-    throw new LockmasterError('JOB_LANE_INVALID', `${PIPELINE_JOB_KIND} a son propre exécuteur`);
+  for (const kind of [PIPELINE_JOB_KIND, RESIGN_JOB_KIND]) {
+    if (kind in main) throw new LockmasterError('JOB_LANE_INVALID', `${kind} a son propre exécuteur`);
   }
   return {
     jobs: new JobRunner({ db, clock, logger, handlers: main, unlimitedRetryKinds, priorityKinds }),
@@ -35,8 +43,11 @@ export function createJobLanes(options: JobLanesOptions): JobLanes {
       db,
       clock,
       logger,
-      handlers: { [PIPELINE_JOB_KIND]: pipeline },
+      handlers: pipelineHandlers(options),
       canClaim: pipelineReady,
+      // Une panne (signataire arrêté) ne doit pas laisser un paquet approuvé hors de son canal pour de bon ; un échec
+      // définitif est absorbé par le job, qui met le paquet en `error`.
+      unlimitedRetryKinds: [RESIGN_JOB_KIND],
     }),
     rematchJobs: rematchLane(options),
   };
