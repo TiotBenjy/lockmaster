@@ -1,14 +1,25 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { sendError } from '../errors.js';
-import type { ApiServices } from './types.js';
+import type { ApiServices, RematchPage } from './types.js';
 
 // Rapports du re-matching (docs/06 §2, docs/04 §5) : « nouveaux CVE bloquants dans le catalogue publié » et
 // paquets publiés qui ne sont plus réévalués. Lecture seule. La permission sur un dépôt au moins suffit à la
-// route (`anyRepo`) ; le service ne rend que les dépôts lisibles.
+// route (`anyRepo`) ; le service ne rend que les dépôts lisibles, au plus `limit` lignes (`truncated`).
 
 const REPO_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const reportQuery = z.strictObject({ repo: z.string().regex(REPO_NAME).optional() });
+/** Lignes au plus par réponse : une liste bornée, quelle que soit la taille du catalogue. */
+const MAX_LIMIT = 200;
+const DEFAULT_LIMIT = 50;
+const reportQuery = z.strictObject({
+  repo: z.string().regex(REPO_NAME).optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT),
+});
+
+function page(query: z.infer<typeof reportQuery>): RematchPage {
+  if (query.repo === undefined) return { limit: query.limit };
+  return { repo: query.repo, limit: query.limit };
+}
 
 export function registerRematchRoutes(app: FastifyInstance, services: ApiServices): void {
   const config = { perm: 'repo:read', anyRepo: true } as const;
@@ -16,12 +27,12 @@ export function registerRematchRoutes(app: FastifyInstance, services: ApiService
     const query = reportQuery.safeParse(request.query);
     const principal = request.principal;
     if (!query.success || principal === null) return sendError(reply, request, 400);
-    return { items: services.rematchEscalations(principal, query.data.repo) };
+    return services.rematchEscalations(principal, page(query.data));
   });
   app.get('/api/v1/rematch/failures', { config }, async (request, reply) => {
     const query = reportQuery.safeParse(request.query);
     const principal = request.principal;
     if (!query.success || principal === null) return sendError(reply, request, 400);
-    return { items: services.rematchFailures(principal, query.data.repo) };
+    return services.rematchFailures(principal, page(query.data));
   });
 }

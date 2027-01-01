@@ -7,6 +7,7 @@ import { createApiServices } from '#cli/api-services.js';
 import type { PasswordHash } from '#crypto/password.js';
 import { createLocalAccount } from '#db/repos/accounts.js';
 import { addGroupMember, ensureGroupRole, ensureLocalGroup } from '#db/repos/groups.js';
+import { openFailure, saveEscalation } from '#db/repos/rematch.js';
 import { findRepository } from '#db/repos/repositories.js';
 import { insertScanRun } from '#db/repos/scans.js';
 import type { Role } from '#db/schema.js';
@@ -109,19 +110,20 @@ async function approved(repoName: string): Promise<string> {
   return id;
 }
 
-/** Paquet approuvé, puis aggravé en `block` par un re-matching (résumé `policy` qu'il écrit). */
-async function escalated(repoName: string): Promise<string> {
+const KEV_RULES = [{ ruleId: 'kev', vulnIds: ['CVE-2027-0001'], vulnCount: 1 }];
+
+/** Paquet approuvé, puis aggravé en `block` par un re-matching (état qu'il tient à jour). */
+async function escalated(repoName: string, unaccepted: unknown = KEV_RULES): Promise<string> {
   const id = await approved(repoName);
-  const rules = [{ ruleId: 'kev', vulnIds: ['CVE-2027-0001'], vulnCount: 1 }];
-  scanRun(id, 'policy', Date.now() + 60_000, { verdict: 'block', triggered: rules, rematch: { unaccepted: rules } });
+  const state = { packageId: id, verdict: 'block' as const, unaccepted: JSON.stringify(unaccepted) };
+  tx(fx.db, (t) => saveEscalation(t, { ...state, escalatedAt: Date.now() }));
   return id;
 }
 
 /** Paquet approuvé dont la série d'échecs du re-matching est ouverte. */
 async function failing(repoName: string): Promise<string> {
   const id = await approved(repoName);
-  const entry = { at: Date.now(), actor: 'system', ip: null, action: 'pkg.rematch_failed', target: id };
-  tx(fx.db, (t) => new SqliteAuditLog(fx.db).record(t, { ...entry, details: { code: 'GRYPE_BAD_OUTPUT' } }));
+  tx(fx.db, (t) => openFailure(t, { packageId: id, code: 'GRYPE_BAD_OUTPUT', failedAt: Date.now() }));
   return id;
 }
 
@@ -147,11 +149,12 @@ describe('GET /api/v1/rematch/escalations', () => {
           packageId: own,
           repo: fx.repoName,
           verdict: 'block',
-          unaccepted: [{ ruleId: 'kev', vulnIds: ['CVE-2027-0001'], vulnCount: 1 }],
-          rules: [{ ruleId: 'kev', vulnIds: ['CVE-2027-0001'], vulnCount: 1 }],
+          unaccepted: KEV_RULES,
         }),
       ],
+      truncated: false,
     });
+    expect(response.json().items[0]).not.toHaveProperty('rules');
   });
 
   it('filtre par dépôt', async () => {
@@ -161,6 +164,7 @@ describe('GET /api/v1/rematch/escalations', () => {
     expect((await escalations(auditor)).json().items).toHaveLength(2);
     expect((await escalations(auditor, '?repo=autre')).json()).toEqual({
       items: [expect.objectContaining({ packageId: other })],
+      truncated: false,
     });
     expect((await escalations(auditor, '?repo=Pas%20un%20nom')).statusCode).toBe(400);
   });
@@ -168,7 +172,29 @@ describe('GET /api/v1/rematch/escalations', () => {
   it('rend une liste vide pour un dépôt demandé mais non lisible', async () => {
     await escalated('autre');
     const reader = tokenOf('reader', ['repo:read'], fx.repoName).token;
-    expect((await escalations(reader, '?repo=autre')).json()).toEqual({ items: [] });
+    expect((await escalations(reader, '?repo=autre')).json()).toEqual({ items: [], truncated: false });
+  });
+
+  it('borne le nombre de lignes : ?limit= de 1 à 200, `truncated` dit s il en reste', async () => {
+    for (let index = 0; index < 3; index++) await escalated(fx.repoName);
+    const auditor = tokenOf('auditor', ['repo:read']).token;
+
+    const page = (await escalations(auditor, '?limit=2')).json();
+
+    expect(page.items).toHaveLength(2);
+    expect(page.truncated).toBe(true);
+    expect((await escalations(auditor, '?limit=3')).json().truncated).toBe(false);
+    for (const limit of ['0', '201', '1.5', 'abc']) {
+      expect((await escalations(auditor, `?limit=${limit}`)).statusCode).toBe(400);
+    }
+  });
+
+  it('borne la taille de chaque ligne : un état enregistré hors bornes est rendu illisible (null)', async () => {
+    const oversized = Array.from({ length: 17 }, (_, index) => ({ ruleId: `r${index}`, vulnIds: [], vulnCount: 0 }));
+    await escalated(fx.repoName, oversized);
+    const auditor = tokenOf('auditor', ['repo:read']).token;
+
+    expect((await escalations(auditor)).json().items).toEqual([expect.objectContaining({ unaccepted: null })]);
   });
 
   it('refuse un appel sans jeton (401) et un jeton sans repo:read (403)', async () => {
@@ -188,11 +214,22 @@ describe('GET /api/v1/rematch/failures', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
       items: [expect.objectContaining({ packageId: own, repo: fx.repoName, code: 'GRYPE_BAD_OUTPUT' })],
+      truncated: false,
     });
     const auditor = tokenOf('auditor', ['repo:read']).token;
     expect((await report('failures', auditor)).json().items).toHaveLength(2);
     expect((await report('failures', auditor, '?repo=autre')).json().items).toHaveLength(1);
     expect((await report('failures', auditor, '?x=1')).statusCode).toBe(400);
+  });
+
+  it('borne le nombre de lignes', async () => {
+    await failing(fx.repoName);
+    await failing(fx.repoName);
+    const auditor = tokenOf('auditor', ['repo:read']).token;
+
+    expect((await report('failures', auditor, '?limit=1')).json()).toMatchObject({ truncated: true });
+    expect((await report('failures', auditor, '?limit=1')).json().items).toHaveLength(1);
+    expect((await report('failures', auditor, '?limit=201')).statusCode).toBe(400);
   });
 
   it('refuse un appel sans jeton (401) et un jeton sans repo:read (403)', async () => {

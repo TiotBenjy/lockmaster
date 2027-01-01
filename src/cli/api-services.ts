@@ -2,9 +2,10 @@ import type { ApiPrincipal } from '#auth/api-tokens.types.js';
 import type { Permission } from '#auth/permissions.js';
 import { tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { ApiServices } from '#http/api/types.js';
+import type { ApiServices, RematchPage } from '#http/api/types.js';
 import { ingestPackage } from '#pipeline/ingest.js';
 import { listRematchEscalations, listRematchFailures } from '#pipeline/rematch-report.js';
+import type { RematchReportQuery } from '#pipeline/rematch-report.types.js';
 import { decidePackage, packageRepository, reviewQueue } from '#pipeline/review.js';
 import { createWaiver, listWaiverViews, revokeWaiverById, waiverRepository } from '#pipeline/waivers.js';
 import { requestTargetResync } from '#publish/requests.js';
@@ -21,11 +22,10 @@ function authorOf(principal: ApiPrincipal, ip: string | null) {
 export function createApiServices(parts: ApiServicesParts): ApiServices {
   const { db, recorder, clock, newId, access, endpoints } = parts;
   /** Dépôts lisibles par ce jeton, restreints au dépôt demandé s'il y en a un. */
-  function readableRepos(principal: ApiPrincipal, repo: string | undefined) {
-    return (repoName: string) => {
-      if (repo !== undefined && repoName !== repo) return false;
-      return access.allows(principal, 'repo:read', repoName);
-    };
+  function rematchQuery(principal: ApiPrincipal, page: RematchPage): RematchReportQuery {
+    const canSee = (repoName: string) => access.allows(principal, 'repo:read', repoName);
+    if (page.repo === undefined) return { canSee, limit: page.limit };
+    return { canSee, repo: page.repo, limit: page.limit };
   }
   const targetNames = endpoints.map((endpoint) => endpoint.name);
   const now = () => clock.now().getTime();
@@ -90,11 +90,11 @@ export function createApiServices(parts: ApiServicesParts): ApiServices {
       const at = now();
       tx(db, (t) => revokeWaiverById(t, { recorder, newId }, id, authorOf(principal, ip), at));
     },
-    rematchEscalations(principal, repo) {
-      return listRematchEscalations(db, readableRepos(principal, repo));
+    rematchEscalations(principal, page) {
+      return listRematchEscalations(db, rematchQuery(principal, page));
     },
-    rematchFailures(principal, repo) {
-      return listRematchFailures(db, readableRepos(principal, repo));
+    rematchFailures(principal, page) {
+      return listRematchFailures(db, rematchQuery(principal, page));
     },
   };
 }
