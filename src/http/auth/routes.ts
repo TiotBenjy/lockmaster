@@ -21,8 +21,12 @@ const LOGIN = '/login';
 const RATE_WINDOW_MS = 60_000;
 /** Une vérification scrypt dure moins d'une seconde : la file se vide en quelques secondes. */
 const BUSY_RETRY_SECONDS = 5;
-/** Largement de quoi porter les champs ci-dessous. */
-const MAX_BODY_BYTES = 8 * 1024;
+/**
+ * Porte les champs les plus longs admis ci-dessous, soit 17 739 octets : un caractère de trois octets UTF-8 en
+ * occupe neuf une fois encodé (`%E6%BC%A2`), pour 256 + 1024 caractères, plus `next` (2048 caractères ASCII de
+ * trois octets) et `_csrf`. Le coût de l'analyse est borné par le nombre de champs (src/http/form-parser.ts).
+ */
+const MAX_BODY_BYTES = 20 * 1024;
 /** Part d'un client dans la file scrypt, commune à tous (SEC-22) : sans elle, quatre clients la remplissent. */
 const MAX_PENDING_LOGINS_PER_CLIENT = 3;
 /** File pleine, ou client parti avant son tour (personne ne lit alors la réponse). */

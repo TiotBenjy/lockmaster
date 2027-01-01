@@ -129,8 +129,8 @@ Rotation : `lockmaster keys rotate-master --new <fichier>` rechiffre tout en une
   la limite par minute borne ce que chacun peut renouveler. Si tous partagent une adresse, les 3 places sont
   communes : un quatrième essai simultané est refusé, et un seul client peut les occuper. La file ne peut
   alors plus être remplie, mais la connexion reste facile à gêner tant que l'adresse réelle n'est pas transmise.
-- Corps de `/login` et `/logout` : 8 Kio et 100 champs au plus, vérifiés avant tout découpage, car l'analyse
-  précède le contrôle du jeton CSRF.
+- Corps de `/login` et `/logout` : 20 Kio (les champs les plus longs admis, une fois encodés) et 100 champs au
+  plus, vérifiés avant tout découpage, car l'analyse précède le contrôle du jeton CSRF.
 - Reste à faire avec le second facteur (`/login/mfa`, M6) :
   - à sa validation, ouvrir une session neuve et supprimer la session en attente dans la même transaction ;
   - appeler alors `completeLogin`, seul à remettre le compteur d'échecs à zéro pour ces comptes ;

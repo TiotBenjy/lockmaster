@@ -124,11 +124,21 @@ describe('POST /login', () => {
     expect(bench.derivations).toBe(0);
   });
 
-  it.each(['/login', '/logout'])('%s refuse un corps de plus de 8 Kio (413)', async (url) => {
+  it.each(['/login', '/logout'])('%s refuse un corps de plus de 20 Kio (413)', async (url) => {
     const { cookie } = bench.openSession(alice.id);
     const reply = (length: number) => post(url, { cookie, fields: { x: 'a'.repeat(length) } });
-    expect((await reply(8 * 1024)).statusCode).toBe(413);
-    expect((await reply(7 * 1024)).statusCode).toBe(403);
+    expect((await reply(20 * 1024)).statusCode).toBe(413);
+    expect((await reply(19 * 1024)).statusCode).toBe(403);
+  });
+
+  it('accepte les champs les plus longs du schéma, une fois encodés', async () => {
+    // Trois octets UTF-8, donc neuf caractères une fois encodé : le pire cas par caractère.
+    const ideograph = '\u6f22';
+    const long = { username: 'alice', password: ideograph.repeat(1024) };
+    expect((await post('/login', { fields: long })).statusCode).toBe(401);
+    const longest = { ...long, username: ideograph.repeat(256), next: `/${'%'.repeat(2047)}` };
+    expect((await post('/login', { fields: longest })).statusCode).toBe(401);
+    expect(bench.derivations).toBe(2);
   });
 
   it('sans jeton CSRF : 403, aucune vérification (CSRF de connexion)', async () => {

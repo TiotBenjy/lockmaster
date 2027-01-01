@@ -152,7 +152,7 @@ architectures, key, files, commands, warnings}`.
 
 `POST /login` répond 303 vers `next`, ou vers `/login/mfa?next=...` si le second facteur est attendu. `next` doit
 être un chemin interne (`src/domain/internal-path.ts`) hors `/login` et `/logout` ; sinon, il est remplacé par `/`
-sans erreur. Autres réponses : 401 `LOGIN_FAILED` pour tout refus, sans motif ; 413 au-delà de 8 Kio ; 429 au-delà
+sans erreur. Autres réponses : 401 `LOGIN_FAILED` pour tout refus, sans motif ; 413 au-delà de 20 Kio ; 429 au-delà
 du quota par minute ou de 3 essais simultanés du même client ; 503 si la file de vérification est pleine (`docs/02`
 §3.4). Les 429 et 503 portent `Retry-After`.
 
