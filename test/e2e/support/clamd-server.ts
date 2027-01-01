@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createClamdScanner } from '#scan/clamd.js';
@@ -43,6 +43,20 @@ function optionalLimits(limits: ClamdLimits): string {
   if (limits.maxRecursion !== undefined) lines.push(`MaxRecursion ${limits.maxRecursion}`);
   if (limits.maxFiles !== undefined) lines.push(`MaxFiles ${limits.maxFiles}`);
   return lines.map((line) => `${line}\n`).join('');
+}
+
+/** Limites de la configuration livrée (deploy/clamav/clamd.conf), lues dans le fichier. */
+export function deployedClamdLimits(): ClamdLimits {
+  const conf = readFileSync(join(import.meta.dirname, '../../../deploy/clamav/clamd.conf'), 'utf8');
+  const value = (name: string) => new RegExp(`^${name} (\\S+)$`, 'm').exec(conf)?.[1] ?? '';
+  return {
+    streamMaxLength: value('StreamMaxLength'),
+    maxScanSize: value('MaxScanSize'),
+    maxFileSize: value('MaxFileSize'),
+    alertExceedsMax: value('AlertExceedsMax') === 'yes',
+    maxRecursion: Number(value('MaxRecursion')),
+    maxFiles: Number(value('MaxFiles')),
+  };
 }
 
 async function publishedPort(container: string): Promise<number> {

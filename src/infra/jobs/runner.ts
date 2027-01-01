@@ -10,7 +10,8 @@ import type { JobRunnerOptions } from './types.js';
 // rejoué avec un délai croissant (30 s, 1 min, 2 min... plafonné à 15 min) : une cible en panne est
 // retentée sans bloquer la file. Après le maximum de tentatives, le job est abandonné, sauf pour un type
 // déclaré sans plafond (`unlimitedRetryKinds`). Seul le code d'erreur stable est enregistré. L'arrêt
-// annule le job en cours par AbortSignal ; il est repris au démarrage suivant.
+// annule le job en cours par AbortSignal ; il est repris au démarrage suivant. Un exécuteur peut être mis
+// en attente (`canClaim`) : ses jobs restent en file, sans tentative consommée.
 
 const BASE_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 15 * 60_000;
@@ -109,7 +110,9 @@ export class JobRunner {
   }
 
   async #runOne(): Promise<boolean> {
-    const { db, clock, logger, handlers } = this.#options;
+    const { db, clock, logger, handlers, canClaim } = this.#options;
+    const isOnHold = canClaim !== undefined && !canClaim();
+    if (isOnHold) return false;
     const job = tx(db, (t) => claimJob(t, Object.keys(handlers), clock.now().getTime()));
     if (job === undefined) return false;
     try {

@@ -196,6 +196,7 @@ export function createServeServices(
     malware: scanners.malware,
     vulns: scanners.vulns,
     clamavReady: () => scanners.clamavReady(),
+    clamavEpoch: () => scanners.clamavEpoch(),
     notifyJobs: () => jobs.notify(),
   });
   const main = {
@@ -206,7 +207,16 @@ export function createServeServices(
     [RETIRE_JOB_KIND]: retireJobHandler(publishDeps, newId),
   };
   const unlimitedRetryKinds = [RETIRE_JOB_KIND];
-  const { jobs, pipelineJobs } = createJobLanes({ db, clock, logger, main, pipeline, unlimitedRetryKinds });
+  const pipelineReady = () => scanners.clamavReady();
+  const { jobs, pipelineJobs } = createJobLanes({
+    db,
+    clock,
+    logger,
+    main,
+    pipeline,
+    pipelineReady,
+    unlimitedRetryKinds,
+  });
   /** Un envoi met en file son analyse ; une décision, sa publication : les deux exécuteurs sont réveillés. */
   const notifyAllJobs = () => {
     jobs.notify();

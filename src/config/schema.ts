@@ -152,7 +152,9 @@ const clamav = z.strictObject({
     .string()
     .regex(/^(unix:\/\/\/[^\0]+|tcp:\/\/[A-Za-z0-9.:[\]-]+:[0-9]{1,5})$/, 'unix:///chemin ou tcp://hôte:port attendu')
     .default('unix:///run/clamav/clamd.sock'),
-  canary_interval: duration('15m'),
+  // Canari SEC-14 : au plus une heure entre deux passages (un intervalle sans borne reviendrait à le couper,
+  // piège A9), au moins une minute.
+  canary_interval: duration('15m').refine((ms) => ms >= 60_000 && ms <= 3_600_000, 'canari entre 1m et 1h'),
   // Entre 1 s et 1 h : au-delà de 2^31 ms, setTimeout ramènerait le délai à 1 ms (tout échouerait).
   timeout: duration('120s').refine((ms) => ms >= 1000 && ms <= 3_600_000, 'délai clamd entre 1s et 1h'),
   max_stream_bytes: positiveInt(2_147_483_648),
