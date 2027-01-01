@@ -58,11 +58,18 @@ const rpmIndexSchema = z.strictObject({
   changelogs: z.array(z.strictObject({ author: fieldText, time: count, text: fieldText })),
 }) satisfies z.ZodType<RpmIndex>;
 
-const controlSchema = z.record(z.string(), fieldText);
+const indexedControlSchema = z.record(z.string(), fieldText);
+
+/**
+ * Sans données d'index, le paquet est un deb ou un apk : les clés répétées d'un .PKGINFO (`depend`) sont
+ * réunies en une valeur, qui n'a d'autre borne que celle du fichier de contrôle entier.
+ */
+const controlText = z.string().max(DEFAULT_LIMITS.maxControlTextBytes);
+const controlSchema = z.record(z.string(), controlText);
 
 /** Un format de plus (APKINDEX) ajoute son schéma à cette union, discriminée par `format`. */
 const indexedSchema = z.strictObject({
-  control: controlSchema,
+  control: indexedControlSchema,
   index: z.discriminatedUnion('format', [rpmIndexSchema]),
 });
 

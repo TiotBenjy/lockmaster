@@ -6,7 +6,8 @@ les jalons suivants ajoutent des migrations, ils ne modifient jamais `0001`.
 
 `package_version.metadata` contient les champs de contrôle du paquet (deb, apk), ou `{ control, index }`
 quand le format a des données d'index (rpm : relations, changelogs, tailles... `docs/03` §3.3). Écriture et
-relecture validée : `src/infra/db/repos/package-metadata.ts`.
+relecture validée : `src/infra/db/repos/package-metadata.ts` ; une valeur de contrôle y est bornée à 1 Mio sans
+`index` (clés répétées d'un apk réunies), à 64 Kio avec.
 
 ## Vue d'ensemble
 
