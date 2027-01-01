@@ -58,10 +58,11 @@ describe('publieur APT', () => {
     });
     const signed = await publisher.sign({ generation: ref, keyId: key.id, files: content.files, signer: client });
     const files = new Map([...content.files, ...signed]);
-    const verify = (candidate: ReadonlyMap<string, Uint8Array>) =>
-      publisher.verifySignatures(candidate, key.publicKey, new Date());
+    const verify = (candidate: ReadonlyMap<string, Uint8Array>, expected = ref) =>
+      publisher.verifySignatures(candidate, key.publicKey, new Date(), expected);
     const invalid = { code: 'PUBLISH_STAGING_INVALID' };
     await verify(files);
+    await expect(verify(files, { ...ref, channel: 'testing' })).rejects.toMatchObject(invalid);
 
     const index = 'main/binary-amd64/Packages';
     const missing = new Map(files);

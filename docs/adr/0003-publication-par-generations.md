@@ -126,7 +126,8 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
 - La vérification parcourt toutes les racines que nginx sert (`apt/`, `rpm/`, `apk/`, `snapshots/`, `keys/`),
   même celles où rien n'est encore publié ; une racine absente de la cible n'est pas un écart.
 - Une génération relue en staging est entièrement revérifiée avant un renvoi : signatures, puis chaque index
-  contre les empreintes que le fichier signé liste (`Release`, `repomd.xml`). Corrompue, absente ou périmée,
+  contre les empreintes que le fichier signé liste (`Release`, `repomd.xml`). En APT, `Suite` et `Label`
+  doivent être ceux du canal : la clé est commune aux canaux du dépôt. Corrompue, d'un autre canal, absente ou périmée,
   elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée.
 - Les liens d'un canal ne dépendent que du dépôt (architectures) et du canal, jamais des paquets : une
   architecture sans paquet garde son index, vide. Les architectures sont fixées à la création du dépôt ;

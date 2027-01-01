@@ -1,4 +1,4 @@
-import { chmodSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { listJobs } from '#db/repos/jobs.js';
@@ -194,6 +194,15 @@ describe('audit d un staging invalide', () => {
   it('garde le code d origine d une signature refusée', async () => {
     await resyncAfter((directory) => writeFileSync(join(directory, 'InRelease'), 'corrompu'));
     expect(invalidStagings()).toEqual([entry('OPENPGP_SIGNATURE_INVALID')]);
+  });
+
+  it('refuse une génération valide d un autre canal, copiée à la place', async () => {
+    await publishChannel(fx.deps([new MemoryTarget('autre')]), fx.repoName, 'testing');
+    await resyncAfter((directory) => {
+      rmSync(directory, { recursive: true });
+      cpSync(join(fx.stagingDir, `apt/${fx.repoName}/_gen/testing/000001`), directory, { recursive: true });
+    });
+    expect(invalidStagings()).toEqual([entry('PUBLISH_STAGING_INVALID')]);
   });
 
   it('garde la trace d un lien posé dans le staging', async () => {

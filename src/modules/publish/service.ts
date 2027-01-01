@@ -193,14 +193,19 @@ async function stagedGeneration(
 
 /**
  * Une génération relue en staging est revérifiée avant d'être basculée (G3) : signatures valides avec la clé
- * du dépôt et index intacts (sinon PUBLISH_STAGING_INVALID), péremption éventuelle (`Valid-Until`) assez loin
+ * du dépôt, index intacts et du bon canal (sinon PUBLISH_STAGING_INVALID), péremption éventuelle (`Valid-Until`) assez loin
  * pour que les clients ne la refusent pas aussitôt (sinon PUBLISH_GENERATION_STALE). Dans les deux cas,
  * l'appelant demande une nouvelle publication au lieu de pousser.
  */
-async function assertStillPublishable(deps: PublishDeps, built: BuiltGeneration): Promise<void> {
+async function assertStillPublishable(
+  deps: PublishDeps,
+  repo: RepositoryRecord,
+  built: BuiltGeneration,
+): Promise<void> {
   const now = deps.clock.now();
+  const generation = { repo, channel: built.suite, number: built.number };
   try {
-    await built.publisher.verifySignatures(built.files, built.key.publicKey, now);
+    await built.publisher.verifySignatures(built.files, built.key.publicKey, now, generation);
   } catch (error) {
     recordInvalidStaging(deps, { repo: built.repoName, channel: built.suite, number: built.number }, error);
     throw new LockmasterError('PUBLISH_STAGING_INVALID', `génération ${built.number} invalide en staging : republier`);
@@ -242,7 +247,7 @@ export async function resyncTarget(
       throw new LockmasterError('PUBLISH_GENERATION_STALE', `génération ${latest.number} signée par une clé inactive`);
     }
     const built = await stagedGeneration(deps, repo, channel, latest.number, key);
-    await assertStillPublishable(deps, built);
+    await assertStillPublishable(deps, repo, built);
     const outcome = await pushToTarget(deps, target, built);
     const isNewlyCurrent = outcome.status === 'active' && channel.currentGeneration !== latest.number;
     if (isNewlyCurrent) recordActivation(deps, built);

@@ -12,7 +12,7 @@ import type {
   ServedFile,
   SignatureRequest,
 } from '../publisher.types.js';
-import { buildAptGeneration } from './generation.js';
+import { buildAptGeneration, releaseLabel } from './generation.js';
 import { assertReleaseCovers } from './release-coverage.js';
 
 // Publieur APT (docs/03 §2.2 à §2.4) : un lien `dists/<suite>` par canal, un `pool/` commun aux canaux du
@@ -30,6 +30,13 @@ function textOf(files: ReadonlyMap<string, Uint8Array>, name: string): string {
   const data = files.get(name);
   if (data === undefined) throw new LockmasterError('PUBLISH_STAGING_INVALID', `${name} absent du staging`);
   return new TextDecoder().decode(data);
+}
+
+/** La clé signe tous les canaux du dépôt : seuls Suite et Label disent duquel vient ce Release. */
+function assertReleaseOfChannel(text: string, { repo, channel }: GenerationRef): void {
+  const release = parseRelease(text);
+  const isExpected = release.suite === channel && release.label === releaseLabel(repo.originLabel, channel);
+  if (!isExpected) throw new LockmasterError('PUBLISH_STAGING_INVALID', `Release d'un autre canal que ${channel}`);
 }
 
 export class AptPublisher implements ChannelPublisher {
@@ -75,7 +82,12 @@ export class AptPublisher implements ChannelPublisher {
   }
 
   /** Le texte signé doit être exactement le Release de la génération, et Release décrire tous ses index. */
-  async verifySignatures(files: ReadonlyMap<string, Uint8Array>, publicKey: string, now: Date): Promise<void> {
+  async verifySignatures(
+    files: ReadonlyMap<string, Uint8Array>,
+    publicKey: string,
+    now: Date,
+    generation: GenerationRef,
+  ): Promise<void> {
     const release = textOf(files, 'Release');
     const inRelease = textOf(files, 'InRelease');
     const releaseGpg = textOf(files, 'Release.gpg');
@@ -84,6 +96,7 @@ export class AptPublisher implements ChannelPublisher {
       throw new LockmasterError('PUBLISH_SIGNATURE_INVALID', 'InRelease ne signe pas le Release construit');
     }
     await verifyDetached(publicKey, encoder.encode(release), releaseGpg, now);
+    assertReleaseOfChannel(release, generation);
     assertReleaseCovers(release, files);
   }
 
