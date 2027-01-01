@@ -134,6 +134,12 @@ describe("parseRpm : données d'index", () => {
     expect(changelogs).toEqual([{ author: 'ab', time: 1, text: 'x'.repeat(63) }]);
   });
 
+  it("retire d'un changelog U+007F et les contrôles C1, qu'un terminal interprète", async () => {
+    const tags = changelogTags([1], ['Zoé\u007f\u0080'], ['a\u009b2Jb\u0085c\u009f\n\td\u00a0é']);
+    const { changelogs } = await indexOf({ tags });
+    expect(changelogs).toEqual([{ author: 'Zoé', time: 1, text: 'a2Jbc\n\td\u00a0é' }]);
+  });
+
   const weakExcept = (tag: number): RpmTag[] => WEAK_TAGS.filter((entry) => entry.tag !== tag);
   it.each<[string, RpmSpec]>([
     ['changelogs : noms manquants', { tags: changelogTags([1, 2], ['a'], ['t', 'u']) }],

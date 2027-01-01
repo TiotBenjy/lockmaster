@@ -24,6 +24,8 @@ const GHOST_FLAG = 1 << 6;
  * SCRIPT_POST (include/rpm/rpmds.h).
  */
 const PRE_FLAGS = (1 << 5) | (1 << 6) | (1 << 7) | (1 << 9) | (1 << 10);
+/** DEL et contrôles C1 : permis par XML 1.0, mais un client les enverrait au terminal. */
+const TERMINAL_CONTROLS = /[\u007f-\u009f]/g;
 
 const invalid = (reason: string): FormatError => new FormatError('FORMAT_INVALID', `en-tête RPM : ${reason}`);
 
@@ -85,7 +87,8 @@ function fileTypes(header: RpmHeader, count: number): Pick<RpmIndex, 'directorie
 
 /**
  * Changelogs les plus récents (rpmbuild les écrit du plus récent au plus ancien). Texte informatif : un
- * caractère interdit en XML est retiré et un texte trop long est coupé, sans refuser le paquet.
+ * caractère interdit en XML, U+007F ou un contrôle C1 est retiré et un texte trop long est coupé, sans
+ * refuser le paquet.
  */
 function changelogs(header: RpmHeader, limits: FormatLimits): RpmChangelog[] {
   const times = header.uint32(TAG.CHANGELOGTIME);
@@ -101,7 +104,7 @@ function changelogs(header: RpmHeader, limits: FormatLimits): RpmChangelog[] {
 
 /** Texte coupé à `maxBytes` octets d'UTF-8 au plus, sans couper un caractère (encodeInto s'arrête avant). */
 function boundedText(text: string, maxBytes: number): string {
-  const clean = removeInvalidXmlCharacters(text);
+  const clean = removeInvalidXmlCharacters(text).replace(TERMINAL_CONTROLS, '');
   if (Buffer.byteLength(clean) <= maxBytes) return clean;
   const { read } = new TextEncoder().encodeInto(clean, new Uint8Array(maxBytes));
   return clean.slice(0, read);

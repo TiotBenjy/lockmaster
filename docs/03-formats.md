@@ -354,8 +354,8 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
   `ParsedPackage.index`, lu à l'analyse et gardé dans `package_version.metadata` (`{ control, index }`,
   relu par `src/infra/db/repos/package-metadata.ts`) ; dossiers et fantômes y sont des positions dans la
   colonne `files`, qui garde seule les chemins. Un paquet enregistré sans `index` doit être réanalysé.
-- Un changelog est informatif : trop long, il est coupé à `maxFieldBytes` ; un caractère interdit en XML en
-  est retiré. Le paquet n'est pas refusé pour autant.
+- Un changelog est informatif : trop long, il est coupé à `maxFieldBytes` ; un caractère interdit en XML,
+  U+007F ou un contrôle C1 en est retiré. Le paquet n'est pas refusé pour autant.
 - Bornes (`src/formats/common/limits.ts`), vérifiées à l'analyse (`FORMAT_LIMIT_EXCEEDED`) et à la relecture
   en base pour celles d'une valeur : une seule valeur démesurée rend tout `primary.xml` illisible pour
   libxml2, donc tout le canal indisponible. Un paquet accepté doit toujours pouvoir être décrit
