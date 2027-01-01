@@ -26,6 +26,7 @@ import {
   verifyJobHandler,
 } from '#publish/job.js';
 import { KeyedLocks } from '#publish/locks.js';
+import { RenewalSchedule } from '#publish/renewal-schedule.js';
 import type { PublishDeps } from '#publish/types.js';
 import type { VerifyDeps } from '#publish/verify.types.js';
 import {
@@ -249,6 +250,7 @@ export function createServeServices(
     });
     jobs.notify();
   };
+  const renewals = new RenewalSchedule({ publish: publishDeps, newId, notifyJobs: () => jobs.notify() });
   let reviewSlaTimer: NodeJS.Timeout | undefined;
   /** Revues en retard : journalisées (`review.sla_exceeded`) en attendant les notifications de M8. */
   const checkReviewSla = () => {
@@ -267,9 +269,11 @@ export function createServeServices(
     startTargetChecks() {
       checkTimer = setInterval(enqueueTargetChecks, config.publish.verify_interval);
       checkTimer.unref();
+      renewals.start();
     },
     stopTargetChecks() {
       clearInterval(checkTimer);
+      renewals.stop();
     },
     startFeedsRefresh: () => feeds.start(),
     stopFeedsRefresh: () => feeds.stop(),

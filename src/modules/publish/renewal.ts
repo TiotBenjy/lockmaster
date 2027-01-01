@@ -1,0 +1,222 @@
+import { unfinishedJobs } from '#db/repos/jobs.js';
+import { keptGenerations, targetGenerations } from '#db/repos/publication.js';
+import type { GenerationRecord } from '#db/repos/publication.types.js';
+import type { ChannelRecord, RepositoryRecord } from '#db/repos/repositories.js';
+import { listChannels, listRepositories } from '#db/repos/repositories.js';
+import type { Tx } from '#db/tx.js';
+import { LockmasterError } from '#domain/errors.js';
+import { enqueuePublish, enqueueResync, PUBLISH_JOB_KIND, RESYNC_JOB_KIND } from './job.js';
+import { publisherFor } from './publishers.js';
+import { errorCode, errorKind } from './push.js';
+import type { GenerationExpiry, RenewalReason } from './renewal.types.js';
+import { readStaged, stagedDirectory, stagedFilesDigest } from './staging.js';
+import type { PublishDeps } from './types.js';
+import { hasElapsed, LATE_RATIO, RENEWAL_RATIO } from './validity.js';
+
+// Renouvellement de Valid-Until (docs/03 §2.4, ADR-0003) : un canal sans nouveau paquet est republié à
+// mi-validité, sinon apt finit par refuser son index. Ce contrôle ne publie rien : il met des jobs en file.
+//
+// L'échéance est lue dans les fichiers signés relus en staging, pas calculée depuis valid_until_days : c'est
+// celle que les clients appliquent, même si la configuration a changé depuis la publication. Le publieur la
+// donne (`expiresAt`), donc un format sans échéance est ignoré sans être nommé ici.
+
+interface PublishedChannel {
+  repo: RepositoryRecord;
+  channel: ChannelRecord;
+  /** Dernière génération construite, même si aucune cible n'a encore basculé dessus. */
+  latest: GenerationRecord;
+  generations: GenerationRecord[];
+}
+
+interface ServedGeneration {
+  target: string;
+  number: number;
+  expiry: GenerationExpiry;
+}
+
+function publishedChannels(deps: PublishDeps): PublishedChannel[] {
+  const published: PublishedChannel[] = [];
+  for (const repo of listRepositories(deps.db)) {
+    for (const channel of listChannels(deps.db, repo.id)) {
+      const generations = keptGenerations(deps.db, channel.id);
+      const latest = generations[0];
+      if (channel.currentGeneration === null || latest === undefined) continue;
+      published.push({ repo, channel, latest, generations });
+    }
+  }
+  return published;
+}
+
+async function readExpiry(
+  deps: PublishDeps,
+  { repo, channel }: PublishedChannel,
+  generation: GenerationRecord,
+): Promise<GenerationExpiry> {
+  const publisher = publisherFor(deps.publishers, repo.format);
+  const directory = publisher.generationDirectory(repo.name, channel.name, generation.number);
+  let files: Map<string, Uint8Array> | null;
+  try {
+    files = await readStaged(stagedDirectory(deps.stagingDir, directory));
+  } catch (error) {
+    const isInvalid = error instanceof LockmasterError && error.code === 'PUBLISH_STAGING_INVALID';
+    if (isInvalid) return { kind: 'unknown' };
+    throw error;
+  }
+  if (files === null) return { kind: 'unknown' };
+  // Un staging altéré pourrait annoncer une échéance lointaine et empêcher le renouvellement.
+  const isIntact = generation.filesSha256 === null || generation.filesSha256 === stagedFilesDigest(files);
+  if (!isIntact) return { kind: 'unknown' };
+  const expiresAt = publisher.expiresAt(files);
+  if (expiresAt === null) return { kind: 'never' };
+  return { kind: 'dated', createdAt: generation.createdAt, expiresAt: expiresAt.getTime() };
+}
+
+/** Une échéance inconnue est traitée comme atteinte : mieux vaut republier que laisser le canal expirer. */
+function isRenewalDue(expiry: GenerationExpiry, now: number): boolean {
+  if (expiry.kind === 'never') return false;
+  return expiry.kind === 'unknown' || hasElapsed(expiry, RENEWAL_RATIO, now);
+}
+
+/**
+ * Génération que les liens de la cible désignent : l'active, ou celle dont une resynchronisation a échoué
+ * après sa bascule (état `failed`, mais toujours servie).
+ */
+function servedNumber(deps: PublishDeps, target: string, channelId: string): number | null {
+  const onTarget = targetGenerations(deps.db, target, channelId);
+  const active = onTarget.find((generation) => generation.state === 'active');
+  if (active !== undefined) return active.number;
+  const interrupted = onTarget.find(
+    ({ state, activatedAt }) => activatedAt !== null && (state === 'failed' || state === 'pushing'),
+  );
+  return interrupted?.number ?? null;
+}
+
+async function readServed(
+  deps: PublishDeps,
+  published: PublishedChannel,
+  latestExpiry: GenerationExpiry,
+): Promise<ServedGeneration[]> {
+  const served: ServedGeneration[] = [];
+  for (const { name: target } of deps.targets) {
+    const number = servedNumber(deps, target, published.channel.id);
+    if (number === null) continue;
+    const generation = published.generations.find((candidate) => candidate.number === number);
+    let expiry: GenerationExpiry = { kind: 'unknown' };
+    if (number === published.latest.number) expiry = latestExpiry;
+    else if (generation !== undefined) expiry = await readExpiry(deps, published, generation);
+    served.push({ target, number, expiry });
+  }
+  return served;
+}
+
+function alertIfLate(deps: PublishDeps, { repo, channel }: PublishedChannel, served: ServedGeneration): void {
+  const now = deps.clock.now().getTime();
+  const { target, number, expiry } = served;
+  if (expiry.kind !== 'dated' || !hasElapsed(expiry, LATE_RATIO, now)) return;
+  const expired = now >= expiry.expiresAt;
+  const expiresAt = new Date(expiry.expiresAt).toISOString();
+  deps.logger.error(
+    { event: 'publish.renewal.late', repo: repo.name, channel: channel.name, target, number, expiresAt, expired },
+    expired ? 'repository index expired, clients refuse it' : 'repository index not renewed, about to expire',
+  );
+}
+
+const reasonOf = (expiry: GenerationExpiry): RenewalReason =>
+  expiry.kind === 'unknown' ? 'expiry_unknown' : 'valid_until';
+
+interface RenewalAudit {
+  action: 'publish.request' | 'publish.target.resync';
+  target: string;
+  details: Record<string, string | number>;
+}
+
+/** Mise en file et audit dans la même transaction (invariant 9) ; faux si la demande attendait déjà. */
+function requestJob(deps: PublishDeps, audit: RenewalAudit, enqueue: (t: Tx, now: number) => boolean): boolean {
+  const now = deps.clock.now().getTime();
+  return deps.transaction((t) => {
+    if (!enqueue(t, now)) return false;
+    const details = { ...audit.details, jobs: 1 };
+    deps.recorder.record(t, { at: now, actor: deps.actor, ip: null, ...audit, details });
+    return true;
+  });
+}
+
+/** Cibles qui attendent déjà un job pour ce canal ; null si une publication de toutes les cibles attend. */
+function waitingTargets(deps: PublishDeps, repo: string, channel: string): Set<unknown> | null {
+  // La clé de regroupement ne suffit pas : un job en cours, ou repris après un arrêt brutal, n'en a plus.
+  const ofChannel = (kind: string) =>
+    unfinishedJobs(deps.db, kind).filter(({ payload }) => payload['repo'] === repo && payload['channel'] === channel);
+  if (ofChannel(PUBLISH_JOB_KIND).length > 0) return null;
+  return new Set(ofChannel(RESYNC_JOB_KIND).map(({ payload }) => payload['target']));
+}
+
+/**
+ * Dernière génération à mi-validité : publication du canal. Sinon, resynchronisation des seules cibles restées
+ * sur une génération plus ancienne, à mi-validité : republier à chaque passage pendant la panne d'une cible
+ * empilerait des générations. Rend le nombre de jobs mis en file.
+ */
+function requestRenewal(
+  deps: PublishDeps,
+  newId: () => string,
+  published: PublishedChannel,
+  latestExpiry: GenerationExpiry,
+  served: readonly ServedGeneration[],
+): number {
+  const repo = published.repo.name;
+  const channel = published.channel.name;
+  const waiting = waitingTargets(deps, repo, channel);
+  if (waiting === null) return 0;
+  // Publié pendant la lecture du staging : ce qui a été lu ne vaut plus, le passage suivant décidera.
+  const isOutdated = keptGenerations(deps.db, published.channel.id)[0]?.number !== published.latest.number;
+  if (isOutdated) return 0;
+
+  const now = deps.clock.now().getTime();
+  if (isRenewalDue(latestExpiry, now)) {
+    const details = { reason: reasonOf(latestExpiry), number: published.latest.number };
+    const audit = { action: 'publish.request' as const, target: `${repo}/${channel}`, details };
+    const isQueued = requestJob(deps, audit, (t, at) =>
+      enqueuePublish(t, { id: newId(), repo, channel, now: at, createdBy: null }),
+    );
+    return isQueued ? 1 : 0;
+  }
+
+  let count = 0;
+  for (const { target, number, expiry } of served) {
+    const isLagging = number !== published.latest.number && isRenewalDue(expiry, now);
+    if (!isLagging || waiting.has(target)) continue;
+    const details = { reason: reasonOf(expiry), repo, channel, number };
+    const isQueued = requestJob(deps, { action: 'publish.target.resync', target, details }, (t, at) =>
+      enqueueResync(t, { id: newId(), repo, channel, target, now: at, createdBy: null }),
+    );
+    if (isQueued) count++;
+  }
+  return count;
+}
+
+/**
+ * Contrôle chaque canal déjà publié ; rend le nombre de jobs mis en file. Une erreur sur un canal n'empêche
+ * pas le contrôle des autres. Après `signal`, la base n'est plus touchée (elle se ferme à l'arrêt).
+ */
+export async function checkRenewals(deps: PublishDeps, newId: () => string, signal: AbortSignal): Promise<number> {
+  let count = 0;
+  for (const published of publishedChannels(deps)) {
+    try {
+      const latestExpiry = await readExpiry(deps, published, published.latest);
+      if (signal.aborted) return count;
+      const served = await readServed(deps, published, latestExpiry);
+      if (signal.aborted) return count;
+      for (const generation of served) alertIfLate(deps, published, generation);
+      count += requestRenewal(deps, newId, published, latestExpiry, served);
+    } catch (error) {
+      if (signal.aborted) return count;
+      deps.logger.error({
+        event: 'publish.renewal.check_failed',
+        repo: published.repo.name,
+        channel: published.channel.name,
+        code: errorCode(error, 'PUBLISH_RENEWAL_CHECK_FAILED'),
+        ...errorKind(error),
+      });
+    }
+  }
+  return count;
+}

@@ -42,7 +42,10 @@ export interface ServeServices {
   pipelineJobs: JobRunner;
   /** Exécuteur du seul job grype.db_update, absent si la base Grype n'est pas mise à jour en ligne. */
   grypeJobs: JobRunner | undefined;
-  /** Démarre et arrête la vérification périodique des cibles (publish.verify_interval). */
+  /**
+   * Démarre et arrête les contrôles périodiques de la publication : vérification des cibles
+   * (publish.verify_interval) et renouvellement des index qui expirent (au démarrage puis toutes les heures).
+   */
   startTargetChecks(): void;
   stopTargetChecks(): void;
   /** Démarre et arrête la planification du job feeds.refresh ([feeds] refresh_at). */

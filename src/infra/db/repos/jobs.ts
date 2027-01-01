@@ -129,6 +129,12 @@ export function requeueRunningJobs(t: Tx, kinds: readonly string[], now: number)
   return run(t, query).changes;
 }
 
+/** Jobs en file ou en cours d'un type : ceux dont la demande n'a pas encore abouti ni échoué pour de bon. */
+export function unfinishedJobs(db: Db, kind: string): JobRecord[] {
+  const query = qb.selectFrom('job').selectAll().where('kind', '=', kind).where('state', 'in', ['queued', 'running']);
+  return all(db, query).map(toRecord);
+}
+
 export function listJobs(db: Db, kind: string, limit = 50): JobRecord[] {
   const query = qb.selectFrom('job').selectAll().where('kind', '=', kind).orderBy('id', 'desc').limit(limit);
   return all(db, query).map(toRecord);

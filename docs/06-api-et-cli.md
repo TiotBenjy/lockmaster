@@ -170,6 +170,17 @@ expiré) n'est pas une falsification : rien n'est renvoyé ni republié, l'audit
 `publish.staging.unverifiable` et le job échoue (`PUBLISH_SIGNATURE_UNVERIFIABLE`) ; il est rejoué et
 aboutit une fois la cause corrigée.
 
+Au démarrage puis toutes les heures, `serve` contrôle aussi l'échéance des index (`Valid-Until` pour APT ; RPM
+et APK n'en ont pas). Elle est lue dans les fichiers signés relus en staging, pas dans la configuration : un
+changement de `valid_until_days` vaut pour les publications suivantes, sans laisser expirer les précédentes.
+- À mi-validité, le canal est republié par un job `publish` ordinaire, même sans nouveau paquet. La demande est
+  auditée (`publish.request`, raison `valid_until`, ou `expiry_unknown` si le staging est absent ou altéré).
+- Une cible restée sur une ancienne génération à mi-validité, alors qu'une plus récente existe, est seulement
+  resynchronisée (`publish.target.resync`).
+- Un canal jamais publié est ignoré, et rien n'est ajouté si un job du canal attend déjà.
+- Aux trois quarts de la validité, un index encore servi est signalé à chaque contrôle par une erreur
+  `publish.renewal.late` (`docs/08` §8).
+
 ## 4. CLI `lockmaster`
 
 Option globale : `--config <fichier>` (sinon `LOCKMASTER_CONFIG`, sinon `/etc/lockmaster/lockmaster.toml`).
