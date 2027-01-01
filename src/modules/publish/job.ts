@@ -1,12 +1,12 @@
 import { z } from 'zod';
-import { enqueueJob } from '#db/repos/jobs.js';
+import { bringJobForward, enqueueJob } from '#db/repos/jobs.js';
 import { activeGenerationsOnTarget } from '#db/repos/publication.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { JobHandler } from '#jobs/types.js';
 import type { PublishRequest, ResyncRequest, VerifyJobOptions } from './job.types.js';
 import { publishChannel, resyncTarget } from './service.js';
-import type { PublishDeps } from './types.js';
+import type { PublishDeps, PublishResult } from './types.js';
 import { verifyTarget } from './verify.js';
 
 // Jobs de publication (docs/01 §4, R2) : toute publication passe par la file, exécutée par `serve`, seul
@@ -25,16 +25,23 @@ const publishPayload = z.strictObject(channelSchema);
 const resyncPayload = z.strictObject({ ...channelSchema, target: z.string().min(1).max(32) });
 const verifyPayload = z.strictObject({ target: z.string().min(1).max(32) });
 
-/** Met en file la publication d'un canal ; rend faux si une publication de ce canal attend déjà. */
+/**
+ * Met en file la publication d'un canal ; rend faux si une publication de ce canal attend déjà. Celle-ci est
+ * avancée si elle était différée (renouvellement étalé) : après un retrait, l'index servi citerait jusque-là
+ * un fichier supprimé.
+ */
 export function enqueuePublish(t: Tx, request: PublishRequest): boolean {
-  return enqueueJob(t, {
+  const dedupeKey = `publish:${request.repo}:${request.channel}`;
+  const isQueued = enqueueJob(t, {
     id: request.id,
     kind: PUBLISH_JOB_KIND,
     payload: { repo: request.repo, channel: request.channel },
-    dedupeKey: `publish:${request.repo}:${request.channel}`,
+    dedupeKey,
     runAfter: request.now,
     createdBy: request.createdBy,
   });
+  if (!isQueued) bringJobForward(t, dedupeKey, request.now);
+  return isQueued;
 }
 
 /** Met en file la resynchronisation d'un canal sur une cible ; une seule attend à la fois. */
@@ -65,10 +72,30 @@ export function enqueueVerify(t: Tx, request: { id: string; target: string; now:
  * Publie un canal, puis met en file la resynchronisation de chaque cible en échec et la vérification
  * (HTTP et dérive) de chaque cible qui a basculé.
  */
+/**
+ * Publie le canal ; rend null si un paquet de la génération a été retiré pendant la construction : le
+ * retrait a déjà mis en file la publication du canal, rejouer ce job n'apporterait rien.
+ */
+async function publishUnlessContentChanged(
+  deps: PublishDeps,
+  repo: string,
+  channel: string,
+): Promise<PublishResult | null> {
+  try {
+    return await publishChannel(deps, repo, channel);
+  } catch (error) {
+    const isContentChanged = error instanceof LockmasterError && error.code === 'PUBLISH_CONTENT_CHANGED';
+    if (!isContentChanged) throw error;
+    deps.logger.info({ event: 'publish.content_changed', repo, channel });
+    return null;
+  }
+}
+
 export function publishJobHandler(deps: PublishDeps, newId: () => string): JobHandler {
   return async (job) => {
     const payload = publishPayload.parse(job.payload);
-    const result = await publishChannel(deps, payload.repo, payload.channel);
+    const result = await publishUnlessContentChanged(deps, payload.repo, payload.channel);
+    if (result === null) return;
     const now = deps.clock.now().getTime();
     deps.transaction((t) => {
       for (const outcome of result.targets) {
@@ -97,8 +124,10 @@ export function verifyJobHandler(options: VerifyJobOptions): JobHandler {
     const endpoint = options.endpoints.find((candidate) => candidate.name === payload.target);
     if (target === undefined || endpoint === undefined) return;
     const check = await verifyTarget(options.verify, target, endpoint, signal);
+    // Cible illisible (volume non monté) : un envoi recréerait l'arborescence sous le point de montage.
+    const isUnavailable = check.problems.some((problem) => problem.kind === 'unavailable');
     const needsResync = check.problems.some((problem) => REPAIRABLE.has(problem.kind));
-    if (!needsResync) return;
+    if (isUnavailable || !needsResync) return;
     const now = options.publish.clock.now().getTime();
     options.publish.transaction((t) => {
       for (const active of activeGenerationsOnTarget(options.publish.db, target.name)) {

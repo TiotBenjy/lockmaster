@@ -129,6 +129,7 @@ describe('parsePolicy : politique par dépôt', () => {
       rules: [rule({ severity: ['high'] }, 'high', 'block'), rule({ in_kev: true }, 'ajout')],
       waivers_apply_to: ['warn'],
       sla: { review_hours: 24 },
+      on_rematch: 'retire',
     };
     expect(parsePolicy(withOverride(override)).overrides.repos['debian-bookworm']).toEqual(override);
   });
@@ -140,12 +141,19 @@ describe('parsePolicy : politique par dépôt', () => {
     ['règle en double', { rules: [rule({ in_kev: true }), rule({ in_kev: true })] }],
     ['règle désactivée et redéfinie', { disabled_rules: ['high'], rules: [rule({ in_kev: true }, 'high')] }],
     ['exception de scripts non booléenne', { allow_maintainer_scripts: 'true' }],
+    ['conduite de re-matching inconnue', { on_rematch: 'ignore' }],
   ])('refuse : %s', (_case, override) => {
     expect(refusal(withOverride(override)).code).toBe('POLICY_INVALID');
   });
 
   it.each(['../autre', 'Debian', '', 'a..b'])('refuse le nom de dépôt « %s »', (repo) => {
     expect(refusal(withOverride({}, repo)).code).toBe('POLICY_INVALID');
+  });
+});
+
+describe('parsePolicy : conduite au re-matching (docs/04 §5)', () => {
+  it('refuse la conduite au niveau global : elle se donne dépôt par dépôt', () => {
+    expect(refusal({ ...DEFAULT_POLICY, on_rematch: 'retire' }).code).toBe('POLICY_INVALID');
   });
 });
 

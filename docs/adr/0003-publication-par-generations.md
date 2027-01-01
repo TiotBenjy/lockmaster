@@ -134,7 +134,8 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
   doivent être ceux du canal : la clé est commune aux canaux du dépôt. Corrompue, d'un autre canal, absente ou périmée,
   elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée. Intacte mais de signature non
   vérifiable (horloge reculée, certificat expiré), elle n'est ni renvoyée ni reconstruite : le job échoue et
-  est rejoué, car une génération signée à une date fausse irait aussi sur les cibles saines.
+  est rejoué, car une génération signée à une date fausse irait aussi sur les cibles saines. Intacte mais
+  refusée par une autre règle, durcie depuis sa construction, elle est reconstruite.
 - Les liens d'un canal ne dépendent que du dépôt (architectures) et du canal, jamais des paquets : une
   architecture sans paquet garde son index, vide. Les architectures sont fixées à la création du dépôt ;
   permettre d'en retirer une demandera de supprimer d'abord son lien.
@@ -157,10 +158,15 @@ apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/AP
 - **Retrait de sécurité** (malware découvert après coup, CVE avec option `retire`) : nouvelle
   génération sans le paquet, **suppression immédiate du fichier** sur toutes les cibles, et les
   générations/snapshots qui le référençaient sont marqués `purged` (plus de rollback vers elles).
+  Précision du 2027-01-01 : l'état change et les générations sont purgées dans une transaction, puis la
+  nouvelle génération (job `publish`) et la suppression sur les cibles (job `publish.retire`, rejoué tant
+  qu'une cible échoue) suivent par la file ; la suppression n'attend pas la nouvelle génération. Détail :
+  `docs/04` §5.
 
 ## Conséquences
 
 - La base est la seule vérité ; `lockmaster publish --all [--target T]` reconstruit et repousse tout,
-  y compris vers une nouvelle cible vide.
+  y compris vers une nouvelle cible vide. Une cible déjà servie dont `public/` ou `private/` manque n'est pas
+  une nouvelle cible : rien n'y est créé (`docs/08` §8).
 - Plus de reprepro/createrepo_c/apk-tools ; plus aucun service de fichiers dans l'application.
 - Seul `src/publish/` écrit vers les cibles et dans `data/staging/`.

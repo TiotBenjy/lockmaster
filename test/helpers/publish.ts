@@ -4,19 +4,21 @@ import { join } from 'node:path';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
-import { addChannelEntry, insertPackage } from '#db/repos/packages.js';
+import { insertDecision } from '#db/repos/decisions.js';
+import { addChannelEntry, insertPackage, updatePackageState } from '#db/repos/packages.js';
 import type { PackageState } from '#db/repos/packages.types.js';
 import { findRepository, listChannels } from '#db/repos/repositories.js';
-import { tx } from '#db/tx.js';
+import { type Tx, tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
+import { DEFAULT_RULE_ID } from '#domain/policy-values.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { parseDeb } from '#formats/deb/format.js';
 import { KeyedLocks } from '#publish/locks.js';
+import type { PublishTarget } from '#publish/targets/types.js';
 import type { PublishDeps } from '#publish/types.js';
 import { createRepository } from '#repos/create.js';
 import { MemoryBlobs } from '#test/fakes/blobs.js';
-import type { MemoryTarget } from '#test/fakes/memory-target.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
 import { testDeps } from '#test/helpers/deps.js';
@@ -40,7 +42,7 @@ export interface PublishFixture {
   blobs: MemoryBlobs;
   stagingDir: string;
   repoName: string;
-  deps(targets: MemoryTarget[], patch?: Partial<PublishDeps>): PublishDeps;
+  deps(targets: PublishTarget[], patch?: Partial<PublishDeps>): PublishDeps;
   channel(name?: string): { id: string; name: string; currentGeneration: number | null };
   addPackage(name: string, version: string, options?: PackageOptions): Promise<string>;
   createDebRepository(name: string): Promise<void>;
@@ -123,30 +125,25 @@ export async function createPublishFixture(signer: TestSigner): Promise<PublishF
     const repo = findRepository(db, repoName);
     if (repo === undefined) throw new Error('dépôt absent');
     const channelId = channel(options.channel).id;
-    const state = options.state ?? 'approved';
-    // L'insertion dans un état intermédiaire du pipeline est refusée (0003_package_state) : le paquet est
-    // inséré reçu, puis amené à l'état voulu.
-    const isPipelineState = state === 'validating' || state === 'scanning' || state === 'pending_review';
+    // Seule l'insertion en received est permise (0007_package_insert_received) : le paquet est inséré reçu,
+    // puis amené à l'état voulu par les transitions que la base accepte.
     tx(db, (t) => {
+      const at = Date.now();
       insertPackage(t, {
         id,
         repoId: options.ownerRepoId ?? repo.id,
         parsed,
-        state: isPipelineState ? 'received' : state,
+        state: 'received',
         uploadedBy: null,
-        now: Date.now(),
+        now: at,
       });
-      if (isPipelineState) {
-        const update = t.prepare('UPDATE package_version SET state = ? WHERE id = ?');
-        if (state === 'pending_review') update.run('scanning', id);
-        update.run(state, id);
-      }
-      addChannelEntry(t, channelId, id, null, Date.now());
+      advancePackage(t, id, options.state ?? 'approved', at);
+      addChannelEntry(t, channelId, id, null, at);
     });
     return id;
   }
 
-  function deps(targets: MemoryTarget[], patch: Partial<PublishDeps> = {}): PublishDeps {
+  function deps(targets: PublishTarget[], patch: Partial<PublishDeps> = {}): PublishDeps {
     return {
       db,
       transaction: (fn) => tx(db, fn),
@@ -171,4 +168,35 @@ export async function createPublishFixture(signer: TestSigner): Promise<PublishF
   }
 
   return { db, blobs, stagingDir, repoName, deps, channel, addPackage, createDebRepository, close };
+}
+
+/** Étapes depuis received, dans l'ordre où la base les accepte (0003_package_state, 0007). */
+const PATHS_FROM_RECEIVED: Readonly<Partial<Record<PackageState, readonly PackageState[]>>> = {
+  received: [],
+  validating: ['validating'],
+  scanning: ['scanning'],
+  pending_review: ['scanning', 'pending_review'],
+  approved: ['scanning', 'approved'],
+};
+
+/**
+ * Amène un paquet inséré en received (seule insertion permise) jusqu'à `state`, par les mises à jour que les
+ * triggers acceptent : approved passe par scanning et une décision de politique allow, comme le pipeline
+ * (docs/04 §1). Indépendant du format (deb, rpm, apk). Les analyses (scan_run) ne sont pas écrites : réservé
+ * aux tests de publication et de lecture, pas à ceux du pipeline.
+ */
+export function advancePackage(t: Tx, packageId: string, state: PackageState, now: number): void {
+  const path = PATHS_FROM_RECEIVED[state];
+  if (path === undefined) throw new Error(`état ${state} non atteignable par advancePackage`);
+  let from: PackageState = 'received';
+  for (const to of path) {
+    if (to === 'approved') {
+      const reason = `politique : ${DEFAULT_RULE_ID}`;
+      const decision = { id: `${packageId}-allow`, packageId, verdict: 'allow' as const, source: 'policy' as const };
+      insertDecision(t, { ...decision, ruleId: DEFAULT_RULE_ID, actor: null, reason, now });
+    }
+    const change = { id: packageId, from, to, rejection: null, validationStartedAt: null, now };
+    if (!updatePackageState(t, change)) throw new Error(`paquet ${packageId} absent ou pas en ${from}`);
+    from = to;
+  }
 }

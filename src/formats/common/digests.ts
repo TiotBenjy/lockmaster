@@ -40,10 +40,12 @@ export class DigestAccumulator {
   }
 }
 
+/** `onTail` : reçoit les mêmes octets que `tailSha256`, pour d'autres empreintes dans la même lecture. */
 export async function computeDigestsWithTail(
   source: ByteSource,
   tailStart: number,
   signal?: AbortSignal,
+  onTail?: (chunk: Uint8Array) => void,
 ): Promise<DigestsWithTail> {
   const accumulator = new DigestAccumulator();
   const tail = createHash('sha256');
@@ -51,7 +53,10 @@ export async function computeDigestsWithTail(
   for await (const chunk of source.stream(0, source.size, signal)) {
     accumulator.update(chunk);
     const from = Math.max(0, tailStart - position);
-    if (from < chunk.length) tail.update(chunk.subarray(from));
+    if (from < chunk.length) {
+      tail.update(chunk.subarray(from));
+      onTail?.(chunk.subarray(from));
+    }
     position += chunk.length;
   }
   return { digests: accumulator.finish(), tailSha256: tail.digest('hex') };

@@ -38,6 +38,14 @@ export class TwoLinkPublisher implements ChannelPublisher {
     return `apt/${repoName}/fichiers/`;
   }
 
+  /** Un fichier de paquet est `<préfixe du dépôt><sha256>.pkg`, rien d'autre. */
+  assertPackagePath(repoName: string, path: string): string {
+    const prefix = this.packagePrefix(repoName);
+    const isPackageFile = path.startsWith(prefix) && /^[0-9a-f]{64}\.pkg$/.test(path.slice(prefix.length));
+    if (!isPackageFile) throw new LockmasterError('PUBLISHED_PATH_INVALID', 'chemin de paquet invalide');
+    return path;
+  }
+
   async buildContent({ generation, packages }: ContentRequest): Promise<GenerationContent> {
     const entries = packages.map((pkg) => ({
       path: `${this.packagePrefix(generation.repo.name)}${pkg.sha256}.pkg`,

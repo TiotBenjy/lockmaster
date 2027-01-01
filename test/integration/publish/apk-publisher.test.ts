@@ -222,9 +222,10 @@ describe('publieur APK', () => {
       ['provides', relations('p')],
     ] as const;
     for (let index = 0; index < 16; index++) await fx.addPackage(`acme-lourd${index}`, '1.0-r0', { pkginfo });
+    const target = new MemoryTarget('local');
     const publish = async () => {
       const { logger, logs } = testDeps();
-      const deps = fx.base.deps([new MemoryTarget('local')], { publishers: new Map([['apk', fx.publisher]]), logger });
+      const deps = fx.base.deps([target], { publishers: new Map([['apk', fx.publisher]]), logger });
       expect((await publishChannel(deps, fx.repoName, 'stable')).targets).toMatchObject([{ status: 'active' }]);
       return logs.lines.filter((line) => line['event'] === 'publish.index.slow_for_clients');
     };
@@ -270,19 +271,21 @@ describe('publieur APK', () => {
     const fx = await apkFixture();
     await fx.addPackage('acme-outil', '1.0-r0', { pkginfo: [['pkgdesc', 'a\u2028b']] });
     const target = new MemoryTarget('local');
+    const late = new MemoryTarget('retard');
+    late.failNext = 'prepare';
     const { logger, logs } = testDeps();
-    const deps = fx.base.deps([target], { publishers: new Map([['apk', fx.publisher]]), logger });
-    expect((await publishChannel(deps, fx.repoName, 'stable')).targets).toMatchObject([{ status: 'active' }]);
+    const deps = fx.base.deps([target, late], { publishers: new Map([['apk', fx.publisher]]), logger });
+    expect((await publishChannel(deps, fx.repoName, 'stable')).targets).toMatchObject([
+      { status: 'active' },
+      { status: 'failed' },
+    ]);
     expect(logs.lines).toContainEqual(
       expect.objectContaining({ event: 'publish.index.fields_omitted', packageId: 'apk-1', fields: ['pkgdesc'] }),
     );
     const key = [...target.public.keys()].filter((path) => path.startsWith('keys/'));
     expect(key).toHaveLength(1);
     expect(await target.readPublic(`apk/${fx.repoName}/stable/x86_64/acme-outil-1.0-r0.apk`)).not.toBeNull();
-    const other = new MemoryTarget('local');
-    expect(await resyncTarget({ ...deps, targets: [other] }, 'local', fx.repoName, 'stable')).toMatchObject({
-      status: 'active',
-      number: 1,
-    });
+    expect(await resyncTarget(deps, 'retard', fx.repoName, 'stable')).toMatchObject({ status: 'active', number: 1 });
+    expect([...late.public.keys()].sort()).toEqual([...target.public.keys()].sort());
   });
 });

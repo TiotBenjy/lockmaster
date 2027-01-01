@@ -4,7 +4,7 @@ import { apkKeyFile } from '#domain/repository-keys.js';
 import { readSignedApkIndex, signedApkIndex } from '#formats/apk/index-signature.js';
 import { readApkIndexFiles } from '#formats/apk/signing-input.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
-import { apkIndexPath } from '#storage/paths.js';
+import { apkIndexPath, assertApkPackagePath } from '#storage/paths.js';
 import { generationName, linkTo } from '../layout.js';
 import type {
   ChannelPublisher,
@@ -59,6 +59,10 @@ export class ApkPublisher implements ChannelPublisher {
 
   packagePrefix(repoName: string): string {
     return `apk/${repoName}/`;
+  }
+
+  assertPackagePath(repoName: string, path: string): string {
+    return assertApkPackagePath(repoName, path);
   }
 
   async buildContent(request: ContentRequest): Promise<GenerationContent> {

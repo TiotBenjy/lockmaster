@@ -2,6 +2,7 @@ import {
   abandonedGenerations,
   activeGenerationsOnTarget,
   deleteTargetFile,
+  hasServedGeneration,
   markTargetActive,
   markTargetPushing,
   markTargetRemoved,
@@ -13,6 +14,7 @@ import {
 } from '#db/repos/publication.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
+import { assertGenerationNotPurged } from './retire-guards.js';
 import type { PublishTarget } from './targets/types.js';
 import type { BuiltGeneration, PublishDeps } from './types.js';
 
@@ -152,14 +154,20 @@ async function collectPackages(deps: PublishDeps, target: PublishTarget, built: 
  * Bascule les liens l'un après l'autre, chacun de façon atomique. Une panne au milieu laisse les suivants
  * sur l'ancienne génération : l'erreur remonte, la génération passe à `failed` et l'ancienne reste
  * `active`. Ces deux états interdisent le ramassage de l'une et de l'autre (et de leurs paquets) jusqu'à ce
- * qu'une publication ou une resynchronisation ait basculé TOUS les liens.
+ * qu'une publication ou une resynchronisation ait basculé TOUS les liens. Avant chaque lien, la génération
+ * est relue : jamais de bascule vers une génération purgée par un retrait (retire-guards.ts).
  */
-async function switchLinks(target: PublishTarget, built: BuiltGeneration): Promise<void> {
-  for (const link of built.links) await target.switchLink(link.path, link.target);
+async function switchLinks(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
+  for (const link of built.links) {
+    assertGenerationNotPurged(deps.db, built.channelId, built.number);
+    await target.switchLink(link.path, link.target);
+  }
 }
 
 export async function pushUntilSwitch(deps: PublishDeps, target: PublishTarget, built: BuiltGeneration): Promise<void> {
-  await target.prepare();
+  assertGenerationNotPurged(deps.db, built.channelId, built.number);
+  // Une cible déjà servie a ses zones : les recréer écrirait le dépôt sous le point de montage d'un volume absent.
+  await target.prepare({ zonesMustExist: hasServedGeneration(deps.db, target.name) });
   const startedAt = deps.clock.now().getTime();
   deps.transaction((t) => markTargetPushing(t, target.name, built.channelId, built.number, startedAt));
 
@@ -167,7 +175,7 @@ export async function pushUntilSwitch(deps: PublishDeps, target: PublishTarget, 
   await sendGeneration(target, built);
   await sendKeys(target, built);
   await target.writePrivate(privateFiles(deps));
-  await switchLinks(target, built);
+  await switchLinks(deps, target, built);
   // Limite connue : si cette transaction locale échouait après la bascule, la génération servie serait
   // notée `failed`. Sans danger : elle reste référencée, puis est ramassée à la bascule suivante.
   recordSwitch(deps, target, built);

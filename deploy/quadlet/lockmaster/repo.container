@@ -3,9 +3,18 @@
 ContainerName=repo
 Image=docker.io/nginxinc/nginx-unprivileged@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8
 Network=repo.network
-# nginx (UID 101 dans l'image) est mappé sur le compte hôte lockmaster : il lit les fichiers publiés par
-# l'application, montés en lecture seule. Le compte lockmaster-signer reste totalement séparé.
-UserNS=keep-id:uid=101,gid=101
+# nginx (uid 101, gid 101 de l'image) garde un UID de subuid : il n'est PAS le compte hôte lockmaster. Seul le
+# groupe hôte de lockmaster est projeté, sous le numéro 10101 (GIDMap), et rejoint par GroupAdd : nginx lit les
+# fichiers publiés par l'application (groupe 10101, mode 0640/0750) sans pouvoir les écrire ni lire ce qui
+# appartient au compte lockmaster seul. Les plages 0:1:65536 (UID) et 0:1:10101 + 10102:10102:55434 (GID)
+# exigent 65536 subuid et subgid pour le compte (README). Le compte lockmaster-signer reste séparé.
+User=101
+Group=101
+UIDMap=0:1:65536
+GIDMap=0:1:10101
+GIDMap=10101:0:1
+GIDMap=10102:10102:55434
+GroupAdd=10101
 PublishPort=8443:8443
 # 8081 : le port 8080 de l'hôte est pris par l'application (127.0.0.1:8080).
 PublishPort=8081:8080

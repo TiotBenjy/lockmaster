@@ -18,7 +18,7 @@ import { FakeRandom } from '#test/fakes/random.js';
 import { buildApk } from '#test/fixtures/builders/apk.js';
 import { buildTar, paxRecords } from '#test/fixtures/builders/tar.js';
 import { testDeps } from '#test/helpers/deps.js';
-import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
+import { advancePackage, createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
 import type { TestSigner } from '#test/helpers/test-signer.js';
 
 // Dépôt apk public (canaux stable et testing) dans la base d'un PublishFixture, et paquets insérés en base
@@ -98,7 +98,8 @@ function insertApprovedPackage(
 ): void {
   const now = Date.now();
   tx(db, (t) => {
-    insertPackage(t, { id, repoId, parsed, state: 'approved', uploadedBy: null, now });
+    insertPackage(t, { id, repoId, parsed, state: 'received', uploadedBy: null, now });
+    advancePackage(t, id, 'approved', now);
     addChannelEntry(t, channelId, id, null, now);
   });
 }

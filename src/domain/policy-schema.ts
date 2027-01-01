@@ -66,6 +66,10 @@ const overrideSchema = z.strictObject({
   rules: rulesSchema.optional(),
   waivers_apply_to: waiversApplyToSchema.optional(),
   sla: slaSchema.optional(),
+  // Conduite quand le re-matching CVE aggrave le verdict d'un paquet publié (docs/04 §5) : `notify` par
+  // défaut, `retire` le retire des canaux et des cibles. Dépôt par dépôt seulement ; revenir à `notify`
+  // est une modification de la politique (versionnée, auditée, 4 yeux : SEC-18).
+  on_rematch: z.enum(['notify', 'retire']).optional(),
 });
 
 const repoName = z.string().refine(isRepositoryName, 'nom de dépôt non conforme');
