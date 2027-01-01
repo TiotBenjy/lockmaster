@@ -117,8 +117,10 @@ export interface PolicyEvaluation {
 export interface RuleMatch extends TriggeredRule {
   readonly verdict: PolicyVerdict;
   /**
-   * Règle du document qui ne tient qu'à un fait inconnu (flux KEV ou EPSS périmé, date de publication
+   * Règle du document qui ne tient qu'à des faits inconnus (flux KEV ou EPSS périmé, date de publication
    * absente) : de quoi faire relire le paquet, pas de quoi le retirer sans humain (docs/04 §5). Absent : certaine.
    */
   readonly presumed?: true;
+  /** Vulnérabilités retenues par la règle sur un fait inconnu seulement (absent : aucune). */
+  readonly presumedVulnIds?: readonly string[];
 }

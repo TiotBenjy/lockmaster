@@ -413,12 +413,28 @@ describe('evaluateRules : règle présumée', () => {
 
   it('marque présumée une règle qui ne tient qu à un fait inconnu (catalogue KEV périmé)', () => {
     const [match] = evaluateRules(kev, [finding({ inKev: null })], facts(), [], NOW);
-    expect(match).toEqual({ ruleId: 'kev', verdict: 'review', vulnIds: ['CVE-2026-0001'], presumed: true });
+    expect(match).toEqual({
+      ruleId: 'kev',
+      verdict: 'review',
+      vulnIds: ['CVE-2026-0001'],
+      presumed: true,
+      presumedVulnIds: ['CVE-2026-0001'],
+    });
   });
 
-  it('ne marque pas une règle dont un constat au moins est certain', () => {
+  it('règle certaine grâce à un constat : les constats à fait inconnu restent présumés, un par un', () => {
     const findings = [finding({ inKev: null }), finding({ vulnId: 'CVE-2026-0002', inKev: true })];
     const [match] = evaluateRules(kev, findings, facts(), [], NOW);
-    expect(match).toEqual({ ruleId: 'kev', verdict: 'block', vulnIds: ['CVE-2026-0001', 'CVE-2026-0002'] });
+    expect(match).toEqual({
+      ruleId: 'kev',
+      verdict: 'block',
+      vulnIds: ['CVE-2026-0001', 'CVE-2026-0002'],
+      presumedVulnIds: ['CVE-2026-0001'],
+    });
+  });
+
+  it('ne marque rien quand tous les constats sont certains', () => {
+    const [match] = evaluateRules(kev, [finding({ inKev: true })], facts(), [], NOW);
+    expect(match).toEqual({ ruleId: 'kev', verdict: 'block', vulnIds: ['CVE-2026-0001'] });
   });
 });

@@ -75,21 +75,34 @@ function ruleMatch(rule: PolicyRule, answer: Exclude<ConditionAnswer, 'no'>, vul
   return match;
 }
 
+/** Règle de vulnérabilités : présumée si aucun constat n'est certain, et ses constats présumés listés. */
+function findingRuleMatch(rule: PolicyRule, vulnIds: string[], presumedVulnIds: string[]): RuleMatch {
+  const isCertain = presumedVulnIds.length < vulnIds.length;
+  const match = ruleMatch(rule, isCertain ? 'yes' : 'unknown', vulnIds);
+  if (presumedVulnIds.length === 0) return match;
+  return { ...match, presumedVulnIds };
+}
+
 function matchRule(rule: PolicyRule, context: RuleContext): RuleMatch | undefined {
   const packageAnswer = answerForPackage(rule.when, context.facts);
   if (packageAnswer === 'no') return undefined;
   if (!concernsFindings(rule.when)) return ruleMatch(rule, packageAnswer, []);
 
   const vulnIds = new Set<string>();
-  let isCertain = false;
+  const certainIds = new Set<string>();
   for (const finding of findingsSubjectTo(rule, context)) {
     const answer = allOf([packageAnswer, answerForFinding(rule.when, finding, context.now)]);
     if (answer === 'no') continue;
     vulnIds.add(finding.vulnId);
-    if (answer === 'yes') isCertain = true;
+    if (answer === 'yes') certainIds.add(finding.vulnId);
   }
   if (vulnIds.size === 0) return undefined;
-  return ruleMatch(rule, isCertain ? 'yes' : 'unknown', [...vulnIds].sort());
+  const sorted = [...vulnIds].sort();
+  return findingRuleMatch(
+    rule,
+    sorted,
+    sorted.filter((vulnId) => !certainIds.has(vulnId)),
+  );
 }
 
 function documentMatches(context: RuleContext): RuleMatch[] {
