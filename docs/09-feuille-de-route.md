@@ -587,6 +587,10 @@ Reporté de M5 (revue de la re-signature, `docs/04` §2.5), à régler avec la r
   promotion demandée pendant ce temps échoue ;
 - un échec définitif de cette nouvelle re-signature met en `error` un paquet déjà publié (par exemple si l'analyseur
   a été mis à jour depuis son approbation) : il faut décider de son sort, l'ancien artefact restant valable ;
+- un malware trouvé pendant cette nouvelle re-signature fait passer le paquet à `rejected` (`malware`) sans le retirer
+  de son canal ni republier : il reste servi, et `retirePackage` refuse ensuite (`PKG_STATE_CONFLICT`). Le job
+  (`src/modules/pipeline/resign.ts`) devra passer par `retirePackage` pour un paquet présent dans un canal, de même
+  quand une CVE aggravée le renvoie en revue (`#sendBackToReview`) ;
 - une purge physique d'un paquet se heurte au trigger `decision is append-only`.
 
 - [ ] `lockmaster backup/restore` (+ `--verify`), sauvegarde pré-migration automatique
