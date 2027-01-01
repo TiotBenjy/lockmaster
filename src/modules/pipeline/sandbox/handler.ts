@@ -3,10 +3,12 @@ import { LockmasterError } from '#domain/errors.js';
 import { FormatError } from '#formats/common/errors.js';
 import type { ByteSource } from '#formats/common/source.js';
 import { PACKAGE_FORMATS } from '#formats/registry.js';
+import { inspectRpm, rpmInspectionReport } from '#formats/rpm/resign.js';
 import { FileByteSource } from '#storage/file-source.js';
 import type { TaskMessage, WorkerFailureCode, WorkerMessage } from './protocol.types.js';
 import { CHUNK_WINDOW, MAX_CHUNK_BYTES } from './protocol-limits.js';
 import type { AnalysisTarget } from './types.js';
+import { guardZlibInWorker } from './zlib-gate.js';
 
 // Ce qui tourne dans un worker d'analyse (docs/01 §4) : lecture du blob, parsing, décompression des
 // flux internes. Aucun accès à la base, aux secrets ni au réseau (dependency-cruiser,
@@ -19,6 +21,7 @@ export interface WorkerPort {
 }
 
 export function startAnalysisWorker(port: WorkerPort): void {
+  guardZlibInWorker();
   const credits = new Credits();
   port.on('message', (message) => {
     if (message.type === 'credit') {
@@ -34,6 +37,7 @@ async function runTask(port: WorkerPort, credits: Credits, task: TaskMessage): P
   try {
     if (task.type === 'parse') await parse(port, task.target);
     if (task.type === 'inspect') await inspect(port, credits, task.target);
+    if (task.type === 'inspect-rpm') await inspectBeforeSigning(port, task.target);
   } catch (error) {
     port.postMessage(failure(error));
   }
@@ -46,6 +50,12 @@ function sourceOf(target: AnalysisTarget): ByteSource {
 async function parse(port: WorkerPort, target: AnalysisTarget): Promise<void> {
   const parsed = await PACKAGE_FORMATS[target.format].parse(sourceOf(target), { limits: target.limits });
   port.postMessage({ type: 'parsed', parsed });
+}
+
+/** RPM à re-signer (docs/03 §3.4) : lu en entier, payload vérifié ; le pool compare ensuite l'en-tête au fichier. */
+async function inspectBeforeSigning(port: WorkerPort, target: AnalysisTarget): Promise<void> {
+  const inspected = await inspectRpm(sourceOf(target), { limits: target.limits });
+  port.postMessage({ type: 'rpm-inspected', report: rpmInspectionReport(inspected) });
 }
 
 async function inspect(port: WorkerPort, credits: Credits, target: AnalysisTarget): Promise<void> {

@@ -17,8 +17,16 @@ import type {
 // Paquets reçus. L'identité d'un paquet est (dépôt, nom, version, architecture) lue dans son contenu
 // (S10) ; un même contenu (sha256) ne crée qu'un artefact.
 
-/** Ajoute l'artefact s'il n'existe pas encore : un contenu identique garde sa ligne. */
-function ensureArtifact(t: Tx, parsed: ParsedPackage, now: number): void {
+/**
+ * Ajoute l'artefact s'il n'existe pas encore : un contenu identique garde sa ligne. `derivedFrom` : original d'un
+ * artefact re-signé.
+ */
+export function ensureArtifact(
+  t: Tx,
+  parsed: Pick<ParsedPackage, 'format' | 'size' | 'digests'>,
+  now: number,
+  derivedFrom: string | null = null,
+): void {
   const row = {
     sha256: parsed.digests.sha256,
     sha512: parsed.digests.sha512,
@@ -27,7 +35,7 @@ function ensureArtifact(t: Tx, parsed: ParsedPackage, now: number): void {
     size: parsed.size,
     format: parsed.format,
     created_at: now,
-    derived_from: null,
+    derived_from: derivedFrom,
   };
   run(
     t,
@@ -36,6 +44,14 @@ function ensureArtifact(t: Tx, parsed: ParsedPackage, now: number): void {
       .values(row)
       .onConflict((conflict) => conflict.column('sha256').doNothing()),
   );
+  if (derivedFrom === null) return;
+  // Contenu déjà connu sans origine (reçu tel quel) : le lien que suit un retrait manquerait.
+  const unlinked = qb
+    .updateTable('artifact')
+    .set({ derived_from: derivedFrom })
+    .where('sha256', '=', row.sha256)
+    .where('derived_from', 'is', null);
+  run(t, unlinked);
 }
 
 export function insertPackage(t: Tx, input: NewPackage): void {
@@ -129,6 +145,14 @@ export function findPackageByIdentity(db: Db, identity: PackageIdentity): Packag
 /** Vrai si une ligne `artifact` référence ce contenu (un paquet l'a enregistré). */
 export function artifactExists(db: Db, sha256: string): boolean {
   return first(db, qb.selectFrom('artifact').select('sha256').where('sha256', '=', sha256)) !== undefined;
+}
+
+/** Taille et empreintes d'un contenu, ou undefined s'il n'est pas enregistré. */
+export function findArtifact(db: Db, sha256: string): Pick<ParsedPackage, 'size' | 'digests'> | undefined {
+  const row = first(db, qb.selectFrom('artifact').selectAll().where('sha256', '=', sha256));
+  if (row === undefined) return undefined;
+  const { sha512, sha1, md5, size } = row;
+  return { size, digests: { sha256, sha512, sha1, md5 } };
 }
 
 /** Taille enregistrée d'un contenu, ou undefined s'il n'est pas enregistré. */

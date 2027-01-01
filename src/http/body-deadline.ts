@@ -1,4 +1,5 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import type { Logger } from '#log';
 
 // Délai de réception du corps, par requête (docs/02 §3.6). Il est absolu : un client qui envoie un octet de
@@ -43,19 +44,25 @@ export class BodyDeadlines {
    * (type, taille, quota) rendu sans lire le corps laisse au client le délai court pour lire la réponse.
    */
   lift(request: IncomingMessage, response: ServerResponse): void {
+    const { socket } = request;
     this.#clear(request);
     response.once('finish', () => {
-      if (!request.complete) this.#arm(request, response);
+      if (!request.complete) this.#arm(request, response, socket);
     });
   }
 
   #start(request: IncomingMessage, response?: ServerResponse): void {
-    this.#arm(request, response);
+    this.#arm(request, response, request.socket);
     request.once('close', () => this.#clear(request));
   }
 
-  #arm(request: IncomingMessage, response: ServerResponse | undefined): void {
-    const timer = setTimeout(() => this.#expire(request, response), BODY_TIMEOUT_MS);
+  /**
+   * `socket` est lu dès l'arrivée de la requête : arrêter la lecture du corps en route (`for await` interrompu par un
+   * refus) ferme la requête et met `request.socket` à null, la connexion restant ouverte (destroyer, dans
+   * lib/internal/streams/destroy.js de Node 24.22.1).
+   */
+  #arm(request: IncomingMessage, response: ServerResponse | undefined, socket: Socket): void {
+    const timer = setTimeout(() => this.#expire(request, response, socket), BODY_TIMEOUT_MS);
     this.#timers.set(request, timer);
   }
 
@@ -64,10 +71,9 @@ export class BodyDeadlines {
     this.#timers.delete(request);
   }
 
-  #expire(request: IncomingMessage, response: ServerResponse | undefined): void {
-    // Corps entièrement reçu : la durée du traitement n'est pas bornée ici.
-    if (request.complete) return;
-    const { socket } = request;
+  #expire(request: IncomingMessage, response: ServerResponse | undefined, socket: Socket): void {
+    // Corps entièrement reçu : la durée du traitement n'est pas bornée ici. Connexion déjà fermée : rien à couper.
+    if (request.complete || socket.destroyed) return;
     const context = { method: request.method, ip: socket.remoteAddress };
     this.#logger.info({ event: 'http.body_timeout', ...context }, 'request body too slow');
     // Une réponse en attente derrière une autre (requêtes enchaînées) n'a pas encore de socket : écrire

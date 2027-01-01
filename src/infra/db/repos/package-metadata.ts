@@ -41,6 +41,7 @@ const relations = z.array(relationSchema);
 const rpmIndexSchema = z.strictObject({
   format: z.literal('rpm'),
   headerRange: z.strictObject({ start: count, end: count }).refine(({ start, end }) => start < end),
+  payloadDigestMissing: z.literal(true).exactOptional(),
   buildTime: count,
   installedSize: count,
   archiveSize: count,

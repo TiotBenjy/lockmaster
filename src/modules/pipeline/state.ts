@@ -27,6 +27,8 @@ const TRANSITIONS: Readonly<Record<PipelineEvent, Transition>> = {
   human_block: { from: ['pending_review'], to: 'rejected' },
   lift_block: { from: ['rejected'], to: 'pending_review' },
   rematch_retire: { from: ['approved'], to: 'pending_review' },
+  // Re-signature impossible d'un RPM approuvé, encore hors de tout canal (docs/04 §2.5) : fail closed.
+  resign_failed: { from: ['approved'], to: 'error' },
   delete: { from: ['approved', 'rejected', 'pending_review', 'error'], to: 'deleted' },
 };
 

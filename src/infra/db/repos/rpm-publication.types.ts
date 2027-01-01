@@ -1,6 +1,5 @@
 import type { Selectable } from 'kysely';
 import type { ArtifactTable, PackageVersionTable, RepositoryTable } from '../schema.js';
-import type { SigningKeyRecord } from './signing-keys.js';
 
 /** Ce que la publication RPM relit d'un paquet au moment de l'écrire (implémentation : rpm-publication.ts). */
 export interface RpmPublicationSource {
@@ -13,12 +12,8 @@ export interface RpmPublicationSource {
   readonly signMode: Selectable<RepositoryTable>['sign_mode'];
 }
 
-/** De quoi savoir si un paquet a été re-signé, et par quel dépôt. */
-export interface RpmResignature {
+/** Fichier actuel d'un paquet re-signé pour son dépôt. */
+export interface ResignedRpmFile {
   readonly artifact: Selectable<ArtifactTable>['sha256'];
   readonly size: Selectable<ArtifactTable>['size'];
-  /** Paquet d'origine, si l'artefact est un paquet re-signé, par n'importe quel dépôt. */
-  readonly derivedFrom: Selectable<ArtifactTable>['derived_from'];
-  /** Clés du dépôt du paquet, sauf celles que ses clients n'acceptent plus. */
-  readonly keys: readonly Pick<SigningKeyRecord, 'fingerprint' | 'publicKey'>[];
 }

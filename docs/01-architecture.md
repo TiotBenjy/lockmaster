@@ -182,7 +182,10 @@ Promotion par lot (toutes les versions d'un snapshot de `testing`) possible.
   avant la fin d'un flux fait échouer la tâche aussitôt. La file d'attente est bornée (huit tâches par
   worker, puis 503) et l'échéance d'une tâche court à partir de l'obtention d'un worker. Réglages : `[limits]`
   `analysis_workers`, `analysis_heap_mb`, `analysis_timeout` ; les tampons des décodeurs xz, bzip2 et
-  zstd échappent à `resourceLimits` (jusqu'à ~200 Mio par worker). La génération des métadonnées
+  zstd échappent à `resourceLimits` (jusqu'à ~200 Mio par worker). Node abandonne tout le processus si un worker est
+  arrêté pendant la création d'un flux zlib ou zstd (nodejs/node#67485) : `sandbox/zlib-gate.ts` fait attendre la fin
+  de cette création, 5 s au plus, avant `terminate()`, et le worker s'arrête de lui-même s'il lui reste moins de 8 Mio
+  de tas au moment d'en créer un. La génération des métadonnées
   publiées (jusqu'à 100 000 paquets) utilisera le même pool.
 - **Robustesse du processus** (conception « crash-only ») :
   - `uncaughtException` / `unhandledRejection` : journalisation puis arrêt immédiat (code non nul) ;
@@ -197,6 +200,16 @@ Promotion par lot (toutes les versions d'un snapshot de `testing`) possible.
     nombre de connexions (total et par client), délai court de réception du corps hors uploads
     (`docs/02` §3.6) ; upload reçu en flux vers `tmp/` avec hachage à la volée.
   - Mémoire bornée (`--max-old-space-size` dans l'unité et l'image) et file d'attente bornée.
+- Un job interrompu par un arrêt brutal est repris aussitôt la première fois, puis avec le délai d'un échec (1 min à
+  la deuxième tentative, 15 min au plus) et le même plafond de tentatives : un job qui épuise la mémoire ne tourne pas
+  en boucle et laisse passer les autres, retraits compris. Une demande identique hérite de ses tentatives et de son
+  délai. Trace : `jobs.interrupted`, erreur `JOB_INTERRUPTED`.
+- Un retrait n'attend pas derrière ce frein : `publish.retire` interrompu est repris en 1 min au plus et avant les
+  autres jobs dus, quel que soit son nombre de tentatives, et la publication qu'un retrait demande attend 1 min au
+  plus, même si elle a déjà échoué ou arrêté le processus plusieurs fois.
+- Un type de job peut déclarer ce que son abandon laisse à conclure (`onAbandoned`), écrit dans la transaction de
+  l'abandon. `pipeline.run` abandonné après un arrêt brutal passe ainsi son paquet de `validating` ou `scanning` à
+  `error`, avec son audit (`JOB_INTERRUPTED`) ; une réanalyse reste possible.
 - Au démarrage : jobs `running` -> `queued` (reprise), `tmp/` et `staging/` purgés, comparaison de
   l'état de chaque cible (`.lockmaster-target.json`) avec `target_generation` (sinon republication).
 

@@ -21,6 +21,7 @@ stateDiagram-v2
   pending_review --> rejected : décision humaine block
   rejected --> pending_review : levée de blocage CVE (justifiée, 4 yeux), pas pour malware ni format
   approved --> pending_review : re-matching CVE quotidien -> nouvelle CVE bloquante (option « retirer »)
+  approved --> error : re-signature RPM impossible (§2.5), avant toute entrée dans un canal
   approved --> deleted
   rejected --> deleted
   pending_review --> deleted
@@ -28,7 +29,7 @@ stateDiagram-v2
 ```
 
 - Un paquet `approved` est ajouté à son canal d'entrée (par défaut le premier canal du dépôt)
-  et déclenche une publication. Les autres canaux sont atteints par **promotion**.
+  et déclenche une publication. Un RPM d'un dépôt en mode `resign` n'y entre qu'une fois re-signé (§2.5). Les autres canaux sont atteints par **promotion**.
 - Implémentation : `src/modules/pipeline/state.ts` (table de transitions pure), `src/modules/pipeline/transition.ts`
   (seule voie de changement d'état : état relu dans la transaction, mise à jour conditionnelle, audit
   `pkg.state`) et `src/modules/pipeline/run.ts` (orchestration, un job par paquet, reprenable après redémarrage).
@@ -87,9 +88,11 @@ stateDiagram-v2
   - `PKG_CLAIM_NOT_ALLOWED` : nom hors des motifs du dépôt ou de plus de 128 caractères parmi le nom du paquet,
     ses `Obsoletes` (rpm en mode `resign`), ses `provides` versionnés sans étiquette (apk ;
     `replaces` n'est pas dans l'index, il part en revue, §3) ;
-  - `PKG_NOT_SIGNABLE` (rpm en mode `resign`) : en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
-    `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères.
-  Limite connue : l'absence de `PAYLOADDIGEST`, que le signataire refuse aussi, n'est pas encore vue ici.
+  - `PKG_NOT_SIGNABLE` (rpm) : tout paquet d'un dépôt en mode `preserve`, tant que sa signature amont ne peut pas être
+    vérifiée (M7, `docs/03` §3.4) ; en mode `resign`, en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
+    `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères,
+    `PAYLOADDIGEST` absent (la signature de l'en-tête ne couvrirait pas le payload ; l'absence est gardée dans les
+    données d'index, donc revue à l'admission).
 - `PKG_NOT_INDEXABLE` (422, à la réception) : rpm lu sans ses données d'index, ou apk sans identifiant `C:` valide.
   Le parseur les fournit toujours ; sans elles, aucun index du canal ne pourrait plus être écrit.
 
@@ -226,6 +229,63 @@ Comportements relevés sur Grype 0.120.1 et la base du 2026-12-30, rejoués par 
   vieille.
 - Enrichissement : EPSS (score, percentile) et KEV depuis la base locale.
 
+### 2.5 Re-signature des RPM (`src/modules/pipeline/resign.ts`)
+
+Dans un dépôt rpm en mode `resign`, l'approbation (politique ou humaine) n'ajoute pas le paquet à son canal : elle
+met en file le job `package.resign` dans la même transaction (clé de déduplication `resign:<id>`). Le paquet reste
+`approved`, hors de tout canal, donc ni publié ni envoyé ; un trigger refuse toute autre entrée (`docs/05`
+§0009_package_resignature).
+
+0. Coûts d'index manquants et budgets du canal (§3.1) : un canal plein renvoie le paquet en revue, un coût incalculable
+   le fait attendre, sans rien signer. Puis place disque et présence du signataire (`ping`) : si l'une
+   manque, le paquet n'est ni décompressé ni signé. La place est revérifiée juste avant la signature.
+1. Inspection de l'original par un worker d'analyse, comparaison à ce qui a été approuvé (`docs/03` §3.4), signature de l'en-tête, écriture et contrôle de l'artefact dans
+   l'ordre de `docs/03` §3.4.
+2. Antivirus sur l'artefact : fichier entier et flux internes (§2.3, SEC-25). Un malware rejette le paquet
+   définitivement.
+3. Relecture de l'artefact par un worker : il doit être lu comme l'original et comme le paquet approuvé, à la taille,
+   aux empreintes et à la place de l'en-tête près. Ces trois données sont celles de l'artefact, calculées par le fil
+   principal.
+4. Une seule transaction enregistre l'artefact (`artifact.derived_from` = original), en fait le contenu du paquet,
+   l'ajoute au canal et met la publication en file (audit `pkg.resign`). Elle relit l'état du paquet, la clé du dépôt
+   et les aggravations : rien de changé entre-temps n'est ignoré. Elle contrôle aussi les budgets du canal (§3.1) : s'il est
+   plein, le paquet retourne en revue (audit `resign: channel_full`, journal `resign.channel_full`).
+
+- **Exécuteur** : celui de `pipeline.run`, dont le job partage les workers et l'antivirus. Il ne prend aucun job tant que
+  l'antivirus n'est pas prêt, et traite un job à la fois : une longue analyse retarde une re-signature, et
+  l'inverse. Une analyse due passe avant les re-signatures dues (cinq premiers essais), mais après
+  quatre analyses de suite, la plus ancienne re-signature due passe : un flot d'envois ne retient pas un correctif
+  approuvé, et des re-signatures en panne prennent au plus un tour sur cinq. Le retrait d'un paquet
+  (`publish.retire`) est sur l'autre exécuteur et n'attend pas.
+- **Panne** (tout échec absent de la liste ci-dessous : signataire arrêté ou mal réglé, clé expirée ou retirée, date
+  refusée, antivirus, disque plein, délai, signature datée après l'heure actuelle `RESIGN_CLOCK_SKEW`) : le paquet attend et le job est
+  rejoué sans plafond, toutes les 30 s puis jusqu'à 15 min. L'attente se voit dans le journal à chaque essai
+  (`resign.waiting`, champ `code`), dans `package_resignature.last_error`, et dans l'audit à chaque changement de code
+  (`pkg.resign.failed`, `final: false`). Une clé expirée attend sa rotation (M9).
+- **Échec définitif** (liste dans `resign-failures.ts` : `SIGNER_CHECK_NAME`, `SIGNER_CHECK_FORMAT`,
+  `SIGNER_CONTENT_TOO_LARGE`, format invalide, signature fausse, blob altéré, contenu différent du paquet approuvé) :
+  état `error`, journal `resign.failed`, audit avec `final: true`. Le signataire refuse par exemple un nom ou un `Obsoletes`
+  hors des motifs liés à la clé (`SIGNER_CHECK_NAME`). La réception (§2.2), puis l'admission après une approbation,
+  arrêtent déjà ces paquets (`PKG_CLAIM_NOT_ALLOWED`, `PKG_NOT_SIGNABLE`) : le signataire est le dernier rempart, utile si les
+  motifs du dépôt ont changé depuis.
+- **Analyse sans résultat** (`ANALYSIS_*` : délai dépassé, worker tué ; `CLAMAV_STREAM_TOO_LARGE`,
+  `CLAMAV_LIMITS_EXCEEDED` : limite de l'antivirus) : machine ou réglage, ou paquet en cause, rien ne les distingue au
+  premier essai. Définitif au dixième de ces échecs de suite, tous codes confondus, soit plus d'une heure. Une autre
+  panne entre-temps remet le compte à zéro.
+- **Analyseur mis à jour pendant l'attente** : si la nouvelle version lit le paquet autrement, ce qui a été approuvé n'est
+  plus ce qui serait publié. Le paquet passe en `error` avec le code `RESIGN_METADATA_CHANGED` ; l'audit et le journal
+  (`reason`) nomment les parties différentes et cette cause.
+- **Malware trouvé alors que le paquet vient d'être retiré** : le scan est enregistré, le journal a `resign.malware`, et un
+  paquet en revue est rejeté définitivement. Un paquet déjà rejeté ou supprimé garde son état ; l'audit a alors
+  `pkg.resign.malware`.
+- **Sortie de `error`** : aucune pour l'instant. Renvoyer le même fichier ne relance rien, un autre contenu de même version
+  reçoit 409, et `POST /packages/:id/rescan` (`docs/06`) n'est pas réalisée. Il faut publier une autre version.
+- **CVE pendant l'attente** : une vulnérabilité aggravée depuis l'approbation envoie le paquet en revue, même avec la
+  conduite `notify` de §5, puisqu'il n'a encore jamais été servi.
+- **Retrait puis nouvelle approbation** : l'artefact déjà signé revient dans le canal, sans nouvelle signature.
+- **Rotation de clé** : re-signer un paquet déjà publié n'est pas proposé (après M5). Le schéma le permet : la demande
+  repart de `original`, et l'ancien artefact reste servi jusqu'au nouveau.
+
 ## 3. Politique (document JSON/YAML validé par zod, versionné, audité)
 
 ```yaml
@@ -259,7 +319,9 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #   shadowing        Obsoletes/Replaces/Provides/Conflicts/Breaks/Supplements/Enhances/
   #                    install_if visant un nom protégé ou appartenant à un autre dépôt,
   #                    installation automatique possible sans aucun paquet du dépôt,
-  #                    conflit ou installation automatique lié à une capacité  -> review
+  #                    conflit ou installation automatique lié à une capacité,
+  #                    nom hors des motifs remplacé, cassé ou exclu, ou dans
+  #                    un provides apk                                      -> review
   #   essential        Essential: yes / Protected: yes (deb seulement)         -> review
   #   sensitive-content setuid/setgid, périphérique, cron, apt.conf.d, sudoers.d,
   #                    ld.so.preload, règles udev, unités systemd, profile.d,
@@ -306,8 +368,23 @@ Noms visés (`shadows`) selon le format :
 - apk : `provides`, `replaces`, conflits (`!nom` dans `depend`) et chaque condition d'`install_if`, négations
   comprises.
 - Un nom visé est signalé s'il est protégé ou possédé par un autre dépôt. Une condition de `Supplements`, ou un nom
-  de `replaces` (apk), l'est dès qu'il est hors des motifs du dépôt, qu'un index amont le connaisse ou non : `glibc`
-  ferait installer le paquet sur toute la flotte, et `busybox` laisserait écraser ses fichiers.
+  de `replaces` (apk), l'est sauf s'il nomme un paquet **déjà approuvé** dans le dépôt, qu'un index amont le
+  connaisse ou non : `glibc` ferait installer le paquet sur toute la flotte, et `busybox` laisserait écraser ses
+  fichiers. Un motif large (`lib*`) ne suffit pas, il couvre aussi `libgcc`.
+- Un paquet qui remplace, casse ou exclut un nom **hors des motifs** de son dépôt est signalé, même si aucun index
+  amont ne connaît ce nom : `Replaces`, `Conflicts` et `Breaks` (deb), `Conflicts` et `Obsoletes` (rpm), conflits
+  `!nom` (apk). Un `.deb` connu qui gagne `Replaces: openssl` part donc en revue. Le nom du paquet lui-même ne l'est
+  jamais. Un nom virtuel l'est (`Provides`, `Conflicts` et `Replaces: mail-transport-agent`) : il évince un paquet
+  que le dépôt ne possède pas. Un dépôt `resign` refuse déjà à la réception un `Obsoletes` hors des motifs ; en mode
+  `preserve`, seule cette règle l'arrête.
+- Un tel nom couvert par les motifs n'est pas signalé, même si le dépôt ne l'a jamais approuvé : `acme-app` qui
+  remplace `acme-old`, un ancien nom antérieur au dépôt, est courant. Il l'est s'il est protégé ou possédé par un autre
+  dépôt. Limite : sans index amont, un motif large (`lib*`, `*`) laisse passer `Replaces: libssl3`.
+- La règle s'évalue une fois, à l'analyse du paquet. Le re-matching (§5) rejoue les règles déclenchées ce jour-là
+  sans relire les relations : un paquet approuvé avant cette règle, ou approuvé en revue malgré elle, reste publié.
+- Un nom de paquet dans `provides` (apk) l'est aussi dès qu'il est hors des motifs : avec `provider_priority`, apk
+  installe le paquet à la place du vrai `busybox` (ADR-0009). Un tel nom avec une version est déjà refusé à la
+  réception (`PKG_CLAIM_NOT_ALLOWED`).
 - `install_if` (apk) n'installe un paquet que si **toutes** ses conditions sont remplies (constaté sur apk-tools
   2.14.4 et 2.14.12, `test/e2e/publish/apk-install-if.test.ts`), alors que plusieurs `Supplements` s'additionnent
   en OU. Les conditions d'`install_if` ne sont donc pas signalées si l'une d'elles nomme un paquet du dépôt : le
@@ -325,15 +402,24 @@ Noms visés (`shadows`) selon le format :
   celui qui la fournit. Il en va de même d'un nom de plus de 255 octets.
 - Dans `Provides`, les outils de construction en écrivent dans presque tout paquet : elles ne sont pas signalées,
   sauf un chemin (`/bin/sh`), rare dans les paquets officiels (mesure ci-dessous).
-- Un paquet qui vise plus de 10 000 noms distincts reste en `error` (`PKG_TOO_MANY_RELATIONS`, échec permanent) ;
-  102 au plus dans Rocky 9 et 10.
+- Un paquet qui vise plus de 10 000 noms distincts (102 au plus dans Rocky 9 et 10), ou qui en cite plus de 100 000
+  avec les répétitions et les capacités (13 772 au plus), reste en `error` (`PKG_TOO_MANY_RELATIONS`, échec
+  permanent). La lecture s'arrête au plafond.
 - Mesure (index du 2027-01-01) : Rocky 9, 12 542 paquets, aucun conflit sur une capacité, 52 avec un chemin fourni
-  (0,4 %), 1 037 avec un `Supplements` sur un autre nom (8 %) ; Rocky 10, 8 924 paquets, 11, 44 et 966. Alpine 3.22,
+  (0,4 %), 1 037 avec un `Supplements` sur un autre nom (8 %), dont 42 seulement sur un paquet de la même source (admis une
+  fois ce paquet approuvé) ; Rocky 10, 8 924 paquets, 11, 44, 966 et 40. Alpine 3.22,
   26 388 paquets : aucun conflit sur une capacité, 3 avec un chemin fourni ; 9 447 ont un `install_if`, dont 129
-  (0,5 % des paquets) sans condition sur un autre paquet de la même source.
-- Limites : ne sont pas signalés un `provides` apk sur une étiquette, un conflit sur un nom de paquet qu'aucun index
-  amont ne connaît, ni, dans un dépôt rpm en mode `preserve`, un `Obsoletes` sur un tel nom : le signataire ne voit
-  pas ces paquets, et seul un index amont ou un autre dépôt permet de reconnaître le nom.
+  (0,5 % des paquets) sans condition sur un autre paquet de la même source ; 490 (1,9 %) fournissent sans version un
+  nom étranger à leur source, presque toujours avec une priorité (467).
+- Limite des `Provides` rpm et deb : un nom hors des motifs n'est signalé que s'il est protégé ou possédé par un
+  autre dépôt. Sans index amont, `Provides: openssl` passe donc sans revue à ce titre. Le signaler mettrait en revue
+  un paquet sur quatre : 3 160 sur 12 480 dans Rocky 9, 2 857 sur 8 898 dans Rocky 10 (anciens noms, `python-x` et
+  `python3.9-x`, `tex-x`, virtuels comme `MTA` ; BaseOS, AppStream et CRB), et 9 410 sur 63 440 (14,8 %) dans
+  Debian 12 main. Indexer la distribution en amont lève cette limite.
+- Mesure des noms remplacés, cassés ou exclus qui sont étrangers au paquet source (mêmes index) : 10,4 % de Debian 12
+  main (`Replaces` 6,4 %, `Breaks` 5,6 %, `Conflicts` 4,6 %), `Conflicts` 4,6 % de Rocky 9, conflits 0,2 % d'Alpine
+  3.22. Un paquet maison en a rarement ; un import amont de tels paquets passe en revue.
+- Autre limite : un `provides` apk sur une étiquette n'est pas signalé.
 
 Waivers et 4 yeux : un waiver créé par le compte qui a déposé le paquet évalué (fait `uploaded_by`) ne
 neutralise rien pour ce paquet, sinon un maintainer qui cumule `pkg:upload` et `waiver:manage` approuverait
@@ -361,6 +447,74 @@ qui ne se déclencherait que faute de ce fait donne `review` au lieu de `block`,
 Verdicts : `allow` (publié), `warn` (publié + bannière + notification), `review`
 (file de revue), `block` (rejeté, levable par un humain avec justification + 4 yeux).
 Malware : rejet **non levable** (seule action : suppression).
+
+### 3.1 Budgets d'un canal
+
+Un paquet est borné dès sa lecture, mais certains coûts s'additionnent dans l'index que chaque client lit. Un budget
+par canal et par architecture les borne (`src/modules/pipeline/index-budget.ts`) ; un paquet `noarch` compte dans
+l'index de chaque architecture du dépôt.
+
+| Format | Coût d'un paquet | Limite par index | Compte |
+|---|---|---|---|
+| apk | produit `depend` x `provides` (`docs/03` §4.3) | 4 194 304 | somme des versions listées |
+| apk | paquet sans ligne `F:` : aucun dossier qu'apk retienne (chemin brut), ou `size` nul ou absent | 16 | noms distincts |
+| rpm | octets décompressés ajoutés à `primary.xml` et `filelists.xml` | 512 Mio | somme des versions listées |
+
+Un coût non enregistré, un coût ou un total qui n'est pas un entier sûr, positif ou nul, est une erreur
+(`INDEX_COST_UNKNOWN`), jamais un coût nul. Un paquet de coût nul passe même
+dans un canal déjà plein : il n'aggrave rien.
+
+Le paquet qui ferait déborder un budget n'est ni rejeté ni perdu (`channel-budget.ts`). Une décision `allow` ou `warn`
+devient une mise en revue, sous l'identifiant de règle réservé `channel-budget` ; une approbation humaine est refusée
+par `CHANNEL_BUDGET_EXCEEDED`. Le motif nomme le canal, l'architecture, le total et la limite, et le paquet reste
+`pending_review` tant que d'autres paquets n'ont pas été retirés du canal ; il s'approuve ensuite sans être renvoyé. Ce
+retrait par un opérateur est `DELETE /packages/:id` (`docs/06`), prérequis de l'ouverture de l'envoi rpm et apk
+(`docs/09` §M5) : sans cette route, seul le re-matching retire un paquet, et un canal plein le reste.
+
+Les coûts d'un paquet s'enregistrent avec la décision du pipeline (`package_index_cost`, `docs/05`). L'admission et le
+retrait suivent les règles ci-dessous. La promotion, le retour arrière et l'ajout d'une architecture devront les tenir
+quand ils existeront :
+
+- **Une seule transaction.** Le total du canal est lu dans la transaction qui y fait entrer le paquet. Lu avant, deux
+  entrées simultanées tiendraient chacune dans le budget et le dépasseraient ensemble.
+- **RPM à re-signer.** Il n'entre au canal qu'à la fin de sa re-signature (§2.5), donc deux contrôles. À l'approbation,
+  le total compte aussi les paquets approuvés qui attendent leur re-signature. À l'entrée, il ne compte que les paquets
+  du canal : un paquet qui n'y tient plus retourne en revue. Ce second contrôle se fait avant de demander la signature,
+  puis de nouveau dans la transaction finale. Le coût compté reste celui du fichier reçu : la
+  re-signature ne change dans l'index que des nombres (taille, place de l'en-tête), soit quelques octets.
+- **Promotion.** Même contrôle qu'à l'admission, sur le canal d'arrivée : il a ses propres voisins. Un refus laisse le
+  paquet dans son canal de départ. Une promotion par lot se juge sur l'ensemble du lot, et entre en entier ou pas du
+  tout.
+- **Snapshot.** Aucun contrôle : il épingle une génération existante, sans rien ajouter à un index.
+- **Retour arrière.** Jamais refusé pour un budget : il remet en service un index déjà servi, et sert souvent à réparer.
+  Le total se calcule ensuite sur le contenu remis en service, pas sur celui d'avant.
+- **Ajout d'une architecture.** Le nouvel index liste d'emblée tous les paquets `noarch` du canal. Leur total est
+  contrôlé pour chaque canal, dans la transaction de l'ajout, qui est refusé s'il dépasse un budget.
+- **Retrait.** Ni un retrait ni la publication qui le suit ne lisent un budget ou un coût : un canal trop plein, ou un
+  coût inconnu, ne garde jamais en service un paquet dangereux.
+- **Nom déjà compté.** Pour un budget en noms distincts, une nouvelle version d'un nom déjà compté dans l'index n'ajoute
+  rien et passe, même si le canal dépasse déjà la limite : ce peut être un correctif. Pour un budget en somme, chaque
+  version listée compte : elle aggrave, et se contrôle comme un autre paquet.
+- **Re-matching.** Il n'évalue aucun budget : le paquet est déjà dans l'index.
+- **Coût manquant.** Les paquets reçus avant la table n'ont pas de coût. Le pipeline et la re-signature recalculent
+  ceux de leur dépôt avant de juger un paquet (`index-cost-job.ts`) : d'après les métadonnées en base pour rpm, en
+  relisant l'archive dans un worker d'analyse pour apk, car la ligne `F:` dépend des chemins bruts, qui ne sont pas
+  enregistrés. Une approbation humaine ne peut pas attendre cette lecture : elle est refusée (`INDEX_COST_UNKNOWN`) et
+  met en file le job `repository.index-cost`, après lequel elle passe. Un RPM à re-signer est approuvé quand même,
+  puisque sa re-signature fait le calcul et le contrôle. Un paquet illisible est journalisé (`index_cost.failed`) et
+  n'arrête pas les autres. Seul le job le relit ensuite, sans plafond d'essais, toutes les 15 min au plus ; jusqu'à son
+  échéance, le pipeline et la re-signature ne recalculent rien eux-mêmes. Tant que le coût manque, le pipeline met en
+  revue les entrées de ce canal, et une re-signature attend sans rien faire signer. Publications et retraits
+  continuent.
+- **Nouvelle voie d'entrée.** Ni la base ni `admitToEntryChannel` n'imposent ce contrôle : l'appelant le fait, dans sa
+  transaction. `test/unit/pipeline/channel-entry-callers.test.ts` fige la liste des appelants.
+
+**Risque résiduel : worker d'analyse compromis.** `writesDirectoryLine` et les métadonnées viennent du worker qui lit le
+paquet. Un paquet qui en prendrait le contrôle peut se déclarer avec dossier, ou de coût nul, et le canal dépasser alors
+les 16 noms sans que rien ne le signale. L'effet est un déni de service chez les clients apk du canal : leur base
+installée finit tronquée (`docs/03` §4.3). Un tel worker peut déjà mentir sur tout ce qu'il extrait, y compris les
+flux remis à l'antivirus : la protection est l'isolation du bac à sable (`docs/01` §4), pas ce budget. Après un
+soupçon, les coûts enregistrés ne sont pas fiables ; aucune commande ne les recalcule encore.
 
 ## 4. File de revue
 

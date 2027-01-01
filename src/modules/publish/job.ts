@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import { bringJobForward, enqueueJob } from '#db/repos/jobs.js';
+import { bringJobForward, capJobDelay, enqueueJob } from '#db/repos/jobs.js';
 import { activeGenerationsOnTarget } from '#db/repos/publication.js';
 import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
+import { PROMPT_RETRY_MS } from '#jobs/runner.js';
 import type { JobHandler } from '#jobs/types.js';
-import type { PublishRequest, ResyncRequest, VerifyJobOptions } from './job.types.js';
+import type { ChannelName, PublishRequest, ResyncRequest, VerifyJobOptions } from './job.types.js';
 import { publishChannel, resyncTarget } from './service.js';
 import type { PublishDeps, PublishResult } from './types.js';
 import { verifyTarget } from './verify.js';
@@ -25,13 +26,17 @@ const publishPayload = z.strictObject(channelSchema);
 const resyncPayload = z.strictObject({ ...channelSchema, target: z.string().min(1).max(32) });
 const verifyPayload = z.strictObject({ target: z.string().min(1).max(32) });
 
+function publishKey({ repo, channel }: ChannelName): string {
+  return `publish:${repo}:${channel}`;
+}
+
 /**
  * Met en file la publication d'un canal ; rend faux si une publication de ce canal attend déjà. Celle-ci est
  * avancée si elle était différée (renouvellement étalé) : après un retrait, l'index servi citerait jusque-là
  * un fichier supprimé.
  */
 export function enqueuePublish(t: Tx, request: PublishRequest): boolean {
-  const dedupeKey = `publish:${request.repo}:${request.channel}`;
+  const dedupeKey = publishKey(request);
   const isQueued = enqueueJob(t, {
     id: request.id,
     kind: PUBLISH_JOB_KIND,
@@ -42,6 +47,14 @@ export function enqueuePublish(t: Tx, request: PublishRequest): boolean {
   });
   if (!isQueued) bringJobForward(t, dedupeKey, request.now);
   return isQueued;
+}
+
+/**
+ * Après un retrait, la publication en file du canal attend une minute au plus, même après plusieurs échecs ou arrêts
+ * brutaux : l'index servi cite un paquet dont le fichier est supprimé.
+ */
+export function hastenPublish(t: Tx, channel: ChannelName, now: number): void {
+  capJobDelay(t, publishKey(channel), now + PROMPT_RETRY_MS);
 }
 
 /** Met en file la resynchronisation d'un canal sur une cible ; une seule attend à la fois. */

@@ -148,7 +148,8 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   3. **Revue obligatoire** (règles de politique non désactivables, `docs/04`) pour : scripts mainteneur
      sur un upload, premier upload d'un nom, changement d'epoch, `Obsoletes`/`Replaces`/`Provides`/
      `Conflicts`/`Supplements`/`Enhances`/`install_if`/`Breaks` visant un nom protégé ou un nom d'un autre
-     dépôt, dépendances riches comprises (détail par format : `docs/04` §3), `Essential`/
+     dépôt, dépendances riches comprises, remplacement, casse ou exclusion d'un nom hors des motifs du dépôt même
+     sans index amont (détail par format et limite de `Provides` : `docs/04` §3), `Essential`/
      `Protected`, fichiers setuid/setgid, dossier système partagé fermé aux autres comptes (`/`, `/etc`,
      `/lib`... ; liste : `docs/03` §2.1), saut de version anormal (version > dernière connue amont + marge).
      Seule exception : `overrides.repos.<dépôt>.allow_maintainer_scripts` lève la revue des scripts
@@ -392,7 +393,8 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
   arrêt si différent ; artefact re-signé : vérification que seules les zones de signature diffèrent de
   l'original, et analyse ClamAV de l'artefact final ; `rescan` ne fait jamais repasser un rejet pour
   malware en `scanning`. Limite à documenter : l'analyse CVE repose sur le nom/version déclarés (les
-  bibliothèques embarquées dans un paquet ne sont pas vues).
+  bibliothèques embarquées dans un paquet ne sont pas vues). Partie « artefact re-signé » : `docs/04` §2.5,
+  `test/security/SEC-25-resigned-artifact.test.ts`.
 
 ### SEC-26 (M) : S3/CDN
 - **Exigence** (avec la cible S3, après la v1) : dépôts privés interdits sur une cible S3 servie directement (refus de config) ;

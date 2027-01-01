@@ -14,6 +14,8 @@ import { SEVERITIES } from '#domain/policy-values.js';
 import { SELF_APPROVAL_SETTING } from '#domain/settings.js';
 import type { Logger } from '#log';
 import { admitToEntryChannel, entryChannel } from './admission.js';
+import { assertApprovalFits } from './channel-budget.js';
+import { enqueueIndexCosts } from './index-cost-job.js';
 import { currentPolicy } from './policy-store.js';
 import { reviewRules } from './policy-summary.js';
 import type {
@@ -153,11 +155,29 @@ function repositoryOf(t: Tx, pkg: PackageRecord): { id: string; name: string } {
   return repo;
 }
 
+/** Hors de la transaction annulée : une nouvelle tentative passera une fois les coûts manquants recalculés. */
+function requestIndexCosts(deps: ReviewDeps, { packageId, author, now }: ReviewDecisionInput): void {
+  tx(deps.db, (t) => {
+    const pkg = findPackageById(t, packageId);
+    if (pkg === undefined) return;
+    enqueueIndexCosts(t, { id: deps.newId(), repoId: pkg.repoId, now, createdBy: author.accountId });
+  });
+}
+
 /** Décision humaine sur un paquet en revue ou bloqué ; tout ou rien, dans une transaction. */
 export function decidePackage(deps: ReviewDeps, input: ReviewDecisionInput): ReviewDecisionResult {
   if (!isValidReason(input.reason)) {
     throw new LockmasterError('REVIEW_REASON_REQUIRED', `justification de ${MIN_REASON_LENGTH} caractères au moins`);
   }
+  try {
+    return applyDecision(deps, input);
+  } catch (error) {
+    if (error instanceof LockmasterError && error.code === 'INDEX_COST_UNKNOWN') requestIndexCosts(deps, input);
+    throw error;
+  }
+}
+
+function applyDecision(deps: ReviewDeps, input: ReviewDecisionInput): ReviewDecisionResult {
   return tx(deps.db, (t) => {
     const pkg = findPackageById(t, input.packageId);
     if (pkg === undefined) throw new LockmasterError('PKG_NOT_FOUND', 'paquet inconnu');
@@ -191,13 +211,10 @@ export function decidePackage(deps: ReviewDeps, input: ReviewDecisionInput): Rev
     };
     const state = transitionPackage(t, deps, transition);
     if (state === 'approved') {
-      admitToEntryChannel(t, deps.newId, {
-        packageId: pkg.id,
-        repoId: repo.id,
-        repoName: repo.name,
-        by: author.accountId,
-        now,
-      });
+      const admission = { packageId: pkg.id, repoId: repo.id, repoName: repo.name, by: author.accountId, now };
+      admitToEntryChannel(t, deps.newId, admission);
+      // Après l'admission : un paquet que le dépôt n'accepte pas l'apprend en premier. Un refus annule tout.
+      assertApprovalFits(t, admission);
     }
     return { state, channel, waiverId };
   });

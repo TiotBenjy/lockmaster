@@ -34,7 +34,7 @@ compose() { "$engine" compose -f "$work/compose.yaml" -p "$project" "$@"; }
 trap cleanup EXIT INT TERM
 
 cp "$repo_root/deploy/compose.yaml" "$repo_root/deploy/gen-test-cert.sh" "$work/"
-cp -r "$repo_root/deploy/nginx" "$work/"
+cp -r "$repo_root/deploy/nginx" "$repo_root/deploy/clamav" "$work/"
 cp "$repo_root/deploy/lockmaster.example.toml" "$work/lockmaster.toml"
 chmod 0644 "$work/lockmaster.toml"
 sh "$work/gen-test-cert.sh" "$work/tls" >/dev/null

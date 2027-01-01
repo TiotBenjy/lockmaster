@@ -1,6 +1,7 @@
 import type { ContentInventory } from '#domain/content-inventory.js';
 import type { PackageFormatName, ParsedPackage } from '#domain/package.js';
 import type { FormatLimits } from '#formats/common/limits.js';
+import type { InspectedRpm } from '#formats/rpm/resign.types.js';
 
 // Analyse des paquets non fiables hors du fil principal (docs/01 §4). Le code est dans pool.ts (workers)
 // et handler.ts (ce qui tourne dans un worker).
@@ -41,6 +42,11 @@ export interface PackageAnalyzer {
   parse(target: AnalysisTarget, options?: AnalysisOptions): Promise<ParsedPackage>;
   /** Diffuse chaque flux interne à `consume`, un à la fois, puis rend l'inventaire. */
   inspect(target: AnalysisTarget, consume: InnerStreamConsumer, options?: AnalysisOptions): Promise<InspectionResult>;
+}
+
+/** Inspection complète d'un RPM avant sa re-signature (docs/03 §3.4) : seul ce résultat permet de le signer. */
+export interface RpmInspector {
+  inspectRpm(target: AnalysisTarget, options?: AnalysisOptions): Promise<InspectedRpm>;
 }
 
 export interface WorkerPoolOptions {

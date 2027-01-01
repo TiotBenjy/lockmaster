@@ -1,5 +1,6 @@
 import type { Worker } from 'node:worker_threads';
 import { LockmasterError } from '#domain/errors.js';
+import type { ParsedPackage } from '#domain/package.js';
 import { FormatError, type FormatErrorCode } from '#formats/common/errors.js';
 import { AsyncQueue, ChunkChannel } from './channels.js';
 import { readWorkerMessage } from './protocol.js';
@@ -13,8 +14,12 @@ import type { InnerStreamConsumer } from './types.js';
 // ou tout abandon du lecteur font échouer la tâche (fail closed) ; seul un échec rendu par le worker
 // lui-même, ou un résultat conforme, le laisse réutilisable.
 
-export type AnalysisTask = Extract<TaskMessage, { type: 'parse' } | { type: 'inspect' }>;
-type FinalMessage = Extract<WorkerMessage, { type: 'parsed' } | { type: 'inspected' }>;
+export type AnalysisTask = Exclude<TaskMessage, { type: 'credit' }>;
+type FinalMessage = Extract<WorkerMessage, { type: 'parsed' } | { type: 'inspected' } | { type: 'rpm-inspected' }>;
+
+function isFinal(message: WorkerMessage): message is FinalMessage {
+  return message.type === 'parsed' || message.type === 'inspected' || message.type === 'rpm-inspected';
+}
 
 const FORMAT_CODES: ReadonlySet<string> = new Set<FormatErrorCode>([
   'FORMAT_TRUNCATED',
@@ -91,7 +96,7 @@ export class TaskSession {
   async #drive(task: AnalysisTask): Promise<FinalMessage> {
     for (;;) {
       const message = await this.#queue.next();
-      if (message.type === 'parsed' || message.type === 'inspected') {
+      if (isFinal(message)) {
         if (!this.#answers(task, message)) throw protocolError();
         this.#reusable = true;
         return message;
@@ -107,10 +112,9 @@ export class TaskSession {
 
   /** Le résultat répond à la demande : bon type, format et taille demandés, flux réellement relayés. */
   #answers(task: AnalysisTask, message: FinalMessage): boolean {
-    if (task.type === 'parse') {
-      if (message.type !== 'parsed') return false;
-      return message.parsed.format === task.target.format && message.parsed.size === task.target.size;
-    }
+    const isRequested = ({ format, size }: ParsedPackage) => format === task.target.format && size === task.target.size;
+    if (task.type === 'parse') return message.type === 'parsed' && isRequested(message.parsed);
+    if (task.type === 'inspect-rpm') return message.type === 'rpm-inspected' && isRequested(message.report.parsed);
     return message.type === 'inspected' && sameNames(message.streams, this.#streams);
   }
 

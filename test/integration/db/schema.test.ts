@@ -114,10 +114,22 @@ describe("schéma de la base de l'application", () => {
     expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0008_rematch')));
   });
 
-  it('0009_access_request.sql est identique à son bloc de docs/05', () => {
+  it('0009_package_resignature.sql est identique à son bloc de docs/05', () => {
     const migration = APP_MIGRATIONS[8];
+    expect(migration?.name).toBe('package_resignature');
+    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0009_package_resignature')));
+  });
+
+  it('0010_package_index_cost.sql est identique à son bloc de docs/05', () => {
+    const migration = APP_MIGRATIONS[9];
+    expect(migration?.name).toBe('package_index_cost');
+    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0010_package_index_cost')));
+  });
+
+  it('0011_access_request.sql est identique à son bloc de docs/05', () => {
+    const migration = APP_MIGRATIONS[10];
     expect(migration?.name).toBe('access_request');
-    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### access_request')));
+    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0011_access_request')));
   });
 
   it('une base neuve est intègre et sans référence pendante', () => {

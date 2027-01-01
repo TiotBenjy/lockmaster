@@ -421,6 +421,15 @@ du signataire (ADR-0009, amendement du 2026-12-19), avec leurs contrôles et leu
 (demande non conforme refusée et journalisée). Ils servent les deux premières cases ci-dessous et
 sont validés par `rpm -K` et `dnf` (`gpgcheck=1`, `repo_gpgcheck=1`).
 
+**Prérequis bloquant de l'ouverture de l'envoi rpm et apk : le retrait par un opérateur** (`DELETE /packages/:id`,
+`docs/06`). Un canal qui atteint un budget (`docs/04` §3.1) n'accepte plus de paquet qui l'alourdit, et seul le
+re-matching retire aujourd'hui un paquet d'un canal : sans cette route, un canal plein n'a pas d'issue.
+
+Re-signature (`docs/04` §2.5), à faire à l'ouverture de l'upload rpm :
+- un même fichier envoyé de nouveau est reconnu, qu'il soit l'original ou l'artefact re-signé.
+
+À placer dans un jalon : `POST /packages/:id/rescan` (`docs/06`), seule sortie prévue de l'état `error`.
+
 Reporté de M1 (revue du parseur rpm) : le parseur exige l'UTF-8 strict dans toutes les chaînes de
 l'en-tête (fail-closed) ; vérifier sur un corpus de vrais paquets Rocky 9 et 10 qu'aucun n'est refusé.
 
@@ -448,12 +457,6 @@ l'est, en RSA256.
   donnent 22 au plus avec les plus longues valeurs admises, le calcul 21 avec des fichiers en erreur ; 16 laisse
   environ 800 octets aux autres dépôts du client. La borne ne couvre pas un client configuré sur plusieurs dépôts qui
   l'atteignent chacun.
-
-Avec SEC-25, ou au plus tard avec la rotation des clés de signature (M9) (revue de la publication RPM) :
-`referencedPackagePaths` (`src/infra/db/repos/publication.ts`) rattache un fichier publié à son paquet par l'artefact
-actuel. Après une re-signature, l'ancien fichier d'un paquet sain n'est donc plus retenu dans une génération purgée
-que la cible sert encore : le ramassage peut le supprimer, et un client reçoit une erreur 404 jusqu'à la publication
-suivante. Relier les fichiers par paquet avec `package_resignature`, qui garde l'original et chaque re-signé.
 
 Piste non retenue pour l'instant : une étiquette apk courte pour les dépôts au nom long (début du nom, `_`, empreinte du
 nom), qui ramènerait la ligne `s:` de 67 à 27 octets et relèverait ces seuils. L'étiquette reste le nom du dépôt.
@@ -539,6 +542,8 @@ Exigences `docs/11` : SEC-13 (garde SSRF avec résolution épinglée), SEC-17 (m
       RPM : une release absente dans une dépendance correspond à toutes les releases (`rpmds`), une
       comparaison distincte de `compareRpmEvr` (ordre entre paquets) est nécessaire (revue M1)
 - [ ] Import (hash vérifié contre l'index) -> pipeline standard ; miroir planifié filtré
+- [ ] RPM en mode `preserve` : vérifier la signature d'origine (`docs/03` §3.4), puis lever le refus de tout paquet d'un
+      tel dépôt (`assertSignable`, `PKG_NOT_SIGNABLE`)
 - [ ] e2e : import de `nginx` + dépendances depuis un dépôt amont de test (fixture signée servie
       par un conteneur), puis `apt install nginx` depuis Lockmaster
 
@@ -581,6 +586,17 @@ opération du socket ne lève), et fixer le comportement de `backup/restore` fac
 qui diverge à des `seq` déjà signés (points refusés tant que la chaîne n'a pas dépassé le dernier `seq`
 signé).
 
+Reporté de M5 (revue de la re-signature, `docs/04` §2.5), à régler avec la rotation des clés de signature :
+- re-signer un paquet déjà publié le remet en attente, et la base lui refuse alors l'entrée dans un second canal : une
+  promotion demandée pendant ce temps échoue ;
+- un échec définitif de cette nouvelle re-signature met en `error` un paquet déjà publié (par exemple si l'analyseur
+  a été mis à jour depuis son approbation) : il faut décider de son sort, l'ancien artefact restant valable ;
+- un malware trouvé pendant cette nouvelle re-signature fait passer le paquet à `rejected` (`malware`) sans le retirer
+  de son canal ni republier : il reste servi, et `retirePackage` refuse ensuite (`PKG_STATE_CONFLICT`). Le job
+  (`src/modules/pipeline/resign.ts`) devra passer par `retirePackage` pour un paquet présent dans un canal, de même
+  quand une CVE aggravée le renvoie en revue (`#sendBackToReview`) ;
+- une purge physique d'un paquet se heurte au trigger `decision is append-only`.
+
 - [ ] `lockmaster backup/restore` (+ `--verify`), sauvegarde pré-migration automatique
 - [ ] `lockmaster feeds export/import` et bundles de paquets (air-gap)
 - [ ] Cible `rsync` (`publish/targets/rsync.ts`) : `lockmaster targets keygen/trust/check`, rrsync côté
@@ -599,6 +615,11 @@ Exigences `docs/11` : revue de **toutes** les exigences SEC-01 à SEC-30 (chacun
 Reporté de M0 (seconde dérogation) : installer `lockmaster-repo` sur des hôtes Rocky 9 et 10 réels,
 SELinux en mode `Enforcing`, et constater `httpd_sys_content_t` sur `/srv/lockmaster-repo`
 (`ls -Zd`) ; puis cocher le critère de sortie de M0.
+
+Reporté de M5 (arrêt des workers d'analyse) : passer à Node 24.24.1 ou plus dès sa sortie (correctif
+nodejs/node#67507), avec les sommes signées de l'éditeur. Une fois cette version exigée partout (`engines` de
+`package.json`, `packaging/versions.env`, CI), et `test/integration/pipeline/sandbox/stop-worker.test.ts` vert
+sans elle, supprimer la protection `src/modules/pipeline/sandbox/zlib-gate.ts`.
 
 - [ ] Fuzzing long sur tous les parseurs (30 min chacun) sans échec
 - [ ] Revue de sécurité de tout le code sans constat bloquant ; checklist `docs/10-tests.md`

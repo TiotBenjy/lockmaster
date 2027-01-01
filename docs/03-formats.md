@@ -472,7 +472,8 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
 - **Paquets** : dnf vérifie par défaut la signature de chaque RPM (`gpgcheck=1`). Deux modes,
   par dépôt :
   - `preserve` (défaut pour l'import amont) : conserver la signature d'origine et publier la clé
-    amont dans les instructions client. Rien n'est encore codé (import amont : M7). À vérifier avant d'accepter
+    amont dans les instructions client. La vérification de cette signature n'est pas encore codée (import amont : M7) ;
+    d'ici là, tout RPM est refusé dans un dépôt en `preserve` (`PKG_NOT_SIGNABLE`, `docs/04` §2.2). À vérifier avant d'accepter
     un tel paquet, en plus des contrôles de la réception :
     - une signature d'en-tête (`RSAHEADER`, `DSAHEADER`, `OPENPGP` de rpm 6) valide sur l'en-tête principal, faite
       par une clé du trousseau configuré pour la source (invariant 8), ni révoquée ni expirée, en SHA-256 ou
@@ -511,11 +512,16 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     (empreintes fausses, bombe de décompression, octets en trop, archive illisible). Une signature serait alors posée
     sur ce paquet, y compris si `PAYLOADDIGESTALT` rend son en-tête valable pour un second payload (voir plus haut).
     Il peut aussi fausser le `MD5` et la taille décompressée écrits dans l'en-tête de signature, que rien ne signe,
-    et les champs de `parsed` que l'étape 2 ne compare pas : l'appelant n'en tire ni décision ni métadonnée. L'analyse ClamAV de l'étape 6 reste due.
-    La re-signature aura sa propre échéance, fonction de la taille du paquet, avec une marge : la décompression
+    et tout champ de `parsed`. L'appelant compare donc l'inspection et la relecture à ce qui a été approuvé, gardé en
+    base depuis la réception (nom, version, architecture, champs de contrôle, fichiers, données d'index), et pas
+    seulement l'une à l'autre. Taille, empreintes et place de l'en-tête publiées sont calculées par le fil principal ;
+    seule la taille décompressée (`archiveSize`) vient encore du worker. Un worker qui mentait déjà à la réception
+    n'est pas détecté ici. L'analyse ClamAV de l'étape 6 reste due.
+    Échéances : celle du pool d'analyse (`limits.analysis_timeout`, 15 min par défaut) pour l'inspection, qui décompresse ;
+    une minute plus 1 s par 5 Mo pour l'écriture et la preuve des étapes 4 et 5. La décompression
     bzip2 est projetée à 85 s pour 1 Gio décompressé, au-delà des 30 s de la réception, et une machine chargée a mis
     jusqu'à 19,5 s pour 128 Mio, soit environ 156 s pour 1 Gio au même rythme. Un échec ou un dépassement
-    laisse le paquet non publié.
+    laisse le paquet non publié (`docs/04` §2.5).
     Le lead et l'en-tête de signature sont entièrement réécrits : rien de l'ancien n'est repris, puisque rien ne le
     signe. Tags écrits : `RSAHEADER`, `SHA1HEADER`, `SHA256HEADER`, `SIZE`, `MD5`, `PAYLOADSIZE` (1007, taille du
     payload décompressé), ou `LONGSIZE` et `LONGARCHIVESIZE` (271) si une taille dépasse 32 bits. Sont donc
@@ -524,10 +530,11 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
     des paquets de Rocky 10 en portent. Un hôte qui imposerait les signatures IMA de la distribution ne les
     trouverait plus dans un paquet re-signé (effet non testé) ; `preserve` les garde.
     Vérifié en e2e sur Rocky 9 et 10 par `rpmkeys -K` et `dnf install` avec `gpgcheck=1`, sur des paquets de
-    rpmbuild et de la distribution (`test/e2e/publish/resign-rpm.test.ts`). Pas encore branché au pipeline.
-    La publication refuse, en nommant le paquet (`PUBLISH_PACKAGE_NOT_RESIGNED`), un artefact qui n'a pas été
-    re-signé par ce dépôt : il doit avoir un `derived_from`, et l'émetteur annoncé par sa signature doit être une clé
-    non retirée du dépôt. `derived_from` seul ne suffit pas, car un artefact est commun à tous les dépôts. La
+    rpmbuild et de la distribution (`test/e2e/publish/resign-rpm.test.ts`). Le job
+    `package.resign` du pipeline applique cet ordre (`docs/04` §2.5) ; l'upload des RPM n'est pas encore ouvert.
+    La publication refuse, en nommant le paquet (`PUBLISH_PACKAGE_NOT_RESIGNED`), un artefact qui n'est pas celui
+    qu'une re-signature achevée de ce paquet a enregistré (`package_resignature`, `docs/05`), avec une clé non retirée
+    de son dépôt. `derived_from` ne suffirait pas, car un artefact est commun à tous les dépôts. La
     position de l'en-tête principal, lue au même moment dans le fichier, doit être celle de `index.headerRange`, sinon
     `PUBLISH_METADATA_INVALID` nomme le paquet. Retirer
     une clé exige donc d'avoir re-signé avant les paquets qu'elle a signés. En `preserve`, le paquet est publié tel

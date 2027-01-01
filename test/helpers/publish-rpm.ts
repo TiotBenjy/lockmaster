@@ -2,11 +2,11 @@ import * as openpgp from 'openpgp';
 import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
 import { verifyDetached } from '#crypto/openpgp.js';
 import { qb, run } from '#db/query.js';
-import { serializePackageMetadata } from '#db/repos/package-metadata.js';
 import { addChannelEntry, insertPackage, removeChannelEntry } from '#db/repos/packages.js';
 import { publishablePackages } from '#db/repos/publication.js';
 import type { PublishablePackage } from '#db/repos/publication.types.js';
 import { type ChannelRecord, findRepository, listChannels, type RepositoryRecord } from '#db/repos/repositories.js';
+import { completeResignature, requestResignature } from '#db/repos/resignature.js';
 import { type Tx, tx } from '#db/tx.js';
 import { createIdGenerator } from '#domain/id.js';
 import type { ParsedPackage } from '#domain/package.js';
@@ -61,6 +61,21 @@ export const rpmGenerators: KeyGenerators = {
   },
 };
 
+/**
+ * Écrit un état que la base refuse (0009_package_resignature), comme une base altérée hors de l'application : le
+ * publieur doit le refuser lui aussi. Le trigger est rétabli aussitôt.
+ */
+function withoutTrigger(t: Tx, trigger: string, write: () => void): void {
+  const definition = t
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?")
+    .pluck()
+    .get(trigger);
+  if (typeof definition !== 'string') throw new Error(`trigger absent : ${trigger}`);
+  t.exec(`DROP TRIGGER ${trigger}`);
+  write();
+  t.exec(definition);
+}
+
 export interface RpmPublishOptions {
   name?: string;
   archs?: readonly string[];
@@ -73,7 +88,7 @@ export interface RpmPackageOptions {
   /** Publie les octets donnés, sans re-signature : cas à refuser en mode `resign`. */
   withoutResign?: boolean;
   /** Re-signe avec la clé d'un autre dépôt : cas à refuser. */
-  resignedBy?: Pick<RpmPublishFixture, 'resign'>;
+  resignedBy?: Pick<RpmPublishFixture, 'resign' | 'key'>;
 }
 
 export interface RpmPublishFixture {
@@ -176,22 +191,25 @@ export async function createRpmPublishFixture(
   }
 
   /**
-   * Seul endroit des tests qui remplace le fichier d'un paquet par sa version re-signée. L'original reste un
-   * artefact, auquel `derived_from` renvoie.
+   * Seul endroit des tests qui remplace le fichier d'un paquet par sa version re-signée, par les mêmes écritures que
+   * le job `package.resign`. Une clé d'un autre dépôt est refusée par la base : elle est écrite hors des triggers.
    */
-  function recordResigned(t: Tx, packageId: string, originalSha256: string, parsed: ParsedPackage, at: number): void {
-    const { sha256, sha512, sha1, md5 } = parsed.digests;
-    const artifact = { sha256, sha512, sha1, md5, size: parsed.size, format: 'rpm' as const, created_at: at };
-    run(t, qb.insertInto('artifact').values({ ...artifact, derived_from: originalSha256 }));
-    const changes = { artifact: sha256, metadata: serializePackageMetadata(parsed) };
-    run(t, qb.updateTable('package_version').set(changes).where('id', '=', packageId));
+  function recordResigned(t: Tx, packageId: string, original: string, parsed: ParsedPackage, signedBy: string): void {
+    if (parsed.index?.format !== 'rpm') throw new Error('index rpm attendu');
+    const { headerRange, archiveSize } = parsed.index;
+    const now = Date.now();
+    requestResignature(t, { packageId, requestedBy: null, now });
+    const resigned = { packageId, original, artifact: parsed, index: { headerRange, archiveSize }, now };
+    const complete = () => completeResignature(t, { ...resigned, keyFingerprint: signedBy });
+    if (signedBy === key().fingerprint) complete();
+    else withoutTrigger(t, 'package_resignature_result_u', complete);
   }
 
   let counter = 0;
   const originals = new Map<string, Uint8Array>();
   /** Le paquet reçu est l'original ; son fichier est remplacé avant l'approbation, comme le fera le pipeline. */
   async function addPackage(input: Uint8Array | RpmSpec, options: RpmPackageOptions = {}) {
-    const { channel: target, withoutResign = false, resignedBy = { resign } } = options;
+    const { channel: target, withoutResign = false, resignedBy = { resign, key } } = options;
     const original = input instanceof Uint8Array ? input : buildRpm({ omit: OBSOLETES, ...input });
     const received = await parseRpm(new BufferSource(original), parseOptions);
     const bytes = withoutResign ? original : await resignedBy.resign(original);
@@ -203,9 +221,11 @@ export async function createRpmPublishFixture(
     const at = Date.now();
     tx(db, (t) => {
       insertPackage(t, { id, repoId: repo().id, parsed: received, state: 'received', uploadedBy: null, now: at });
-      if (!withoutResign) recordResigned(t, id, received.digests.sha256, parsed, at);
+      if (!withoutResign) recordResigned(t, id, received.digests.sha256, parsed, resignedBy.key().fingerprint);
       advancePackage(t, id, 'approved', at);
-      addChannelEntry(t, channel(target).id, id, null, at);
+      const enter = () => addChannelEntry(t, channel(target).id, id, null, at);
+      if (withoutResign) withoutTrigger(t, 'channel_entry_resigned', enter);
+      else enter();
     });
     return bytes;
   }
@@ -227,7 +247,7 @@ export async function createRpmPublishFixture(
       const parsed = await parseRpm(new BufferSource(bytes), parseOptions);
       if (parsed.digests.sha256 !== replaced) {
         await store(bytes);
-        tx(db, (t) => recordResigned(t, id, digests.sha256, parsed, Date.now()));
+        tx(db, (t) => recordResigned(t, id, digests.sha256, parsed, key().fingerprint));
         return bytes;
       }
       // Une signature est datée à la seconde : dans la même seconde, les octets sont les mêmes.
@@ -241,7 +261,8 @@ export async function createRpmPublishFixture(
   }
 
   function setSignMode(mode: 'preserve' | 'resign'): void {
-    tx(db, (t) => run(t, qb.updateTable('repository').set({ sign_mode: mode }).where('name', '=', repoName)));
+    const change = qb.updateTable('repository').set({ sign_mode: mode }).where('name', '=', repoName);
+    tx(db, (t) => withoutTrigger(t, 'repository_sign_mode_rpm', () => run(t, change)));
   }
 
   const publisher = new RpmPublisher(rpmPublisherSources({ db, blobs: base.blobs }));

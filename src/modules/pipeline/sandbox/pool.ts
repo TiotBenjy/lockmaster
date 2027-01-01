@@ -1,6 +1,9 @@
 import { Worker } from 'node:worker_threads';
 import { LockmasterError } from '#domain/errors.js';
 import type { ParsedPackage } from '#domain/package.js';
+import { inspectedRpmFromAnalysisWorker } from '#formats/rpm/inspected-rpm-from-worker.js';
+import type { InspectedRpm } from '#formats/rpm/resign.types.js';
+import { FileByteSource } from '#storage/file-source.js';
 import { type AnalysisTask, TaskSession } from './task-session.js';
 import type {
   AnalysisOptions,
@@ -8,10 +11,13 @@ import type {
   InnerStreamConsumer,
   InspectionResult,
   PackageAnalyzer,
+  RpmInspector,
   WorkerPoolOptions,
   WorkerScript,
 } from './types.js';
 import { defaultWorkerScript } from './worker-script.js';
+import { createZlibGate, terminateOutsideCreation } from './zlib-gate.js';
+import type { AnalysisWorkerData } from './zlib-gate.types.js';
 
 // Pool de worker_threads pour l'analyse des paquets non fiables (docs/01 §4). Chaque worker a un tas
 // borné (`resourceLimits`) et chaque tâche une échéance : un paquet qui épuise la mémoire ou boucle
@@ -27,7 +33,7 @@ import { defaultWorkerScript } from './worker-script.js';
 const YOUNG_GENERATION_MB = 32;
 const STACK_MB = 4;
 
-export class WorkerPool implements PackageAnalyzer {
+export class WorkerPool implements PackageAnalyzer, RpmInspector {
   readonly #options: WorkerPoolOptions;
   readonly #idle: AnalysisSlot[] = [];
   readonly #waiting: Array<{ resolve: (slot: AnalysisSlot) => void; reject: (error: unknown) => void }> = [];
@@ -58,6 +64,17 @@ export class WorkerPool implements PackageAnalyzer {
     if (result.type !== 'inspected') throw new LockmasterError('ANALYSIS_PROTOCOL', 'réponse inattendue du worker');
     // La session a vérifié que cette liste est celle des flux relayés et lus en entier.
     return { streams: result.streams, inventory: result.inventory };
+  }
+
+  async inspectRpm(target: AnalysisTarget, options: AnalysisOptions = {}): Promise<InspectedRpm> {
+    if (target.format !== 'rpm') throw new LockmasterError('ANALYSIS_FAILED', 'inspection réservée aux RPM');
+    const result = await this.#run({ type: 'inspect-rpm', target }, undefined, options);
+    if (result.type !== 'rpm-inspected') {
+      throw new LockmasterError('ANALYSIS_PROTOCOL', 'réponse inattendue du worker');
+    }
+    const parseOptions = options.signal === undefined ? {} : { signal: options.signal };
+    const source = new FileByteSource(target.path, target.size);
+    return inspectedRpmFromAnalysisWorker(source, result.report, { limits: target.limits, ...parseOptions });
   }
 
   /** Refuse les tâches suivantes et termine les workers inoccupés ; les autres le sont à leur fin. */
@@ -123,6 +140,8 @@ class AnalysisSlot {
   readonly #script: WorkerScript;
   readonly #heapMb: number;
   #worker: Worker | undefined;
+  /** Celle du worker en place : chaque worker a la sienne. */
+  #zlibGate = createZlibGate();
 
   constructor(script: WorkerScript, heapMb: number) {
     this.#script = script;
@@ -157,14 +176,16 @@ class AnalysisSlot {
   async terminate(): Promise<void> {
     const worker = this.#worker;
     this.#worker = undefined;
-    await worker?.terminate();
+    if (worker !== undefined) await terminateOutsideCreation(worker, this.#zlibGate);
   }
 
   /** Aucun environnement transmis : le worker n'hérite d'aucune variable (secrets éventuels compris). */
   #spawn(): Worker {
+    this.#zlibGate = createZlibGate();
     const worker = new Worker(this.#script.url, {
       execArgv: [...this.#script.execArgv],
       env: {},
+      workerData: { zlibGate: this.#zlibGate } satisfies AnalysisWorkerData,
       resourceLimits: {
         maxOldGenerationSizeMb: this.#heapMb,
         maxYoungGenerationSizeMb: YOUNG_GENERATION_MB,

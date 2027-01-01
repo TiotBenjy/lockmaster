@@ -1,5 +1,6 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { KeyGenerators } from '#signer/operations.js';
 import { testPassword } from './secrets.js';
 import { startTestSigner, type TestSigner } from './test-signer.js';
 
@@ -17,8 +18,12 @@ export interface InitReady {
   stop(): Promise<void>;
 }
 
-export async function readyForInit(install: { root: string; config: string }): Promise<InitReady> {
-  const signer = await startTestSigner({ now: () => new Date() });
+/** `generators` : par défaut des clés rapides (Ed25519) ; celles de production pour un dépôt rpm, qui exige RSA. */
+export async function readyForInit(
+  install: { root: string; config: string },
+  generators?: KeyGenerators,
+): Promise<InitReady> {
+  const signer = await startTestSigner({ now: () => new Date() }, generators);
   appendFileSync(install.config, `\n[signer]\nsocket = "${signer.socket}"\ntimeout = "10s"\n`);
   const passwordFile = join(install.root, 'admin_password');
   writeFileSync(passwordFile, `${TEST_ADMIN_PASSWORD}\n`, { mode: 0o600 });

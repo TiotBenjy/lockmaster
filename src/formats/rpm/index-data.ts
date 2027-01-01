@@ -34,9 +34,13 @@ export function readRpmIndex(layout: RpmLayout, files: readonly string[], limits
   const { header, signature } = layout;
   const relations = (kind: RpmRelationKind): RpmIndexRelation[] =>
     readRelations(header, kind, limits).map((entry) => indexRelation(entry, kind));
+  const unsignable: Pick<RpmIndex, 'payloadDigestMissing'> = header.has(TAG.PAYLOADDIGEST)
+    ? {}
+    : { payloadDigestMissing: true };
   return {
     format: 'rpm',
     headerRange: { start: layout.headerStart, end: layout.headerEnd },
+    ...unsignable,
     buildTime: firstOf(header.uint32(TAG.BUILDTIME)),
     installedSize: firstOf([...header.uint64(TAG.LONGSIZE), ...header.uint32(TAG.SIZE)]),
     archiveSize: firstOf([...signature.uint64(SIG.LONGARCHIVESIZE), ...signature.uint32(SIG.PAYLOADSIZE)]),

@@ -3,7 +3,7 @@ import type { PackageMetadata } from '#db/repos/package-metadata.types.js';
 import type { PublishablePackage } from '#db/repos/publication.types.js';
 import { LockmasterError } from '#domain/errors.js';
 import { nameAllowed } from '#domain/signing-key.js';
-import { buildApkIndexArchive, buildApkIndexBlock } from '#formats/apk/index-builder.js';
+import { buildApkIndexArchive, buildApkIndexBlock, MAX_INDEX_RESOLUTION_COST } from '#formats/apk/index-builder.js';
 import type { ApkIndexBlock } from '#formats/apk/index-builder.types.js';
 import { claimedNames } from '#formats/apk/signing-input.js';
 import { FormatError } from '#formats/common/errors.js';
@@ -22,13 +22,6 @@ import type {
 // Contenu d'une génération APK d'un canal (docs/03 §4.2 et §4.3), sans I/O : un index par architecture du
 // dépôt. Un paquet `noarch` garde `A:noarch` et figure dans chacun ; apk cherche son fichier dans le dossier
 // que nomme `A:`, donc un seul fichier sous `noarch/` sert toutes les architectures.
-
-/**
- * Somme des `D:` x `p:` des paquets d'un index au-delà de laquelle la publication le signale : environ 0,6 s par
- * commande apk. Le plus gros index officiel (community d'Alpine 3.22, 20 741 paquets) totalise 731 437. Jamais un
- * refus : le canal resterait bloqué, correctifs compris ; la limite relève de l'admission et de la promotion.
- */
-const SLOW_INDEX_COST = 4_194_304;
 
 /** Fichier d'index d'une architecture, relatif au dossier de la génération. */
 export function indexFile(arch: string): string {
@@ -107,7 +100,10 @@ export function buildApkGeneration({
     const listed = blocks.filter((block) => belongsToIndex(block.arch, arch));
     files.set(indexFile(arch), buildApkIndexArchive(indexDescription(repo.name), listed));
     const resolutionCost = listed.reduce((total, block) => total + block.resolutionCost, 0);
-    if (resolutionCost > SLOW_INDEX_COST) slowIndexes.push({ arch, resolutionCost, threshold: SLOW_INDEX_COST });
+    // Signalé, jamais refusé : le canal resterait bloqué, correctifs compris. La limite relève de l'admission et de la
+    // promotion.
+    const threshold = MAX_INDEX_RESOLUTION_COST;
+    if (resolutionCost > threshold) slowIndexes.push({ arch, resolutionCost, threshold });
   }
   return { files, entries, manifestSha256: manifestOf(packages), omissions, slowIndexes };
 }

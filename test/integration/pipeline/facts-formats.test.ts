@@ -74,6 +74,7 @@ describe('faits d un paquet rpm', () => {
 
   for (const kind of ['provides', 'conflicts', 'obsoletes', 'supplements', 'enhances'] as const) {
     it(`signale un nom d un autre dépôt visé par ${kind}`, async () => {
+      addParsedPackage(db, repo, await rpmPackage({ name: 'acme-tools' }), 'approved');
       expect(await shadows({ [kind]: ['openssl', 'acme-tools'] })).toEqual(['openssl']);
     });
   }
@@ -116,10 +117,19 @@ describe('faits d un paquet rpm', () => {
   });
 
   it('signale un Supplements sur un nom que le dépôt ne possède pas, sans index amont', async () => {
+    addParsedPackage(db, repo, await rpmPackage({ name: 'acme-tools' }), 'approved');
     expect(await shadows({ supplements: ['glibc', 'acme-tools', '(acme-app and busybox(x86-64))'] })).toEqual([
       'glibc',
       'busybox',
     ]);
+  });
+
+  it('signale un Supplements conforme aux motifs, mais qui ne nomme aucun paquet approuvé du dépôt', async () => {
+    const wide = insertFormatRepository(db, 'rpm', ['acme-*', 'gcc*']);
+    addParsedPackage(db, wide, await rpmPackage({ name: 'gcc-acme' }), 'approved');
+    addParsedPackage(db, wide, await rpmPackage({ name: 'gcc-recu' }), 'pending_review');
+    const parsed = await rpmPackage({}, { supplements: ['gcc', 'gcc-acme', 'gcc-recu'] });
+    expect(factsOf(wide, parsed).shadows).toEqual(['gcc', 'gcc-recu']);
   });
 
   it('signale une installation automatique liée à une capacité que rien ne rattache à un paquet', async () => {
@@ -141,7 +151,9 @@ describe('faits d un paquet rpm', () => {
   for (const kind of ['conflicts', 'obsoletes', 'supplements'] as const) {
     it(`signale un nom trop long pour un paquet, visé par ${kind}`, async () => {
       const longest = `acme-${'a'.repeat(250)}`;
-      expect(await shadows({ [kind]: [longest, `${longest}a`] })).toEqual([`${longest}a`]);
+      // Un Supplements est signalé de toute façon : ce nom n'est celui d'aucun paquet approuvé.
+      const expected = kind === 'supplements' ? [longest, `${longest}a`] : [`${longest}a`];
+      expect(await shadows({ [kind]: [longest, `${longest}a`] })).toEqual(expected);
     });
   }
 
@@ -150,6 +162,22 @@ describe('faits d un paquet rpm', () => {
     expect(await shadows({ provides: names.slice(1) })).toEqual([]);
     const tooMany = await rpmPackage({ version: '2.0' }, { provides: names });
     expect(() => factsOf(repo, tooMany)).toThrow(expect.objectContaining({ code: 'PKG_TOO_MANY_RELATIONS' }));
+  });
+
+  it('arrête la lecture dès le plafond, sans parcourir une dépendance riche d un million de noms', async () => {
+    // Avant correction : environ trois secondes dans le fil principal, avant le refus.
+    for (const [version, text] of [
+      ['3.0', Array.from({ length: 1_300_000 }, (_, index) => `a${index}`).join(' or ')],
+      ['3.1', Array.from({ length: 1_300_000 }, () => 'a').join(' or ')],
+    ] as const) {
+      const parsed = await rpmPackage({ version });
+      if (parsed.index?.format !== 'rpm') throw new Error('index rpm attendu');
+      const relations = { ...parsed.index.relations, supplements: [{ name: `(${text})` }] };
+      const subject = { ...parsed, index: { ...parsed.index, relations } };
+      const started = performance.now();
+      expect(() => factsOf(repo, subject)).toThrow(expect.objectContaining({ code: 'PKG_TOO_MANY_RELATIONS' }));
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
   });
 
   it('ne déclare jamais un paquet essentiel', async () => {
@@ -268,8 +296,18 @@ describe('faits d un paquet apk', () => {
     }
   });
 
+  it('signale un nom fourni hors des motifs du dépôt, sans index amont', async () => {
+    expect(await shadows(['provides', 'busybox acme-virtuel'], ['provider_priority', '1000'])).toEqual(['busybox']);
+    expect(await shadows(['provides', 'busybox'])).toEqual(['busybox']);
+  });
+
   it('signale un replaces sur un nom que le dépôt ne possède pas, sans index amont', async () => {
+    addParsedPackage(db, repo, await apkPackage([], { pkgname: 'acme-old' }), 'approved');
     expect(await shadows(['replaces', 'busybox acme-old'])).toEqual(['busybox']);
+  });
+
+  it('signale un replaces conforme aux motifs, mais qui ne nomme aucun paquet approuvé du dépôt', async () => {
+    expect(await shadows(['replaces', 'acme-old'])).toEqual(['acme-old']);
   });
 
   it('signale un nom trop long pour un paquet, visé par un conflit ou install_if', async () => {

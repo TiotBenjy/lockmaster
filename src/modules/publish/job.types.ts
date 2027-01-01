@@ -11,6 +11,8 @@ export interface PublishRequest {
   createdBy: string | null;
 }
 
+export type ChannelName = Pick<PublishRequest, 'repo' | 'channel'>;
+
 export interface ResyncRequest extends PublishRequest {
   target: string;
 }
