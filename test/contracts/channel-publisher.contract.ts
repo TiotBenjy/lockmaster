@@ -108,23 +108,23 @@ export function describeChannelPublisherContract(make: () => Promise<ChannelPubl
 
     it('produit une génération dont les signatures sont valides', async () => {
       const files = await signedFiles();
-      await fixture.publisher.verifySignatures(files, fixture.key.publicKey, new Date());
+      await fixture.publisher.verifySignatures(files, fixture.key.publicKey, new Date(), ref());
     });
 
     it('refuse une génération sans signature, ou dont un fichier signé est altéré ou absent (G3)', async () => {
       const { publisher, key } = fixture;
       const unsigned = (await publisher.buildContent(contentRequest())).files;
-      await expect(publisher.verifySignatures(unsigned, key.publicKey, new Date())).rejects.toThrow();
+      await expect(publisher.verifySignatures(unsigned, key.publicKey, new Date(), ref())).rejects.toThrow();
 
       const files = await signedFiles();
       for (const { file } of publisher.servedFiles(ref())) {
         const original = files.get(file) ?? new Uint8Array();
         const withAltered = new Map(files).set(file, flipMiddleByte(original));
-        await expect(publisher.verifySignatures(withAltered, key.publicKey, new Date())).rejects.toThrow();
+        await expect(publisher.verifySignatures(withAltered, key.publicKey, new Date(), ref())).rejects.toThrow();
 
         const without = new Map(files);
         without.delete(file);
-        await expect(publisher.verifySignatures(without, key.publicKey, new Date())).rejects.toThrow();
+        await expect(publisher.verifySignatures(without, key.publicKey, new Date(), ref())).rejects.toThrow();
       }
     });
 
@@ -134,7 +134,10 @@ export function describeChannelPublisherContract(make: () => Promise<ChannelPubl
       const files = await signedFiles();
       for (const index of indexes) {
         const withAltered = new Map(files).set(index, flipMiddleByte(files.get(index) ?? new Uint8Array()));
-        await expect(publisher.verifySignatures(withAltered, key.publicKey, new Date()), index).rejects.toThrow();
+        await expect(
+          publisher.verifySignatures(withAltered, key.publicKey, new Date(), ref()),
+          index,
+        ).rejects.toThrow();
       }
     });
 
