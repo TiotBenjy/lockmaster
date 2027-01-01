@@ -3,6 +3,7 @@ import { findPackageById } from '#db/repos/packages.js';
 import { LockmasterError } from '#domain/errors.js';
 import { runRematch } from '#pipeline/rematch.js';
 import type { RematchRetirement } from '#pipeline/rematch.types.js';
+import { listRematchEscalations } from '#pipeline/rematch-report.js';
 import {
   approvedAfterReview,
   approvedByPolicy,
@@ -77,16 +78,19 @@ describe('plafond sur 24 heures glissantes', () => {
 
 describe('aggravation retenue par le plafond', () => {
   it('deux passages plafonnés : une seule notification', async () => {
-    await approvedByPolicy();
+    const id = await approvedByPolicy();
     declareKevCve('acme-app');
-    const passes = [
-      rematchDeps({ retirement: retirement(), maxRetirementsPerDay: 0 }),
-      rematchDeps({ retirement: retirement(), maxRetirementsPerDay: 0 }),
-    ];
+    const firstPass = rematchDeps({ retirement: retirement(), maxRetirementsPerDay: 0 });
+    const secondPass = rematchDeps({ retirement: retirement(), maxRetirementsPerDay: 0 });
+    const reported = () => listRematchEscalations(fx.db, { canSee: () => true, limit: 100 }).items;
 
-    for (const deps of passes) await runRematch(deps);
+    await runRematch(firstPass);
+    // Retenu par le plafond, le paquet reste publié : le rapport le montre jusqu'à son retrait.
+    expect(reported()).toEqual([expect.objectContaining({ packageId: id, verdict: 'block' })]);
+    await runRematch(secondPass);
 
-    expect(passes.map((deps) => deps.escalations.length)).toEqual([1, 0]);
+    expect([firstPass.escalations.length, secondPass.escalations.length]).toEqual([1, 0]);
+    expect(reported()).toEqual([expect.objectContaining({ packageId: id, verdict: 'block' })]);
     const audited = fx.db.prepare("SELECT count(*) AS n FROM audit_event WHERE action = 'pkg.rematch_escalated'").get();
     expect(audited).toEqual({ n: 1 });
   });

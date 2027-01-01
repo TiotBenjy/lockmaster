@@ -38,3 +38,19 @@ export function compress(bytes: Uint8Array, compression: FixtureCompression): Ui
       return Uint8Array.of(0x5d, 0x00, 0x00, 0x80, 0x00, ...bytes);
   }
 }
+
+/**
+ * Trame zstd de l'ancien format v0.7 (magie 0xFD2FB527), en blocs non compressés : node:zlib ne la connaît pas, le
+ * dpkg d'Ubuntu 22.04 la lit. Forme vérifiée en la décompressant avec la commande `zstd`.
+ */
+export function legacyZstdFrame(bytes: Uint8Array): Uint8Array {
+  const header = Buffer.from([0x27, 0xb5, 0x2f, 0xfd, 0xa0, 0, 0, 0, 0]);
+  header.writeUInt32LE(bytes.length, 5);
+  const parts: Uint8Array[] = [header];
+  for (let offset = 0; offset < bytes.length; offset += 60_000) {
+    const block = bytes.subarray(offset, offset + 60_000);
+    parts.push(Uint8Array.of(0x40, block.length >> 8, block.length & 0xff), block);
+  }
+  parts.push(Uint8Array.of(0xc0, 0, 0));
+  return Buffer.concat(parts);
+}

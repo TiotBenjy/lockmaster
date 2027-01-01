@@ -44,7 +44,7 @@ const insertMatch = (ruleId: string, vulnId: string, verdict: string, certain: u
 
 describe('migration 0008 sur une base au schéma 7 remplie', () => {
   it('s applique, garde les données et reste intègre', () => {
-    expect(migrateDatabase(db, 0)).toEqual(['0008_rematch']);
+    expect(applyMigrations(db, APP_MIGRATIONS.slice(0, BEFORE + 1), 0)).toEqual(['0008_rematch']);
     expect(db.prepare('SELECT id FROM scan_run').all()).toEqual([{ id: 's' }]);
     expect(db.pragma('foreign_key_check')).toEqual([]);
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
