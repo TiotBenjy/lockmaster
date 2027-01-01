@@ -4,23 +4,23 @@ import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { Tx } from '#db/tx.js';
 import type { Clock } from '#domain/ports.js';
 import type { Logger } from '#log';
-import type { SignerClient } from '#signer-client/client.js';
 import type { BlobStore } from '#storage/types.js';
+import type {
+  ChannelPublisher,
+  ChannelPublishers,
+  GenerationContent,
+  GenerationLink,
+  GenerationPackageEntry,
+  PublishedKey,
+  PublishedRepository,
+  PublishSigner,
+} from './publisher.types.js';
 import type { PublishTarget } from './targets/types.js';
 
 // Types de la publication par générations (ADR-0003). Le code est dans les fichiers voisins.
 
-/** Ce que la génération APT a besoin de savoir du dépôt. */
-export interface AptRepositoryView {
-  name: string;
-  codename: string | null;
-  components: readonly string[];
-  archs: readonly string[];
-  originLabel: string;
-}
-
 export interface AptGenerationInput {
-  repo: AptRepositoryView;
+  repo: PublishedRepository;
   suite: string;
   packages: readonly PublishablePackage[];
   /** Paquets des générations précédentes encore conservées (by-hash), de la plus récente à la plus ancienne. */
@@ -29,21 +29,9 @@ export interface AptGenerationInput {
   validUntil: Date;
 }
 
-/** Fichier de paquet d'une génération : chemin publié (relatif à public/) et blob. */
-export interface GenerationPackageEntry {
-  path: string;
-  artifact: string;
-  size: number;
-}
-
-export interface AptGenerationContent {
-  /** Fichiers d'index, chemins relatifs au dossier de la génération (sans InRelease ni Release.gpg). */
-  files: Map<string, Uint8Array>;
-  entries: GenerationPackageEntry[];
-  /** Texte du Release, à faire signer. */
+export interface AptGenerationContent extends GenerationContent {
+  /** Texte du Release, à faire signer (aussi dans `files`, sans InRelease ni Release.gpg). */
   release: string;
-  /** Empreinte de la liste triée des sha256 publiés (generation.manifest_sha256). */
-  manifestSha256: string;
 }
 
 /** Génération construite, signée et vérifiée, prête à être envoyée vers les cibles. */
@@ -52,21 +40,16 @@ export interface BuiltGeneration {
   channelId: string;
   suite: string;
   number: number;
-  /** Dossier de la génération, relatif à public/ : `apt/<repo>/_gen/<suite>/000042`. */
+  /** Publieur du format du dépôt. */
+  publisher: ChannelPublisher;
+  /** Clé active du dépôt, qui a signé la génération. */
+  key: PublishedKey;
+  /** Dossier de la génération, relatif à public/. */
   directory: string;
-  /** Lien basculé vers la génération, relatif à public/ : `apt/<repo>/dists/<suite>`. */
-  link: string;
-  /** Cible du lien, relative à son dossier : `../_gen/<suite>/000042`. */
-  linkTarget: string;
-  /** Tous les fichiers de la génération, InRelease et Release.gpg compris. */
+  links: GenerationLink[];
+  /** Tous les fichiers de la génération, signatures comprises. */
   files: Map<string, Uint8Array>;
   entries: GenerationPackageEntry[];
-}
-
-/** Clé publique d'un dépôt, publiée sous keys/ avec chaque génération. */
-export interface RepositoryKeys {
-  repoName: string;
-  publicKey: string;
 }
 
 /** Dépendances du service de publication (objet Deps, docs/01 §6). */
@@ -74,7 +57,7 @@ export interface PublishDeps {
   db: Db;
   transaction: <T>(fn: (t: Tx) => T) => T;
   recorder: AuditRecorder;
-  signer: Pick<SignerClient, 'signAptRelease'>;
+  signer: PublishSigner;
   blobs: BlobStore;
   targets: readonly PublishTarget[];
   clock: Clock;
@@ -88,6 +71,8 @@ export interface PublishDeps {
   actor: string;
   /** Verrous partagés par toutes les publications du processus (un par canal, un par cible et dépôt). */
   locks: PublishLocks;
+  /** Publieurs par format, si ce ne sont pas ceux du registre (publishers.ts). */
+  publishers?: ChannelPublishers;
 }
 
 /**
