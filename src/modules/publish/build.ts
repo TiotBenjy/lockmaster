@@ -74,7 +74,7 @@ async function signAndVerify(
   key: PublishedKey,
   content: ReadonlyMap<string, Uint8Array>,
 ): Promise<Map<string, Uint8Array>> {
-  const signed = await publisher.sign({ generation, keyId: key.id, files: content, signer: deps.signer });
+  const signed = await publisher.sign({ generation, key, files: content, signer: deps.signer });
   const files = new Map([...content, ...signed]);
   // Vérifiée à l'heure qui suit la signature : OpenPGP refuse une signature postérieure à la date de
   // vérification, et l'aller-retour vers le signataire peut franchir une seconde.
@@ -102,6 +102,15 @@ export async function buildGeneration(
   });
 
   assertNoPathCollision(deps, repo.id, content.entries);
+  for (const { packageId, fields } of content.omissions ?? []) {
+    deps.logger.warn({
+      event: 'publish.index.fields_omitted',
+      repo: repo.name,
+      channel: channel.name,
+      packageId,
+      fields,
+    });
+  }
   const files = await signAndVerify(deps, publisher, generation, key, content.files);
 
   const paths = generationPaths(publisher, generation);

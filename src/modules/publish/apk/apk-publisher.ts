@@ -1,0 +1,121 @@
+import { verifyApk } from '#crypto/apk-rsa.js';
+import { LockmasterError } from '#domain/errors.js';
+import { readSignedApkIndex, signedApkIndex } from '#formats/apk/index-signature.js';
+import { readApkIndexFiles } from '#formats/apk/signing-input.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { apkIndexPath } from '#storage/paths.js';
+import { generationName, linkTo } from '../layout.js';
+import type {
+  ChannelPublisher,
+  ContentRequest,
+  GenerationContent,
+  GenerationLink,
+  GenerationRef,
+  PublishedKey,
+  ServedFile,
+  SignatureRequest,
+} from '../publisher.types.js';
+import { belongsToIndex, buildApkGeneration, indexFile } from './generation.js';
+import type { ApkPublisherOptions } from './types.js';
+
+// Publieur APK (docs/03 §4.2 et §4.3, ADR-0017) : un APKINDEX.tar.gz signé RSA256 par architecture, et un lien
+// vers chacun ; les paquets sont publiés avec les octets analysés, sans re-signature.
+
+const encoder = new TextEncoder();
+const options = { limits: DEFAULT_LIMITS };
+const ARCH_LINE = /^A:(.*)$/gm;
+
+const stagingInvalid = (reason: string) => new LockmasterError('PUBLISH_STAGING_INVALID', reason);
+
+export class ApkPublisher implements ChannelPublisher {
+  readonly format = 'apk';
+  readonly publicRoot = 'apk';
+  readonly #options: ApkPublisherOptions;
+
+  constructor(publisherOptions: ApkPublisherOptions) {
+    this.#options = publisherOptions;
+  }
+
+  generationDirectory(repoName: string, channel: string, number: number): string {
+    return `apk/${repoName}/_gen/${channel}/${generationName(number)}`;
+  }
+
+  links({ repo, channel, number }: GenerationRef): GenerationLink[] {
+    const directory = this.generationDirectory(repo.name, channel, number);
+    return repo.archs.map((arch) =>
+      linkTo(apkIndexPath({ repo: repo.name, channel, arch }), `${directory}/${indexFile(arch)}`),
+    );
+  }
+
+  packagePrefix(repoName: string): string {
+    return `apk/${repoName}/`;
+  }
+
+  async buildContent(request: ContentRequest): Promise<GenerationContent> {
+    return buildApkGeneration(request, this.#options);
+  }
+
+  /** Remplace chaque index par le fichier complet : flux de signature, puis l'index lui-même. */
+  async sign({ generation, key, files, signer }: SignatureRequest): Promise<Map<string, Uint8Array>> {
+    const { repo, channel, number } = generation;
+    const keyFile = this.#options.keyFileName(repo.name, key);
+    const signed = new Map<string, Uint8Array>();
+    for (const arch of repo.archs) {
+      const index = files.get(indexFile(arch));
+      if (index === undefined) throw stagingInvalid(`index ${arch} absent`);
+      const context = { repo: repo.name, channel, generation: number, arch };
+      const signature = await signer.signApkIndex(key.id, index, context);
+      signed.set(indexFile(arch), signedApkIndex({ keyFile, signature, index }));
+    }
+    return signed;
+  }
+
+  /**
+   * Un index signé par architecture du dépôt, et aucun autre fichier. Rien dans un APKINDEX ne dit son canal ni
+   * sa génération : un index du même dépôt venu d'ailleurs n'est pas détecté ici.
+   */
+  async verifySignatures(
+    files: ReadonlyMap<string, Uint8Array>,
+    publicKey: string,
+    _now: Date,
+    { repo }: GenerationRef,
+  ): Promise<void> {
+    if (files.size !== repo.archs.length) throw stagingInvalid('un index par architecture attendu, et rien de plus');
+    const keyFiles = new Set<string>();
+    for (const arch of repo.archs) {
+      const file = files.get(indexFile(arch));
+      if (file === undefined) throw stagingInvalid(`index ${arch} absent`);
+      const { keyFile, signature, index } = await readSignedApkIndex(file, options);
+      if (!verifyApk(publicKey, index, signature)) {
+        throw new LockmasterError('PUBLISH_SIGNATURE_INVALID', `signature de l'index ${arch} invalide`);
+      }
+      keyFiles.add(keyFile);
+      await assertIndexOfArchitecture(index, arch);
+    }
+    if (keyFiles.size > 1) throw stagingInvalid('index signés sous plusieurs noms de clé');
+  }
+
+  /** Un APKINDEX n'a pas de date de péremption. */
+  expiresAt(): null {
+    return null;
+  }
+
+  async keyFiles(repoName: string, key: PublishedKey): Promise<Map<string, Uint8Array>> {
+    return new Map([[`keys/${this.#options.keyFileName(repoName, key)}`, encoder.encode(key.publicKey)]]);
+  }
+
+  servedFiles({ repo, channel }: GenerationRef): ServedFile[] {
+    return repo.archs.map((arch) => ({
+      file: indexFile(arch),
+      publicPath: apkIndexPath({ repo: repo.name, channel, arch }),
+    }));
+  }
+}
+
+/** La clé signe toutes les architectures du dépôt : seuls les `A:` disent de laquelle vient un index. */
+async function assertIndexOfArchitecture(index: Uint8Array, arch: string): Promise<void> {
+  const { index: text } = await readApkIndexFiles(index, options);
+  for (const [, listed = ''] of text.matchAll(ARCH_LINE)) {
+    if (!belongsToIndex(listed, arch)) throw stagingInvalid(`index ${arch} d'une autre architecture`);
+  }
+}

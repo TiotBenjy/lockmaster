@@ -72,9 +72,9 @@ export class AptPublisher implements ChannelPublisher {
     return { files, entries, manifestSha256 };
   }
 
-  async sign({ generation, keyId, files, signer }: SignatureRequest): Promise<Map<string, Uint8Array>> {
+  async sign({ generation, key, files, signer }: SignatureRequest): Promise<Map<string, Uint8Array>> {
     const context = { repo: generation.repo.name, channel: generation.channel, generation: generation.number };
-    const signature = await signer.signAptRelease(keyId, textOf(files, 'Release'), context);
+    const signature = await signer.signAptRelease(key.id, textOf(files, 'Release'), context);
     return new Map([
       ['InRelease', encoder.encode(signature.inRelease)],
       ['Release.gpg', encoder.encode(signature.releaseGpg)],

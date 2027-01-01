@@ -42,7 +42,14 @@ async function aptFixture(): Promise<ChannelPublisherFixture> {
 describeChannelPublisherContract(aptFixture);
 
 describe('publieur APT', () => {
-  const repo = { name: 'interne', codename: null, components: ['main'], archs: ['amd64'], originLabel: 'interne' };
+  const repo = {
+    name: 'interne',
+    codename: null,
+    components: ['main'],
+    archs: ['amd64'],
+    originLabel: 'interne',
+    allowedNames: [],
+  };
   const generation = { repo, channel: 'stable', number: 43 };
 
   it('vérifie que les fichiers sont exactement ceux que Release liste, by-hash compris', async () => {
@@ -56,7 +63,7 @@ describe('publieur APT', () => {
       date: now,
       validUntil: new Date(now.getTime() + 7 * 86_400_000),
     });
-    const signed = await publisher.sign({ generation: ref, keyId: key.id, files: content.files, signer: client });
+    const signed = await publisher.sign({ generation: ref, key, files: content.files, signer: client });
     const files = new Map([...content.files, ...signed]);
     const verify = (candidate: ReadonlyMap<string, Uint8Array>, expected = ref) =>
       publisher.verifySignatures(candidate, key.publicKey, new Date(), expected);

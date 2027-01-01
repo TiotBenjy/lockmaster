@@ -1,0 +1,179 @@
+import { gunzipSync } from 'node:zlib';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { publishablePackages } from '#db/repos/publication.js';
+import type { PublishablePackage } from '#db/repos/publication.types.js';
+import { readSignedApkIndex, signedApkIndex } from '#formats/apk/index-signature.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import type { GenerationRef } from '#publish/publisher.types.js';
+import { publishChannel, resyncTarget } from '#publish/service.js';
+import {
+  type ChannelPublisherFixture,
+  describeChannelPublisherContract,
+} from '#test/contracts/channel-publisher.contract.js';
+import { MemoryTarget } from '#test/fakes/memory-target.js';
+import { testDeps } from '#test/helpers/deps.js';
+import { type ApkPublishFixture, createApkPublishFixture } from '#test/helpers/publish-apk.js';
+import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
+
+// Publieur APK : contrat commun avec un vrai signataire, chemins et index attendus par apk, génération
+// refusée dès qu'un fichier n'est pas exactement ce qui a été signé.
+
+let signer: TestSigner;
+const opened: ApkPublishFixture[] = [];
+
+beforeAll(async () => {
+  signer = await startTestSigner({ now: () => new Date() });
+});
+afterAll(() => signer.stop());
+afterEach(() => {
+  for (const fixture of opened.splice(0)) fixture.close();
+});
+
+async function apkFixture(): Promise<ApkPublishFixture> {
+  const fixture = await createApkPublishFixture(signer);
+  opened.push(fixture);
+  return fixture;
+}
+
+function activeKey(fx: ApkPublishFixture) {
+  const key = fx.repo().signingKey;
+  if (key === null) throw new Error('clé absente');
+  return key;
+}
+
+const packagesOf = (fx: ApkPublishFixture) => publishablePackages(fx.base.db, fx.channel().id);
+
+function build(fx: ApkPublishFixture, packages: readonly PublishablePackage[] = packagesOf(fx)) {
+  const generation: GenerationRef = { repo: fx.repo(), channel: 'stable', number: 1 };
+  const date = new Date();
+  return fx.publisher.buildContent({ generation, packages, previousPackages: () => [], date, validUntil: date });
+}
+
+async function signedFiles(fx: ApkPublishFixture): Promise<Map<string, Uint8Array>> {
+  const generation = { repo: fx.repo(), channel: 'stable', number: 1 };
+  const { files } = await build(fx);
+  return new Map([
+    ...files,
+    ...(await fx.publisher.sign({ generation, key: activeKey(fx), files, signer: signer.client })),
+  ]);
+}
+
+const indexText = (data: Uint8Array | undefined) => gunzipSync(data ?? new Uint8Array()).toString('utf8');
+
+describeChannelPublisherContract(async (): Promise<ChannelPublisherFixture> => {
+  const fx = await apkFixture();
+  await fx.addPackage('acme-outil', '1.0-r0');
+  return {
+    publisher: fx.publisher,
+    repo: fx.repo(),
+    key: activeKey(fx),
+    signer: signer.client,
+    packages: packagesOf(fx),
+  };
+});
+
+describe('publieur APK', () => {
+  const X86 = 'x86_64/APKINDEX.tar.gz';
+  const ARM = 'aarch64/APKINDEX.tar.gz';
+
+  it('publie les chemins de docs/03 §4.2, un lien vers un fichier par architecture', async () => {
+    const { publisher, repo } = await apkFixture();
+    const { name } = repo();
+    expect(publisher.generationDirectory(name, 'stable', 43)).toBe(`apk/${name}/_gen/stable/000043`);
+    expect(publisher.links({ repo: repo(), channel: 'stable', number: 43 })).toEqual(
+      ['aarch64', 'x86_64'].map((arch) => ({
+        path: `apk/${name}/stable/${arch}/APKINDEX.tar.gz`,
+        target: `../../_gen/stable/000043/${arch}/APKINDEX.tar.gz`,
+      })),
+    );
+  });
+
+  it('range un paquet noarch une seule fois, dans noarch/, et le liste dans chaque architecture', async () => {
+    const fx = await apkFixture();
+    await fx.addPackage('acme-outil', '1.0-r0');
+    await fx.addPackage('acme-doc', '2.0-r1', { arch: 'noarch' });
+    const { entries, files } = await build(fx);
+    const root = `apk/${fx.repoName}/stable`;
+    expect(entries.map((entry) => entry.path)).toEqual([
+      `${root}/noarch/acme-doc-2.0-r1.apk`,
+      `${root}/x86_64/acme-outil-1.0-r0.apk`,
+    ]);
+    expect(indexText(files.get(X86)).match(/^[PA]:.*$/gm)).toEqual([
+      ...['P:acme-doc', 'A:noarch'],
+      ...['P:acme-outil', 'A:x86_64'],
+    ]);
+    expect(indexText(files.get(ARM)).match(/^[PA]:.*$/gm)).toEqual(['P:acme-doc', 'A:noarch']);
+  });
+
+  it("nomme le paquet qu'aucun index ne peut décrire, et celui dont un nom sort des motifs de la clé", async () => {
+    const fx = await apkFixture();
+    await fx.addPackage('acme-outil', '1.0-r0', { pkginfo: [['provides', 'openssl=99.0']] });
+    await expect(build(fx)).rejects.toMatchObject({
+      code: 'PUBLISH_NAME_NOT_ALLOWED',
+      message: expect.stringMatching(/acme-outil.*openssl/),
+    });
+    const [pkg] = packagesOf(fx);
+    if (pkg === undefined) throw new Error('paquet absent');
+    const metadata = JSON.stringify({ size: '1', depend: 'mustard' });
+    await expect(build(fx, [{ ...pkg, metadata }])).rejects.toMatchObject({
+      code: 'PUBLISH_METADATA_INVALID',
+      message: expect.stringMatching(/acme-outil.*ustar/),
+    });
+    for (const broken of [{ metadata: '[]' }, { metadata: '{' }, { sha256: 'f'.repeat(64) }]) {
+      await expect(build(fx, [{ ...pkg, ...broken }])).rejects.toMatchObject({ code: 'PUBLISH_METADATA_INVALID' });
+    }
+  });
+
+  it("signale les textes omis de l'index sans bloquer le canal", async () => {
+    const fx = await apkFixture();
+    await fx.addPackage('acme-outil', '1.0-r0', { pkginfo: [['pkgdesc', 'a\u2028b']] });
+    const { omissions } = await build(fx);
+    expect(omissions).toEqual([{ packageId: 'apk-1', fields: ['pkgdesc'] }]);
+  });
+
+  it('refuse une génération qui ne correspond pas exactement aux architectures du dépôt', async () => {
+    const fx = await apkFixture();
+    await fx.addPackage('acme-outil', '1.0-r0');
+    const files = await signedFiles(fx);
+    const generation = { repo: fx.repo(), channel: 'stable', number: 1 };
+    const verify = (candidate: ReadonlyMap<string, Uint8Array>) =>
+      fx.publisher.verifySignatures(candidate, activeKey(fx).publicKey, new Date(), generation);
+    await verify(files);
+
+    const x86 = files.get(X86) ?? new Uint8Array();
+    const arm = files.get(ARM) ?? new Uint8Array();
+    const invalid = { code: 'PUBLISH_STAGING_INVALID' };
+    await expect(verify(new Map([[X86, x86]]))).rejects.toMatchObject(invalid);
+    await expect(verify(new Map(files).set('README', new Uint8Array([1])))).rejects.toMatchObject(invalid);
+    // Index signé d'une autre architecture : la clé est la même, seuls les A: le disent.
+    await expect(verify(new Map(files).set(ARM, x86))).rejects.toMatchObject(invalid);
+    await expect(verify(new Map(files).set(X86, Buffer.concat([x86, Buffer.from([0])])))).rejects.toMatchObject({
+      code: 'PUBLISH_SIGNATURE_INVALID',
+    });
+
+    // Deux noms de clé dans une génération : les clients n'en ont qu'un.
+    const content = await readSignedApkIndex(arm, { limits: DEFAULT_LIMITS });
+    const renamed = signedApkIndex({ ...content, keyFile: 'autre.rsa.pub' });
+    await expect(verify(new Map(files).set(ARM, renamed))).rejects.toMatchObject(invalid);
+  });
+
+  it('suit tout le protocole de publication, champs omis journalisés et resynchronisation comprises', async () => {
+    const fx = await apkFixture();
+    await fx.addPackage('acme-outil', '1.0-r0', { pkginfo: [['pkgdesc', 'a\u2028b']] });
+    const target = new MemoryTarget('local');
+    const { logger, logs } = testDeps();
+    const deps = fx.base.deps([target], { publishers: new Map([['apk', fx.publisher]]), logger });
+    expect((await publishChannel(deps, fx.repoName, 'stable')).targets).toMatchObject([{ status: 'active' }]);
+    expect(logs.lines).toContainEqual(
+      expect.objectContaining({ event: 'publish.index.fields_omitted', packageId: 'apk-1', fields: ['pkgdesc'] }),
+    );
+    const key = [...target.public.keys()].filter((path) => path.startsWith('keys/'));
+    expect(key).toHaveLength(1);
+    expect(await target.readPublic(`apk/${fx.repoName}/stable/x86_64/acme-outil-1.0-r0.apk`)).not.toBeNull();
+    const other = new MemoryTarget('local');
+    expect(await resyncTarget({ ...deps, targets: [other] }, 'local', fx.repoName, 'stable')).toMatchObject({
+      status: 'active',
+      number: 1,
+    });
+  });
+});

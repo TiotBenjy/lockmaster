@@ -56,7 +56,7 @@ export function describeChannelPublisherContract(make: () => Promise<ChannelPubl
     async function signedFiles(): Promise<Map<string, Uint8Array>> {
       const { publisher, key, signer } = fixture;
       const content = await publisher.buildContent(contentRequest());
-      const signed = await publisher.sign({ generation: ref(), keyId: key.id, files: content.files, signer });
+      const signed = await publisher.sign({ generation: ref(), key, files: content.files, signer });
       return new Map([...content.files, ...signed]);
     }
 

@@ -9,10 +9,13 @@ import type { SignerClient } from '#signer-client/client.js';
 // implémentation inscrite dans publishers.ts, qui passe test/contracts/channel-publisher.contract.ts.
 
 /** Signatures que les publieurs demandent au signataire. */
-export type PublishSigner = Pick<SignerClient, 'signAptRelease'>;
+export type PublishSigner = Pick<SignerClient, 'signAptRelease' | 'signApkIndex'>;
 
 /** Ce qu'un publieur a besoin de savoir du dépôt. */
-export type PublishedRepository = Pick<RepositoryRecord, 'name' | 'codename' | 'components' | 'archs' | 'originLabel'>;
+export type PublishedRepository = Pick<
+  RepositoryRecord,
+  'name' | 'codename' | 'components' | 'archs' | 'originLabel' | 'allowedNames'
+>;
 
 /** Clé de signature du dépôt, partie publique. */
 export type PublishedKey = Pick<NonNullable<RepositoryRecord['signingKey']>, 'id' | 'fingerprint' | 'publicKey'>;
@@ -48,6 +51,12 @@ export interface ContentRequest {
   validUntil: Date;
 }
 
+/** Champs informatifs d'un paquet que son index ne peut pas contenir ; le paquet reste publié. */
+export interface IndexOmission {
+  packageId: string;
+  fields: readonly string[];
+}
+
 /** Contenu d'une génération avant signature. */
 export interface GenerationContent {
   /** Chemins relatifs au dossier de la génération. */
@@ -55,11 +64,13 @@ export interface GenerationContent {
   entries: GenerationPackageEntry[];
   /** Empreinte de la liste triée des sha256 publiés (generation.manifest_sha256). */
   manifestSha256: string;
+  /** À journaliser : un paquet publié sans une partie de sa description. */
+  omissions?: readonly IndexOmission[];
 }
 
 export interface SignatureRequest {
   generation: GenerationRef;
-  keyId: string;
+  key: PublishedKey;
   files: ReadonlyMap<string, Uint8Array>;
   signer: PublishSigner;
 }

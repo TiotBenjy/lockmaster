@@ -1,0 +1,159 @@
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { SqliteAuditLog } from '#audit/sqlite-audit-log.js';
+import { signApk } from '#crypto/apk-rsa.js';
+import { addChannelEntry, insertPackage } from '#db/repos/packages.js';
+import { type ChannelRecord, findRepository, listChannels, type RepositoryRecord } from '#db/repos/repositories.js';
+import { tx } from '#db/tx.js';
+import { createIdGenerator } from '#domain/id.js';
+import { parseApk } from '#formats/apk/format.js';
+import { DEFAULT_LIMITS } from '#formats/common/limits.js';
+import { BufferSource } from '#formats/common/source.js';
+import { ApkPublisher } from '#publish/apk/apk-publisher.js';
+import type { ApkPublisherOptions } from '#publish/apk/types.js';
+import { createRepository } from '#repos/create.js';
+import { FakeRandom } from '#test/fakes/random.js';
+import { buildApk } from '#test/fixtures/builders/apk.js';
+import { buildTar, paxRecords } from '#test/fixtures/builders/tar.js';
+import { testDeps } from '#test/helpers/deps.js';
+import { createPublishFixture, type PublishFixture } from '#test/helpers/publish.js';
+import type { TestSigner } from '#test/helpers/test-signer.js';
+
+// Dépôt apk public (canaux stable et testing) dans la base d'un PublishFixture, et paquets insérés en base
+// sans passer par l'upload. Le publieur reçoit l'identifiant C: lu au parsing.
+
+export interface ApkPackageOptions {
+  arch?: string;
+  channel?: string;
+  /** Lignes de .PKGINFO en plus de l'identité. */
+  pkginfo?: readonly (readonly [string, string])[];
+  /** Clé privée RSA (PEM) du producteur du paquet : vraie signature d'abuild-sign, sous le nom ORIGIN_KEY_FILE. */
+  originKey?: string;
+}
+
+export interface ApkPublishFixture {
+  base: PublishFixture;
+  publisher: ApkPublisher;
+  repoName: string;
+  repo(): RepositoryRecord;
+  channel(name?: string): ChannelRecord;
+  /** Rend les octets publiés du paquet. */
+  addPackage(name: string, version: string, options?: ApkPackageOptions): Promise<Uint8Array>;
+  close(): void;
+}
+
+/** Nom de la clé du producteur dans ses paquets, absente des clients. */
+export const ORIGIN_KEY_FILE = 'producteur-4a6a0840.rsa.pub';
+
+/** Membre de signature d'un paquet : RSA PKCS#1 v1.5 SHA-256 du membre contrôle compressé (docs/03 §4.1). */
+function originSignature(control: Uint8Array, privateKey: string): Uint8Array {
+  const entry = { path: `.SIGN.RSA256.${ORIGIN_KEY_FILE}`, data: signApk(privateKey, control), mode: 0o644 };
+  return gzipSync(buildTar([entry], { endMarker: false }));
+}
+
+/**
+ * .apk dont le contenu installé est `/usr/share/<nom>/version`. Comme ceux d'abuild, il porte en en-tête pax le
+ * sha1 du fichier : sans lui, apk compte une erreur à l'installation (relevé sur un paquet d'Alpine 3.22).
+ */
+export function testApk(name: string, version: string, options: ApkPackageOptions = {}): Uint8Array {
+  const directory = `usr/share/${name}/`;
+  const content = `${version}\n`;
+  const sha1 = createHash('sha1').update(content).digest('hex');
+  return buildApk({
+    pkginfo: [
+      ['pkgname', name],
+      ['pkgver', version],
+      ['arch', options.arch ?? 'x86_64'],
+      ['size', '4096'],
+      ...(options.pkginfo ?? [['pkgdesc', `paquet de test ${name}`]]),
+    ],
+    dataFiles: [
+      { path: 'usr/', type: '5', mode: 0o755 },
+      { path: 'usr/share/', type: '5', mode: 0o755 },
+      { path: directory, type: '5', mode: 0o755 },
+      {
+        path: `${directory}PaxHeaders/version`,
+        type: 'x',
+        data: paxRecords({ 'APK-TOOLS.checksum.SHA1': sha1 }),
+      },
+      { path: `${directory}version`, data: content, mode: 0o644 },
+    ],
+    members: ({ control, data }) => {
+      if (options.originKey === undefined) return [control, data];
+      return [originSignature(control, options.originKey), control, data];
+    },
+  });
+}
+
+export async function createApkPublishFixture(
+  signer: TestSigner,
+  archs: readonly string[] = ['x86_64', 'aarch64'],
+): Promise<ApkPublishFixture> {
+  const base = await createPublishFixture(signer);
+  const { db } = base;
+  const repoName = `${base.repoName}-apk`;
+  const now = () => new Date();
+  await createRepository(
+    {
+      signer: signer.client,
+      recorder: new SqliteAuditLog(db),
+      transaction: (fn) => tx(db, fn),
+      clock: { now },
+      newId: createIdGenerator({ now }, new FakeRandom(`repo-${repoName}`)),
+      actor: 'cli:test',
+      logger: testDeps().logger,
+    },
+    {
+      name: repoName,
+      format: 'apk',
+      distro: 'alpine-3.20',
+      codename: null,
+      components: ['main'],
+      archs,
+      channels: ['stable', 'testing'],
+      originLabel: `lockmaster-${repoName}`,
+      allowedNames: ['acme-*'],
+      public: true,
+    },
+  );
+
+  const checksums = new Map<string, string>();
+  const options: ApkPublisherOptions = {
+    indexChecksum: (pkg) => checksums.get(pkg.sha256),
+    keyFileName: (name, key) => `lockmaster-${name}-${key.fingerprint.slice(0, 8)}.rsa.pub`,
+  };
+
+  function repo(): RepositoryRecord {
+    const found = findRepository(db, repoName);
+    if (found === undefined) throw new Error('dépôt absent');
+    return found;
+  }
+
+  function channel(name = 'stable'): ChannelRecord {
+    const found = listChannels(db, repo().id).find((candidate) => candidate.name === name);
+    if (found === undefined) throw new Error(`canal absent : ${name}`);
+    return found;
+  }
+
+  let counter = 0;
+  async function addPackage(name: string, version: string, packageOptions: ApkPackageOptions = {}) {
+    const bytes = testApk(name, version, packageOptions);
+    const parsed = await parseApk(new BufferSource(bytes), { limits: DEFAULT_LIMITS });
+    if (parsed.indexChecksum !== undefined) checksums.set(parsed.digests.sha256, parsed.indexChecksum);
+    await base.blobs.write(
+      (async function* () {
+        yield bytes;
+      })(),
+      { maxBytes: 1 << 20 },
+    );
+    counter++;
+    const id = `apk-${counter}`;
+    tx(db, (t) => {
+      insertPackage(t, { id, repoId: repo().id, parsed, state: 'approved', uploadedBy: null, now: Date.now() });
+      addChannelEntry(t, channel(packageOptions.channel).id, id, null, Date.now());
+    });
+    return bytes;
+  }
+
+  return { base, publisher: new ApkPublisher(options), repoName, repo, channel, addPackage, close: base.close };
+}

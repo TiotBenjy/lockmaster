@@ -8,6 +8,7 @@ import { buildPackagesIndex } from '#formats/deb/packages-index.js';
 import type { ReleaseFile } from '#formats/deb/release-builder.js';
 import { buildRelease } from '#formats/deb/release-builder.js';
 import { debPoolPath } from '#storage/paths.js';
+import { manifestOf } from '../manifest.js';
 import type { GenerationPackageEntry, PublishedRepository } from '../publisher.types.js';
 import type { AptGenerationContent, AptGenerationInput } from '../types.js';
 
@@ -112,12 +113,6 @@ function byPath(a: GenerationPackageEntry, b: GenerationPackageEntry): number {
   if (a.path < b.path) return -1;
   if (a.path > b.path) return 1;
   return 0;
-}
-
-/** Empreinte du contenu d'un canal : sha256 de la liste triée des sha256 publiés. */
-export function manifestOf(packages: readonly PublishablePackage[]): string {
-  const digests = packages.map((pkg) => pkg.sha256).sort();
-  return sha256(encoder.encode(digests.join('\n')));
 }
 
 /** Label publié : propre au canal, pour l'épinglage côté client (docs/03 §2.4). */
