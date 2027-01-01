@@ -154,6 +154,25 @@ describe('file de jobs', () => {
     await updating;
   });
 
+  it('ne prend aucun job tant que sa condition est fausse : le job attend en file sans tentative', async () => {
+    enqueue('a');
+    let ready = false;
+    const seen: string[] = [];
+    const gated = new JobRunner({
+      db,
+      clock,
+      logger,
+      handlers: { publish: async (job) => void seen.push(job.id) },
+      canClaim: () => ready,
+    });
+    expect(await gated.drain()).toBe(0);
+    expect(seen).toEqual([]);
+    expect(listJobs(db, 'publish')[0]).toMatchObject({ state: 'queued', attempts: 0 });
+    ready = true;
+    expect(await gated.drain()).toBe(1);
+    expect(listJobs(db, 'publish')[0]?.state).toBe('succeeded');
+  });
+
   it('double le délai de rejeu à chaque échec, plafonné à 15 minutes', () => {
     expect(retryDelay(1)).toBe(30_000);
     expect(retryDelay(2)).toBe(60_000);
