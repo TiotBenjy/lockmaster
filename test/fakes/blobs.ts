@@ -58,6 +58,11 @@ export class MemoryBlobs implements BlobStore, BlobWriter, BlobRemover, BlobFile
     this.#blobs.delete(assertSha256(sha256));
   }
 
+  /** Nombre de blobs présents : un échec ne doit en laisser aucun de plus. */
+  count(): number {
+    return this.#blobs.size;
+  }
+
   async has(sha256: string): Promise<boolean> {
     return this.#blobs.has(assertSha256(sha256));
   }

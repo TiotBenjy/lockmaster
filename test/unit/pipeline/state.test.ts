@@ -33,6 +33,7 @@ const ALLOWED: ReadonlyArray<readonly [PackageState, PipelineEvent, PackageState
   ['pending_review', 'human_allow', 'approved'],
   ['pending_review', 'human_block', 'rejected'],
   ['approved', 'rematch_retire', 'pending_review'],
+  ['approved', 'resign_failed', 'error'],
   ['approved', 'delete', 'deleted'],
   ['rejected', 'delete', 'deleted'],
   ['pending_review', 'delete', 'deleted'],

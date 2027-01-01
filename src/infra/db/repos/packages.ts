@@ -16,8 +16,11 @@ import type {
 // Paquets reçus. L'identité d'un paquet est (dépôt, nom, version, architecture) lue dans son contenu
 // (S10) ; un même contenu (sha256) ne crée qu'un artefact.
 
-/** Ajoute l'artefact s'il n'existe pas encore : un contenu identique garde sa ligne. */
-function ensureArtifact(t: Tx, parsed: ParsedPackage, now: number): void {
+/**
+ * Ajoute l'artefact s'il n'existe pas encore : un contenu identique garde sa ligne. `derivedFrom` : original d'un
+ * artefact re-signé.
+ */
+export function ensureArtifact(t: Tx, parsed: ParsedPackage, now: number, derivedFrom: string | null = null): void {
   const row = {
     sha256: parsed.digests.sha256,
     sha512: parsed.digests.sha512,
@@ -26,7 +29,7 @@ function ensureArtifact(t: Tx, parsed: ParsedPackage, now: number): void {
     size: parsed.size,
     format: parsed.format,
     created_at: now,
-    derived_from: null,
+    derived_from: derivedFrom,
   };
   run(
     t,

@@ -88,6 +88,20 @@ const toRecord = (row: Selectable<SigningKeyTable>): SigningKeyRecord => ({
   expiresAt: row.expires_at,
 });
 
+/** Clé active désignée par un dépôt ; null s'il n'en a pas. Son échéance reste à comparer à l'horloge. */
+export function activeRepositoryKey(db: Db | Tx, repoId: string): SigningKeyRecord | null {
+  const row = first(
+    db,
+    qb
+      .selectFrom('repository')
+      .innerJoin('signing_key', 'signing_key.id', 'repository.signing_key_id')
+      .selectAll('signing_key')
+      .where('repository.id', '=', repoId)
+      .where('signing_key.state', '=', 'active'),
+  );
+  return row === undefined ? null : toRecord(row);
+}
+
 const auditKeys = qb.selectFrom('signing_key').selectAll().where('purpose', '=', 'audit');
 
 /** Clé d'audit qui signe les nouveaux points de contrôle ; null avant `lockmaster init`. */

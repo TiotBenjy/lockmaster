@@ -113,6 +113,27 @@ describe('contenu d un paquet', () => {
   });
 });
 
+describe('nouvelle re-signature du même paquet, après une rotation de clé', () => {
+  it('part du même original, sans sortir du canal ni changer le schéma', () => {
+    const second = 'd'.repeat(64);
+    insertArtifact(second, ORIGINAL);
+    request();
+    complete();
+    replaceArtifact(RESIGNED);
+    enterChannel();
+
+    run('UPDATE package_resignature SET resigned = NULL, key_fingerprint = NULL, completed_at = NULL');
+    expect(() => replaceArtifact(second)).toThrow(/re-signed artifact/);
+    complete(second);
+    replaceArtifact(second);
+
+    expect(db.prepare('SELECT original, resigned FROM package_resignature').all()).toEqual([
+      { original: ORIGINAL, resigned: second },
+    ]);
+    expect(db.prepare('SELECT package_id FROM channel_entry').all()).toEqual([{ package_id: 'p' }]);
+  });
+});
+
 describe('package_resignature', () => {
   it('part du contenu du paquet, et garde cet original', () => {
     expect(() => request('p', FOREIGN)).toThrow(/original/);

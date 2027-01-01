@@ -157,6 +157,11 @@ export function findRepository(db: Db, name: string): RepositoryRecord | undefin
   return row === undefined ? undefined : toRecord(db, row);
 }
 
+export function findRepositoryById(db: Db, id: string): RepositoryRecord | undefined {
+  const row = first(db, repositoryQuery.where('repository.id', '=', id));
+  return row === undefined ? undefined : toRecord(db, row);
+}
+
 export function listRepositories(db: Db): RepositoryRecord[] {
   return all(db, repositoryQuery.orderBy('repository.name')).map((row) => toRecord(db, row));
 }

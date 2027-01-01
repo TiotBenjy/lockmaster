@@ -294,6 +294,26 @@ export async function verifyDetached(
 }
 
 /**
+ * Vérifie une signature détachée binaire (RSAHEADER d'un RPM, docs/03 §3.4) contre la clé publique d'un dépôt ;
+ * lève OPENPGP_SIGNATURE_INVALID sinon.
+ */
+export async function verifyDetachedBinary(
+  publicKey: string,
+  data: Uint8Array,
+  signature: Uint8Array,
+  now: Date,
+): Promise<void> {
+  const verificationKeys = await readVerificationKeys(publicKey);
+  let parsed: openpgp.Signature;
+  try {
+    parsed = await openpgp.readSignature({ binarySignature: signature });
+  } catch {
+    throw signatureInvalid();
+  }
+  await checkDetached(verificationKeys, data, parsed, now);
+}
+
+/**
  * Signature détachée unique, émise par la seule clé d'empreinte `fingerprint` (points de contrôle d'audit,
  * SEC-21) : vérifiée à sa propre date de création, qui est rendue. La clé doit être valide à cette date :
  * une clé d'audit expirée depuis garde ses anciens points de contrôle vérifiables, une révocation forte

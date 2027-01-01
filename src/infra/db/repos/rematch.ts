@@ -123,6 +123,20 @@ export function saveEscalation(t: Tx, state: EscalationState): void {
   );
 }
 
+/**
+ * Verdict de l'aggravation en cours constatée depuis la dernière approbation du paquet, s'il y en a une. Celle que
+ * l'approbation a acceptée reste enregistrée jusqu'au passage suivant : elle est plus ancienne que `updated_at`.
+ */
+export function escalationSinceApproval(db: Db, packageId: string): EscalationState['verdict'] | undefined {
+  const query = qb
+    .selectFrom('rematch_escalation as e')
+    .innerJoin('package_version as p', 'p.id', 'e.package_id')
+    .select('e.verdict')
+    .where('e.package_id', '=', packageId)
+    .whereRef('e.escalated_at', '>', 'p.updated_at');
+  return first(db, query)?.verdict;
+}
+
 export function clearEscalation(t: Tx, packageId: string): void {
   run(t, qb.deleteFrom('rematch_escalation').where('package_id', '=', packageId));
 }
