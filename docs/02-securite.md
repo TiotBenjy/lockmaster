@@ -156,15 +156,19 @@ Permissions atomiques (`src/modules/auth/permissions.ts`) :
   `Cross-Origin-Resource-Policy: same-origin`. helmet n'émet pas `Permissions-Policy` : l'ajouter
   dans un hook `onSend` (`camera=(), microphone=(), geolocation=(), payment=(), usb=()`).
 - CORS désactivé. `trustProxy` seulement pour `http.trusted_proxies`.
-- Clients lents : en-têtes reçus en 30 s au plus, corps en 15 s au plus à partir de la fin des en-têtes
+- Clients lents : en-têtes reçus en 30 s au plus (contrôle à la seconde), corps en 15 s au plus à partir de la fin des en-têtes
   (`src/http/body-deadline.ts`). Ce délai est absolu (un octet de temps en temps ne le repousse pas) et vaut
-  aussi pour une route inconnue ; au-delà, 408 si aucune réponse n'est partie, et connexion fermée. Seule une route
-  qui déclare `longBody: true` (écriture sous permission) le lève, une fois l'appelant autorisé :
-  `http.request_timeout` (15 min) la borne alors.
+  aussi pour une route inconnue et pour les refus que Node rend sans passer par le routeur (`Expect` inconnu, trop
+  de requêtes sur une connexion) ; au-delà, 408 si aucune réponse n'est partie, et connexion fermée. Seule une
+  route qui déclare `longBody: true` (écriture sous permission) le lève, une fois l'appelant autorisé :
+  `http.request_timeout` (15 min) la borne alors. Le délai court reprend à la fin de la réponse si le corps
+  n'est pas entièrement reçu (envoi refusé sans être lu).
 - Connexions TCP simultanées : 1024 au total, 128 par client (`src/http/connection-limit.ts`). Un client est
   une adresse IPv4 (sous forme mappée en IPv6 ou non) ou un /64 IPv6, qu'un seul poste peut parcourir en entier.
   Les adresses de `http.trusted_proxies` sont exemptées : leurs connexions portent le trafic de tous les
   clients, et la limite par client revient alors au proxy (`docs/08` §4). Limites fixes, sans réglage.
+  Risque résiduel : la limite gêne un client isolé, pas un attaquant réparti. Huit adresses IPv4 suffisent à
+  occuper les 1024 connexions, et un /56 IPv6, attribution courante d'un seul abonné, donne 256 préfixes /64.
 - L'application ne sert aucun fichier de dépôt ; `/api/v1/packages/:id/download` (administration)
   répond avec `Content-Type: application/octet-stream`, `Content-Disposition: attachment`, `nosniff`.
 - Erreurs : `{ "error": { "code": "...", "message": "...", "requestId": "..." } }`, jamais de pile.
