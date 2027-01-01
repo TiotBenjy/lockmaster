@@ -6,7 +6,7 @@ import { cli, freePort, installation } from '#test/helpers/cli.js';
 import { type InitReady, readyForInit } from '#test/helpers/init.js';
 import { testPassword } from '#test/helpers/secrets.js';
 
-// `lockmaster user add|passwd|disable|list` (docs/06 §4) : même service que l'API, mot de passe jamais en argument.
+// `lockmaster user add|passwd|disable|enable|list` (docs/06 §4) : même service que l'API, mot de passe jamais en argument.
 
 let install: ReturnType<typeof installation>;
 let ready: InitReady;
@@ -69,6 +69,36 @@ describe('lockmaster user', () => {
     const refused = await user('disable', '--name', 'admin');
     expect(refused.code).toBe(1);
     expect(refused.stderr).toContain('aucun administrateur local actif');
+  });
+
+  it('réactive un compte, et confirme sur l hôte une désactivation faite depuis l application', async () => {
+    expect((await user('add', '--name', 'erin', '--password-file', passwordFile)).code).toBe(0);
+    const write = (sql: string) => {
+      const db = openDatabase(join(install.dataDir, 'lockmaster.db'), { create: false });
+      db.prepare(sql).run();
+      db.close();
+    };
+    write("UPDATE account SET disabled = 1 WHERE username = 'erin'");
+    const state = () => read("SELECT disabled, disabled_by_host FROM account WHERE username = 'erin'");
+    expect((await user('disable', '--name', 'erin')).code).toBe(0);
+    expect(state()).toEqual([{ disabled: 1, disabled_by_host: 1 }]);
+    expect((await user('disable', '--name', 'erin')).code).toBe(1);
+
+    const enabled = await user('enable', '--name', 'erin');
+    expect(enabled).toMatchObject({ code: 0, stderr: '', stdout: expect.stringContaining('compte réactivé : erin') });
+    expect(state()).toEqual([{ disabled: 0, disabled_by_host: 0 }]);
+    expect(read('SELECT action, actor FROM audit_event ORDER BY seq DESC LIMIT 1')).toEqual([
+      { action: 'account.enable', actor: expect.stringMatching(/^cli:/) },
+    ]);
+    expect((await user('enable', '--name', 'erin')).code).toBe(1);
+  });
+
+  it('note l auteur de chaque compte : init et la CLI ne laissent aucun mot de passe connu d un admin', () => {
+    const rows = read<{ username: string; created_by: string; password_set_by: null }>(
+      'SELECT username, created_by, password_set_by FROM account ORDER BY id',
+    );
+    expect(rows[0]).toEqual({ username: 'admin', created_by: 'cli:init', password_set_by: null });
+    expect(rows.slice(1).every((row) => /^cli:/.test(row.created_by) && row.password_set_by === null)).toBe(true);
   });
 
   it.each([

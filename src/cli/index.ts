@@ -12,7 +12,13 @@ import { repoCreateCommand, repoListCommand } from './commands/repo.js';
 import { serveCommand } from './commands/serve.js';
 import { targetsCheckCommand, targetsListCommand } from './commands/targets.js';
 import { tokenCreateCommand, tokenListCommand, tokenRevokeCommand } from './commands/token.js';
-import { userAddCommand, userDisableCommand, userListCommand, userPasswdCommand } from './commands/user.js';
+import {
+  userAddCommand,
+  userDisableCommand,
+  userEnableCommand,
+  userListCommand,
+  userPasswdCommand,
+} from './commands/user.js';
 import type { CliRuntime, CommandContext } from './context.js';
 
 export type { CliRuntime } from './context.js';
@@ -165,6 +171,13 @@ const COMMANDS: readonly Command[] = [
     allowRoot: false,
     summary: 'désactive un compte et révoque ses accès',
     run: userDisableCommand,
+  },
+  {
+    words: ['user', 'enable'],
+    options: ['config', 'name'],
+    allowRoot: false,
+    summary: 'réactive un compte désactivé',
+    run: userEnableCommand,
   },
   {
     words: ['user', 'list'],
