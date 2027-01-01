@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { createDeps, systemClock } from '#app';
 import { scheduleCheckpoints } from '#audit/checkpoint-schedule.js';
@@ -15,6 +16,7 @@ import type { Logger } from '#log';
 import { EventLoopMonitor } from '#process/event-loop.js';
 import { installProcessHandlers } from '#process/lifecycle.js';
 import { createSignerClient } from '#signer-client/client.js';
+import { purgeTmpDirectory } from '#storage/tmp-purge.js';
 import { type CommandContext, loadContextConfig } from '../context.js';
 import { createServeServices } from './serve-services.js';
 import type { ServeServiceOptions } from './serve-services.types.js';
@@ -74,8 +76,10 @@ export interface RunningServer {
 }
 
 export async function startServer(config: Config, options: ServeServiceOptions = {}): Promise<RunningServer> {
-  const db = preflight(config);
   const deps = createDeps(config);
+  // Avant la file de jobs et l'écoute HTTP : restes d'un arrêt brutal (docs/08 §4 bis).
+  await purgeTmpDirectory({ dir: join(config.server.data_dir, 'tmp'), clock: deps.clock, logger: deps.logger });
+  const db = preflight(config);
   const monitor = new EventLoopMonitor({ thresholdMs: EVENT_LOOP_THRESHOLD_MS });
   // Annule une demande de signature en cours à l'arrêt : sinon SIGTERM attendrait signer.timeout.
   const stopping = new AbortController();
