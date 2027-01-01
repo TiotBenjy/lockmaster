@@ -83,8 +83,11 @@ async function signAndVerify(
   return files;
 }
 
-/** Jamais un refus : le canal resterait bloqué, correctifs compris. */
+/** Ce qui n'empêche pas de publier, mais que l'administrateur doit pouvoir expliquer. */
 function logIndexWarnings(deps: PublishDeps, repo: string, channel: string, content: GenerationContent): void {
+  for (const { packageId, fields } of content.omissions ?? []) {
+    deps.logger.warn({ event: 'publish.index.fields_omitted', repo, channel, packageId, fields });
+  }
   for (const { arch, resolutionCost, threshold } of content.slowIndexes ?? []) {
     deps.logger.warn({ event: 'publish.index.slow_for_clients', repo, channel, arch, resolutionCost, threshold });
   }

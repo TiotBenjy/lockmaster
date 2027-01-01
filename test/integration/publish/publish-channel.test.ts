@@ -159,6 +159,8 @@ describe('publishChannel', () => {
     const target = new MemoryTarget('local');
     let previous: { inRelease: string; releaseGpg: string } | undefined;
     const replaying: PublishDeps['signer'] = {
+      signApkIndex: signer.client.signApkIndex,
+      signRpmRepomd: signer.client.signRpmRepomd,
       signAptRelease: async (keyId, content, signContext) => {
         const signature = await signer.client.signAptRelease(keyId, content, signContext);
         const replayed = previous ?? signature;

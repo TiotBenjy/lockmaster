@@ -46,7 +46,8 @@ interface ParsedPackage {
   provides: Relation[]; conflicts: Relation[]; // conflicts = Conflicts + Breaks en Debian
   replaces: Relation[];  // Replaces (deb), Obsoletes (rpm), replaces (apk) : signal SEC-02
   files?: string[];      // RPM : liste des fichiers (filelists) ; deb/apk : non requis
-  index?: PackageIndex;  // RPM : données propres à l'index du dépôt (§3.3), src/domain/package-index.types.ts
+  index?: RpmIndex;      // RPM : données propres à l'index du dépôt (§3.3), src/domain/package-index.types.ts
+  indexChecksum?: string; // APK : identifiant C: de l'APKINDEX (§4.1)
   sourceName?: string; sourceVersion?: string; // pour le matching CVE (paquet source)
   maintainerScripts: string[]; // noms des scripts présents (preinst, %post, .pre-install...)
 }
@@ -74,6 +75,15 @@ apk-tools `test/version.data`) : copier les fichiers de données de test avec le
 2. `control.tar.*` : décompresser **en flux borné** (<= 10 MiB décompressé), lire `./control`
    (obligatoire), noter la présence de `preinst`, `postinst`, `prerm`, `postrm`, `config`,
    `triggers`. Rejeter liens symboliques/durs et chemins absolus dans `control.tar`.
+   `control.tar` et `data.tar` stockés doivent être consommés jusqu'au dernier octet, comme le payload d'un RPM
+   (§3.1) : des octets après la fin du flux compressé échapperaient à l'antivirus, et le dpkg d'Ubuntu 22.04
+   lirait une trame zstd v0.7 placée là, que le décodeur de Node ignore. Restent admis le remplissage nul du
+   tar **dans** le flux et l'octet d'alignement d'`ar`. Vérifié sur 1 000 paquets tirés au hasard de chacune des
+   Debian 12, Debian 13 et Ubuntu 22.04 : aucun n'a d'octets après le flux (2027-01-01).
+   Quatre suites restent admises sans figurer dans le flux décompressé, car le décodeur les compte comme lues :
+   1 à 3 octets qui commencent une magie zstd, une trame zstd « à sauter » (contenu libre), le remplissage nul
+   d'un xz par multiples de 4, et le champ `FEXTRA` d'un en-tête gzip (apk compris). Aucun client essayé (dpkg
+   d'Ubuntu 22.04, Debian 12 et 13, apk 3.20 et 3.22) n'en installe rien, et l'antivirus reçoit aussi le fichier brut.
 3. `data.tar.*` : jamais extrait et inutile pour publier, mais décompressé en flux pour l'antivirus
    (SEC-01). Pendant cette même lecture, l'inventaire des entrées est **obligatoire** (pas une
    option) : fichiers setuid/setgid, périphériques, fichiers world-writable, capacités et autres
@@ -584,26 +594,100 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
    `install_if` est validé et gardé brut (signal SEC-02). Sans `origin`, la source est le paquet.
 5. `datahash` = SHA-256 de **tout ce qui suit le membre contrôle** (un ou plusieurs membres de
    données), comparé en flux. Un paquet sans `datahash` (ancien format où la signature couvre aussi
-   les données) est refusé.
+   les données) est refusé. Ces membres se suivent sans octet intercalé ni final : des octets nuls arrêtent
+   la décompression en silence, donc l'analyse, et sont refusés (apk 3.20 et 3.22 répond `IO ERROR`). Aucun des
+   2 000 paquets tirés au hasard d'Alpine 3.20 et 3.22 n'en a.
 6. Identifiant `C:` de l'APKINDEX = `Q1` + base64(SHA-1 du membre contrôle compressé)
-   (`ParsedPackage.indexChecksum`), indépendant du membre signature.
+   (`ParsedPackage.indexChecksum`), indépendant du membre signature. Il n'est pas dans `.PKGINFO` : il est gardé en
+   base avec les champs de contrôle (`src/infra/db/repos/package-metadata.ts`), d'où le publieur le relit.
 7. Flux internes pour l'antivirus (SEC-01) : `control.tar` puis `data.tar` décompressés ; des octets
    après le dernier membre gzip font échouer l'analyse (fail closed).
 
 ### 4.2 Arborescence publiée
 
 ```
-/apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz       lien vers _gen/<N>/APKINDEX.tar.gz (bascule atomique, après les .apk)
-/apk/<repo>/<canal>/<arch>/<pkgname>-<pkgver>.apk   fichier immuable
+/apk/<repo>/_gen/<canal>/<N>/<arch>/APKINDEX.tar.gz   une génération par canal, toutes architectures
+/apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz            lien vers ../../_gen/<canal>/<N>/<arch>/APKINDEX.tar.gz
+/apk/<repo>/<canal>/<arch>/<pkgname>-<pkgver>.apk     fichier immuable
+/apk/<repo>/<canal>/noarch/<pkgname>-<pkgver>.apk     paquet noarch, un seul fichier pour toutes les architectures
 /keys/<keyname>.rsa.pub
 ```
 
+- Une génération couvre tout le canal (ADR-0003, précision du 2027-01-01) ; ses liens, un par architecture du
+  dépôt, basculent l'un après l'autre, après l'envoi des `.apk`. Chaque lien désigne un fichier : nginx le
+  suit avec sa configuration livrée (`disable_symlinks if_not_owner`, e2e).
+- **Paquets `noarch`** : apk cherche le fichier dans le dossier que nomme le champ `A:` de l'index (constaté sur
+  apk-tools 2.14.4 et 2.14.12). Lockmaster garde `A:noarch`, liste le paquet dans l'index de chaque
+  architecture et publie un seul fichier sous `noarch/`. Alpine réécrit au contraire `A:`
+  (`apk index --rewrite-arch`) et copie le fichier dans chaque architecture.
+- Chemins calculés et validés par `src/infra/storage/paths.ts` (`apkPackagePath`, `apkIndexPath`).
+
 ### 4.3 `APKINDEX.tar.gz`
 
-- Contenu : `DESCRIPTION` (texte libre) + `APKINDEX` (blocs `C: P: V: A: S: I: T: U: L: o: m: t: c: D: p: i: k:`
-  séparés par une ligne vide).
+- Contenu : `DESCRIPTION` (`Lockmaster <repo>`) + `APKINDEX`, blocs suivis d'une ligne vide, champs dans l'ordre
+  d'`apk index` : `C: P: V: A: S: I: T: U: L: o: m: t: c: k: D: p: i:`. Un bloc est construit depuis une liste de
+  clés autorisées de `.PKGINFO` (`src/formats/apk/index-builder.ts`), jamais par recopie ; `apk index` n'écrit ni
+  `r:` ni les déclencheurs, Lockmaster non plus. `S:` est la taille du fichier, `I:` le `size` de `.PKGINFO`.
+  Paquets triés par nom puis version : mêmes paquets, mêmes octets.
+- Limites d'apk, mesurées sur 2.14.4 et 2.14.12 :
+  - les lignes d'un bloc autres que `D:`, `p:` et `i:` tiennent dans 2048 octets, sinon l'installation du paquet
+    échoue (« Metadata for package ... is too long ») ;
+  - une ligne de plus de 128 Kio rend **tout l'index** illisible (« No buffer space available ») ;
+  - au chargement de l'index, chaque commande apk coûte, pour chaque paquet, le produit du nombre de ses `D:` par
+    celui de ses `p:` (4000 x 4000 : 2,5 s), même si le paquet n'est jamais installé ;
+  - une dépendance absente de 300 octets fait planter `apk add` (« Segmentation fault »), pas de 256.
+- `replaces` n'est pas dans l'index, mais apk le recopie dans `/lib/apk/db/installed` par un tampon de 5120 octets,
+  partagé avec les lignes `q:` (`replaces_priority`), `s:` (étiquette du dépôt), `f:` (fichiers en erreur), le premier
+  `F:` (dossier) et son `M:`. Au-delà, `apk add` rend 0 mais enregistre une base tronquée : le client ne connaît
+  plus ses autres paquets. Ce fait est établi par la mesure sur les images épinglées d'Alpine 3.20 (2.14.4) et 3.22
+  (2.14.12) : 5120 octets passent, 5121 tronquent ; 2048 octets de `replaces` tronquent avec un premier dossier de
+  4000 octets. Les sources l'expliquent (`apk_db_write_fdb` et `apk_db_write_config`, `src/database.c`), lues dans
+  une copie qui se déclare de ces versions sans que son origine ait pu être vérifiée. Deux bornes, relevées face aux
+  paquets officiels x86_64 le 2027-01-01 :
+  - `replaces` : 768 octets, espaces compris. Maximum dans le `.PKGINFO` des 50 559 paquets de 3.20 et 3.22 (main et
+    community) : 324 ;
+  - chemin d'un dossier déclaré : 1024 octets, à l'inspection (`src/formats/apk/directory-path.ts`). Maximum dans
+    25 902 des 26 388 paquets de 3.22, tous ceux d'au plus 20 Mo : 176. apk accepte 4080 octets : avec un tel chemin,
+    `replaces` à 768 octets et une étiquette de 64 caractères, deux paquets sans dossier placés avant suffisaient à
+    tronquer la base. Un fichier au chemin long dont le dossier n'a pas d'entrée n'est pas concerné : apk refuse de
+    l'installer et n'écrit pas ce dossier, même s'il existe déjà chez le client.
+- Les autres lignes ont leur propre tampon (un nom de fichier) ou aucun (`triggers`).
+- Ce tampon n'est vidé qu'au premier `F:` : les lignes des paquets sans dossier s'additionnent de l'un à l'autre, puis
+  à celles du paquet à dossier qui suit dans l'ordre des noms.
+  N'écrivent pas de `F:` (mesuré) : un paquet vide, une entrée dont le nom commence par un point (`.dummy`,
+  `.cache/`, `./usr/`), un dossier dont le nom contient `/./`, un fichier dont le dossier n'a pas d'entrée, un
+  fichier de type nul. En écrivent : un dossier explicite, un fichier ou un lien à la racine.
+  - Sans dossier explicite, `replaces` est borné à 64 octets, à l'inspection, qui lit les données
+    (`src/formats/apk/directoryless-replaces.ts`). Un refus complet écarterait des paquets officiels : 100 des 4963
+    paquets à `replaces` n'ont aucun dossier, dont 51 qu'apk extrait (`size` non nul) ; maximum 44 octets.
+  - Limite connue, non couverte à la lecture d'un paquet seul : `q:`, `s:` et `f:` s'additionnent aussi. Nombre de
+    paquets sans dossier qui précèdent, dépôt au nom de 64 caractères, quand le paquet suivant est aux deux bornes
+    (768 et 1024 octets, avec priorité) : avec `replaces` à 64 octets et une priorité, 22 passent et 23 tronquent ; avec
+    la seule étiquette (`s:`, écrite même à `size` nul, où apk n'extrait rien), 48 passent et 49 tronquent. Au pire
+    calculé, avec `f:` et les droits les plus longs, 21 passent. Devant un paquet ordinaire, les seuils sont plus
+    hauts (35 et 76). Le nombre de paquets sans dossier d'un canal est donc à borner à l'admission (`docs/09` §M5).
+- Un paquet est donc refusé dès sa lecture au-delà de 512 `depend`, 2048 `provides`, 64 `install_if`, 262 144 pour
+  le produit `depend` x `provides`, 768 octets de `replaces`, ou si une relation de ces quatre champs dépasse 255
+  octets, version comprise. Maximums relevés le 2027-01-01 dans les index officiels (main et community, 24 171
+  paquets en 3.20 et 26 388 en 3.22) : 396 `depend`, 1152 `provides`, 7 `install_if`, 156 816 pour le produit, 212
+  octets pour une relation. Le pire paquet admis coûte environ 0,04 s à chaque commande apk.
+- Ce coût s'additionne d'un paquet à l'autre du canal. Au-delà de 4 194 304 pour un index (environ 0,6 s ; 731 437
+  pour le plus gros index officiel), la publication le signale (`publish.index.slow_for_clients`) sans échouer : un
+  refus bloquerait le canal, correctifs compris.
+- Champ qui ne peut pas être écrit (trop long, séparateur de ligne U+2028 ou U+2029, mot `ustar`) : un texte
+  informatif (`T: U: L: o: m: c:`) est omis, le paquet reste publié et l'omission est journalisée
+  (`publish.index.fields_omitted`) ; apk s'en passe. L'identité et les relations ne sont jamais omises : le
+  paquet est refusé dès sa lecture (upload, import), et la publication échoue en le nommant s'il est quand même
+  en base.
+- Sont aussi refusés dès la lecture, car le signataire ou la cible refuserait ensuite tout le canal : un nom de
+  paquet ou un `provides` versionné hors espace de noms de plus de 128 caractères, un nom de fichier
+  `<nom>-<version>.apk` de plus de 255 octets. Tout paquet accepté dont les noms suivent les motifs du dépôt est
+  donc publiable (propriété vérifiée par `test/unit/publish/apk-publishable.test.ts`).
+- Rien dans un APKINDEX ne dit son canal ni sa génération : la vérification d'une génération relue contrôle la
+  signature, le nom de clé, les architectures et l'absence de tout autre fichier, pas le canal.
 - Construction : flux gzip n°1 = tar **sans bloc de fin** contenant
   `.SIGN.RSA256.<keyname>.rsa.pub` (signature RSA PKCS#1 v1.5 SHA-256 du flux gzip n°2) ;
+  ce flux, non signé, est écrit sans compression et relu octet pour octet ;
   flux gzip n°2 = tar contenant `DESCRIPTION` et `APKINDEX`. Concaténer.
   Produire aussi `.SIGN.RSA.` (SHA-1) **seulement** si un client ancien l'exige (option, désactivée).
 - Le flux n°2 est un **tar canonique** (`src/formats/common/tar-canonical.ts`), le seul que le signataire
@@ -614,7 +698,7 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   dans un index de dépôt).
 - Paquets : **non re-signés** (ADR-0017). apk vérifie la signature d'un `.apk` installé depuis un fichier
   (`apk add ./x.apk`, `apk verify`) ; depuis un dépôt, il compare seulement le membre contrôle au `C:` de
-  l'index signé (lecture d'apk-tools 2.14, à confirmer en e2e). Les paquets sont donc publiés avec les
+  l'index signé (confirmé par `test/e2e/publish/apk-client.test.ts` sur Alpine 3.20 et 3.22). Les paquets sont donc publiés avec les
   octets analysés, leur signature d'origine comprise, et `sign_mode` vaut toujours `preserve` pour un
   dépôt `apk`.
 - `C:` ne couvre ni le membre de signature ni celui des données : une réécriture du fichier publié peut
@@ -643,6 +727,12 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
   un script forgé avant d'avoir vérifié `C:` (ADR-0017, décision 7). apk-tools 3
   (format v3/ADB) : hors périmètre v1, documenter.
 
+- Scripts d'un paquet au nom long : apk garde les scripts d'un paquet installé dans `/lib/apk/db/scripts.tar`, sous un
+  nom coupé à 99 caractères. Quand `<nom>-<version>` est trop long, il ne reconnaît plus le script et ne l'exécute
+  pas, sans erreur (mesuré sur 2.14.4 et 2.14.12) : `.post-deinstall` au-delà de 53 caractères, `.pre-deinstall`
+  au-delà de 54, `.trigger` au-delà de 60 quand un autre paquet le déclenche plus tard. Les scripts d'installation
+  et de mise à jour, lus dans le `.apk`, s'exécutent toujours. Lockmaster ne refuse pas un tel paquet.
+
 ### 4.4 Configuration client
 
 ```sh
@@ -653,8 +743,23 @@ exactement sa partie, pour que notre lecture et celle d'apk coïncident.
 grep -v '^-----' /etc/apk/keys/<keyname>.rsa.pub | base64 -d | sha256sum
 # Dépôt ÉTIQUETÉ (SEC-02) : ses paquets ne sont installés que s'ils sont demandés avec @<repo>.
 echo "@<repo> https://repo.example.com/apk/<repo>/stable" > /etc/apk/repositories.d/lockmaster-<repo>.list
-apk update && apk add monpaquet@<repo>
+apk --cache-max-age 0 update && apk add monpaquet@<repo>
 ```
+
+`--cache-max-age 0` est nécessaire pour voir tout de suite un correctif ou un retrait. Règle d'apk-tools
+(`apk_cache_download`, `src/database.c`) : un index en cache depuis au plus `cache_max_age` est repris sans
+aucune requête au serveur, soit 4 heures par défaut (`4*60*60`, même fichier).
+- `apk add` et `apk upgrade` suivent cette règle dans toutes les versions lues (2.14.4, 2.14.9, 2.14.10 et
+  2.14.12 à 2.14.15).
+- `apk update` seul y échappe en 2.14.4 (`.forced_force = APK_FORCE_REFRESH`, `src/app_update.c`), plus à partir
+  de 2.14.9 : il pose `cache_max_age = 0` (`src/apk.c`), relu ensuite comme « valeur par défaut ». L'option
+  `--cache-max-age 0` donne -1, qui désactive bien le cache.
+- Une mise à jour planifiée enchaîne donc `apk --cache-max-age 0 update` et `apk upgrade`. Avec `upgrade`,
+  l'option seule ne suffit pas en 2.14.4, où 0 vaut aussi « par défaut ».
+- Aucun en-tête HTTP du serveur ne change ce délai, puisqu'aucune requête ne part.
+
+Relevé sur 2.14.4 et 2.14.12 en comptant les requêtes reçues par nginx ; `test/e2e/publish/apk-client.test.ts`
+vérifie qu'un correctif et un retrait sont vus aussitôt avec la commande de la configuration client.
 
 Le dépôt a son propre fichier sous `/etc/apk/repositories.d/` : il se remplace en entier, sans ligne en
 double dans `/etc/apk/repositories`. apk n'y lit que les fichiers `.list` (vérifié sur apk-tools 2.14.4 et

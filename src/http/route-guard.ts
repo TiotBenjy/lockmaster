@@ -1,4 +1,5 @@
 import { isPermission, type Permission } from '#auth/permissions.js';
+import { isRepositoryScoped } from '#auth/scope.js';
 import { LockmasterError } from '#domain/errors.js';
 
 // Autorisation refusée par défaut (CONVENTIONS.md, invariant 7) : chaque route déclare `config.perm`
@@ -16,7 +17,10 @@ export interface RouteDeclaration {
    * globale, undefined pour une ressource inconnue (refusée comme un dépôt interdit).
    */
   repoOf?: (params: unknown) => string | null | undefined;
-  /** Liste filtrée par dépôt (GET seulement) : la permission doit valoir sur un dépôt au moins ; le service filtre. */
+  /**
+   * Liste filtrée par dépôt (GET, URL sans paramètre) : la permission doit valoir sur un dépôt au moins ; le
+   * service filtre.
+   */
   anyRepo?: true;
   /**
    * Écriture dont le dépôt visé est dans le corps, encore illisible au contrôle d'accès : la permission doit
@@ -25,6 +29,16 @@ export interface RouteDeclaration {
   scopeFromBody?: true;
   /** Lecture d'administration : `system:read` global suffit aussi (docs/06 §2, GET seulement). */
   readAlternative?: true;
+  /**
+   * Corps long à recevoir (envoi d'un paquet) : une fois l'appelant autorisé, `http.request_timeout` remplace
+   * le délai court de src/http/body-deadline.ts. Écriture sous permission seulement.
+   */
+  longBody?: true;
+  /**
+   * Route volontairement globale malgré une permission à portée dépôt (création de dépôt) : la permission
+   * doit valoir globalement, un rôle ou un jeton limité à un dépôt ne suffit pas.
+   */
+  globalScope?: true;
 }
 
 interface RouteLike {
@@ -41,6 +55,11 @@ function reject(route: RouteLike, reason: string): LockmasterError {
 /** Vrai si `name` est exactement un paramètre de l'URL (`/:name/`, `/:name` final ou `/:name(regex)`). */
 function hasParam(url: string, name: string): boolean {
   return url.split('/').some((segment) => segment === `:${name}` || segment.startsWith(`:${name}(`));
+}
+
+/** Vrai si l'URL contient un paramètre (`:id`) ou un joker (`*`). */
+function isParametric(url: string): boolean {
+  return url.includes(':') || url.includes('*');
 }
 
 const SCOPE_KEYS = ['repoParam', 'repoOf', 'anyRepo', 'scopeFromBody'] as const;
@@ -62,6 +81,8 @@ function assertScope(route: RouteLike, config: Record<string, unknown>): void {
   if (anyRepo !== undefined && anyRepo !== true) throw reject(route, 'anyRepo doit valoir true ou être absent');
   // Une écriture vise un dépôt précis : « un dépôt au moins » n'y suffit jamais sans revérification déclarée.
   if (anyRepo === true && !isReadOnly(route)) throw reject(route, 'anyRepo sur une écriture');
+  // SEC-11 : une URL paramétrée vise une ressource précise, dont il faut résoudre le dépôt.
+  if (anyRepo === true && isParametric(route.url)) throw reject(route, 'anyRepo sur une URL paramétrée');
   if (scopeFromBody !== undefined && scopeFromBody !== true) {
     throw reject(route, 'scopeFromBody doit valoir true ou être absent');
   }
@@ -72,6 +93,31 @@ function assertScope(route: RouteLike, config: Record<string, unknown>): void {
   if (readAlternative === true && !isReadOnly(route)) throw reject(route, 'readAlternative sur une écriture');
 }
 
+/**
+ * SEC-11 : une permission à portée dépôt exige un résolveur de ressource (l'une des clés de `SCOPE_KEYS`) ou la
+ * déclaration explicite `globalScope`, qui n'a de sens que pour elle.
+ */
+export function assertRepositoryScope(route: RouteLike): void {
+  const config = (route.config ?? {}) as Record<string, unknown>;
+  const { perm, globalScope } = config;
+  const needsRepository = isPermission(perm) && isRepositoryScoped(perm);
+  const resolver = SCOPE_KEYS.find((key) => config[key] !== undefined);
+  if (globalScope === undefined) {
+    if (!needsRepository || resolver !== undefined) return;
+    throw reject(route, `${perm} est à portée dépôt : ${SCOPE_KEYS.join(', ')} ou globalScope obligatoire`);
+  }
+  if (globalScope !== true) throw reject(route, 'globalScope doit valoir true ou être absent');
+  if (!needsRepository) throw reject(route, 'globalScope sans permission à portée dépôt');
+  if (resolver !== undefined) throw reject(route, `globalScope et ${resolver} sont exclusifs`);
+}
+
+function assertLongBody(route: RouteLike, config: Record<string, unknown>): void {
+  const { longBody } = config;
+  if (longBody === undefined) return;
+  if (longBody !== true) throw reject(route, 'longBody doit valoir true ou être absent');
+  if (isReadOnly(route)) throw reject(route, 'longBody sur une lecture');
+}
+
 export function assertRouteDeclared(route: RouteLike): void {
   const config = (route.config ?? {}) as Record<string, unknown>;
   const isPublic = config['public'];
@@ -79,7 +125,7 @@ export function assertRouteDeclared(route: RouteLike): void {
   if (isPublic !== undefined && isPublic !== true) throw reject(route, 'public doit valoir true ou être absent');
   if (isPublic === true && perm !== undefined) throw reject(route, 'public et perm sont exclusifs');
   if (isPublic === true) {
-    const extra = [...SCOPE_KEYS, 'readAlternative'].find((key) => config[key] !== undefined);
+    const extra = [...SCOPE_KEYS, 'readAlternative', 'longBody'].find((key) => config[key] !== undefined);
     if (extra !== undefined) throw reject(route, `${extra} sans permission`);
     return;
   }
@@ -87,4 +133,5 @@ export function assertRouteDeclared(route: RouteLike): void {
     throw reject(route, 'config.perm (permission de docs/02 §3.5) ou config.public: true obligatoire');
   }
   assertScope(route, config);
+  assertLongBody(route, config);
 }

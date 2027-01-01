@@ -1,5 +1,4 @@
 import { verifyDetached } from '#crypto/openpgp.js';
-import { LockmasterError } from '#domain/errors.js';
 import { rpmKeyFile } from '#domain/repository-keys.js';
 import { assertRpmPackagePath, rpmRepodataPath } from '#storage/paths.js';
 import { generationName, linkTo } from '../layout.js';
@@ -64,9 +63,6 @@ export class RpmPublisher implements ChannelPublisher {
 
   async sign({ generation, keyId, files, signer }: SignatureRequest): Promise<Map<string, Uint8Array>> {
     const { repo, channel, number } = generation;
-    if (signer.signRpmRepomd === undefined) {
-      throw new LockmasterError('PUBLISH_FORMAT_UNSUPPORTED', 'signataire sans signature de repomd.xml');
-    }
     const signed = new Map<string, Uint8Array>();
     for (const arch of repo.archs) {
       const directory = repodataDirectory(arch);

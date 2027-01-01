@@ -44,8 +44,7 @@ export function assertPublishedPath(path: string): string {
 /**
  * Valide le chemin d'un fichier de paquet du pool APT du dépôt `repoName` : `apt/<dépôt>/pool/.../*.deb`,
  * jamais un dossier ni un fichier d'un autre dépôt (une suppression sur une cible est récursive). RPM et
- * APK n'ont pas de dossier pool/ : RPM a sa propre validation (assertRpmPackagePath), celle d'APK viendra avec
- * sa publication (M5).
+ * APK n'ont pas de dossier pool/ : ils ont chacun leur validation (assertRpmPackagePath, assertApkPackagePath).
  */
 export function assertPoolPackagePath(repoName: string, path: string): string {
   assertPublishedPath(path);
@@ -114,14 +113,24 @@ export function debPoolPath(entry: DebPoolEntry): string {
   return assertPublishedPath(`pool/${entry.component}/${poolPrefix(entry.source)}/${entry.source}/${file}`);
 }
 
-export interface RpmArchDirectory {
+/** Dossier d'une architecture dans un canal, pour les formats qui n'ont pas de pool commun. */
+export interface ArchDirectory {
   repo: string;
   channel: string;
-  /** Architecture du dépôt (`$basearch` du client), jamais `noarch`. */
   arch: string;
 }
 
-export interface RpmPackageEntry extends RpmArchDirectory {
+// Même forme que src/domain/repository.ts ; le premier caractère exclut `_gen`, le dossier des générations.
+const CHANNEL = /^[a-z0-9][a-z0-9-]*$/;
+const REPO_ARCH = /^[a-z0-9_]+$/;
+
+function archDirectory(format: 'rpm' | 'apk', { repo, channel, arch }: ArchDirectory): string {
+  if (!CHANNEL.test(channel) || !REPO_ARCH.test(arch)) throw invalidPath('canal ou architecture non conforme');
+  return `${format}/${repo}/${channel}/${arch}`;
+}
+
+/** `arch` : architecture du dépôt (`$basearch` du client), jamais `noarch`. */
+export interface RpmPackageEntry extends ArchDirectory {
   name: string;
   /** `[epoch:]version-release`, comme ParsedPackage.version. */
   version: string;
@@ -129,23 +138,15 @@ export interface RpmPackageEntry extends RpmArchDirectory {
   packageArch: string;
 }
 
-// Même forme que src/domain/repository.ts ; le premier caractère exclut `_gen`, le dossier des générations.
-const RPM_CHANNEL = /^[a-z0-9][a-z0-9-]*$/;
-const RPM_REPO_ARCH = /^[a-z0-9_]+$/;
 const RPM_VERSION = /^(?:[0-9]+:)?([A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+)$/;
 // `<nom>-<version>-<release>.<arch>.rpm` ne se découpe que d'une façon : version et release n'ont pas de tiret,
 // l'architecture n'a pas de point. Deux paquets distincts n'ont donc le même fichier que s'ils ne diffèrent que
 // par l'epoch.
 const RPM_FILE = /^[A-Za-z0-9_][A-Za-z0-9._+-]*-[A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+\.([A-Za-z0-9_]+)\.rpm$/;
 
-function rpmArchDirectory({ repo, channel, arch }: RpmArchDirectory): string {
-  if (!RPM_CHANNEL.test(channel) || !RPM_REPO_ARCH.test(arch)) throw invalidPath('canal ou architecture non conforme');
-  return `rpm/${repo}/${channel}/${arch}`;
-}
-
 /** `rpm/<repo>/<canal>/<arch>/repodata` : dossier lu par dnf, lien vers une génération (ADR-0003). */
-export function rpmRepodataPath(directory: RpmArchDirectory): string {
-  return assertPublishedPath(`${rpmArchDirectory(directory)}/repodata`);
+export function rpmRepodataPath(directory: ArchDirectory): string {
+  return assertPublishedPath(`${archDirectory('rpm', directory)}/repodata`);
 }
 
 /** Dossier d'un fichier sous `Packages/` : initiale en minuscule, comme dans les dépôts de Rocky. */
@@ -160,7 +161,7 @@ export function assertRpmPackagePath(repoName: string, path: string): string {
   const segments = assertPublishedPath(path).split('/');
   const [format, repo, channel = '', arch = '', packages, initial, file = ''] = segments;
   if (format !== 'rpm' || repo !== repoName) throw invalidPath('hors des paquets du dépôt rpm');
-  rpmArchDirectory({ repo, channel, arch });
+  archDirectory('rpm', { repo, channel, arch });
   const packageArch = RPM_FILE.exec(file)?.[1];
   const isPackageFile = segments.length === 7 && packages === 'Packages' && packageArch !== undefined;
   if (!isPackageFile || initial !== rpmInitial(file)) throw invalidPath("n'est pas un fichier de paquet rpm");
@@ -173,5 +174,42 @@ export function rpmPackagePath(entry: RpmPackageEntry): string {
   const versionRelease = RPM_VERSION.exec(entry.version)?.[1];
   if (versionRelease === undefined) throw invalidPath('version rpm non conforme');
   const file = `${entry.name}-${versionRelease}.${entry.packageArch}.rpm`;
-  return assertRpmPackagePath(entry.repo, `${rpmArchDirectory(entry)}/Packages/${rpmInitial(file)}/${file}`);
+  return assertRpmPackagePath(entry.repo, `${archDirectory('rpm', entry)}/Packages/${rpmInitial(file)}/${file}`);
+}
+
+export interface ApkPackageEntry extends ArchDirectory {
+  name: string;
+  version: string;
+}
+
+// `<nom>-<version>` ne se découpe que d'une façon : une version apk commence par un chiffre et n'a pas de
+// tiret, sauf celui de sa révision finale `-r<n>`. Sinon deux paquets distincts auraient le même chemin.
+const APK_VERSION = /^[0-9][A-Za-z0-9._~]*(?:-r[0-9]+)?$/;
+const APK_FILE = /^[A-Za-z0-9][A-Za-z0-9._+-]*-[0-9][A-Za-z0-9._~]*(?:-r[0-9]+)?\.apk$/;
+
+/** `apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz` : chemin lu par apk (docs/03 §4.2). */
+export function apkIndexPath(directory: ArchDirectory): string {
+  return assertPublishedPath(`${archDirectory('apk', directory)}/APKINDEX.tar.gz`);
+}
+
+/**
+ * Valide le chemin d'un fichier de paquet du dépôt `repoName`, `apk/<repo>/<canal>/<arch>/<nom>-<version>.apk` :
+ * jamais un dossier (une suppression sur une cible est récursive), un index, une génération ni un fichier
+ * d'un autre dépôt. Le rend inchangé.
+ */
+export function assertApkPackagePath(repoName: string, path: string): string {
+  const [format, repo, channel = '', arch = '', file = '', ...rest] = assertPublishedPath(path).split('/');
+  if (format !== 'apk' || repo !== repoName) throw invalidPath('hors des paquets du dépôt apk');
+  archDirectory('apk', { repo, channel, arch });
+  if (rest.length > 0 || !APK_FILE.test(file)) throw invalidPath("n'est pas un fichier de paquet apk");
+  return path;
+}
+
+/**
+ * Chemin publié d'un paquet. apk cherche le fichier dans le dossier que nomme le champ `A:` de l'index, donc
+ * dans `noarch/` pour un paquet `noarch` (constaté sur apk-tools 2.14.4 et 2.14.12).
+ */
+export function apkPackagePath(entry: ApkPackageEntry): string {
+  if (!APK_VERSION.test(entry.version)) throw invalidPath('version apk non conforme');
+  return assertApkPackagePath(entry.repo, `${archDirectory('apk', entry)}/${entry.name}-${entry.version}.apk`);
 }

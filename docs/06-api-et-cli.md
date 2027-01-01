@@ -8,7 +8,8 @@
   sont **ignorés** sur `/api/v1` (pas de CSRF possible). L'UI n'appelle pas l'API JSON : elle a
   ses propres routes de formulaires/fragments sous `/` (même logique métier, autre transport).
 - Chaque route déclare `config: { perm: 'pkg:upload', repoParam: 'repo' }` ; un hook global
-  `onRoute` refuse le démarrage si une route n'a ni `perm` ni `public: true`.
+  `onRoute` refuse le démarrage si une route n'a ni `perm` ni `public: true`, ou si une permission à portée
+  dépôt n'a pas de résolveur de ressource (§2, SEC-11).
 - Pagination par curseur : `?limit=50&cursor=<opaque>` -> `{ items, nextCursor }`, `limit` <= 200.
 - Erreurs : `{ "error": { "code": "PKG_DUPLICATE", "message": "...", "requestId": "..." } }`.
   Codes HTTP : 400 validation, 401 non authentifié, 403 interdit, 404, 409 conflit,
@@ -27,9 +28,11 @@ Règles transverses (détail : `docs/02` §3.5) :
 - Portée déclarée par la route et vérifiée par le crochet d'autorisation avant le gestionnaire :
   `repoParam` (paramètre de l'URL), `repoOf` (dépôt de la ressource, par exemple celui du paquet de
   `/packages/:id/decisions` ; null = global, ressource inconnue = 403 comme un dépôt interdit) ou
-  `anyRepo` (liste, GET seulement : la permission sur un dépôt au moins suffit, le service filtre ensuite par
+  `anyRepo` (liste, GET sur une URL sans paramètre : la permission sur un dépôt au moins suffit, le service filtre ensuite par
   dépôt) ou `scopeFromBody` (écriture dont le dépôt est dans le corps, illisible au contrôle d'accès : la
   permission sur un dépôt au moins, puis revérification obligatoire par le service, ainsi `POST /waivers`).
+  Une route volontairement globale malgré une permission à portée dépôt (création de dépôt,
+  `POST /targets/:name/resync`) déclare `globalScope: true` : la permission doit alors valoir globalement.
   `readAlternative` (GET seulement) accepte `system:read` global à la place de la permission.
 
 ### Paquets
@@ -54,6 +57,8 @@ Règles transverses (détail : `docs/02` §3.5) :
 | GET | `/policy` ; PUT `/policy` (validée, versionnée) | `repo:read` / `policy:manage` |
 | POST | `/policy/simulate` `{document}` -> impact sur le catalogue actuel | `policy:manage` |
 | GET | `/vulns?kev=&severity=` ; GET `/vulns/:id` (paquets affectés) | `repo:read` |
+| GET | `/rematch/escalations?repo=&limit=` (aggravations du re-matching dans le catalogue publié) | `repo:read` (liste) |
+| GET | `/rematch/failures?repo=&limit=` (paquets publiés que le re-matching ne réévalue plus) | `repo:read` (liste) |
 
 Revue et waivers (M4) :
 - `GET /review?repo=&sort=age|severity` -> `{items}` : paquets en revue des dépôts visibles, avec
@@ -63,6 +68,15 @@ Revue et waivers (M4) :
   (déposant qui approuve ou joint un waiver) ou `ACCESS_DENIED` (waiver joint sans `waiver:manage`), 409
   `REVIEW_NOT_DECIDABLE`, 422 `REVIEW_REASON_REQUIRED` ou `WAIVER_INVALID` (waiver invalide ou joint à un
   verdict autre que `allow`). Un paquet inconnu donne 403, comme un dépôt hors portée.
+- `GET /rematch/escalations?repo=&limit=` -> `{items, truncated}` : paquets encore approuvés des dépôts
+  lisibles (`repo:read`) dont la dernière évaluation du re-matching compte des couples règle-vulnérabilité de
+  niveau revue ou blocage que l'évaluation acceptée à l'approbation ne couvre pas (`docs/04` §5), avec verdict,
+  date et couples non acceptés regroupés par règle (au plus 16 règles et 10 vulnérabilités par règle, total
+  exact `vulnCount` ; `null` si l'état enregistré est illisible). `GET /rematch/failures?repo=&limit=` ->
+  `{items, truncated}` : paquets encore approuvés dont la série d'échecs du re-matching est ouverte, avec le
+  code et la date du premier échec. Lecture seule, plus récents d'abord ; `limit` de 1 à 200 (défaut 50),
+  `truncated` vrai s'il reste des lignes. La permission sur un dépôt au moins suffit aux deux routes
+  (`anyRepo`), un dépôt demandé mais non lisible rend une liste vide.
 - `POST /waivers` `{vulnId, packageName?, repo?, reason, expiresAt}` -> 201 ; portée lue dans le corps
   (`repo` absent : waiver global, rôle global). `GET /waivers` rend aussi les waivers expirés ou
   révoqués (`active`). `DELETE /waivers/:id` -> 204, 409 `WAIVER_ALREADY_REVOKED`.

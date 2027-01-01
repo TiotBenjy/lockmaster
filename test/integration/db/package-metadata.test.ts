@@ -103,7 +103,7 @@ describe('package_version.metadata', () => {
     ['deb : champ de 64 Kio', () => parseDeb(new BufferSource(buildDeb({ control: LONG_DEB_CONTROL })), options)],
     ['rpm : textes de 64 Kio', () => parseRpm(new BufferSource(buildRpm({ tags: LONG_RPM_TEXTS })), options)],
     ['apk : pkgdesc de 70 Ko', () => parseApk(new BufferSource(buildApk({ pkginfo: longApk(70_000, 0) })), options)],
-    ['apk : 20 000 dépendances', () => parseApk(new BufferSource(buildApk({ pkginfo: longApk(1, 20_000) })), options)],
+    ['apk : 512 dépendances', () => parseApk(new BufferSource(buildApk({ pkginfo: longApk(1, 509) })), options)],
     [
       'apk : .PKGINFO proche de 1 Mio',
       () => parseApk(new BufferSource(buildApk({ pkginfo: longApk(1_047_000, 0) })), options),

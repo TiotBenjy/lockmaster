@@ -20,6 +20,8 @@ const repo = {
   components: ['main'],
   archs: ['aarch64', 'x86_64'],
   originLabel: 'interne',
+  allowedNames: ['*'],
+  signingKey: null,
 };
 
 const key: KeyRecord = {

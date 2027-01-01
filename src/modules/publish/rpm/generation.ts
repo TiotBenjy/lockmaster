@@ -3,8 +3,8 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { PublishablePackage } from '#db/repos/publication.types.js';
 import type { RpmRepodataEntry } from '#formats/rpm/repodata.types.js';
 import { writeRepomd } from '#formats/rpm/repomd.js';
-import { type RpmArchDirectory, rpmPackagePath, rpmRepodataPath } from '#storage/paths.js';
-import { manifestOf } from '../apt/generation.js';
+import { type ArchDirectory, rpmPackagePath, rpmRepodataPath } from '#storage/paths.js';
+import { manifestOf } from '../manifest.js';
 import type {
   ContentRequest,
   GenerationContent,
@@ -77,11 +77,11 @@ class PackageReader {
   }
 }
 
-function publishedPath(directory: RpmArchDirectory, { name, version, arch }: PublishablePackage): string {
+function publishedPath(directory: ArchDirectory, { name, version, arch }: PublishablePackage): string {
   return rpmPackagePath({ ...directory, name, version, packageArch: arch });
 }
 
-function repodataEntry(directory: RpmArchDirectory, { pkg, entry }: DescribedRpm): RpmRepodataEntry {
+function repodataEntry(directory: ArchDirectory, { pkg, entry }: DescribedRpm): RpmRepodataEntry {
   const root = posix.dirname(rpmRepodataPath(directory));
   return { ...entry, href: posix.relative(root, publishedPath(directory, pkg)) };
 }
@@ -141,7 +141,7 @@ async function addArchitecture(
 /** Ajoute primary, filelists et other des générations précédentes : mêmes paquets, mêmes octets, même nom. */
 async function addPreviousIndexes(
   files: Map<string, Uint8Array>,
-  directory: RpmArchDirectory,
+  directory: ArchDirectory,
   { listed, previous }: { listed: readonly DescribedRpm[]; previous: readonly (readonly DescribedRpm[])[] },
 ): Promise<void> {
   // Une génération de même contenu a déjà ses fichiers : une republication sans changement ne coûte rien de plus.

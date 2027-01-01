@@ -25,7 +25,7 @@ export interface ApkClaims {
 /** Taille décompressée maximale du flux n°2 d'un APKINDEX (100 000 paquets tiennent largement). */
 export const MAX_APKINDEX_BYTES = 128 * 1024 * 1024;
 const MAX_APKINDEX_PACKAGES = 500_000;
-const MAX_DESCRIPTION_BYTES = 4096;
+export const MAX_DESCRIPTION_BYTES = 4096;
 /** Même règle que pkgname (metadata.ts). */
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const INDEX_LINE = /^([A-Za-z]):(.*)$/;
@@ -57,9 +57,9 @@ function canonicalEntries(data: Uint8Array, maxEntryBytes: number, endMarker: bo
  * fichiers. Les provides à espace de noms et les provides sans version ne sont pas contrôlés : leurs
  * noms désignent des bibliothèques ou des virtuels, pas des paquets (risque résiduel, ADR-0009).
  */
-function relationNames(provides: readonly string[], replaces: readonly string[]): string[] {
-  const provided = parseApkDependencies(provides);
-  const replaced = parseApkDependencies(replaces);
+export function claimedNames(provides: string, replaces: string): string[] {
+  const provided = parseApkDependencies(provides === '' ? [] : [provides]);
+  const replaced = parseApkDependencies(replaces === '' ? [] : [replaces]);
   if (provided.conflicts.length > 0 || replaced.conflicts.length > 0)
     throw invalid('APK : provides ou replaces invalide');
   return [
@@ -68,11 +68,17 @@ function relationNames(provides: readonly string[], replaces: readonly string[])
   ].map((relation) => relation.name);
 }
 
+/** Textes du flux signé d'un APKINDEX.tar.gz. */
+interface ApkIndexFiles {
+  readonly description: string;
+  readonly index: string;
+}
+
 /**
- * apk-index : tar canonique avec exactement `DESCRIPTION` puis `APKINDEX` et ses blocs de fin
- * (`apk index`, src/app_index.c) ; rend les noms de chaque bloc de l'APKINDEX.
+ * Tar canonique avec exactement `DESCRIPTION` puis `APKINDEX` et ses blocs de fin (`apk index`,
+ * src/app_index.c) ; rend leurs textes, sans lire les blocs de l'APKINDEX.
  */
-export async function readApkIndexArchive(bytes: Uint8Array, options: ParseOptions): Promise<ApkClaims> {
+export async function readApkIndexFiles(bytes: Uint8Array, options: ParseOptions): Promise<ApkIndexFiles> {
   throwIfAborted(options.signal);
   const data = await singleMember(bytes, MAX_APKINDEX_BYTES, options);
   const entries = canonicalEntries(data, MAX_APKINDEX_BYTES, true, options);
@@ -80,10 +86,17 @@ export async function readApkIndexArchive(bytes: Uint8Array, options: ParseOptio
   if (entries.length !== 2 || !isFile(description, 'DESCRIPTION') || !isFile(index, 'APKINDEX')) {
     throw invalid('APKINDEX.tar.gz : exactement DESCRIPTION puis APKINDEX attendus');
   }
-  if (description.data.length > MAX_DESCRIPTION_BYTES || hasForbiddenCharacter(decode(description.data))) {
+  const text = decode(description.data);
+  if (description.data.length > MAX_DESCRIPTION_BYTES || hasForbiddenCharacter(text)) {
     throw invalid('APKINDEX.tar.gz : DESCRIPTION invalide');
   }
-  return indexClaims(decode(index.data));
+  return { description: text, index: decode(index.data) };
+}
+
+/** apk-index : rend les noms de chaque bloc de l'APKINDEX, lu strictement. */
+export async function readApkIndexArchive(bytes: Uint8Array, options: ParseOptions): Promise<ApkClaims> {
+  const { index } = await readApkIndexFiles(bytes, options);
+  return indexClaims(index);
 }
 
 function isFile(entry: TarEntry | undefined, path: string): entry is TarEntry {
@@ -100,7 +113,7 @@ function decode(bytes: Uint8Array): string {
 
 /**
  * Blocs séparés par une ligne vide ; lignes `X:valeur`, chaque lettre au plus une fois (apk garderait
- * la dernière), `P:` obligatoire. `p:` et `r:` suivent la syntaxe de .PKGINFO, séparés par des blancs.
+ * la dernière), `P:` obligatoire. `p:` et `r:` suivent la syntaxe de .PKGINFO, séparés par une espace.
  */
 function indexClaims(text: string): ApkClaims {
   const packages: string[] = [];
@@ -113,7 +126,7 @@ function indexClaims(text: string): ApkClaims {
     if (packages.length >= MAX_APKINDEX_PACKAGES)
       throw new FormatError('FORMAT_LIMIT_EXCEEDED', 'APKINDEX : trop de paquets');
     packages.push(name);
-    names.push(name, ...relationNames([block.get('p') ?? ''], [block.get('r') ?? '']));
+    names.push(name, ...claimedNames(block.get('p') ?? '', block.get('r') ?? ''));
     block = new Map();
   };
   for (let start = 0; start < text.length; ) {

@@ -1,10 +1,10 @@
 import { createReadStream } from 'node:fs';
 import type { VulnEnrichment } from '#db/repos/feeds.types.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { ParsedPackage } from '#domain/package.js';
 import type { PolicyFinding } from '#domain/policy.types.js';
 import { enrichVulnerabilities } from '#scan/feeds/enrichment.js';
 import { buildSbom } from '#scan/sbom.js';
+import type { SbomPackage } from '#scan/sbom.types.js';
 import type { MalwareScanner, VulnFinding } from '#scan/types.js';
 import type { AnalysisTarget } from './sandbox/types.js';
 import type {
@@ -107,14 +107,17 @@ export function enrichFinding(finding: VulnFinding, enrichment: VulnEnrichment |
   return { finding, policy };
 }
 
-/** Analyse CVE du SBOM construit depuis le paquet relu (jamais depuis le binaire), puis enrichissement. */
+/**
+ * Analyse CVE du SBOM construit depuis les champs du paquet (jamais depuis le binaire), puis enrichissement :
+ * le paquet relu par le pipeline, ou sa ligne en base pour le re-matching.
+ */
 export async function grypeStep(
   deps: GrypeStepDeps,
-  parsed: ParsedPackage,
+  pkg: SbomPackage,
   distro: string,
   signal?: AbortSignal,
 ): Promise<GrypeOutcome> {
-  const report = await deps.vulns.scan(buildSbom(parsed, distro), signal);
+  const report = await deps.vulns.scan(buildSbom(pkg, distro), signal);
   const vulnIds = report.findings.map((finding) => finding.vulnId);
   const enrichment = enrichVulnerabilities(deps.db, vulnIds, deps.clock.now().getTime());
   const findings = report.findings.map((finding) => enrichFinding(finding, enrichment.get(finding.vulnId)));

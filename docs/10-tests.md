@@ -62,6 +62,10 @@ faux analyseur en e2e. `serve` refuse une base plus vieille que `scanners.grype.
 au-delà, ces tests échouent d'emblée en demandant de relancer `sh packaging/grype-dev.sh --db`. Les sorties réelles
 réduites utilisées par les tests unitaires sont décrites dans `test/fixtures/scan/README.md`.
 
+Les projets integration et e2e exigent 10 Gio libres dans le dossier temporaire (`test/helpers/temp-space.ts`) :
+en dessous, `serve` refuse les uploads en 503 (`limits.min_free_disk_bytes`) et les échecs ressemblent à une
+régression. Les corpus volumineux vont dans `out/`, ou `TMPDIR` désigne un disque plus grand.
+
 ## Fixtures
 
 - **Jamais de paquets binaires tiers commités.** Les paquets de test sont **générés** en mémoire par

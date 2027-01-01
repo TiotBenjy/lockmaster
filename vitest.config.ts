@@ -20,6 +20,9 @@ const sqlText: Plugin = {
 };
 const plugins = [sqlText];
 
+// Espace libre du dossier temporaire, contrôlé avant les projets qui lancent `serve`.
+const globalSetup = ['test/helpers/temp-space.ts'];
+
 export default defineConfig({
   test: {
     restoreMocks: true,
@@ -38,9 +41,12 @@ export default defineConfig({
     },
     projects: [
       { plugins, test: { name: 'unit', include: ['test/**/*.test.ts', 'test/**/*.test.tsx'], exclude: SLOW } },
-      { plugins, test: { name: 'integration', include: ['test/integration/**/*.test.ts'], testTimeout: 30_000 } },
+      {
+        plugins,
+        test: { name: 'integration', include: ['test/integration/**/*.test.ts'], testTimeout: 30_000, globalSetup },
+      },
       { plugins, test: { name: 'fuzz', include: ['test/**/*.fuzz.test.ts'], testTimeout: 600_000 } },
-      { plugins, test: { name: 'e2e', include: ['test/e2e/**/*.test.ts'], testTimeout: 600_000 } },
+      { plugins, test: { name: 'e2e', include: ['test/e2e/**/*.test.ts'], testTimeout: 600_000, globalSetup } },
     ],
   },
 });

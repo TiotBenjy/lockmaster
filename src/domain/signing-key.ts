@@ -23,6 +23,13 @@ export const KEY_ID = /^[0-9A-Za-z_-]{1,64}$/;
 export const KEY_FINGERPRINT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 // Origin/Label : ASCII imprimable sans caractère de contrôle (comparé à un champ de Release).
 const ORIGIN_LABEL = /^[\x21-\x7e][\x20-\x7e]{0,127}$/;
+/**
+ * Longueur maximale d'un nom de paquet signé : au-delà, il ne tiendrait plus dans l'entrée du journal du
+ * signataire. L'application s'en sert pour refuser le paquet dès sa lecture.
+ */
+export const MAX_SIGNED_NAME_LENGTH = 128;
+/** Architecture d'un paquet ou d'un dépôt apk, acceptée dans une demande `apk-index`. */
+export const APK_ARCH = /^[a-z0-9_]{1,32}$/;
 /** Motif de noms de paquets, dont seul `*` est spécial (voir `nameAllowed`). */
 export const NAME_PATTERN = /^[A-Za-z0-9*+._-]{1,128}$/;
 

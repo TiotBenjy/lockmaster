@@ -8,7 +8,6 @@ import { buildClientSetup } from '#domain/client-setup.js';
 import { readRepomd, repodataFileName, writeRepomd } from '#formats/rpm/repomd.js';
 import type { Repomd } from '#formats/rpm/repomd.types.js';
 import { createLogger } from '#log';
-import type { PublishSigner } from '#publish/publisher.types.js';
 import { RpmPublisher } from '#publish/rpm/rpm-publisher.js';
 import { rpmPublisherSources } from '#publish/rpm/sources.js';
 import { publishChannel } from '#publish/service.js';
@@ -69,6 +68,8 @@ describe('disposition publiée', () => {
     components: ['main'],
     archs: ['aarch64', 'x86_64'],
     originLabel: 'rocky-9',
+    allowedNames: ['*'],
+    signingKey: null,
   };
   const generation = { repo, channel: 'stable', number: 43 };
   const publisher = new RpmPublisher({ packageSource: () => undefined, isResignedByRepository: async () => false });
@@ -288,15 +289,5 @@ describe("publication d'un canal RPM", () => {
         threshold: 1000,
       }),
     );
-  });
-
-  it('refuse un signataire qui ne sait pas signer un repomd.xml', async () => {
-    const fx = await open();
-    const { signAptRelease } = signer.client;
-    const limited: PublishSigner = { signAptRelease };
-    const deps = depsOf(fx, new MemoryTarget('local'), { signer: limited });
-    await expect(publishChannel(deps, fx.repoName, 'stable')).rejects.toMatchObject({
-      code: 'PUBLISH_FORMAT_UNSUPPORTED',
-    });
   });
 });

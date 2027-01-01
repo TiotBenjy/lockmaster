@@ -1,8 +1,14 @@
 // Données d'un paquet qui servent seulement à écrire l'index de son dépôt, lues dans le paquet à l'analyse
 // et gardées en base avec ses champs de contrôle (package_version.metadata). Sérialisables en JSON et
-// transmissibles entre threads. `format` distingue les variantes : un index APK s'ajoutera à l'union.
+// transmissibles entre threads. `format` distingue les variantes gardées en base.
 
-export type PackageIndex = RpmIndex;
+export type PackageIndex = RpmIndex | ApkIndex;
+
+export interface ApkIndex {
+  readonly format: 'apk';
+  /** `C:` de l'APKINDEX : empreinte du membre contrôle compressé, absente de .PKGINFO (docs/03 §4.1). */
+  readonly indexChecksum: string;
+}
 
 /** Opérateurs des relations RPM : `<<`/`LT`/`<` -> lt, etc. */
 export type RpmVersionOperator = 'lt' | 'le' | 'eq' | 'ge' | 'gt';

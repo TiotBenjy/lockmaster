@@ -340,7 +340,124 @@ et `waivers.ts`, routes de `docs/06` §2.
 ## 5. Re-matching quotidien
 
 Job `cve.rematch` (après la mise à jour des bases) : pour chaque paquet `approved`, réanalyse du
-SBOM stocké (rapide, aucun binaire relu), mise à jour des findings, réévaluation de la politique.
+SBOM régénéré depuis sa ligne en base (rapide, aucun binaire relu), mise à jour des findings,
+réévaluation de la politique.
+
+Mise en oeuvre (`src/modules/pipeline/rematch.ts`, `rematch-evaluation.ts`, `rematch-package.ts`,
+`rematch-facts.ts`, `rematch-report.ts`, `src/domain/policy-couples.ts`) :
+- Déclenchement : le job suit la chaîne quotidienne de §6, que ses étapes réussissent ou non. Chaque
+  tentative de `grype.db_update` le met en file ; sans mise à jour en ligne de la base Grype (`auto_update`
+  faux ou `[feeds] offline`, ou mise en file de `grype.db_update` en échec), c'est `feeds.refresh` qui le
+  fait, à la fin du rafraîchissement, même si un flux a échoué. Une panne d'un flux ne suspend donc pas la
+  réévaluation : le flux devient inconnu et ses règles présumées, et `GRYPE_DB_STALE` arrête l'analyse si la
+  base Grype installée est trop vieille. Un passage automatique par cycle quotidien et par base Grype : chaque
+  job `cve.rematch` garde dans sa charge utile la version de la base installée à sa mise en file (`feed_state`
+  `grype`, null sans mise à jour en ligne), et la mise en file est ignorée si un job mis en file depuis le début
+  du cycle (dernière occurrence de `refresh_at`), quel que soit son état, porte la version installée. Les
+  tentatives rejouées d'un job en échec (une cinquantaine sur une dizaine d'heures) ne relancent donc pas
+  l'analyse du catalogue, une base installée après un passage sur l'ancienne en obtient un dans le même cycle, et
+  un passage hors cycle (démarrage sans base) ne fait pas sauter celui du lendemain. Seuls comptent les jobs
+  mis en file entre le début du cycle et maintenant : un job daté du futur par une horloge revenue en arrière
+  ne couvre rien. Au plus `REMATCH_MAX_RUNS_PER_CYCLE` (3) passages par cycle, quelle que soit la base : une
+  source qui annoncerait une base plus récente à chaque tentative ne relance pas l'analyse du catalogue à
+  chacune ; au-delà, la mise en file est ignorée jusqu'au cycle suivant avec le journal
+  `cve.rematch.cycle_capped`. Un seul job attend à la fois (clé `cve.rematch`). Il a son propre
+  exécuteur et partage l'analyseur Grype sériel du pipeline : une seule analyse Grype à la fois, et ni
+  publication ni analyse d'envoi n'attendent la fin du passage.
+- SBOM construit par `buildSbom` depuis le nom, la version, l'architecture et le paquet source enregistrés ;
+  enrichissement KEV et EPSS comme à l'admission (flux périmé : fait inconnu).
+- Évaluation acceptée à l'approbation : le dernier scan_run `policy` commencé au plus tard à l'entrée en
+  `approved` (`updated_at`, que le re-matching ne change pas quand il notifie). Ses couples
+  règle-vulnérabilité de niveau `review` ou `block` sont enregistrés au complet, sans troncature, dans
+  `policy_match` (migration 0008), par le pipeline à l'admission et par chaque évaluation que le re-matching
+  écrit : verdict de la règle pour ce couple et certitude (le couple tient à des faits connus, ou il est
+  présumé parce qu'un fait est inconnu). Un scan_run sans ces lignes (antérieur à la migration) compte comme
+  une évaluation acceptée sans aucun couple : tout couple actuel est alors non accepté (fail closed).
+- Faits de la politique : provenance et déposant (waivers, 4 yeux), réglage mono-utilisateur, scripts
+  mainteneur (résumé de l'analyse `format`), nom conforme aux motifs `allowed_names` du dépôt et fin de vie de
+  la distribution (nouvelle analyse) sont relus. Les autres règles intégrées portent sur le contenu du paquet
+  et sur le parc au moment de l'admission, que le re-matching ne relit pas : elles sont rejouées telles que
+  relevées dans l'évaluation acceptée (`replayedIntegrityFacts`), jamais dans celle d'un passage précédent, qui
+  se renforcerait elle-même. Un résumé illisible rend ces faits inconnus, donc leurs règles se déclenchent.
+  Limites : ce qui change dans le parc après l'approbation (un nom devenu amont, des motifs restreints pour
+  `protected-name` ou `shadowing`) n'est pas revu, et une règle intégrée ajoutée après l'approbation est rejouée
+  comme non déclenchée. La politique et les waivers sont ceux en vigueur.
+- Une transaction par paquet, qui relit son état : un paquet qui n'est plus `approved`, réapprouvé pendant
+  l'analyse (`updated_at` changé) ou dont l'approbation est datée de l'heure du passage ou après (horloge
+  revenue en arrière : une évaluation datée de `updated_at` passerait pour l'évaluation acceptée) n'est pas
+  touché.
+  Dédoublonnage, pour qu'un passage sans changement n'écrive rien : une analyse `grype` et ses constats ne
+  sont écrits que s'ils diffèrent des derniers enregistrés (la date de première apparition d'une
+  vulnérabilité est conservée), une évaluation `policy` et ses couples que si son résumé ou ses couples
+  diffèrent des derniers, une décision de politique
+  (acteur `system`) que si le verdict diffère du dernier verdict de politique, avec l'audit
+  `pkg.rematch_verdict` ou `pkg.rematch_escalated` dans la même transaction.
+- Aggravation (`unacceptedCouples`, `src/domain/policy-couples.ts`) : un couple règle-vulnérabilité (ou une
+  règle de paquet) de niveau `review` ou `block` que l'évaluation acceptée à l'approbation ne couvre pas, même
+  si le verdict reste celui qui a été accepté : un paquet approuvé en revue pour ses scripts mainteneur ou son
+  nouveau nom est aggravé par une CVE critique sans correctif, un blocage levé par un humain par une CVE du
+  catalogue KEV. Un couple enregistré ne couvre le couple actuel que si son verdict est au moins aussi sévère
+  et s'il n'est pas passé de présumé à certain : une règle durcie sous le même identifiant (`review` ->
+  `block`), ou une règle `kev` présumée à l'approbation (flux périmé, revue humaine) puis confirmée, sont des
+  aggravations. Une règle `warn` n'en est jamais une. Une aggravation est notifiée une fois, au passage où son
+  couple apparaît (non couvert non plus par l'évaluation précédente, selon la même règle : une confirmation
+  d'un couple déjà notifié comme présumé est notifiée) ; un nouveau couple l'est à nouveau. La décision de
+  politique n'est écrite que si le verdict change.
+- État tenu par le job, lu par les rapports sans relire l'audit : `rematch_escalation` (aggravation en cours
+  du paquet, couples non acceptés regroupés par règle, au plus 16 règles et 10 vulnérabilités par règle avec le
+  total exact), effacée quand plus aucun couple n'est non accepté, et `rematch_failure` (série d'échecs
+  ouverte). Au début de chaque passage, les états des paquets qui ne sont plus `approved` (retirés,
+  supprimés, rejetés) sont effacés, et une série d'échecs ainsi fermée est auditée
+  (`pkg.rematch_recovered`, raison `not_approved`).
+- Notification en attendant M8 : audit `pkg.rematch_escalated` (verdicts avant et après, conduite, règles
+  déclenchées et vulnérabilités bornées), journal `event` `cve.rematch.escalated`, et `RematchObserver`,
+  prévenu après la validation de la transaction, auquel les e-mails et webhooks de M8 se brancheront. Une
+  exception de l'observateur est journalisée (`cve.rematch.observer_failed`) et ne compte pas comme un échec
+  du paquet : ce qu'il a écrit est déjà validé. Le rapport « nouveaux CVE bloquants dans le catalogue
+  publié » (`listRematchEscalations`, `GET /api/v1/rematch/escalations`) lit `rematch_escalation` pour les
+  paquets encore approuvés ; la page de l'UI vient en M6, l'envoi par e-mail en M8.
+- Conduite `retire` (`rematchActionForRepository`) : le retrait (`RematchRetirer`, branché dans `serve` sur
+  `retirePackage` de cause `cve`, `src/cli/commands/serve-rematch.ts`) est appelé dans la transaction avec la
+  décision aggravée, dès qu'un couple non accepté est un motif de retrait (`hasRetireMotive`), même si
+  l'aggravation a déjà été notifiée sous `notify` ; un retrait refusé annule tout ce que le paquet aurait
+  écrit et sera repris au passage suivant. Motif de retrait : un couple certain, hors règle `distro-eol`.
+  La certitude se juge couple par couple : une règle du document déclenchée par une vulnérabilité au fait
+  connu et par une autre au fait inconnu donne un couple certain et un couple présumé (`presumedVulnIds`), et
+  seul le premier peut motiver un retrait. Un couple présumé (fait inconnu, ou règle intégrée dont le fait est
+  inconnu) est notifié sans retrait : un flux KEV périmé, qu'un attaquant réseau peut provoquer en bloquant
+  l'accès sortant, rend la règle `kev` présumée pour tout paquet qui a un constat et retirerait sinon tout le
+  catalogue. La fin de vie de la distribution (`distro-eol`) tient à un seul indicateur de la base Grype,
+  commun à tous les paquets d'une distribution : elle est notifiée (une fois par paquet, comme toute
+  aggravation) et jamais retirée.
+- Plafond des retraits automatiques sur 24 heures glissantes (`maxRetirementsPerDay`, défaut
+  `REMATCH_MAX_RETIREMENTS` = 10), compté en base (`rematch_retirement`, une ligne par retrait, écrite dans la
+  transaction du retrait) : ni les passages répétés, ni un passage rejoué, ni un redémarrage ne le remettent à
+  zéro. Une fois atteint, une aggravation qui aurait été retirée est notifiée avec `retireCapped`, journal
+  `event` `cve.rematch.retire_capped`, compte `retireCapped` du bilan, une seule fois comme toute aggravation
+  (au passage où son couple apparaît) ; le paquet reste en attente de retrait et il est retiré au premier
+  passage où la fenêtre le permet. Une vague d'aggravations, vraie ou provoquée par une base altérée, ne vide
+  pas un dépôt en une nuit : dix retraits par jour au plus.
+- Mise à niveau : les évaluations acceptées avant la migration 0008 n'ont aucun couple enregistré, donc tous
+  leurs couples actuels sont non acceptés (fail closed). Au premier passage, chaque paquet approuvé qui
+  déclenche une règle de revue ou de blocage est notifié, et ceux d'un dépôt sous `retire` sont retirés dans
+  la limite du plafond de 24 heures.
+- Pas de retour en arrière automatique : une CVE qui disparaît (ou un waiver) donne une décision adoucie,
+  auditée, et sort le paquet du rapport, sans rien publier ni notifier ; un paquet retiré reste en revue.
+- Échec de l'analyse ou de l'écriture d'un paquet : rien n'est écrit pour lui, son état ne change pas (il reste
+  publié : il a été analysé), journal `event` `cve.rematch.failed` avec le code, et le passage continue. Le
+  bilan (`checked`, `changed`, `escalated`, `retired`, `retireCapped`, `skipped`, `failed`, premiers échecs)
+  est audité
+  (`cve.rematch`) et journalisé (`cve.rematch.completed`). Le passage suivant reprend le paquet. Un paquet
+  qui échoue à chaque passage n'est plus réévalué et une aggravation pourrait s'y cacher : le premier échec
+  d'une série est enregistré (`rematch_failure`) et audité pour lui (`pkg.rematch_failed`, avec le code) et
+  signalé à l'observateur, et il est listé (`listRematchFailures`, `GET /api/v1/rematch/failures`) jusqu'au
+  passage réussi qui ferme la série (`pkg.rematch_recovered`, raison `rematched`). Une panne de l'environnement de l'analyseur (binaire ou base absents, délai) qu'aucun
+  paquet du passage n'a franchie n'ouvre pas de série par paquet : le bilan la signale.
+- Rapports de l'API : lecture `repo:read`, dépôts lisibles filtrés en SQL (une question d'accès par dépôt),
+  plus récents d'abord, `?limit=` de 1 à 200 (défaut 50) et `truncated` s'il reste des lignes ; les règles
+  déclenchées ne sont pas rendues, seulement les couples non acceptés bornés.
+- Un malware découvert après coup (nouvelle signature ClamAV sur un paquet publié) ne relève pas de ce job.
+
 Si le verdict devient plus sévère :
 - `notify` (défaut) : notification + bannière, le paquet reste publié ;
 - `retire` (option par dépôt, `overrides.repos.<dépôt>.on_rematch` de la politique, lue par

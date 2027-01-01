@@ -163,6 +163,8 @@ describe('chemins de pool en collision', () => {
     let calls = 0;
     return {
       signer: {
+        signApkIndex: signer.client.signApkIndex,
+        signRpmRepomd: signer.client.signRpmRepomd,
         signAptRelease: (keyId, content, context) => {
           calls++;
           return signer.client.signAptRelease(keyId, content, context);
@@ -244,6 +246,8 @@ describe('cas négatifs', () => {
     await fx.addPackage('acme-outil', '1.0-1');
     let previous: string | undefined;
     const mixing: PublishDeps['signer'] = {
+      signApkIndex: signer.client.signApkIndex,
+      signRpmRepomd: signer.client.signRpmRepomd,
       signAptRelease: async (keyId, content, context) => {
         const signature = await signer.client.signAptRelease(keyId, content, context);
         const releaseGpg = previous ?? signature.releaseGpg;

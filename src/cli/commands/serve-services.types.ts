@@ -36,6 +36,8 @@ export interface ServeServices {
   pipelineJobs: JobRunner;
   /** Exécuteur du seul job grype.db_update, absent si la base Grype n'est pas mise à jour en ligne. */
   grypeJobs: JobRunner | undefined;
+  /** Exécuteur du seul job cve.rematch, mis en file après la mise à jour des bases (docs/04 §5). */
+  rematchJobs: JobRunner;
   /**
    * Démarre et arrête les contrôles périodiques de la publication : vérification des cibles
    * (publish.verify_interval) et renouvellement des index qui expirent (au démarrage puis toutes les heures).

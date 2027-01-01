@@ -64,7 +64,7 @@ describe('finding.in_kev', () => {
     seed(db);
     insertFinding(db, 'CVE-2026-0003', 1);
     insertFinding(db, 'CVE-2026-0004', 0);
-    migrateDatabase(db, 0);
+    applyMigrations(db, APP_MIGRATIONS.slice(0, 4), 0);
     expect(inKevOf('CVE-2026-0003')).toBe(1);
     expect(inKevOf('CVE-2026-0004')).toBe(0);
     const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'finding'").all();

@@ -17,6 +17,8 @@ const repo = {
   components: ['main'],
   archs: ['aarch64', 'x86_64'],
   originLabel: 'rocky-9',
+  allowedNames: ['*'],
+  signingKey: null,
 };
 
 const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
