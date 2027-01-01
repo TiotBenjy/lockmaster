@@ -356,8 +356,12 @@ Mise en oeuvre (`src/modules/pipeline/rematch.ts`, `rematch-evaluation.ts`, `rem
   du cycle (dernière occurrence de `refresh_at`), quel que soit son état, porte la version installée. Les
   tentatives rejouées d'un job en échec (une cinquantaine sur une dizaine d'heures) ne relancent donc pas
   l'analyse du catalogue, une base installée après un passage sur l'ancienne en obtient un dans le même cycle, et
-  un passage hors cycle (démarrage sans base) ne fait pas sauter celui du lendemain. Un seul job attend à la
-  fois (clé `cve.rematch`). Il a son propre
+  un passage hors cycle (démarrage sans base) ne fait pas sauter celui du lendemain. Seuls comptent les jobs
+  mis en file entre le début du cycle et maintenant : un job daté du futur par une horloge revenue en arrière
+  ne couvre rien. Au plus `REMATCH_MAX_RUNS_PER_CYCLE` (3) passages par cycle, quelle que soit la base : une
+  source qui annoncerait une base plus récente à chaque tentative ne relance pas l'analyse du catalogue à
+  chacune ; au-delà, la mise en file est ignorée jusqu'au cycle suivant avec le journal
+  `cve.rematch.cycle_capped`. Un seul job attend à la fois (clé `cve.rematch`). Il a son propre
   exécuteur et partage l'analyseur Grype sériel du pipeline : une seule analyse Grype à la fois, et ni
   publication ni analyse d'envoi n'attendent la fin du passage.
 - SBOM construit par `buildSbom` depuis le nom, la version, l'architecture et le paquet source enregistrés ;
