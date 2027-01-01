@@ -102,6 +102,12 @@ describe("schéma de la base de l'application", () => {
     expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0006_generation_files_sha256')));
   });
 
+  it('0007_package_insert_received.sql est identique à son bloc de docs/05', () => {
+    const migration = APP_MIGRATIONS[6];
+    expect(migration?.name).toBe('package_insert_received');
+    expect(statements(migration?.sql ?? '')).toEqual(statements(documentedSchema('### 0007_package_insert_received')));
+  });
+
   it('une base neuve est intègre et sans référence pendante', () => {
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(db.pragma('foreign_key_check')).toEqual([]);

@@ -59,6 +59,16 @@ const TX_FORGERIES = [
   /\btype\s+[\w$]+(?:\s*<[^>]*>)?\s*=\s*Tx\b/,
 ];
 
+/** Fichiers de `serve` qui transmettent les analyseurs de test de startServer jusqu'au pipeline. */
+const SERVE_FILES =
+  /^src\/cli\/commands\/(serve|serve-services|serve-services\.types|serve-scanners|serve-scanners\.types)\.ts$/;
+const SERVE_OPTION_USES = [
+  [/\bServeServiceOptions\b/, 'ServeServiceOptions'],
+  [/\boptions\s*\.\s*scanners\b/, 'options.scanners'],
+  [/\bcreateServeServices\s*\(/, 'createServeServices'],
+  [/\bcreateServeScanners\s*\(/, 'createServeScanners'],
+];
+
 // Texte dont les commentaires sont remplacés par des espaces (fins de ligne gardées) : le code qui suit un
 // commentaire sur la même ligne reste contrôlé. Les chaînes sont reconnues pour ne pas prendre `'http://'`
 // ou `'--'` pour un commentaire. SQL : commentaires `--` et en bloc, chaînes '...' et "..." ; TypeScript :
@@ -150,13 +160,38 @@ for (const rel of walk(root)) {
   if (rel !== 'src/infra/storage/fs-blobs.ts' && /\bsyncDirectory\b/.test(text)) {
     findings.push(`${rel} : syncDirectory réservé à src/infra/storage/fs-blobs.ts et aux tests (piège A9)`);
   }
-  // Drapeau de test de M3 (approbation sans scan, supprimé en M4) : seuls les tests le posent, en appelant
-  // startServer. Aucun code de src/ ne peut l'activer ni le relier à la CLI, la configuration ou l'environnement.
-  const flagFindings = approvalFlagFindings(rel, code);
-  for (const finding of flagFindings) findings.push(`${rel} : ${finding}`);
+  // Drapeau de test de M3 (approbation sans scan), supprimé en M4 : son nom ne revient nulle part dans src/,
+  // pas même en commentaire (piège A9).
+  if (/\bapproveWithoutScanForTests\b/.test(text)) {
+    findings.push(`${rel} : approveWithoutScanForTests, drapeau de test de M3 supprimé en M4 (piège A9)`);
+  }
+  // Les options de startServer remplacent clamd et Grype par des faux : seuls les tests les passent. Dans src/,
+  // l'appel ne donne que la configuration (un objet construit ou lu ailleurs y glisserait des faux sans bruit).
+  if (startServerCallsWithOptions(code) > 0 || isIndirectStartServer(code)) {
+    findings.push(
+      `${rel} : startServer appelé avec des options dans src/ : analyseurs de test réservés aux tests (piège A9)`,
+    );
+  }
+  // Les mêmes options passent par ServeServiceOptions jusqu'à createServeServices puis createServeScanners :
+  // seuls les fichiers de serve les manipulent.
+  if (!SERVE_FILES.test(rel)) {
+    for (const [pattern, name] of SERVE_OPTION_USES) {
+      if (pattern.test(code)) findings.push(`${rel} : ${name} réservé aux fichiers de serve (piège A9)`);
+    }
+  }
   for (const [pattern, message] of rules) {
     if (pattern.test(text)) findings.push(`${rel} : ${message}`);
   }
+}
+
+/**
+ * startServer appelé autrement que directement, qui échapperait au compte des arguments : arguments étalés
+ * (`startServer(...args)`), `.call`, `.apply`, `.bind`, ou fonction reprise sous un autre nom.
+ */
+function isIndirectStartServer(code) {
+  const spread = /\bstartServer\s*\(\s*\.\.\./.test(code);
+  const notCalled = /\bstartServer\b(?!\s*\()/.test(code);
+  return spread || notCalled;
 }
 
 /** Appels `startServer(...)` (hors déclaration) qui passent plus d'un argument : virgule au premier niveau. */
@@ -175,34 +210,6 @@ function startServerCallsWithOptions(code) {
     }
   }
   return count;
-}
-
-function approvalFlagFindings(rel, code) {
-  // Les options de startServer portent le drapeau : dans src/, l'appel ne passe que la configuration
-  // (sans quoi un objet construit ou lu ailleurs l'activerait sans que son nom apparaisse).
-  if (startServerCallsWithOptions(code) > 0) {
-    return [
-      'startServer appelé avec des options dans src/ : approveWithoutScanForTests ne se pose que dans les tests (piège A9)',
-    ];
-  }
-  const FLAG_FILES = new Set([
-    'src/modules/pipeline/ingest.ts',
-    'src/modules/pipeline/ingest.types.ts',
-    'src/cli/commands/serve-services.ts',
-    'src/cli/commands/serve-services.types.ts',
-  ]);
-  if (!/\bapproveWithoutScanForTests\b/.test(code)) return [];
-  if (!FLAG_FILES.has(rel)) return ['approveWithoutScanForTests réservé à la réception et à serve (piège A9)'];
-  const uses = code.match(/\bapproveWithoutScanForTests\b[^;\n]*/g) ?? [];
-  const isAllowedUse = (use) =>
-    /^approveWithoutScanForTests\??\s*:\s*boolean;?$/.test(use.trim()) ||
-    use === "approveWithoutScanForTests) state = 'approved'" ||
-    use === 'approveWithoutScanForTests) {' ||
-    use === 'approveWithoutScanForTests: options.approveWithoutScanForTests === true,';
-  const forbidden = uses.filter((use) => !isAllowedUse(use));
-  return forbidden.map(
-    (use) => `usage non autorisé de approveWithoutScanForTests : « ${use.slice(0, 80)} » (piège A9)`,
-  );
 }
 
 if (findings.length > 0) {

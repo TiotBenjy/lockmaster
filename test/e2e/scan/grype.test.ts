@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -12,25 +12,21 @@ import { FakeClock } from '#test/fakes/clock.js';
 import { FakeRandom } from '#test/fakes/random.js';
 import { REPO_ROOT } from '#test/helpers/run-script.js';
 import { fixedSbom, UNKNOWN_PACKAGE, VULN_SAMPLES, vulnerableSbom } from '#test/helpers/vuln-samples.js';
+import { assertGrypePrepared, GRYPE_BINARY, GRYPE_DB_DIR } from '../support/grype-dev.js';
 
 // Client Grype face au vrai binaire épinglé et à la vraie base (ADR-0005), préparés à la main par
 // `sh packaging/grype-dev.sh --db` (docs/10). Les CVE cherchées sont anciennes et closes : le résultat ne
 // dépend pas de la base du jour, dont l'âge n'est donc pas limité ici.
 
-const BINARY = join(REPO_ROOT, 'out/grype/bin/grype');
-const DB_DIR = join(REPO_ROOT, 'out/grype/db');
+const BINARY = GRYPE_BINARY;
+const DB_DIR = GRYPE_DB_DIR;
 const TEN_YEARS_MS = 10 * 365 * 24 * 3600 * 1000;
 const FORMATS = ['deb', 'rpm', 'apk'] as const;
 
 const root = mkdtempSync(join(tmpdir(), 'lockmaster-grype-e2e-'));
 const workDir = join(root, 'tmp');
 
-beforeAll(() => {
-  const missing = [BINARY, join(DB_DIR, '6/vulnerability.db')].filter((path) => !existsSync(path));
-  if (missing.length > 0) {
-    throw new Error(`Grype non préparé (${missing.join(', ')}) : lancer « sh packaging/grype-dev.sh --db »`);
-  }
-});
+beforeAll(assertGrypePrepared);
 afterEach(() => vi.unstubAllEnvs());
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 

@@ -470,7 +470,7 @@ CREATE UNIQUE INDEX signing_key_one_active_audit ON signing_key(purpose) WHERE p
 ### 0003_package_state
 
 Garanties de la machine à états des paquets (docs/04 §1) tenues par la base même face à une écriture
-directe : insertion hors des états du pipeline, cause d'un rejet obligatoire et non réécrite, rejet pour
+directe : insertion hors des états du pipeline (resserrée par 0007 : en `received` seulement), cause d'un rejet obligatoire et non réécrite, rejet pour
 malware, format ou sans cause définitif, suppression définitive, passage en `approved` depuis `scanning`
 ou `pending_review` seulement et subordonné à une décision `allow`/`warn` de la bonne source prise depuis
 l'entrée dans l'état courant, auteur d'une décision humaine qui est un compte existant, 4 yeux sur la
@@ -621,6 +621,23 @@ ALTER TABLE generation ADD COLUMN files_sha256 TEXT CHECK (
   files_sha256 IS NULL
   OR (typeof(files_sha256) = 'text' AND length(files_sha256) = 64 AND files_sha256 NOT GLOB '*[^0-9a-f]*')
 );
+```
+
+### 0007_package_insert_received
+
+Un paquet n'est inséré qu'en `received`, sans cause de rejet : 0003 ne refusait que les états intermédiaires du
+pipeline, et une insertion directe en `approved` aurait rendu un paquet publiable sans analyse ni décision,
+comme l'ancien drapeau de test de M3. Seul un rejet sans cause reste insérable : il est définitif.
+
+```sql
+-- Insertion d'un paquet en received seulement (docs/04 §1, invariant 1) : 0003 ne refusait que les états
+-- intermédiaires du pipeline, et une insertion directe en approved aurait rendu un paquet publiable sans
+-- analyse ni décision. Seule exception, un rejet sans cause : définitif (package_rejection_final), il ne mène
+-- jamais à une publication. Jamais de cause à l'insertion (un rejet levable contournerait les analyses).
+DROP TRIGGER package_insert_state;
+CREATE TRIGGER package_insert_state BEFORE INSERT ON package_version
+  WHEN NEW.state NOT IN ('received','rejected') OR NEW.rejection IS NOT NULL
+  BEGIN SELECT RAISE(ABORT, 'package must be inserted as received'); END;
 ```
 
 ## Export et vérification de l'audit

@@ -18,8 +18,8 @@ import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 
 // Réception d'un paquet (docs/04 §2.1, §2.2) : blob écrit en flux, format validé, identité lue dans le
 // contenu (S10), nom possédé par le dépôt (SEC-02), architecture acceptée, doublon idempotent ou 409,
-// entrée d'audit dans la même transaction. Le drapeau de test de M3 approuve sans scan et met en file
-// la publication du premier canal ; sans lui, le paquet reste `received` et son pipeline est mis en file.
+// entrée d'audit dans la même transaction. Le paquet reste `received`, hors de tout canal, et son pipeline
+// de sécurité est mis en file : aucune réception ne mène à une publication sans lui (invariant 1).
 
 const NOW = new Date('2026-12-27T10:00:00Z');
 let signer: TestSigner;
@@ -74,7 +74,7 @@ async function codeOf(action: () => Promise<unknown>): Promise<string> {
   }
 }
 
-describe('réception sans le drapeau de test', () => {
+describe('réception', () => {
   it('enregistre le paquet en état received, avec son déposant et une entrée d audit', async () => {
     const result = await ingestPackage(deps(), input(deb()));
     expect(result).toMatchObject({ state: 'received', created: true });
@@ -243,19 +243,5 @@ describe('limites de la réception (SEC-22, R4)', () => {
     const first = await ingestPackage(deps(), input(deb()));
     fx.db.prepare("UPDATE package_version SET state = 'deleted' WHERE id = ?").run(first.packageId);
     expect(await codeOf(() => ingestPackage(deps(), input(deb({ Version: '1:1.0' }))))).toBe('PKG_PATH_COLLISION');
-  });
-});
-
-describe('drapeau de test de M3', () => {
-  it('approuve le paquet, l ajoute au premier canal et met en file une seule publication', async () => {
-    const testDeps = deps({ approveWithoutScanForTests: true });
-    const result = await ingestPackage(testDeps, input(deb()));
-    await ingestPackage(testDeps, input(deb({ Version: '1.1' })));
-    expect(result.state).toBe('approved');
-    const stable = fx.channel('stable');
-    expect(publishablePackages(fx.db, stable.id).map((pkg) => pkg.version)).toEqual(['1.0', '1.1']);
-    const jobs = listJobs(fx.db, 'publish');
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0]?.payload).toEqual({ repo: fx.repoName, channel: 'stable' });
   });
 });
