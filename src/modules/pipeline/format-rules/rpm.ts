@@ -107,5 +107,6 @@ export const rpmRules: FormatRules = {
   // rpm n'a pas d'équivalent déclaré par le paquet : la protection de dnf vient de fichiers de
   // /etc/dnf/protected.d/, relevés par la règle `sensitive-content`.
   isEssential: () => false,
+  isIndexable: ({ index }) => index?.format === 'rpm',
   assertSignable,
 };

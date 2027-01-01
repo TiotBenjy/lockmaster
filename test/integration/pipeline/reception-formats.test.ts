@@ -122,6 +122,23 @@ describe('noms que le signataire contrôle', () => {
   });
 });
 
+describe('données nécessaires à l index du dépôt', () => {
+  it('refuse un apk sans identifiant C: ou dont l identifiant est mal formé', async () => {
+    const { indexChecksum, ...withoutChecksum } = await apkPackage();
+    expect(() => assertAccepted(apk, { ...withoutChecksum, indexChecksum: indexChecksum ?? '' })).not.toThrow();
+    expect(() => assertAccepted(apk, withoutChecksum)).toThrow(refusal('PKG_NOT_INDEXABLE'));
+    const malformed = { ...withoutChecksum, indexChecksum: 'Q1abc=' };
+    expect(() => assertAccepted(apk, malformed)).toThrow(refusal('PKG_NOT_INDEXABLE'));
+  });
+
+  it('refuse un rpm sans données d index, re-signé ou non', async () => {
+    const { index: _index, ...withoutIndex } = await rpmPackage();
+    for (const signMode of ['resign', 'preserve'] as const) {
+      expect(() => assertAccepted({ ...rpm, signMode }, withoutIndex)).toThrow(refusal('PKG_NOT_INDEXABLE'));
+    }
+  });
+});
+
 describe('en-tête RPM trop grand pour le signataire', () => {
   async function withHeaderOf(bytes: number) {
     const parsed = await rpmPackage();

@@ -90,6 +90,8 @@ stateDiagram-v2
   - `PKG_NOT_SIGNABLE` (rpm en mode `resign`) : en-tête principal de plus de 11,25 Mio, plus de 1 000 `Obsoletes`,
     `Obsoletes` qui n'est pas un nom de paquet, version de plus de 256 ou architecture de plus de 32 caractères.
   Limite connue : l'absence de `PAYLOADDIGEST`, que le signataire refuse aussi, n'est pas encore vue ici.
+- `PKG_NOT_INDEXABLE` (422, à la réception) : rpm lu sans ses données d'index, ou apk sans identifiant `C:` valide.
+  Le parseur les fournit toujours ; sans elles, aucun index du canal ne pourrait plus être écrit.
 
 ### 2.3 ClamAV (`src/modules/scan/clamd.ts`)
 

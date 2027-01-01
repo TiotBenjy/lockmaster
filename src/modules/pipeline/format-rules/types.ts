@@ -61,6 +61,12 @@ export interface FormatRules {
   /** Vrai si le gestionnaire de paquets refuserait ensuite de retirer ce paquet, sur sa seule déclaration. */
   isEssential(parsed: ParsedPackage): boolean;
 
+  /**
+   * Faux s'il manque au paquet lu une donnée sans laquelle l'index du dépôt ne peut pas être écrit : reçu, il
+   * bloquerait la publication de tout le canal.
+   */
+  isIndexable(parsed: ParsedPackage): boolean;
+
   /** `null` si le signataire ne voit rien du paquet : ses métadonnées n'ont alors pas à être relues. */
   readonly assertSignable: SignableCheck | null;
 }

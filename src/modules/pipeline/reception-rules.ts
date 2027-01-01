@@ -16,6 +16,10 @@ export function assertAccepted(repo: RepositoryRecord, parsed: ParsedPackage): v
   }
   const archAccepted = parsed.arch === rules.anyArch || repo.archs.includes(parsed.arch);
   if (!archAccepted) throw new LockmasterError('PKG_ARCH_NOT_ALLOWED', 'architecture non publiée par le dépôt');
+  // Champ facultatif du paquet lu, que le protocole du worker ne vérifie pas.
+  if (!rules.isIndexable(parsed)) {
+    throw new LockmasterError('PKG_NOT_INDEXABLE', "paquet sans les données nécessaires à l'index du dépôt");
+  }
   rules.assertSignable?.(repo, parsed);
 }
 
