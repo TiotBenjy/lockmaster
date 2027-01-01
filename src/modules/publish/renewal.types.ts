@@ -7,7 +7,7 @@ import type { ValidityWindow } from './validity.types.js';
 export type GenerationExpiry =
   | { kind: 'never' }
   /** Staging absent ou altéré : rien ne dit quand les clients refuseront la génération. */
-  | { kind: 'unknown' }
+  | { kind: 'unknown'; cause: 'staging' }
   | ({ kind: 'dated' } & ValidityWindow);
 
 /**

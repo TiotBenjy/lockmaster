@@ -21,6 +21,8 @@ import { startTestSigner, type TestSigner } from '#test/helpers/test-signer.js';
 // met en file la publication du canal. Si ce job est abandonné, l'index qui cite le paquet retiré resterait
 // servi : le contrôle horaire doit le voir, sans attendre la mi-validité.
 
+const DAY_MS = 24 * 3_600_000;
+
 /** Décalage de l'horloge commune à l'application et au signataire, qui refuse une Date trop éloignée. */
 let offset = 0;
 const clock = { now: () => new Date(Date.now() + offset) };
@@ -46,6 +48,7 @@ const deps = (): PublishDeps => fx.deps([target], { clock, logger: createLogger(
 const publish = () => publishChannel(deps(), fx.repoName, 'stable');
 const check = () => checkRenewals(deps(), newId, new AbortController().signal);
 const queued = (kind: string) => listJobs(fx.db, kind).filter((job) => job.state === 'queued');
+const eventsOf = (event: string) => logs.lines.filter((line) => line['event'] === event);
 const abandonJobs = () => fx.db.prepare("UPDATE job SET state = 'failed', dedupe_key = NULL").run();
 const servedPackages = async () =>
   new TextDecoder().decode(
@@ -123,5 +126,19 @@ describe('publication abandonnée après un retrait', () => {
     ]);
     await runJobs();
     expect(await servedPackages()).not.toContain('acme-outil');
+  });
+});
+
+describe('échéance d une génération purgée encore servie', () => {
+  it('est lue dans son staging : l alerte avant expiration la désigne', async () => {
+    const retired = await fx.addPackage('acme-outil', '1.0-1');
+    await publish();
+    retire(retired);
+    target.failNext = 'prepare';
+    await publish();
+    offset = 6 * DAY_MS;
+    await check();
+    expect(eventsOf('publish.renewal.late')).toMatchObject([{ target: 'local', number: 1, expired: false }]);
+    expect(eventsOf('publish.renewal.unknown')).toEqual([]);
   });
 });

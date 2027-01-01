@@ -61,13 +61,13 @@ async function readExpiry(
     files = await readStaged(stagedDirectory(deps.stagingDir, directory));
   } catch (error) {
     const isInvalid = error instanceof LockmasterError && error.code === 'PUBLISH_STAGING_INVALID';
-    if (isInvalid) return { kind: 'unknown' };
+    if (isInvalid) return { kind: 'unknown', cause: 'staging' };
     throw error;
   }
-  if (files === null) return { kind: 'unknown' };
+  if (files === null) return { kind: 'unknown', cause: 'staging' };
   // Un staging altéré pourrait annoncer une échéance lointaine et empêcher le renouvellement.
   const isIntact = generation.filesSha256 === null || generation.filesSha256 === stagedFilesDigest(files);
-  if (!isIntact) return { kind: 'unknown' };
+  if (!isIntact) return { kind: 'unknown', cause: 'staging' };
   const expiresAt = publisher.expiresAt(files);
   if (expiresAt === null) return { kind: 'never' };
   return { kind: 'dated', createdAt: generation.createdAt, expiresAt: expiresAt.getTime() };
@@ -103,7 +103,7 @@ async function readServed(
     const number = servedNumber(deps, target, published.channel.id);
     if (number === null) continue;
     const generation = findGeneration(deps.db, published.channel.id, number);
-    let expiry: GenerationExpiry = { kind: 'unknown' };
+    let expiry: GenerationExpiry = { kind: 'unknown', cause: 'staging' };
     if (number === published.latest.number) expiry = latestExpiry;
     else if (generation !== undefined) expiry = await readExpiry(deps, published, generation);
     served.push({ target, number, isPurged: generation?.state === 'purged', expiry });
@@ -111,10 +111,19 @@ async function readServed(
   return served;
 }
 
-function alertIfLate(deps: PublishDeps, { repo, channel }: PublishedChannel, served: ServedGeneration): void {
+/** Index servi proche de son expiration, ou dont l'échéance est inconnue : répété à chaque passage. */
+function alertIfAtRisk(deps: PublishDeps, { repo, channel }: PublishedChannel, served: ServedGeneration): void {
   const now = deps.clock.now().getTime();
   const { target, number, expiry } = served;
-  if (expiry.kind !== 'dated' || !hasElapsed(expiry, LATE_RATIO, now)) return;
+  if (expiry.kind === 'unknown') {
+    // Sans ce signal, un index pourrait expirer chez les clients sans que `publish.renewal.late` paraisse.
+    deps.logger.error(
+      { event: 'publish.renewal.unknown', repo: repo.name, channel: channel.name, target, number, cause: expiry.cause },
+      'expiry of the served repository index is unknown',
+    );
+    return;
+  }
+  if (expiry.kind === 'never' || !hasElapsed(expiry, LATE_RATIO, now)) return;
   const expired = now >= expiry.expiresAt;
   const expiresAt = new Date(expiry.expiresAt).toISOString();
   deps.logger.error(
@@ -213,7 +222,7 @@ export async function checkRenewals(deps: PublishDeps, newId: () => string, sign
       if (signal.aborted) return count;
       const served = await readServed(deps, published, latestExpiry);
       if (signal.aborted) return count;
-      for (const generation of served) alertIfLate(deps, published, generation);
+      for (const generation of served) alertIfAtRisk(deps, published, generation);
       count += requestRenewal(deps, newId, published, latestExpiry, served);
     } catch (error) {
       if (signal.aborted) return count;

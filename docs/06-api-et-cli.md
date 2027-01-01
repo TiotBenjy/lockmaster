@@ -180,9 +180,12 @@ changement de `valid_until_days` vaut pour les publications suivantes, sans lais
   auditée (`publish.request`, raison `valid_until`, ou `expiry_unknown` si le staging est absent ou altéré).
 - Une cible restée sur une ancienne génération à mi-validité, alors qu'une plus récente existe, est seulement
   resynchronisée (`publish.target.resync`).
+- Une génération purgée (elle cite un paquet retiré) est remplacée sans attendre, raison `generation_purged` :
+  c'est le recours si la publication demandée par le retrait a été abandonnée.
 - Un canal jamais publié est ignoré, et rien n'est ajouté si un job du canal attend déjà.
 - Aux trois quarts de la validité, un index encore servi est signalé à chaque contrôle par une erreur
-  `publish.renewal.late` (`docs/08` §8).
+  `publish.renewal.late` (`docs/08` §8). Si son échéance ne peut pas être lue, l'erreur est
+  `publish.renewal.unknown`.
 
 ## 4. CLI `lockmaster`
 

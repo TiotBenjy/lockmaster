@@ -268,6 +268,40 @@ describe('alerte avant expiration', () => {
   });
 });
 
+describe('échéance inconnue', () => {
+  const unknowns = () => logs.lines.filter((line) => line['event'] === 'publish.renewal.unknown');
+
+  it('est signalée à chaque passage tant que la publication n a pas remplacé l index servi', async () => {
+    await publish();
+    await check();
+    expect(unknowns()).toEqual([]);
+    rmSync(join(fx.stagingDir, `apt/${fx.repoName}/_gen/stable/000001`), { recursive: true });
+    await check();
+    fx.db.prepare("UPDATE job SET state = 'failed', dedupe_key = NULL").run();
+    await check();
+    expect(unknowns()).toHaveLength(2);
+    expect(unknowns()[0]).toMatchObject({
+      level: 'error',
+      repo: fx.repoName,
+      channel: 'stable',
+      target: 'local',
+      number: 1,
+      cause: 'staging',
+    });
+
+    await runJobs();
+    await check();
+    expect(unknowns()).toHaveLength(2);
+  });
+
+  it('ne concerne pas un format sans échéance (rpm, apk)', async () => {
+    const publishers: NonNullable<PublishDeps['publishers']> = new Map([['deb', new TwoLinkPublisher()]]);
+    await publish({ publishers });
+    await check({ publishers });
+    expect(unknowns()).toEqual([]);
+  });
+});
+
 describe('planification', () => {
   const schedule = (notifyJobs: () => void) => new RenewalSchedule({ publish: deps(), newId, notifyJobs });
 
