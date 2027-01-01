@@ -164,6 +164,57 @@ describe('index des générations précédentes', () => {
   });
 });
 
+describe('paquet illisible dans une génération précédente', () => {
+  const unreadable = () => ({ ...outil, source: { ...outil.source, metadata: '{' } });
+  const indexNames = (files: ReadonlyMap<string, Uint8Array>) =>
+    [...files.keys()].filter((path) => !path.endsWith('/repomd.xml'));
+
+  it("abandonne le seul index qui le liste, le signale, et publie l'index courant", async () => {
+    const other = publishableRpm('p4', await parseTestRpm({ name: 'acme-zoo', arch: 'x86_64' }));
+    const healthy = await build([doc], { previous: [[doc, other]] });
+    const { files, entries, abandonedIndexes } = await build([doc], {
+      previous: [
+        [unreadable(), doc],
+        [doc, other],
+      ],
+    });
+    expect(abandonedIndexes).toEqual([{ arch: 'x86_64', packageId: 'p1' }]);
+    // L'autre génération précédente garde ses fichiers ; aucun fichier ne cite le paquet illisible.
+    expect(indexNames(files).sort()).toEqual(indexNames(healthy.files).sort());
+    for (const path of indexNames(files)) {
+      expect(gunzipSync(files.get(path) ?? '').toString('utf8'), path).not.toContain('acme-outil');
+    }
+    expect(entries).toEqual(healthy.entries);
+  });
+
+  it("abandonne aussi l'index dont un paquet n'existe plus en base", async () => {
+    const list = [outil, doc].map(({ pkg }) => pkg);
+    const request = { generation: { repo, channel: 'stable', number: 3 }, packages: [doc.pkg], date: DATE };
+    const { abandonedIndexes } = await buildRpmGeneration(
+      { ...request, previousPackages: () => [list] },
+      {
+        packageSource: (id) => (id === 'p2' ? doc.source : undefined),
+        resignedHeader: async () => doc.resignedHeader,
+      },
+    );
+    expect(abandonedIndexes).toEqual([{ arch: 'x86_64', packageId: 'p1' }]);
+  });
+
+  it("n'abandonne jamais l'index courant, même si une génération précédente liste aussi le paquet", async () => {
+    const entry = unreadable();
+    for (const previous of [[[entry, doc]], [[entry]], [[doc]]]) {
+      await expect(build([entry, doc], { previous })).rejects.toMatchObject({
+        code: 'PUBLISH_METADATA_INVALID',
+        message: expect.stringContaining('acme-outil'),
+      });
+    }
+  });
+
+  it('ne signale rien quand tout est lisible', async () => {
+    expect((await build([doc], { previous: [[outil, doc]] })).abandonedIndexes).toEqual([]);
+  });
+});
+
 describe('paquets refusés, toujours nommés', () => {
   const refusal = async (entry: PublishableRpm) => {
     try {

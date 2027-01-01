@@ -71,6 +71,16 @@ export interface SlowIndex {
   threshold: number;
 }
 
+/**
+ * Index d'une génération précédente que la nouvelle ne contient pas, faute de pouvoir relire l'un de ses paquets. Ce
+ * paquet n'est plus dans le canal : sinon, la publication aurait échoué.
+ */
+export interface AbandonedIndex {
+  arch: string;
+  /** Premier paquet illisible rencontré. */
+  packageId: string;
+}
+
 /** Contenu d'une génération avant signature. */
 export interface GenerationContent {
   /** Chemins relatifs au dossier de la génération. */
@@ -82,6 +92,8 @@ export interface GenerationContent {
   omissions?: readonly IndexOmission[];
   /** À journaliser : un canal dont les index sont devenus coûteux pour les clients. */
   slowIndexes?: readonly SlowIndex[];
+  /** À journaliser : les clients qui tiennent encore ces anciens index doivent relire le nouveau. */
+  abandonedIndexes?: readonly AbandonedIndex[];
 }
 
 export interface SignatureRequest {

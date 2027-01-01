@@ -118,6 +118,9 @@ function logIndexWarnings(deps: PublishDeps, repo: string, channel: string, cont
   for (const { arch, resolutionCost, threshold } of content.slowIndexes ?? []) {
     deps.logger.warn({ event: 'publish.index.slow_for_clients', repo, channel, arch, resolutionCost, threshold });
   }
+  for (const { arch, packageId } of content.abandonedIndexes ?? []) {
+    deps.logger.warn({ event: 'publish.index.previous_abandoned', repo, channel, arch, packageId });
+  }
 }
 
 export async function buildGeneration(

@@ -7,7 +7,12 @@ import type { RepodataWriter } from './repodata-files.js';
 export interface OpenIndex {
   readonly packages: ReadonlySet<string>;
   readonly writer: RepodataWriter;
+  /** Index courant d'une architecture au moins : il n'est jamais abandonné. */
+  readonly isCurrent: boolean;
 }
+
+/** Index de générations précédentes abandonnés, et l'identifiant du paquet illisible de chacun. */
+export type AbandonedIndexes = ReadonlyMap<OpenIndex, string>;
 
 export interface PackagesToWrite {
   /** Chaque paquet une seule fois, dans n'importe quel ordre. */

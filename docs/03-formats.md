@@ -437,6 +437,11 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
 
   Hors du tas, chaque index compressé reste en mémoire jusqu'à l'écriture en staging (1,4 Go pour les cinq de la
   dernière ligne) : seule une limite de taille à l'admission le borne.
+- Un paquet illisible en base (métadonnées altérées, ligne absente) arrête la publication du canal qui le contient, en
+  le nommant. Une fois sorti du canal, il reste listé par les générations conservées : l'index de celles-ci est alors
+  abandonné en entier, jamais réécrit sans lui, et `publish.index.previous_abandoned` est journalisé avec
+  l'architecture et l'identifiant du paquet. Un client qui tient encore cet ancien `repomd.xml` doit relire le
+  nouveau. L'index courant n'est jamais abandonné.
 - Filtres de `requires` repris de createrepo_c (`src/parsehdr.c`) : `rpmlib(...)`, fichier primaire
   du paquet lui-même, dépendance que le paquet fournit à l'identique, répétition.
 - Écarts voulus avec createrepo_c :

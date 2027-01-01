@@ -5,6 +5,7 @@ import { type ArchDirectory, rpmPackagePath, rpmRepodataPath } from '#storage/pa
 import { belongsToIndex, byPath } from '../index-packages.js';
 import { manifestOf } from '../manifest.js';
 import type {
+  AbandonedIndex,
   GenerationContent,
   GenerationPackageEntry,
   GenerationRef,
@@ -64,13 +65,13 @@ export async function buildRpmGeneration(
   const current = publishedPackages(packages, archs);
   const previous = previousPackages().map((list) => publishedPackages(list, archs));
   const revision = Math.floor(date.getTime() / 1000);
-  const repodata = await writeIndexes({ generation, current, previous, revision }, options);
+  const { repodata, abandonedIndexes } = await writeIndexes({ generation, current, previous, revision }, options);
 
   const files = new Map<string, Uint8Array>();
   for (const [arch, indexes] of repodata) addArchitecture(files, { arch, revision }, indexes);
   const entries = packageEntries(generation, current);
   const slowIndexes = slowIndexesOf(repodata, options.slowIndexBytes ?? DEFAULT_SLOW_INDEX_BYTES);
-  return { files, entries, manifestSha256: manifestOf(current), slowIndexes };
+  return { files, entries, manifestSha256: manifestOf(current), slowIndexes, abandonedIndexes };
 }
 
 interface IndexesToWrite {
@@ -80,23 +81,30 @@ interface IndexesToWrite {
   readonly revision: number;
 }
 
-/** Index de chaque architecture, le courant d'abord, puis ceux des générations précédentes qui en diffèrent. */
+interface WrittenIndexes {
+  /** Index de chaque architecture, le courant d'abord, puis ceux des générations précédentes qui en diffèrent. */
+  readonly repodata: ReadonlyMap<string, readonly RepodataFiles[]>;
+  readonly abandonedIndexes: readonly AbandonedIndex[];
+}
+
 async function writeIndexes(
   { generation, current, previous, revision }: IndexesToWrite,
   options: RpmPublisherOptions,
-): Promise<Map<string, RepodataFiles[]>> {
+): Promise<WrittenIndexes> {
   const { archs } = generation.repo;
   const plan = new IndexPlan();
+  for (const arch of archs) plan.addCurrent(arch, listedIn(arch, current));
   for (const arch of archs) {
-    for (const list of [current, ...previous]) plan.add(arch, listedIn(arch, list));
+    for (const list of previous) plan.addPrevious(arch, listedIn(arch, list));
   }
   const packages = publishedPackages([...previous.flat(), ...current], archs);
   const currentIds = new Set(current.map(({ id }) => id));
   const hrefOf = (pkg: PublishableIdentity) => relativePath(generation, pkg);
   try {
     const indexes = await plan.open();
-    await writePackages({ packages, current: currentIds, indexes, hrefOf }, options);
-    return await plan.close(revision);
+    const abandoned = await writePackages({ packages, current: currentIds, indexes, hrefOf }, options);
+    const repodata = await plan.close(revision, abandoned);
+    return { repodata, abandonedIndexes: plan.describeAbandoned(abandoned) };
   } finally {
     plan.destroy();
   }
