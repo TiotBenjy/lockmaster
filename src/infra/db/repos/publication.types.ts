@@ -29,6 +29,8 @@ export interface GenerationRecord {
   packageCount: number;
   manifestSha256: string;
   state: GenerationState;
+  /** Empreinte des fichiers signés ; null pour une génération antérieure à 0006. */
+  filesSha256: string | null;
 }
 
 /** Génération active d'un canal sur une cible. */
@@ -53,6 +55,7 @@ export interface NewGeneration {
   keyFingerprint: string;
   packageCount: number;
   manifestSha256: string;
+  filesSha256: string;
   /** Fichiers de paquets de la génération : chemin publié -> blob. */
   entries: readonly { path: string; artifact: string }[];
 }

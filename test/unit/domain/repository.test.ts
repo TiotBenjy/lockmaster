@@ -51,6 +51,22 @@ describe('validateRepositoryDefinition', () => {
     );
   });
 
+  it.each(['Debian', 'debian', 'UBUNTU', 'Rocky', 'RockyLinux', 'Alpine'])(
+    'refuse l Origin d une distribution (%s)',
+    (originLabel) => {
+      for (const format of ['deb', 'rpm', 'apk'] as const) {
+        const codename = format === 'deb' ? 'bookworm' : null;
+        expect(withPatch({ format, codename, originLabel })).toThrow(
+          expect.objectContaining({ code: 'REPO_ORIGIN_RESERVED' }),
+        );
+      }
+    },
+  );
+
+  it('accepte une Origin qui contient le nom d une distribution', () => {
+    expect(withPatch({ originLabel: 'acme-debian' })).not.toThrow();
+  });
+
   it('accepte une liste de motifs vide (aucun upload avant configuration)', () => {
     expect(withPatch({ allowedNames: [] })).not.toThrow();
   });
