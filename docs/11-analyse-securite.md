@@ -125,7 +125,8 @@ Gravité : **C** critique, **H** élevée, **M** moyenne. Statut : **intégrée*
 - **Exigence** : le pipeline envoie à clamd, en plus du fichier brut, chaque flux interne **décompressé
   en flux et borné** : `.deb` -> `control.tar` et `data.tar` (décompressés) ; `.rpm` -> en-tête et payload
   cpio décompressé ; `.apk` -> chaque membre gzip décompressé. Toute impossibilité de décompresser
-  (format inconnu, limite atteinte) = `error`, jamais « propre ». Le paquet re-signé (`resign`, RPM
+  (format inconnu, limite atteinte) = `error`, jamais « propre ». Chaque flux stocké est lu jusqu'à son dernier
+  octet : une suite que le décodeur ignorerait (octets nuls, trame zstd v0.7) fait refuser le paquet. Le paquet re-signé (`resign`, RPM
   seulement, ADR-0017) est analysé lui aussi.
 - **Test** : un paquet piégé par format **et par compression** (gzip, xz, zstd, bzip2 pour deb) doit être
   détecté, avec une signature de test chargée dans le clamd de test (pas seulement EICAR). Canari
