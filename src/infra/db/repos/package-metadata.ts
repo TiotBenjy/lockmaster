@@ -92,8 +92,13 @@ const metadataSchema = z.union([
     .transform(({ control, index }) => ({ control, indexChecksum: index.indexChecksum })),
   controlSchema.transform((control) => ({ control })),
 ]);
-const installedPath = z.string().startsWith('/').max(DEFAULT_LIMITS.rpmMaxPathBytes);
-const filesSchema = z.array(installedPath);
+
+function isInstalledPath(value: unknown): boolean {
+  return typeof value === 'string' && value.startsWith('/') && value.length <= DEFAULT_LIMITS.rpmMaxPathBytes;
+}
+
+/** Une seule fonction pour toute la liste : un schéma par chemin prend 0,2 s pour 470 000 fichiers, d'un bloc. */
+const filesSchema = z.custom<string[]>((value) => Array.isArray(value) && value.every(isInstalledPath));
 
 function storedIndex({ index, indexChecksum }: Pick<ParsedPackage, 'index' | 'indexChecksum'>) {
   if (indexChecksum === undefined) return index;

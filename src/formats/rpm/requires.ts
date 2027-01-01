@@ -10,17 +10,25 @@ function relationKey(relation: RpmIndexRelation): string {
   return JSON.stringify([relation.name, relation.operator, relation.epoch, relation.version, relation.release]);
 }
 
+/** Fichiers primaires que le paquet installe et demande : peu, alors qu'il peut installer 500 000 fichiers. */
+function ownRequiredFiles(requires: readonly RpmIndexRelation[], files: readonly string[]): Set<string> {
+  const required = new Set(requires.map(({ name }) => name).filter(isPrimaryFile));
+  if (required.size === 0) return required;
+  return new Set(files.filter((path) => required.has(path)));
+}
+
 /**
  * Retire : `rpmlib(...)`, fonctions de rpm lui-même, que dnf chercherait en vain dans les dépôts ; un fichier
  * que le paquet installe et que primary.xml liste ; ce que le paquet fournit à l'identique ; une répétition
  * de la dernière dépendance du même nom.
  */
-export function publishedRequires(relations: RpmIndex['relations'], ownFiles: ReadonlySet<string>): RpmIndexRelation[] {
+export function publishedRequires(relations: RpmIndex['relations'], files: readonly string[]): RpmIndexRelation[] {
+  const ownFiles = ownRequiredFiles(relations.requires, files);
   const provided = new Set(relations.provides.map(relationKey));
   const lastByName = new Map<string, string>();
   return relations.requires.filter((relation) => {
     if (relation.name.startsWith('rpmlib(')) return false;
-    if (ownFiles.has(relation.name) && isPrimaryFile(relation.name)) return false;
+    if (ownFiles.has(relation.name)) return false;
     const key = relationKey(relation);
     if (provided.has(key)) return false;
     const identity = `${key} ${relation.pre === true}`;
