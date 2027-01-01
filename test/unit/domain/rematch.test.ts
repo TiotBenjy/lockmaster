@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { IntegrityRuleId, PolicyVerdict } from '#domain/policy.types.js';
+import type { IntegrityRuleId, PolicyVerdict, RuleMatch } from '#domain/policy.types.js';
 import { integrityMatches } from '#domain/policy-integrity.js';
 import { INTEGRITY_RULE_IDS } from '#domain/policy-values.js';
-import { isBlockingEscalation, replayedIntegrityFacts } from '#domain/rematch.js';
+import { isBlockingEscalation, replayedIntegrityFacts, unacceptedRules } from '#domain/rematch.js';
 import { facts } from '#test/fixtures/policy.js';
 
 // Re-matching quotidien (docs/04 §5) : ce qui compte comme une aggravation à notifier, et les règles
@@ -64,5 +64,35 @@ describe('replayedIntegrityFacts', () => {
 
   it('tient pour inconnus tous les faits quand le résumé d admission est illisible', () => {
     expect(triggeredBy(null)).toEqual(REPLAYED);
+  });
+});
+
+describe('unacceptedRules', () => {
+  const kev: RuleMatch = { ruleId: 'kev', verdict: 'block', vulnIds: ['CVE-2027-0001', 'CVE-2027-0002'] };
+  const high: RuleMatch = { ruleId: 'high', verdict: 'warn', vulnIds: ['CVE-2027-0003'] };
+  const newName: RuleMatch = { ruleId: 'new-name', verdict: 'review', vulnIds: [] };
+
+  it('rend les couples règle-vulnérabilité de niveau review ou block absents des règles acceptées', () => {
+    const accepted = [{ ruleId: 'kev', vulnIds: ['CVE-2027-0001'] }, { ruleId: 'new-name', vulnIds: [] }];
+    expect(unacceptedRules([kev, high, newName], accepted)).toEqual([{ ruleId: 'kev', vulnIds: ['CVE-2027-0002'] }]);
+  });
+
+  it('ignore les règles qui laissent le paquet publiable (allow, warn)', () => {
+    expect(unacceptedRules([high], [])).toEqual([]);
+  });
+
+  it('compte une règle sans vulnérabilité absente des règles acceptées', () => {
+    expect(unacceptedRules([newName], [{ ruleId: 'kev', vulnIds: [] }])).toEqual([{ ruleId: 'new-name', vulnIds: [] }]);
+  });
+
+  it('tient tout pour nouveau si les règles acceptées sont illisibles', () => {
+    expect(unacceptedRules([kev, newName], null)).toEqual([
+      { ruleId: 'kev', vulnIds: kev.vulnIds },
+      { ruleId: 'new-name', vulnIds: [] },
+    ]);
+  });
+
+  it('compare les identifiants sans casse, comme les waivers', () => {
+    expect(unacceptedRules([kev], [{ ruleId: 'kev', vulnIds: ['cve-2027-0001', 'cve-2027-0002'] }])).toEqual([]);
   });
 });

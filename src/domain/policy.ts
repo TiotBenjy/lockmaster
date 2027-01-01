@@ -100,6 +100,38 @@ function documentMatches(context: RuleContext): RuleMatch[] {
 }
 
 /**
+ * Règles déclenchées avec leur verdict, du plus sévère au moins sévère : à égalité, règles intégrées puis ordre
+ * du document. Le re-matching (docs/04 §5) en tire les couples règle-vulnérabilité qui retiendraient le paquet.
+ */
+export function evaluateRules(
+  policy: PolicyDocument,
+  findings: readonly PolicyFinding[],
+  pkgFacts: PackageFacts,
+  waivers: readonly PolicyWaiver[],
+  now: number,
+): RuleMatch[] {
+  const context: RuleContext = {
+    policy: policyForRepository(policy, pkgFacts.repoName),
+    findings,
+    facts: pkgFacts,
+    activeWaivers: waivers.filter((waiver) => isWaiverActive(waiver, pkgFacts, now)),
+    now,
+  };
+  const matches = [...integrityMatches(pkgFacts, context.policy.integrityExceptions), ...documentMatches(context)];
+  // Tri stable : à égalité de verdict, l'ordre d'évaluation est gardé.
+  matches.sort((left, right) => severityRank(right.verdict) - severityRank(left.verdict));
+  return matches;
+}
+
+/** Verdict et règles d'une liste de règles déclenchées (evaluateRules) : la première donne son verdict. */
+export function evaluationOf(matches: readonly RuleMatch[]): PolicyEvaluation {
+  return {
+    verdict: matches[0]?.verdict ?? 'allow',
+    triggered: matches.map(({ ruleId, vulnIds }) => ({ ruleId, vulnIds })),
+  };
+}
+
+/**
  * Évalue un paquet. `policy` vient de `parsePolicy` ; `now` est en millisecondes. Un malware n'arrive jamais
  * ici : il est rejeté avant la politique, sans levée possible (docs/04 §1).
  */
@@ -110,18 +142,5 @@ export function evaluate(
   waivers: readonly PolicyWaiver[],
   now: number,
 ): PolicyEvaluation {
-  const context: RuleContext = {
-    policy: policyForRepository(policy, pkgFacts.repoName),
-    findings,
-    facts: pkgFacts,
-    activeWaivers: waivers.filter((waiver) => isWaiverActive(waiver, pkgFacts, now)),
-    now,
-  };
-  const matches = [...integrityMatches(pkgFacts, context.policy.integrityExceptions), ...documentMatches(context)];
-  // Tri stable, du plus sévère au moins sévère : à égalité, règles intégrées puis ordre du document.
-  matches.sort((left, right) => severityRank(right.verdict) - severityRank(left.verdict));
-  return {
-    verdict: matches[0]?.verdict ?? 'allow',
-    triggered: matches.map(({ ruleId, vulnIds }) => ({ ruleId, vulnIds })),
-  };
+  return evaluationOf(evaluateRules(policy, findings, pkgFacts, waivers, now));
 }
