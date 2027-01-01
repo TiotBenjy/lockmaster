@@ -108,4 +108,23 @@ describe('client du signataire', () => {
       'KEY_NOT_FOUND',
     );
   });
+
+  it.each([
+    ['signature vide', { signature: '' }],
+    ['signature en armure', { signature: '-----BEGIN PGP SIGNATURE-----' }],
+    ['champ inattendu', { signature: 'wsFz', privateKey: 'secret' }],
+  ])('signRpmHeader refuse un résultat mal formé : %s', async (_label, result) => {
+    const client = createSignerClient({ socketPath: await replying({ ok: true, result }), timeoutMs: 5000 });
+    expect(await codeOf(client.signRpmHeader('k', Uint8Array.of(1, 2, 3), { repo: 'rocky-9' }))).toBe(
+      'SIGNER_RESPONSE_INVALID',
+    );
+  });
+
+  it('signRpmRepomd refuse un résultat qui n est pas une signature en armure', async () => {
+    const path = await replying({ ok: true, result: { signature: 'wsFz' } });
+    const context = { repo: 'rocky-9', channel: 'stable', generation: 1, arch: 'x86_64' };
+    expect(
+      await codeOf(createSignerClient({ socketPath: path, timeoutMs: 5000 }).signRpmRepomd('k', 'x', context)),
+    ).toBe('SIGNER_RESPONSE_INVALID');
+  });
 });

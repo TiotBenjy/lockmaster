@@ -91,6 +91,13 @@ export interface ChannelPublisher {
   /** Préfixe (terminé par `/`) des fichiers de paquets du dépôt, tous canaux : rien d'autre n'est ramassé. */
   packagePrefix(repoName: string): string;
 
+  /**
+   * Rend `path` s'il désigne un fichier de paquet de ce dépôt (jamais un dossier, un index ni un chemin sous
+   * `_gen/`), sinon lève PUBLISHED_PATH_INVALID : revalide un chemin lu en base avant une suppression sur les
+   * cibles (retrait, invariant 4). Sans I/O.
+   */
+  assertPackagePath(repoName: string, path: string): string;
+
   /** Index et liste des fichiers de paquets, sans signature ni I/O. */
   buildContent(request: ContentRequest): Promise<GenerationContent>;
 
