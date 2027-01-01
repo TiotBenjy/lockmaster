@@ -252,7 +252,8 @@ rules:                        # évaluées dans l'ordre, la PLUS SÉVÈRE l'empo
   #   epoch-change     changement d'epoch par rapport à la version précédente  -> review
   #   shadowing        Obsoletes/Replaces/Provides/Conflicts/Breaks/Supplements/Enhances/
   #                    install_if visant un nom protégé ou appartenant à un autre dépôt,
-  #                    ou installation automatique liée à une capacité         -> review
+  #                    installation automatique liée à un nom étranger au dépôt,
+  #                    conflit ou installation automatique lié à une capacité  -> review
   #   essential        Essential: yes / Protected: yes (deb seulement)         -> review
   #   sensitive-content setuid/setgid, périphérique, cron, apt.conf.d, sudoers.d,
   #                    ld.so.preload, règles udev, unités systemd, profile.d,
@@ -298,11 +299,21 @@ Noms visés (`shadows`) selon le format :
   compris (`(openssl >= 3 and (bash or zsh))`). `openssl(x86-64)` désigne le paquet openssl.
 - apk : `provides`, `replaces`, conflits (`!nom` dans `depend`) et chaque condition d'`install_if`, négations
   comprises.
-- Les capacités que les outils de construction écrivent d'eux-mêmes ne sont pas des noms de paquets et ne sont pas
-  comparées : `libfoo.so()(64bit)`, `config(x)`, `perl(X)`, chemins (rpm) ; `so:`, `cmd:`, `pc:`, chemins (apk).
-- Exception : dans `Supplements` et `install_if`, une telle capacité est toujours signalée, telle quelle. Elle fait
-  installer le paquet sans qu'on le demande, et `so:libc.musl-x86_64.so.1` ou `/bin/sh` désigne toute la flotte.
-- Limite : un `Conflicts` rpm ou un conflit apk sur une capacité n'est pas signalé.
+- Un nom visé est signalé s'il est protégé ou possédé par un autre dépôt. Une condition de `Supplements` ou
+  d'`install_if` l'est dès qu'elle est hors des motifs du dépôt, qu'un index amont la connaisse ou non : `glibc` ou
+  `busybox` ferait installer le paquet sur toute la flotte.
+- Une capacité (`libfoo.so()(64bit)`, `config(x)`, `perl(X)`, chemin en rpm ; `so:`, `cmd:`, `pc:`, chemin en apk)
+  ne désigne aucun paquet par son nom. Elle est toujours signalée, telle quelle, dans `Supplements`, `Conflicts` et
+  `Obsoletes` (rpm), `install_if` et les conflits (apk) : elle y fait installer le paquet ou évince celui qui la
+  fournit. Il en va de même d'un nom de plus de 255 octets.
+- Dans `Provides`, les outils de construction en écrivent dans presque tout paquet : elles ne sont pas signalées,
+  sauf un chemin en rpm (`/bin/sh`), que rpmbuild n'écrit jamais de lui-même.
+- Mesure (index du 2027-01-01) : Rocky 9, 12 542 paquets, aucun conflit sur une capacité, 52 avec un chemin fourni
+  (0,4 %), 1 037 avec un `Supplements` sur un autre nom (8 %) ; Rocky 10, 8 924 paquets, 11, 44 et 966. Alpine 3.22,
+  26 388 paquets : aucun conflit sur une capacité, 9 377 avec un `install_if` sur un nom extérieur au paquet source
+  (36 %), presque tous des sous-paquets `-doc`, `-pyc`, `-lang` ou `-openrc` liés à `docs`, `pyc`, `lang`, `openrc`.
+- Limite : un `Provides` apk sur un chemin ou une étiquette, et un conflit sur un nom de paquet qu'aucun index amont
+  ne connaît, ne sont pas signalés.
 
 Waivers et 4 yeux : un waiver créé par le compte qui a déposé le paquet évalué (fait `uploaded_by`) ne
 neutralise rien pour ce paquet, sinon un maintainer qui cumule `pkg:upload` et `waiver:manage` approuverait

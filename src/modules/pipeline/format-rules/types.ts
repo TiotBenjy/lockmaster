@@ -21,8 +21,9 @@ export interface RelationTargets {
    */
   readonly installConditions: readonly string[];
   /**
-   * Conditions d'installation automatique que rien ne rattache à un paquet (`so:libc.musl-x86_64.so.1`,
-   * `/bin/sh`) : toujours signalées, car elles peuvent désigner un composant présent sur toute la flotte.
+   * Ce que rien ne rattache à un paquet (`so:libc.musl-x86_64.so.1`, `config(openssl)`, `/bin/sh`), visé par une
+   * relation qui fait installer, évince ou remplace : toujours signalé, car il peut s'agir d'un composant présent
+   * sur toute la flotte.
    */
   readonly unattributed: readonly string[];
 }

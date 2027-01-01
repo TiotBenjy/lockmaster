@@ -32,11 +32,11 @@ function citedNames(relations: readonly RpmIndexRelation[]): string[] {
 }
 
 /**
- * Bibliothèque 32 bits, que rpmbuild fournit sans parenthèses : `libacme.so.1`. Parcours depuis la fin, jusqu'au
- * premier `.so` : une expression régulière reprendrait la lecture à chaque `.so` du nom.
+ * Bibliothèque 32 bits, que rpmbuild fournit sans parenthèses : `libacme.so.1`, `ld-linux.so.2` (aucun paquet de
+ * Rocky 9 et 10 ne porte un tel nom). Parcours depuis la fin, jusqu'au premier `.so` : une expression régulière
+ * reprendrait la lecture à chaque `.so` du nom.
  */
 function isSoname(name: string): boolean {
-  if (!name.startsWith('lib') || name.includes('/')) return false;
   const [, ...suffixes] = name.split('.');
   for (const part of suffixes.reverse()) {
     if (part === 'so') return true;
@@ -49,7 +49,7 @@ function isSoname(name: string): boolean {
 function packageNameOf(cited: string): string | undefined {
   if (isTooLongForPackage(cited)) return undefined;
   const name = cited.replace(ISA_SUFFIX, '');
-  return RPM_NAME.test(name) ? name : undefined;
+  return RPM_NAME.test(name) && !isSoname(name) ? name : undefined;
 }
 
 function packageNames(cited: readonly string[]): string[] {
@@ -57,24 +57,24 @@ function packageNames(cited: readonly string[]): string[] {
 }
 
 /**
- * Supplements fait installer le paquet dès que sa condition est présente ; Enhances, plus faible, vise lui aussi
- * d'autres paquets. Une capacité citée par Provides, Conflicts ou Enhances n'est pas signalée : rpmbuild en écrit
- * dans presque tout paquet, et elle ne fait rien installer. Un nom trop long pour un paquet, lui, est toujours
- * signalé quand la relation a un effet.
+ * Supplements fait installer le paquet dès que sa condition est présente, Conflicts et Obsoletes en évincent un
+ * autre : une capacité y est toujours signalée, car elle peut désigner n'importe quel paquet installé. Dans
+ * Provides, rpmbuild en écrit dans presque tout paquet ; seul un chemin (`/bin/sh`), qu'il n'écrit jamais, l'est.
+ * Enhances n'a pas d'effet à lui seul.
  */
 function relationTargets(parsed: ParsedPackage): RelationTargets {
   const { relations } = requireIndex(parsed.index);
-  const provided = packageNames(citedNames(relations.provides)).filter((name) => !isSoname(name));
+  const provided = citedNames(relations.provides);
   const supplemented = citedNames(relations.supplements);
   const evicted = citedNames([...relations.conflicts, ...relations.obsoletes]);
   const installConditions = packageNames(supplemented);
   const others = packageNames([...evicted, ...citedNames(relations.enhances)]);
   return {
-    packages: [...provided, ...installConditions, ...others],
+    packages: [...packageNames(provided), ...installConditions, ...others],
     installConditions,
     unattributed: [
-      ...supplemented.filter((name) => packageNameOf(name) === undefined),
-      ...evicted.filter(isTooLongForPackage),
+      ...provided.filter((name) => name.startsWith('/')),
+      ...[...supplemented, ...evicted].filter((name) => packageNameOf(name) === undefined),
     ],
   };
 }

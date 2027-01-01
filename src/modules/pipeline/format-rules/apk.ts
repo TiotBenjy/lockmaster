@@ -22,14 +22,15 @@ function installConditions(parsed: ParsedPackage): string[] {
   return [...depends, ...conflicts].map((relation) => relation.name);
 }
 
+/** Une étiquette ou un chemin en conflit évince le paquet qui le fournit ; dans provides, abuild en écrit partout. */
 function relationTargets(parsed: ParsedPackage): RelationTargets {
-  const relations = [...parsed.provides, ...parsed.conflicts, ...parsed.replaces].map((relation) => relation.name);
-  const conditions = installConditions(parsed);
+  const provided = parsed.provides.map((relation) => relation.name);
   const evicted = [...parsed.conflicts, ...parsed.replaces].map((relation) => relation.name);
+  const conditions = installConditions(parsed);
   return {
-    packages: [...relations, ...conditions].filter(isPackageName),
+    packages: [...provided, ...evicted, ...conditions].filter(isPackageName),
     installConditions: conditions.filter(isPackageName),
-    unattributed: [...conditions.filter((name) => !isPackageName(name)), ...evicted.filter(isTooLongForPackage)],
+    unattributed: [...evicted, ...conditions].filter((name) => !isPackageName(name)),
   };
 }
 

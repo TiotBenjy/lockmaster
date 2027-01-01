@@ -95,7 +95,28 @@ describe('faits d un paquet rpm', () => {
 
   it('ne signale pas les capacités que rpmbuild écrit de lui-même', async () => {
     const provides = ['acme-app', 'acme-app(x86-64)', 'libacme.so.1()(64bit)', 'libacme.so.1', 'config(acme-app)'];
-    expect(await shadows({ provides: [...provides, '/usr/bin/acme', 'perl(Acme)'] })).toEqual([]);
+    expect(await shadows({ provides: [...provides, 'acme-plugin.so', 'perl(Acme)'] })).toEqual([]);
+  });
+
+  it('signale un chemin fourni, qui peut satisfaire la dépendance d un autre paquet', async () => {
+    const tooLong = `/${'a'.repeat(300)}`;
+    expect(await shadows({ provides: ['/bin/sh', '/usr/bin/acme', tooLong] })).toEqual([
+      '/bin/sh',
+      '/usr/bin/acme',
+      tooLong,
+    ]);
+  });
+
+  it('signale un conflit avec une capacité : le paquet qui la fournit serait évincé', async () => {
+    const capabilities = [
+      'config(openssl)',
+      'libcrypto.so.3()(64bit)',
+      'libcrypto.so.3',
+      'ld-linux.so.2',
+      '/usr/bin/openssl',
+      'perl(Acme)',
+    ];
+    expect(await shadows({ conflicts: [...capabilities, 'acme-old', 'acme-old(x86-64)'] })).toEqual(capabilities);
   });
 
   it('signale un Supplements sur un nom que le dépôt ne possède pas, sans index amont', async () => {
@@ -176,6 +197,14 @@ describe('faits d un paquet apk', () => {
 
   it('signale un install_if lié à une étiquette que rien ne rattache à un paquet', async () => {
     expect(await shadows(['install_if', 'so:libc.musl-x86_64.so.1'])).toEqual(['so:libc.musl-x86_64.so.1']);
+  });
+
+  it('signale un conflit avec une capacité : le paquet qui la fournit serait évincé', async () => {
+    expect(await shadows(['depend', '!so:libcrypto.so.3 !cmd:openssl !/bin/sh !acme-old so:libacme.so.1'])).toEqual([
+      'so:libcrypto.so.3',
+      'cmd:openssl',
+      '/bin/sh',
+    ]);
   });
 
   it('signale un install_if sur un nom que le dépôt ne possède pas, sans index amont', async () => {
