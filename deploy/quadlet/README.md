@@ -9,6 +9,8 @@ compte lockmaster-signer   : lockmaster-signer.container, lockmaster-signer-keys
 partagé               : /run/lockmaster-sign/sign.sock (groupe hôte lockmaster-sign)
 ```
 
+Toutes les commandes se lancent depuis la racine du dépôt de code.
+
 ## Préparation de l'hôte (root, une fois)
 
 ```bash
@@ -19,6 +21,8 @@ usermod --add-subuids 200000-265535 --add-subgids 200000-265535 lockmaster
 usermod --add-subuids 300000-365535 --add-subgids 300000-365535 lockmaster-signer
 # Les services démarrent sans session ouverte
 loginctl enable-linger lockmaster lockmaster-signer
+# Dossier personnel du compte lockmaster (sysusers ne le crée pas) : root ne le crée que s'il n'existe pas encore
+[ -e /var/lib/lockmaster ] || install -d -m 0750 -o lockmaster -g lockmaster /var/lib/lockmaster
 # Dossier du socket (2750 lockmaster-signer:lockmaster-sign, setgid), recréé à chaque démarrage
 install -m 0644 ./packaging/tmpfiles/lockmaster.conf /etc/tmpfiles.d/lockmaster.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/lockmaster.conf
@@ -31,17 +35,31 @@ Vérifier que le runtime est **crun** pour le compte `lockmaster` (requis par `-
 
 ## Installation des quadlets
 
+Tout ce qui est écrit dans le dossier d'un compte de service est écrit **par ce compte** (`sudo -u`), jamais par root :
+un lien posé d'avance par le compte dans `~/.config/containers/systemd/` serait suivi par root et lui ferait écraser
+un fichier de l'hôte. Les fichiers sont lus par l'administrateur et transmis au compte par un tube (`tar` ou `cat`),
+extraits ou écrits sous le compte. Avant de lancer ce bloc, préparer dans le dossier courant `lockmaster.toml` (copie
+adaptée de `deploy/lockmaster.example.toml`), `repo.crt` et `repo.key` (certificat du serveur de dépôt) ; `repo.key`
+est créé en 0600 (`umask 077`) et supprimé une fois déposé.
+
 ```bash
 # Signataire
 sudo -u lockmaster-signer mkdir -p ~lockmaster-signer/.config/containers/systemd
-sudo install -o lockmaster-signer -m 0644 lockmaster-signer/* ~lockmaster-signer/.config/containers/systemd/
+tar -C deploy/quadlet/lockmaster-signer -cf - . | sudo -u lockmaster-signer tar -C ~lockmaster-signer/.config/containers/systemd --no-same-owner --no-same-permissions -xf -
 # Clé maîtresse du signataire : secret Podman du compte lockmaster-signer UNIQUEMENT
 sudo -u lockmaster-signer sh -c 'podman run --rm --network none ghcr.io/tiotbenjy/lockmaster:1 keys gen-master | podman secret create lockmaster-signer-master-key -'
 
 # Application
 sudo -u lockmaster mkdir -p ~lockmaster/.config/containers/systemd
-sudo install -o lockmaster -m 0644 lockmaster/* ~lockmaster/.config/containers/systemd/
-sudo install -o lockmaster -m 0644 ../clamav/clamd.conf ../clamav/freshclam.conf ~lockmaster/.config/containers/systemd/
+tar -C deploy/quadlet/lockmaster -cf - . | sudo -u lockmaster tar -C ~lockmaster/.config/containers/systemd --no-same-owner --no-same-permissions -xf -
+tar -C deploy/clamav -cf - clamd.conf freshclam.conf | sudo -u lockmaster tar -C ~lockmaster/.config/containers/systemd --no-same-owner --no-same-permissions -xf -
+# Fichiers montés par les quadlets : configuration (0600), configuration nginx et certificat (0640, lus par nginx
+# par le groupe projeté), clé TLS écrite d'emblée en 0600 puis remise à nginx (voir plus bas)
+sudo -u lockmaster sh -c 'umask 077 && cat > ~lockmaster/lockmaster.toml' < lockmaster.toml
+sudo -u lockmaster mkdir -p -m 0750 ~lockmaster/nginx/tls
+sudo -u lockmaster sh -c 'umask 027 && cat > ~lockmaster/nginx/lockmaster-repo.container.conf' < deploy/nginx/lockmaster-repo.container.conf
+sudo -u lockmaster sh -c 'umask 027 && cat > ~lockmaster/nginx/tls/repo.crt' < repo.crt
+sudo -u lockmaster sh -c 'umask 077 && cat > ~lockmaster/nginx/tls/repo.key' < repo.key
 sudo -u lockmaster sh -c 'podman run --rm --network none ghcr.io/tiotbenjy/lockmaster:1 keys gen-master | podman secret create lockmaster-master-key -'
 
 # Initialisation (signataire d'abord), puis démarrage
@@ -77,12 +95,16 @@ sudo -u lockmaster XDG_RUNTIME_DIR=/run/user/$(id -u lockmaster) systemctl --use
 | Évasion de son conteneur | donne le compte hôte `lockmaster` (application seulement : clamd, freshclam et nginx tournent sous des subuid), qui ne peut pas lire les fichiers ni le stockage Podman de `lockmaster-signer` | - |
 
 Certificat du serveur de dépôt : `%h/nginx/tls/repo.key` est lu par nginx, qui n'est pas le compte hôte (subuid).
-De préférence, la donner au seul UID de nginx, en **0400** :
-`sudo -u lockmaster podman unshare chown 102 ~lockmaster/nginx/tls/repo.key && sudo -u lockmaster chmod 0400 ~lockmaster/nginx/tls/repo.key`
+Comme pour les quadlets, ces commandes tournent sous le compte, jamais en root (root suivrait un lien posé dans le
+dossier du compte). De préférence, donner la clé au seul UID de nginx, en **0400** ; `chmod` et `chown` passent tous
+deux dans `unshare` : hors de l'espace de noms, le compte n'est plus propriétaire de la clé après le `chown` :
+`sudo -u lockmaster podman unshare sh -c 'chmod 0400 ~lockmaster/nginx/tls/repo.key && chown 102 ~lockmaster/nginx/tls/repo.key'`
 (UID 101 du conteneur). À défaut, 0640 au groupe `lockmaster` (nginx la lit par le groupe projeté) :
-`chgrp lockmaster ~lockmaster/nginx/tls/repo.key && chmod 0640 ~lockmaster/nginx/tls/repo.key` ; ce groupe est aussi
-projeté à clamd, qui pourrait donc la lire après une évasion. Jamais `chmod 0644` : la clé serait lisible par tous les
-comptes de l'hôte.
+`sudo -u lockmaster sh -c 'chgrp lockmaster ~lockmaster/nginx/tls/repo.key && chmod 0640 ~lockmaster/nginx/tls/repo.key'` ; ce groupe
+est aussi projeté à clamd, qui pourrait donc la lire après une évasion. Jamais `chmod 0644` : la clé serait lisible par tous les
+comptes de l'hôte. Au renouvellement du certificat, refaire le dépôt de la clé puis la remise à nginx : `cat >` garde
+le mode d'un fichier existant, et le compte ne peut plus réécrire une clé déjà remise à l'UID de nginx (refus, sans
+élévation) ; la remplacer par un nouveau fichier (`podman unshare rm` de l'ancienne, puis les deux commandes).
 
 Le port 443 n'est pas accessible à un compte non privilégié : `repo.container` publie 8443/8081
 (8080 est pris par l'application sur 127.0.0.1) ;
