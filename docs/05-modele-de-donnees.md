@@ -578,8 +578,9 @@ CREATE INDEX finding_vuln ON finding(vuln_id);
 -- lockmaster:foreign_keys=off
 -- Un dépôt apk est toujours en mode `preserve` : ses paquets sont publiés sans re-signature (ADR-0017,
 -- décision 4). SQLite n'ajoute pas de contrainte à une table existante : elle est reconstruite à
--- l'identique, avec le CHECK. Un dépôt apk resté en `resign` (valeur par défaut) passe en `preserve`, seul
--- mode qui ait un sens pour lui. Clés étrangères désactivées : d'autres tables référencent repository.
+-- l'identique, avec le CHECK. Un dépôt apk en `resign` passe en `preserve`, seul mode qui ait un sens pour
+-- lui ; l'application n'en a jamais créé, seule une écriture directe en base a pu le faire : pas d'entrée
+-- d'audit. Clés étrangères désactivées : d'autres tables référencent repository.
 CREATE TABLE repository_new (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 64 AND name GLOB '[a-z0-9]*' AND name NOT GLOB '*[^a-z0-9.-]*' AND name NOT LIKE '%..%'),
