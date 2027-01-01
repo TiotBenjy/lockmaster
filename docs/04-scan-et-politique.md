@@ -315,7 +315,54 @@ et `waivers.ts`, routes de `docs/06` §2.
 ## 5. Re-matching quotidien
 
 Job `cve.rematch` (après la mise à jour des bases) : pour chaque paquet `approved`, réanalyse du
-SBOM stocké (rapide, aucun binaire relu), mise à jour des findings, réévaluation de la politique.
+SBOM régénéré depuis sa ligne en base (rapide, aucun binaire relu), mise à jour des findings,
+réévaluation de la politique.
+
+Mise en oeuvre (`src/modules/pipeline/rematch.ts`, `rematch-package.ts`, `rematch-facts.ts`) :
+- Déclenchement : le job suit la chaîne quotidienne de §6. Un `grype.db_update` réussi le met en file ;
+  sans mise à jour en ligne de la base Grype (`auto_update` faux ou `[feeds] offline`), c'est `feeds.refresh`
+  qui le fait, à la fin d'un rafraîchissement réussi ou hors ligne. Un flux en échec ne le met pas en file :
+  le rafraîchissement rejoué le fera. Un seul job attend à la fois (clé `cve.rematch`). Il a son propre
+  exécuteur et partage l'analyseur Grype sériel du pipeline : une seule analyse Grype à la fois, et ni
+  publication ni analyse d'envoi n'attendent la fin du passage.
+- SBOM construit par `buildSbom` depuis le nom, la version, l'architecture et le paquet source enregistrés ;
+  enrichissement KEV et EPSS comme à l'admission (flux périmé : fait inconnu).
+- Faits de la politique : provenance et déposant (waivers, 4 yeux), réglage mono-utilisateur, scripts
+  mainteneur (résumé de l'analyse `format`) et fin de vie de la distribution (nouvelle analyse) sont relus.
+  Les autres règles intégrées portent sur le contenu du paquet et sur le parc au moment de l'admission, que le
+  re-matching ne relit pas : elles sont rejouées telles que relevées à la dernière évaluation (`triggered` du
+  dernier scan_run `policy`, `replayedIntegrityFacts`). Un résumé illisible rend ces faits inconnus, donc
+  leurs règles se déclenchent. La politique et les waivers sont ceux en vigueur.
+- Une transaction par paquet, qui relit son état (un paquet qui n'est plus `approved` n'est pas touché).
+  Dédoublonnage, pour qu'un passage sans changement n'écrive rien : une analyse `grype` et ses constats ne
+  sont écrits que s'ils diffèrent des derniers enregistrés (la date de première apparition d'une
+  vulnérabilité est conservée), un résumé `policy` que s'il diffère du dernier, une décision de politique
+  (acteur `system`) que si le verdict diffère du dernier verdict de politique, avec l'audit
+  `pkg.rematch_verdict` ou `pkg.rematch_escalated` dans la même transaction.
+- Aggravation (`isBlockingEscalation`, `src/domain/rematch.ts`) : verdict `review` ou `block` plus sévère que
+  le dernier verdict de politique enregistré ET que celui accepté à l'approbation (décision de politique au
+  plus tard à l'entrée en `approved`). `allow -> warn` n'en est pas une. Un paquet approuvé par un humain
+  après une revue part de `review` : seul `block` l'aggrave. Une aggravation est signalée une fois ; une
+  aggravation de plus (`review -> block`) l'est à nouveau.
+- Notification en attendant M8 : audit `pkg.rematch_escalated` (verdicts avant et après, conduite, règles
+  déclenchées et vulnérabilités bornées), journal `event` `cve.rematch.escalated`, et `RematchObserver`,
+  prévenu après la validation de la transaction, auquel les e-mails et webhooks de M8 se brancheront. Le
+  rapport « nouveaux CVE bloquants dans le catalogue publié » (`listRematchEscalations`,
+  `GET /api/v1/rematch/escalations`) liste les paquets encore approuvés dont le dernier verdict est aggravé
+  par rapport à l'approbation ; la page de l'UI vient en M6, l'envoi par e-mail en M8.
+- Conduite `retire` : le retrait (`RematchRetirer`, implémenté par `retirePackage`) est appelé dans la
+  transaction avec la décision aggravée, dès que le verdict est aggravé par rapport à l'approbation, même si
+  l'aggravation a déjà été notifiée sous `notify` ; un retrait refusé annule tout ce que le paquet aurait
+  écrit et sera repris au passage suivant. Tant que `retirePackage` n'est pas branché dans `serve`, toute
+  aggravation y est notifiée.
+- Pas de retour en arrière automatique : une CVE qui disparaît (ou un waiver) donne une décision adoucie,
+  auditée, et sort le paquet du rapport, sans rien publier ni notifier ; un paquet retiré reste en revue.
+- Échec de l'analyse ou de l'écriture d'un paquet : rien n'est écrit pour lui, son état ne change pas (il reste
+  publié : il a été analysé), journal `event` `cve.rematch.failed` avec le code, et le passage continue. Le
+  bilan (`checked`, `changed`, `escalated`, `retired`, `skipped`, `failed`, premiers échecs) est audité
+  (`cve.rematch`) et journalisé (`cve.rematch.completed`). Le passage suivant reprend le paquet.
+- Un malware découvert après coup (nouvelle signature ClamAV sur un paquet publié) ne relève pas de ce job.
+
 Si le verdict devient plus sévère :
 - `notify` (défaut) : notification + bannière, le paquet reste publié ;
 - `retire` (option par dépôt) : retrait du canal (nouvelle génération), **suppression immédiate du
