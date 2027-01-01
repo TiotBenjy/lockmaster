@@ -65,7 +65,6 @@ describe('en-tête RPM présenté au signataire', () => {
     ['payload non lié : PAYLOADDIGESTALGO absent', { omit: [5093] }],
     ['empreinte du payload en SHA-1', { tags: [{ tag: 5093, type: TYPE.INT32, value: 2 }] }],
     ['empreinte du payload mal formée', { tags: [{ tag: 5092, type: TYPE.STRING_ARRAY, value: ['abc'] }] }],
-    ['version trop longue pour le journal', { version: '1'.repeat(300) }],
     ['architecture trop longue pour le journal', { arch: 'x'.repeat(33) }],
     ['nom invalide', { name: '../hello' }],
     [
@@ -77,6 +76,20 @@ describe('en-tête RPM présenté au signataire', () => {
     ['Obsoletes d un chemin', { tags: [{ tag: 1090, type: TYPE.STRING_ARRAY, value: ['/usr/bin/hello'] }] }],
   ])('refuse : %s', (_label, spec) => {
     expect(codeOf(() => claims(buildMainHeader(spec)))).toBe('FORMAT_INVALID');
+  });
+
+  it('refuse une version trop longue pour le journal', () => {
+    expect(codeOf(() => claims(buildMainHeader({ version: '1'.repeat(300) })))).toBe('FORMAT_LIMIT_EXCEEDED');
+  });
+
+  it('refuse une version proche de la borne que son epoch rend trop longue pour le journal', () => {
+    // Nom du fichier publié : `a-<version>-1.x.rpm`, 255 octets au plus, sans l'epoch ; journal : 256.
+    const version = '1'.repeat(243);
+    const withEpoch = (epoch: number): RpmSpec => ({ name: 'a', version, release: '1', arch: 'x', epoch });
+    expect(claims(buildMainHeader(withEpoch(1_000_000_000))).version).toHaveLength(256);
+    expect(codeOf(() => claims(buildMainHeader({ ...withEpoch(1_000_000_000), release: '12' })))).toBe(
+      'FORMAT_INVALID',
+    );
   });
 
   it('s arrête sur une demande annulée', () => {
