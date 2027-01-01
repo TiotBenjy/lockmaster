@@ -1,7 +1,7 @@
 import type { Db } from '#db/connection.js';
 import { keptGenerations, lastGenerationNumber, publishablePackages } from '#db/repos/publication.js';
 import { LockmasterError } from '#domain/errors.js';
-import type { GenerationPackageEntry } from './types.js';
+import type { GenerationPackageEntry } from './publisher.types.js';
 
 // Gardes de la publication contre un retrait concurrent (docs/04 §5, ADR-0003). Le retrait tourne dans la
 // transaction synchrone de son appelant, sans prendre les verrous de publication : une publication en vol

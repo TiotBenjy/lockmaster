@@ -9,9 +9,9 @@ import type { Tx } from '#db/tx.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { JobHandler } from '#jobs/types.js';
 import { assertPoolPackagePath } from '#storage/paths.js';
-import { generationPaths } from './build.js';
 import { enqueuePublish } from './job.js';
 import { channelLockKey, targetLockKey } from './locks.js';
+import { publisherFor } from './publishers.js';
 import { errorCode, errorKind } from './push.js';
 import type { RetireCleanupResult } from './retire.types.js';
 import { removeStaged, stagedDirectory } from './staging.js';
@@ -100,7 +100,8 @@ function purgeLateGenerations(
 /** Le staging d'une génération purgée ne sert plus : jamais renvoyée ni réactivée. */
 async function removePurgedStaging(deps: PublishDeps, publications: readonly ArtifactPublication[]): Promise<void> {
   for (const publication of publications) {
-    const { directory } = generationPaths(publication.repoName, publication.channelName, publication.number);
+    const publisher = publisherFor(deps.publishers, publication.repoFormat);
+    const directory = publisher.generationDirectory(publication.repoName, publication.channelName, publication.number);
     await removeStaged(stagedDirectory(deps.stagingDir, directory));
   }
 }

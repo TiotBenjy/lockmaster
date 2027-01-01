@@ -101,6 +101,40 @@ file de jobs. Une génération qui n'a jamais basculé sur une cible (`failed`, 
 dès la bascule suivante, et une erreur après la bascule (état de la cible, ramassage) ne change pas
 l'état de la génération servie : elle est journalisée et le ramassage reprend à la publication suivante.
 
+Précision du 2027-01-01 (M5, plusieurs liens par génération) : une génération couvre toujours un canal
+entier. Un canal APT n'a qu'un lien (`dists/<suite>`) ; un canal RPM ou APK en a un par architecture, et
+ses métadonnées sont regroupées dans un seul dossier, ce qui remplace pour ces deux formats la disposition
+`<arch>/_gen/<N>` donnée plus haut :
+
+```
+rpm/<repo>/_gen/<canal>/<N>/<arch>/repodata/
+rpm/<repo>/<canal>/<arch>/repodata           -> ../../_gen/<canal>/<N>/<arch>/repodata
+apk/<repo>/_gen/<canal>/<N>/<arch>/APKINDEX.tar.gz
+apk/<repo>/<canal>/<arch>/APKINDEX.tar.gz    -> ../../_gen/<canal>/<N>/<arch>/APKINDEX.tar.gz
+```
+
+`_gen` ne peut pas être un nom de canal : celui-ci commence par une lettre minuscule ou un chiffre
+(`src/domain/repository.ts` et contrainte SQL).
+
+- Les liens basculent l'un après l'autre, chacun de façon atomique. Il n'y a pas d'atomicité entre
+  architectures ; un client n'en lit qu'une, donc il voit toujours un état cohérent.
+- Une panne au milieu laisse des architectures sur l'ancienne génération. La nouvelle passe à `failed` sur
+  la cible, l'ancienne y reste `active`, et la resynchronisation reprend la même génération.
+- Le ramassage ne suit que la bascule de **tous** les liens. D'ici là, les états `active` et `failed`
+  protègent les deux générations et leurs paquets, y compris du ramassage d'un autre canal du dépôt. La
+  génération qui vient de basculer n'est jamais ramassée, même si de plus récentes sont sur la cible.
+- La vérification parcourt `keys/` et la racine de chaque format qui a un publieur (`apt/`, puis `rpm/` et
+  `apk/`) ; une racine absente de la cible n'est pas un écart.
+- Une génération relue en staging est entièrement revérifiée avant un renvoi : signatures, puis chaque index
+  contre les empreintes que le fichier signé liste (`Release`, `repomd.xml`). Corrompue, absente ou périmée,
+  elle est reconstruite par une nouvelle publication, jamais renvoyée ni rejouée.
+- Les liens d'un canal ne dépendent que du dépôt (architectures) et du canal, jamais des paquets : une
+  architecture sans paquet garde son index, vide. Les architectures sont fixées à la création du dépôt ;
+  permettre d'en retirer une demandera de supprimer d'abord son lien.
+- La vérification d'une cible accepte les liens posés par une bascule inachevée, avec leur cible exacte, si
+  la génération n'a jamais été active sur cette cible. Un lien en avance sur la génération active reste
+  signalé (`link`) : c'est ce qui fait demander la resynchronisation.
+
 ### Snapshots et rollback
 
 - Un **snapshot nommé** épingle une génération : ses métadonnées et fichiers ne sont pas ramassés.

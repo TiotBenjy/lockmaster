@@ -37,6 +37,7 @@ export function artifactPublications(db: Db, repoId: string, artifact: string): 
       'channel.id as channelId',
       'channel.name as channelName',
       'repository.name as repoName',
+      'repository.format as repoFormat',
       'generation_entry.number as number',
       'generation.state as generationState',
       'generation_entry.path as path',
