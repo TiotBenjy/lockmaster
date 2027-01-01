@@ -60,6 +60,7 @@ export async function* rpmInnerStreams(source: ByteSource, options: ParseOptions
         {
           maxOutputBytes: decompressionBudget(options.limits, size, Number.POSITIVE_INFINITY),
           limits: options.limits,
+          inputBytes: size,
           signal: options.signal,
         },
       ),
