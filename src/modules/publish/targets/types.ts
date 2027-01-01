@@ -75,7 +75,8 @@ export interface PublishTarget {
 
   /**
    * Remplace toute la zone privée par `files` (chemins relatifs à private/) : chaque fichier est écrit de
-   * façon atomique, ceux qui n'y figurent plus sont supprimés.
+   * façon atomique, ceux qui n'y figurent plus sont supprimés. Un lien ou un fichier spécial trouvé sous
+   * private/ est supprimé avant toute écriture, sans être suivi ; private/ lui-même remplacé lève TARGET_DRIFT.
    */
   writePrivate(files: ReadonlyMap<string, Uint8Array>, signal?: AbortSignal): Promise<void>;
 

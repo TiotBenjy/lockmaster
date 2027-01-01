@@ -190,6 +190,13 @@ export interface TamperedTarget {
   linkState(): void;
   /** Pose un lien dans private/. */
   linkInPrivate(): void;
+  /**
+   * Remplace private/<name> par un lien vers un dossier d'un tiers, hors de la cible, qui contient le marqueur
+   * `prive` et le htpasswd `prive.htpasswd`.
+   */
+  linkPrivateDirectory(name: 'public-repos' | 'htpasswd'): void;
+  /** Fichiers du dossier du tiers et leur contenu. */
+  outsideFiles(): Record<string, string>;
 }
 
 /**
@@ -218,5 +225,27 @@ export function describePublishTargetDriftContract(make: () => TamperedTarget): 
       await target.writePrivate(files);
       expect([...(await target.readPrivate()).keys()]).toEqual(['public-repos/debian']);
     });
+
+    // Un lien à la place de public-repos/ ouvre un dépôt privé si son dossier contient le marqueur : le lien
+    // disparaît avant toute écriture, et rien n'est écrit ni supprimé à travers lui.
+    it.each(['public-repos', 'htpasswd'] as const)(
+      'remplace private/%s devenu un lien, sans le suivre',
+      async (name) => {
+        const { target, linkPrivateDirectory, outsideFiles } = make();
+        await target.prepare();
+        const files = new Map([
+          ['public-repos/debian', enc('')],
+          ['htpasswd/prive.htpasswd', enc('ci:$6$attendu\n')],
+        ]);
+        await target.writePrivate(files);
+        linkPrivateDirectory(name);
+        const before = outsideFiles();
+        expect(Object.keys(before).sort()).toEqual(['prive', 'prive.htpasswd']);
+        expect(await codeOf(() => target.readPrivate())).toBe('TARGET_DRIFT');
+        await target.writePrivate(files);
+        expect(await target.readPrivate()).toEqual(files);
+        expect(outsideFiles()).toEqual(before);
+      },
+    );
   });
 }

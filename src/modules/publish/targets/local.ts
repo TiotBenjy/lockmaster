@@ -318,16 +318,19 @@ export class LocalTarget implements PublishTarget {
   }
 
   /**
-   * Ordre fail-closed (A17) : les marqueurs public-repos/* retirés disparaissent d'abord (le dépôt redevient
-   * privé même si la suite échoue), puis les htpasswd et autres fichiers sont écrits, puis les nouveaux
-   * marqueurs en dernier, enfin les fichiers obsolètes sont supprimés.
+   * Ordre fail-closed (A17) : les liens et fichiers spéciaux sont retirés avant tout, sans être suivis (un lien
+   * à la place de public-repos/ peut ouvrir un dépôt privé, et ferait échouer les écritures) ; puis les
+   * marqueurs public-repos/* retirés disparaissent (le dépôt redevient privé même si la suite échoue), puis les
+   * htpasswd et autres fichiers sont écrits, puis les nouveaux marqueurs, enfin les fichiers obsolètes sont
+   * supprimés.
    */
   async writePrivate(files: ReadonlyMap<string, Uint8Array>): Promise<void> {
     for (const path of files.keys()) assertPublishedPath(path);
     const isMarker = (path: string) => path.startsWith('public-repos/');
-    const stale = (await this.#walk(this.#private, ''))
-      .filter((entry) => entry.kind !== 'directory' && !files.has(entry.path))
-      .map((entry) => entry.path);
+    const entries = await this.#walk(this.#private, '');
+    const foreign = entries.filter((entry) => entry.kind === 'link' || entry.kind === 'other');
+    for (const entry of foreign) await this.#removePrivate(entry.path);
+    const stale = entries.filter((entry) => entry.kind === 'file' && !files.has(entry.path)).map((entry) => entry.path);
     for (const path of stale.filter(isMarker)) await this.#removePrivate(path);
     const ordered = [...files].sort(([a], [b]) => Number(isMarker(a)) - Number(isMarker(b)));
     for (const [path, data] of ordered) {

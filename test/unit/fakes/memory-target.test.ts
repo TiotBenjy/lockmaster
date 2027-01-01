@@ -11,5 +11,8 @@ describePublishTargetDriftContract(() => {
     target,
     linkState: () => target.linked.add('state'),
     linkInPrivate: () => target.linked.add('private'),
+    linkPrivateDirectory: () => target.linked.add('private'),
+    // Le faux n'a pas de système de fichiers : rien n'existe hors de la cible.
+    outsideFiles: () => ({ prive: '', 'prive.htpasswd': 'tiers' }),
   };
 });

@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -27,6 +37,9 @@ function newRoot(): string {
 describePublishTargetContract(() => new LocalTarget({ name: 'local', root: newRoot() }));
 describePublishTargetDriftContract(() => {
   const root = newRoot();
+  const outside = newRoot();
+  writeFileSync(join(outside, 'prive'), '');
+  writeFileSync(join(outside, 'prive.htpasswd'), 'tiers');
   return {
     target: new LocalTarget({ name: 'local', root }),
     linkState: () => {
@@ -34,6 +47,12 @@ describePublishTargetDriftContract(() => {
       symlinkSync('/etc/hostname', join(root, '.lockmaster-target.json'));
     },
     linkInPrivate: () => symlinkSync('/etc/hostname', join(root, 'private/fuite')),
+    linkPrivateDirectory: (name) => {
+      rmSync(join(root, 'private', name), { recursive: true });
+      symlinkSync(outside, join(root, 'private', name));
+    },
+    outsideFiles: () =>
+      Object.fromEntries(readdirSync(outside).map((name) => [name, readFileSync(join(outside, name), 'utf8')])),
   };
 });
 
