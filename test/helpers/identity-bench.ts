@@ -1,12 +1,15 @@
 import type { AccessChange } from '#auth/identity/access-change.types.js';
 import type { ChangeOutcome, IdentityCaller, IdentityDeps, IdentityService } from '#auth/identity/identity.types.js';
 import { createIdentityService } from '#auth/identity/identity-service.js';
+import { insertGroupRole } from '#db/repos/group-admin.js';
 import type { Role } from '#db/schema.js';
+import { tx } from '#db/tx.js';
 import { createLogger } from '#log';
 import { AuthBench, SESSION_POLICY } from './auth-bench.js';
 import { LogCapture, testConfig } from './deps.js';
 
-export const HOUR_MS = 3_600_000;
+export const MINUTE = 60_000;
+export const HOUR_MS = 60 * MINUTE;
 export const DAY_MS = 24 * HOUR_MS;
 
 /** Banc de l'administration des identités : vrai service, vraie base, comptes et sessions du banc de connexion. */
@@ -63,6 +66,14 @@ export class IdentityBench extends AuthBench {
     this.db
       .prepare('INSERT INTO account_directory_group (account_id, directory_group_id, synced_at) VALUES (?, ?, ?)')
       .run(accountId, id, this.now());
+  }
+
+  /** Rôle reçu d'un groupe d'annuaire propre à ce compte. */
+  grantThroughDirectory(accountId: string, role: Role, repoId: string | null): void {
+    const id = this.newId();
+    this.addDirectoryGroup(id, `Annuaire ${id}`, accountId);
+    const binding = { id: this.newId(), group: { kind: 'directory', id }, role, repoId } as const;
+    tx(this.db, (t) => insertGroupRole(t, { ...binding, createdBy: 'system', now: this.now() }));
   }
 
   /** Session au second facteur validé, ouverte maintenant. */

@@ -1,5 +1,5 @@
 import type { Db } from '#db/connection.js';
-import { findApiTokenOwner, listApiTokens } from '#db/repos/api-tokens.js';
+import { listApiTokens } from '#db/repos/api-tokens.js';
 import type { ApiTokenSummary } from '#db/repos/api-tokens.types.js';
 import { effectiveRoles } from '#db/repos/groups.js';
 import { findRepository } from '#db/repos/repositories.js';
@@ -24,7 +24,9 @@ export function accountTokens(db: Db, accountId: string): ApiTokenSummary[] {
 
 /** Même réponse pour un jeton inconnu et pour celui d'un autre compte (SEC-11). */
 function revokeTokenOf(t: Tx, deps: IdentityDeps, caller: IdentityCaller, accountId: string, tokenId: string): void {
-  if (findApiTokenOwner(t, tokenId) !== accountId) throw new LockmasterError('TOKEN_NOT_FOUND', 'jeton inconnu');
+  const token = accountTokens(t, accountId).find((candidate) => candidate.id === tokenId);
+  if (token === undefined) throw new LockmasterError('TOKEN_NOT_FOUND', 'jeton inconnu');
+  if (token.revokedAt !== null) throw new LockmasterError('TOKEN_REVOKED', 'jeton déjà révoqué');
   const { actor, ip } = stepOf(t, deps, caller);
   revokeToken(t, { recorder: deps.recorder, clock: deps.clock, actor, ip }, tokenId);
 }
