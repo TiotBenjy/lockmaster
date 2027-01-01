@@ -195,6 +195,7 @@ export function createServeServices(
     malware: scanners.malware,
     vulns: scanners.vulns,
     clamavReady: () => scanners.clamavReady(),
+    clamavEpoch: () => scanners.clamavEpoch(),
     notifyJobs: () => jobs.notify(),
   });
   const main = {

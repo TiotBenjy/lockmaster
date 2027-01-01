@@ -28,6 +28,8 @@ export interface ServeScanners {
    * pipeline.run et de tout verdict antivirus « propre ».
    */
   clamavReady(): boolean;
+  /** Époque de disponibilité de l'antivirus : une analyse qui la voit changer ne conclut pas « propre ». */
+  clamavEpoch(): number;
   start(): void;
   stop(): Promise<void>;
 }

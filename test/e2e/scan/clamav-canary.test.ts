@@ -64,6 +64,7 @@ describe('canari ClamAV avec le vrai clamd', () => {
       scanner: new GatedMalwareScanner(malware, health),
       limits: health,
       intervalMs: 15 * 60_000,
+      clock: { now: () => new Date() },
       logger,
     });
     try {

@@ -58,9 +58,10 @@ function fakeClamd(options: { blind?: Buffer[]; fail?: string; found?: (content:
   return clamd;
 }
 
-function canaryWith(scanner: MalwareScanner, limits = { check: async () => {} }) {
+function canaryWith(scanner: MalwareScanner, limits = { check: async () => {}, generation: () => 0 }) {
   const deps = testDeps();
-  const canary = new ClamavCanary({ scanner, limits, intervalMs: INTERVAL_MS, logger: deps.logger });
+  const clock = { now: () => new Date() };
+  const canary = new ClamavCanary({ scanner, limits, intervalMs: INTERVAL_MS, clock, logger: deps.logger });
   return { canary, logs: deps.logs };
 }
 
@@ -142,6 +143,52 @@ describe('canari ClamAV', () => {
     expect(canary.passed()).toBe(false);
   });
 
+  it('n est plus réussi quand la preuve des limites change (clamd redémarré, base changée), jusqu au passage suivant', async () => {
+    let generation = 1;
+    const { canary } = canaryWith(fakeClamd(), { check: async () => {}, generation: () => generation });
+    await canary.run();
+    expect(canary.passed()).toBe(true);
+    generation = 2;
+    expect(canary.passed()).toBe(false);
+    await canary.run();
+    expect(canary.passed()).toBe(true);
+  });
+
+  it('ne change d époque qu en devenant réussi : un passage réussi de routine la garde', async () => {
+    let generation = 1;
+    const blind: Buffer[] = [];
+    const { canary } = canaryWith(fakeClamd({ blind }), { check: async () => {}, generation: () => generation });
+    await canary.run();
+    const first = canary.epoch();
+    await canary.run();
+    expect(canary.epoch()).toBe(first);
+    blind.push(await trappedContent('deb'));
+    await canary.run();
+    blind.length = 0;
+    await canary.run();
+    const second = canary.epoch();
+    expect(second).not.toBe(first);
+    generation = 2;
+    await canary.run();
+    expect(canary.epoch()).not.toBe(second);
+  });
+
+  it('relance un passage dans les 30 s quand la preuve des limites change', async () => {
+    vi.useFakeTimers();
+    let generation = 1;
+    const clamd = fakeClamd();
+    const { canary } = canaryWith(clamd, { check: async () => {}, generation: () => generation });
+    running.push(canary);
+    canary.start();
+    await vi.waitFor(() => expect(canary.passed()).toBe(true));
+    const afterFirst = clamd.scans;
+    generation = 2;
+    expect(canary.passed()).toBe(false);
+    await vi.advanceTimersByTimeAsync(CANARY_RETRY_MS);
+    await vi.waitFor(() => expect(canary.passed()).toBe(true));
+    expect(clamd.scans).toBeGreaterThan(afterFirst);
+  });
+
   it('passe la sonde des limites de clamd avant les échantillons', async () => {
     const order: string[] = [];
     const clamd = fakeClamd();
@@ -150,7 +197,7 @@ describe('canari ClamAV', () => {
       order.push('scan');
       return scan(data, signal);
     };
-    const { canary } = canaryWith(clamd, { check: async () => void order.push('limits') });
+    const { canary } = canaryWith(clamd, { check: async () => void order.push('limits'), generation: () => 0 });
     await canary.run();
     expect(order[0]).toBe('limits');
     expect(order.slice(1).every((step) => step === 'scan')).toBe(true);
@@ -193,7 +240,7 @@ describe('canari ClamAV', () => {
       release = resolve;
     });
     const clamd = fakeClamd();
-    const { canary } = canaryWith(clamd, { check: () => blocked });
+    const { canary } = canaryWith(clamd, { check: () => blocked, generation: () => 0 });
     canary.start();
     const stopping = canary.stop();
     release();

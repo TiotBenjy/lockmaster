@@ -15,6 +15,8 @@ export interface ClamavStepDeps {
    * n'est analysé, et une analyse en cours ne conclut pas « propre ».
    */
   readonly clamavReady: () => boolean;
+  /** Change quand l'antivirus redevient prêt après un échec : une analyse à cheval ne conclut pas « propre ». */
+  readonly clamavEpoch: () => number;
 }
 
 export interface GrypeStepDeps {

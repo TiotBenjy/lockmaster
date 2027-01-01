@@ -47,6 +47,7 @@ export async function clamavStep(
   signal?: AbortSignal,
 ): Promise<ClamavOutcome> {
   if (!deps.clamavReady()) throw notReady();
+  const epoch = deps.clamavEpoch();
   const signatureVersion = await signatureVersionOf(deps.malware, signal);
   const streams: StreamVerdict[] = [];
   const raw = await deps.malware.scan(createReadStream(target.path), signal);
@@ -67,8 +68,10 @@ export async function clamavStep(
     const options = signal === undefined ? {} : { signal };
     const inspection = await deps.analyzer.inspect(target, consume, options);
     if (found !== undefined) return malware(streams, found, signatureVersion);
-    // Un canari en échec pendant l'analyse rend ses verdicts « OK » douteux : rien n'est conclu « propre ».
-    if (!deps.clamavReady()) throw notReady();
+    // Un canari en échec pendant l'analyse, même rétabli depuis, rend ses verdicts « OK » douteux : rien n'est
+    // conclu « propre ».
+    const stayedReady = deps.clamavReady() && deps.clamavEpoch() === epoch;
+    if (!stayedReady) throw notReady();
     return { kind: 'clean', streams, inventory: inspection.inventory, signatureVersion };
   } catch (error) {
     // clamd a pu répondre FOUND avant la fin d'un flux et cesser de le lire : l'analyseur signale alors un

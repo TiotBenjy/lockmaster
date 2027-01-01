@@ -15,6 +15,9 @@ import { PACKAGE_FORMATS } from '#formats/registry.js';
 import { ingestPackage } from '#pipeline/ingest.js';
 import { enqueuePipeline, runPipeline } from '#pipeline/run.js';
 import { CANARY_SAMPLES } from '#scan/canary/samples.js';
+import { ClamavCanary } from '#scan/clamav-canary.js';
+import { ClamavHealth } from '#scan/clamav-health.js';
+import { GatedMalwareScanner } from '#scan/gated-scanner.js';
 import type { MalwareScanner, MalwareVerdict } from '#scan/types.js';
 import { FakeVulnScanner } from '#test/fakes/vuln-scanner.js';
 import { buildDeb, DEFAULT_CONTROL } from '#test/fixtures/builders/deb.js';
@@ -148,6 +151,35 @@ describe('SEC-14 : canari ClamAV', () => {
     const id = await receiveClean();
     const deps = pipelineDeps(fx, { malware: scanners.malware, clamavReady: () => scanners.clamavReady() });
     expect(await runPipeline(deps, id)).toEqual({ status: 'approved', channel: 'stable' });
+  }, 20_000);
+
+  it('base de clamd changée : le canari précédent ne vaut plus, prêt seulement après un nouveau canari', async () => {
+    const malware = clamd();
+    let databaseVersion = 1;
+    malware.signatureVersion = async () => ({ engine: 'fake', databaseVersion, databaseDate: new Date() });
+    const { logger } = testDeps();
+    const options = {
+      maxStreamBytes: 2 * 1024 * 1024,
+      maxFiles: 100,
+      maxSignatureAgeMs: 3_600_000,
+      checkIntervalMs: 60_000,
+    };
+    const health = new ClamavHealth(malware, options, { now: () => new Date() }, logger);
+    const gated = new GatedMalwareScanner(malware, health);
+    const clock = { now: () => new Date() };
+    const canary = new ClamavCanary({ scanner: gated, limits: health, intervalMs: 900_000, clock, logger });
+    stops.push(async () => {
+      await canary.stop();
+      await health.stop();
+    });
+    await canary.run();
+    expect(health.limitsVerified() && canary.passed()).toBe(true);
+    databaseVersion = 2;
+    await health.check();
+    expect(health.limitsVerified()).toBe(true);
+    expect(canary.passed()).toBe(false);
+    await canary.run();
+    expect(canary.passed()).toBe(true);
   }, 20_000);
 
   it.each(['0s', '2h', '1000d'])('aucune configuration ne coupe le canari : canary_interval = %s refusé', (value) => {

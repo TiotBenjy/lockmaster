@@ -25,6 +25,8 @@ export interface PipelineDeps {
   vulns: VulnScanner;
   /** Vrai une fois la sonde de limites de clamd et le canari réussis ; sinon l'antivirus échoue (fail closed). */
   clamavReady: () => boolean;
+  /** Époque de disponibilité de l'antivirus (canari SEC-14) : lue au début et à la fin de l'antivirus. */
+  clamavEpoch: () => number;
   /** Réveille l'exécuteur de jobs (publication mise en file). */
   notifyJobs: () => void;
 }

@@ -13,8 +13,9 @@ import type { MalwareScanner } from './types.js';
 // analysé par l'antivirus du pipeline (GatedMalwareScanner, puis clamd). Le flux qui cache le fichier de test
 // doit revenir FOUND ; un « OK », une erreur, un délai ou clamd injoignable mettent l'antivirus en échec :
 // /readyz répond 503 et le pipeline ne prend plus de paquet, qui attend en file. Le premier passage part au
-// démarrage de `serve`, après la sonde des limites ; puis toutes les canary_interval, ou toutes les 30 s
-// tant que le canari est en échec. Les échantillons sont de confiance (écrits ici) et minuscules : ils sont
+// démarrage de `serve`, après la sonde des limites ; puis toutes les canary_interval, ou dans les 30 s tant
+// que le canari est en échec ou que la preuve des limites a changé (clamd redémarré, base changée) : un canari
+// réussi ne vaut que pour la génération de la sonde où il est passé. Les échantillons sont de confiance (écrits ici) et minuscules : ils sont
 // lus dans le fil principal, sans worker, par le même code de format que dans les workers d'analyse.
 
 export const CANARY_RETRY_MS = 30_000;
@@ -51,6 +52,9 @@ async function checkSample(
 export class ClamavCanary {
   readonly #options: ClamavCanaryOptions;
   #state: CanaryState = 'pending';
+  #passedGeneration: number | undefined;
+  #passedAt = 0;
+  #epoch = 0;
   #timer: NodeJS.Timeout | undefined;
   #running: Promise<void> | undefined;
   readonly #stopping = new AbortController();
@@ -59,9 +63,19 @@ export class ClamavCanary {
     this.#options = options;
   }
 
-  /** Vrai seulement après un passage complet réussi, et jusqu'au prochain échec. */
+  /** Vrai seulement après un passage complet réussi, jusqu'au prochain échec ou changement de preuve des limites. */
   passed(): boolean {
-    return this.#state === 'passed';
+    const isCurrent = this.#passedGeneration === this.#options.limits.generation();
+    return this.#state === 'passed' && isCurrent;
+  }
+
+  /**
+   * Époque de disponibilité : change chaque fois que le canari redevient réussi (après un échec, au premier
+   * passage, après un changement de preuve), jamais sur un passage réussi de routine. Une analyse qui voit
+   * l'époque changer a pu recevoir des verdicts d'un antivirus aveugle.
+   */
+  epoch(): number {
+    return this.#epoch;
   }
 
   state(): CanaryState {
@@ -88,12 +102,16 @@ export class ClamavCanary {
   }
 
   async #tick(): Promise<void> {
-    await this.run();
+    if (this.#isDue()) await this.run();
     if (this.#stopping.signal.aborted) return;
-    let delay = CANARY_RETRY_MS;
-    if (this.passed()) delay = this.#options.intervalMs;
-    this.#timer = setTimeout(() => void this.#tick(), delay);
+    this.#timer = setTimeout(() => void this.#tick(), CANARY_RETRY_MS);
     this.#timer.unref();
+  }
+
+  /** Un passage est dû s'il n'est pas réussi pour la preuve courante, ou si canary_interval est écoulé. */
+  #isDue(): boolean {
+    if (!this.passed()) return true;
+    return this.#options.clock.now().getTime() - this.#passedAt >= this.#options.intervalMs;
   }
 
   async #runOnce(): Promise<void> {
@@ -103,6 +121,7 @@ export class ClamavCanary {
     } catch {
       // La sonde journalise elle-même ses échecs ; l'antivirus refuse alors les échantillons, d'où l'échec.
     }
+    const generation = this.#options.limits.generation();
     const failures: CanaryFailure[] = [];
     for (const format of Object.values(PACKAGE_FORMATS)) {
       if (signal.aborted) return;
@@ -110,10 +129,10 @@ export class ClamavCanary {
       if (code !== undefined) failures.push({ format: format.name, code });
     }
     if (signal.aborted) return;
-    this.#conclude(failures);
+    this.#conclude(failures, generation);
   }
 
-  #conclude(failures: readonly CanaryFailure[]): void {
+  #conclude(failures: readonly CanaryFailure[], generation: number): void {
     const { logger } = this.#options;
     if (failures.length > 0) {
       for (const failure of failures) {
@@ -122,8 +141,12 @@ export class ClamavCanary {
       this.#state = 'failed';
       return;
     }
+    const wasPassed = this.passed();
     if (this.#state === 'failed') logger.info({ event: 'clamav.canary.recovered' }, 'clamav canary detected again');
-    if (this.#state === 'pending') logger.info({ event: 'clamav.canary.passed' }, 'clamav canary detected');
+    else if (!wasPassed) logger.info({ event: 'clamav.canary.passed' }, 'clamav canary detected');
+    if (!wasPassed) this.#epoch += 1;
     this.#state = 'passed';
+    this.#passedGeneration = generation;
+    this.#passedAt = this.#options.clock.now().getTime();
   }
 }

@@ -293,6 +293,19 @@ describe('ClamavHealth', () => {
     await health.stop();
   });
 
+  it('change de génération à chaque nouvelle preuve et à chaque perte de la preuve (canari, SEC-14)', async () => {
+    const health = new ClamavHealth(silentLimit(Number.POSITIVE_INFINITY), options, { now: () => new Date() }, logger);
+    const initial = health.generation();
+    await health.check();
+    const verified = health.generation();
+    expect(verified).not.toBe(initial);
+    await health.check();
+    expect(health.generation()).toBe(verified);
+    health.invalidate();
+    expect(health.generation()).not.toBe(verified);
+    await health.stop();
+  });
+
   it('signale des signatures plus vieilles que max_signature_age', async () => {
     const old = scanner(async () => ({ status: 'found', signature: 'Eicar' }));
     old.signatureVersion = async () => ({ engine: 'fake', databaseVersion: 1, databaseDate: new Date(0) });

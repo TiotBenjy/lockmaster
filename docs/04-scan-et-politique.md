@@ -129,7 +129,10 @@ chaque paquet, Lockmaster envoie à clamd **plusieurs flux**, chacun dans sa pro
   les paquets mais `pipeline.run` n'en prend aucun (job en file, sans tentative consommée, paquet `received`),
   et une analyse déjà partie ne conclut pas « propre » (`CLAMAV_LIMITS_UNVERIFIED`, paquet en `error`, rejoué).
   Le canari est alors relancé toutes les 30 s ; le premier passage complet réussi rétablit l'antivirus
-  (`clamav.canary.recovered`) et les paquets en attente repartent. Deux passages ne se chevauchent jamais ;
+  (`clamav.canary.recovered`) et les paquets en attente repartent. Un canari réussi ne vaut que pour la preuve
+  des limites en cours : clamd injoignable, redémarré, ou une nouvelle sonde (base changée, sonde quotidienne) le
+  rend caduc, et un nouveau passage part dans les 30 s. Une analyse pendant laquelle l'antivirus a été en échec,
+  même rétabli depuis (époque changée), ne conclut pas non plus « propre ». Deux passages ne se chevauchent jamais ;
   l'arrêt de `serve` annule le passage en cours. Limite : entre deux passages, un clamd qui cesserait de
   détecter n'est vu qu'au canari suivant.
 - Client (`src/modules/scan/clamd.ts`, `clamd-protocol.ts`) : une connexion par commande, échéance

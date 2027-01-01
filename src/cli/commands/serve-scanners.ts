@@ -52,11 +52,18 @@ export function createServeScanners(deps: Deps, options: ServeServiceOptions): S
   );
   // La sonde parle à clamd directement ; le pipeline et le canari passent par la borne de la taille éprouvée.
   const gated = new GatedMalwareScanner(malware, health);
-  const canary = new ClamavCanary({ scanner: gated, limits: health, intervalMs: clamav.canary_interval, logger });
+  const canary = new ClamavCanary({
+    scanner: gated,
+    limits: health,
+    intervalMs: clamav.canary_interval,
+    clock,
+    logger,
+  });
   return {
     malware: gated,
     vulns: new SerialVulnScanner(vulns),
     clamavReady: () => health.limitsVerified() && canary.passed(),
+    clamavEpoch: () => canary.epoch(),
     start: () => {
       health.start();
       canary.start();

@@ -1,4 +1,5 @@
 import type { PackageFormatName } from '#domain/package.js';
+import type { Clock } from '#domain/ports.js';
 import type { Logger } from '#log';
 import type { MalwareScanner } from './types.js';
 
@@ -10,6 +11,8 @@ export type CanaryState = 'pending' | 'passed' | 'failed';
 /** Sonde des limites de clamd (ClamavHealth) : passée avant les échantillons, sans quoi ils seraient refusés. */
 export interface CanaryLimitsCheck {
   check(): Promise<void>;
+  /** Génération de la preuve des limites : un canari ne vaut que pour celle où il a réussi. */
+  generation(): number;
 }
 
 export interface ClamavCanaryOptions {
@@ -18,6 +21,7 @@ export interface ClamavCanaryOptions {
   readonly limits: CanaryLimitsCheck;
   /** scanners.clamav.canary_interval : délai entre deux passages réussis. */
   readonly intervalMs: number;
+  readonly clock: Clock;
   readonly logger: Logger;
 }
 
