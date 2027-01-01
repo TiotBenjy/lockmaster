@@ -176,6 +176,12 @@ export function unfinishedJobs(db: Db, kind: string): JobRecord[] {
   return all(db, query).map(toRecord);
 }
 
+/** Vrai si un job de ce type a été mis en file (ou reporté) à `since` ou après, quel que soit son état. */
+export function hasJobSince(db: Db, kind: string, since: number): boolean {
+  const query = qb.selectFrom('job').select('id').where('kind', '=', kind).where('run_after', '>=', since).limit(1);
+  return first(db, query) !== undefined;
+}
+
 export function listJobs(db: Db, kind: string, limit = 50): JobRecord[] {
   const query = qb.selectFrom('job').selectAll().where('kind', '=', kind).orderBy('id', 'desc').limit(limit);
   return all(db, query).map(toRecord);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluate } from '#domain/policy.js';
+import { evaluate, evaluateRules } from '#domain/policy.js';
 import type {
   PackageFacts,
   PolicyConditions,
@@ -385,5 +385,56 @@ describe('politique par dépôt', () => {
 
   it('un dépôt nommé comme une propriété héritée garde la politique globale', () => {
     expect(evaluate(DEFAULT_POLICY, [high], facts({ repoName: 'constructor' }), [], NOW).verdict).toBe('warn');
+  });
+});
+
+describe('evaluateRules', () => {
+  it('rend les règles déclenchées avec leur verdict, dans l ordre et au verdict de evaluate', () => {
+    const policy = policyWith([
+      { id: 'kev', when: { in_kev: true }, verdict: 'block' },
+      { id: 'low', when: { severity: ['low'] }, verdict: 'warn' },
+    ]);
+    const findings = [finding({ inKev: true })];
+    const subject = facts({ isNewName: true });
+    const matches = evaluateRules(policy, findings, subject, [], NOW);
+    expect(matches.map(({ ruleId, verdict }) => `${ruleId}:${verdict}`)).toEqual([
+      'kev:block',
+      'new-name:review',
+      'low:warn',
+    ]);
+    const evaluation = evaluate(policy, findings, subject, [], NOW);
+    expect(evaluation.triggered).toEqual(matches.map(({ ruleId, vulnIds }) => ({ ruleId, vulnIds })));
+    expect(evaluation.verdict).toBe(matches[0]?.verdict);
+  });
+});
+
+describe('evaluateRules : règle présumée', () => {
+  const kev = policyWith([{ id: 'kev', when: { in_kev: true }, verdict: 'block' }]);
+
+  it('marque présumée une règle qui ne tient qu à un fait inconnu (catalogue KEV périmé)', () => {
+    const [match] = evaluateRules(kev, [finding({ inKev: null })], facts(), [], NOW);
+    expect(match).toEqual({
+      ruleId: 'kev',
+      verdict: 'review',
+      vulnIds: ['CVE-2026-0001'],
+      presumed: true,
+      presumedVulnIds: ['CVE-2026-0001'],
+    });
+  });
+
+  it('règle certaine grâce à un constat : les constats à fait inconnu restent présumés, un par un', () => {
+    const findings = [finding({ inKev: null }), finding({ vulnId: 'CVE-2026-0002', inKev: true })];
+    const [match] = evaluateRules(kev, findings, facts(), [], NOW);
+    expect(match).toEqual({
+      ruleId: 'kev',
+      verdict: 'block',
+      vulnIds: ['CVE-2026-0001', 'CVE-2026-0002'],
+      presumedVulnIds: ['CVE-2026-0001'],
+    });
+  });
+
+  it('ne marque rien quand tous les constats sont certains', () => {
+    const [match] = evaluateRules(kev, [finding({ inKev: true })], facts(), [], NOW);
+    expect(match).toEqual({ ruleId: 'kev', verdict: 'block', vulnIds: ['CVE-2026-0001'] });
   });
 });

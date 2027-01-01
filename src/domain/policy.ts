@@ -68,24 +68,41 @@ function findingsSubjectTo(rule: PolicyRule, context: RuleContext): readonly Pol
   );
 }
 
+/** Règle déclenchée, marquée présumée si elle ne tient qu'à des faits inconnus. */
+function ruleMatch(rule: PolicyRule, answer: Exclude<ConditionAnswer, 'no'>, vulnIds: string[]): RuleMatch {
+  const match = { ruleId: rule.id, verdict: verdictFor(rule, answer), vulnIds };
+  if (answer === 'unknown') return { ...match, presumed: true };
+  return match;
+}
+
+/** Règle de vulnérabilités : présumée si aucun constat n'est certain, et ses constats présumés listés. */
+function findingRuleMatch(rule: PolicyRule, vulnIds: string[], presumedVulnIds: string[]): RuleMatch {
+  const isCertain = presumedVulnIds.length < vulnIds.length;
+  const match = ruleMatch(rule, isCertain ? 'yes' : 'unknown', vulnIds);
+  if (presumedVulnIds.length === 0) return match;
+  return { ...match, presumedVulnIds };
+}
+
 function matchRule(rule: PolicyRule, context: RuleContext): RuleMatch | undefined {
   const packageAnswer = answerForPackage(rule.when, context.facts);
   if (packageAnswer === 'no') return undefined;
-  if (!concernsFindings(rule.when)) {
-    return { ruleId: rule.id, verdict: verdictFor(rule, packageAnswer), vulnIds: [] };
-  }
+  if (!concernsFindings(rule.when)) return ruleMatch(rule, packageAnswer, []);
 
   const vulnIds = new Set<string>();
-  let isCertain = false;
+  const certainIds = new Set<string>();
   for (const finding of findingsSubjectTo(rule, context)) {
     const answer = allOf([packageAnswer, answerForFinding(rule.when, finding, context.now)]);
     if (answer === 'no') continue;
     vulnIds.add(finding.vulnId);
-    if (answer === 'yes') isCertain = true;
+    if (answer === 'yes') certainIds.add(finding.vulnId);
   }
   if (vulnIds.size === 0) return undefined;
-  const verdict = verdictFor(rule, isCertain ? 'yes' : 'unknown');
-  return { ruleId: rule.id, verdict, vulnIds: [...vulnIds].sort() };
+  const sorted = [...vulnIds].sort();
+  return findingRuleMatch(
+    rule,
+    sorted,
+    sorted.filter((vulnId) => !certainIds.has(vulnId)),
+  );
 }
 
 function documentMatches(context: RuleContext): RuleMatch[] {
@@ -100,6 +117,38 @@ function documentMatches(context: RuleContext): RuleMatch[] {
 }
 
 /**
+ * Règles déclenchées avec leur verdict, du plus sévère au moins sévère : à égalité, règles intégrées puis ordre
+ * du document. Le re-matching (docs/04 §5) en tire les couples règle-vulnérabilité qui retiendraient le paquet.
+ */
+export function evaluateRules(
+  policy: PolicyDocument,
+  findings: readonly PolicyFinding[],
+  pkgFacts: PackageFacts,
+  waivers: readonly PolicyWaiver[],
+  now: number,
+): RuleMatch[] {
+  const context: RuleContext = {
+    policy: policyForRepository(policy, pkgFacts.repoName),
+    findings,
+    facts: pkgFacts,
+    activeWaivers: waivers.filter((waiver) => isWaiverActive(waiver, pkgFacts, now)),
+    now,
+  };
+  const matches = [...integrityMatches(pkgFacts, context.policy.integrityExceptions), ...documentMatches(context)];
+  // Tri stable : à égalité de verdict, l'ordre d'évaluation est gardé.
+  matches.sort((left, right) => severityRank(right.verdict) - severityRank(left.verdict));
+  return matches;
+}
+
+/** Verdict et règles d'une liste de règles déclenchées (evaluateRules) : la première donne son verdict. */
+export function evaluationOf(matches: readonly RuleMatch[]): PolicyEvaluation {
+  return {
+    verdict: matches[0]?.verdict ?? 'allow',
+    triggered: matches.map(({ ruleId, vulnIds }) => ({ ruleId, vulnIds })),
+  };
+}
+
+/**
  * Évalue un paquet. `policy` vient de `parsePolicy` ; `now` est en millisecondes. Un malware n'arrive jamais
  * ici : il est rejeté avant la politique, sans levée possible (docs/04 §1).
  */
@@ -110,18 +159,5 @@ export function evaluate(
   waivers: readonly PolicyWaiver[],
   now: number,
 ): PolicyEvaluation {
-  const context: RuleContext = {
-    policy: policyForRepository(policy, pkgFacts.repoName),
-    findings,
-    facts: pkgFacts,
-    activeWaivers: waivers.filter((waiver) => isWaiverActive(waiver, pkgFacts, now)),
-    now,
-  };
-  const matches = [...integrityMatches(pkgFacts, context.policy.integrityExceptions), ...documentMatches(context)];
-  // Tri stable, du plus sévère au moins sévère : à égalité, règles intégrées puis ordre du document.
-  matches.sort((left, right) => severityRank(right.verdict) - severityRank(left.verdict));
-  return {
-    verdict: matches[0]?.verdict ?? 'allow',
-    triggered: matches.map(({ ruleId, vulnIds }) => ({ ruleId, vulnIds })),
-  };
+  return evaluationOf(evaluateRules(policy, findings, pkgFacts, waivers, now));
 }

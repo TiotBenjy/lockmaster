@@ -230,6 +230,7 @@ describe('lockmaster init', () => {
         { version: 5, name: 'repository_apk_sign_mode' },
         { version: 6, name: 'generation_files_sha256' },
         { version: 7, name: 'package_insert_received' },
+        { version: 8, name: 'rematch' },
       ]);
       db.prepare("INSERT INTO schema_migration (version, name, sha256, applied_at) VALUES (99, 'futur', 'x', 0)").run();
     } finally {

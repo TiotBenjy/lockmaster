@@ -16,6 +16,11 @@ export interface RpmLayout {
   readonly headerEnd: number;
 }
 
+interface RpmHeaderLocation {
+  readonly headerStart: number;
+  readonly length: number;
+}
+
 const LEAD_BYTES = 96;
 const LEAD_MAGIC = [0xed, 0xab, 0xee, 0xdb];
 /** RPMSIGTYPE_HEADERSIG (lib/rpmlead.c). */
@@ -30,12 +35,27 @@ export async function readRpmLayout(source: ByteSource, options: ParseOptions): 
   }
   checkLead(await readAt(source, 0, LEAD_BYTES, options));
   const signature = await readHeader(source, LEAD_BYTES, 'signature', options);
-  const headerStart = LEAD_BYTES + signature.byteLength + ((8 - (signature.byteLength % 8)) % 8);
+  const headerStart = mainHeaderStart(signature.byteLength);
   const header = await readHeader(source, headerStart, 'main', options);
   const headerEnd = headerStart + header.byteLength;
   if (headerEnd >= source.size) throw new FormatError('FORMAT_TRUNCATED', 'paquet RPM sans payload');
   checkSignature(signature, header, source.size - headerStart);
   return { signature, header, headerStart, headerEnd };
+}
+
+/**
+ * Position et longueur de l'en-tête principal d'après les deux introductions de 16 octets, sans analyser le contenu :
+ * assez borné pour le fil principal, qui contrôle ainsi la position annoncée par un worker.
+ */
+export async function locateMainHeader(source: ByteSource, options: ParseOptions): Promise<RpmHeaderLocation> {
+  const signatureLength = await readHeaderLength(source, LEAD_BYTES, 'signature', options);
+  const headerStart = mainHeaderStart(signatureLength);
+  return { headerStart, length: await readHeaderLength(source, headerStart, 'main', options) };
+}
+
+/** L'en-tête de signature est complété à un multiple de 8 octets. */
+function mainHeaderStart(signatureLength: number): number {
+  return LEAD_BYTES + signatureLength + ((8 - (signatureLength % 8)) % 8);
 }
 
 function checkLead(lead: Uint8Array): void {
@@ -46,8 +66,12 @@ function checkLead(lead: Uint8Array): void {
   if (view.getUint16(78) !== HEADER_SIGNATURE_TYPE) throw invalid('type de signature non pris en charge');
 }
 
+async function readHeaderLength(source: ByteSource, offset: number, kind: 'signature' | 'main', options: ParseOptions) {
+  return headerLength(await readAt(source, offset, 16, options), kind, options.limits);
+}
+
 async function readHeader(source: ByteSource, offset: number, kind: 'signature' | 'main', options: ParseOptions) {
-  const length = headerLength(await readAt(source, offset, 16, options), kind, options.limits);
+  const length = await readHeaderLength(source, offset, kind, options);
   return parseRpmHeader(await readAt(source, offset, length, options), kind, options.limits);
 }
 

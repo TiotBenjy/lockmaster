@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { BufferSource } from '#formats/common/source.js';
 import { rpmFormat } from '#formats/rpm/format.js';
-import { checkedPayload } from '#formats/rpm/payload-digests.js';
+import { checkedPayload, PayloadDigestCheck } from '#formats/rpm/payload-digests.js';
 import { compress } from '#test/fixtures/builders/compress.js';
 import { buildCpio, buildRpm, type RpmSpec, type RpmTag, rpmPayload, TYPE } from '#test/fixtures/builders/rpm.js';
 
@@ -118,7 +118,8 @@ describe('payload RPM décompressé : une archive cpio', () => {
     const read = async (data: Uint8Array): Promise<Buffer[]> => {
       const chunks: Buffer[] = [];
       try {
-        for await (const chunk of checkedPayload(pieces(data), {})) chunks.push(Buffer.from(chunk));
+        for await (const chunk of checkedPayload(pieces(data), {}, new PayloadDigestCheck({}, 'stored')))
+          chunks.push(Buffer.from(chunk));
       } catch (error) {
         expect(error).toMatchObject({ code: 'FORMAT_INVALID' });
         expect(chunks).toEqual([]);
@@ -128,5 +129,37 @@ describe('payload RPM décompressé : une archive cpio', () => {
     };
     expect(Buffer.concat(await read(plain)).equals(plain)).toBe(true);
     await expect(read(compress(plain, 'zstd'))).rejects.toThrow('cpio');
+  });
+});
+
+// Octets stockés après la fin du flux compressé : couverts par la signature, ils ne seraient vus ni par
+// l'antivirus ni par les empreintes du payload décompressé, et rpm pourrait les lire (second flux zstd).
+describe('payload RPM stocké : lu jusqu au dernier octet', () => {
+  const hidden = compress(buildCpio([{ name: './usr/bin/cache', data: 'x' }]), 'zstd');
+  it.each<[string, RpmSpec]>([
+    ['gzip suivi d un octet nul', { compression: 'gzip', payloadTail: Buffer.alloc(1) }],
+    ['gzip suivi de zéros puis de données', { compression: 'gzip', payloadTail: Buffer.from('\0\0\0caché') }],
+    ['gzip suivi de plus d un morceau de lecture', { compression: 'gzip', payloadTail: Buffer.alloc(200_000) }],
+    ['zstd suivi d un octet nul', { compression: 'zstd', payloadTail: Buffer.alloc(1) }],
+    ['zstd suivi de données', { compression: 'zstd', payloadTail: Buffer.from('caché') }],
+    ['zstd suivi de plus d un morceau de lecture', { compression: 'zstd', payloadTail: Buffer.alloc(200_000, 1) }],
+    ['bzip2 suivi d un octet nul', { compression: 'bzip2', payloadTail: Buffer.alloc(1) }],
+    ['xz suivi d un octet nul', { compression: 'xz', payloadTail: Buffer.alloc(1) }],
+  ])('refuse %s', async (_label, spec) => {
+    expect(await receive(spec)).toBe('FORMAT_CORRUPT_STREAM');
+  });
+
+  it('un second flux zstd est lu avec le premier, ou refusé, jamais ignoré', async () => {
+    const source = new BufferSource(buildRpm({ compression: 'zstd', payloadTail: hidden }));
+    let payload = '';
+    let refusal = '';
+    try {
+      for await (const stream of rpmFormat.innerStreams(source, options)) {
+        for await (const chunk of stream.data) payload += Buffer.from(chunk).toString('latin1');
+      }
+    } catch (error) {
+      refusal = (error as { code?: string }).code ?? String(error);
+    }
+    expect(payload.includes('./usr/bin/cache') || refusal === 'FORMAT_CORRUPT_STREAM').toBe(true);
   });
 });

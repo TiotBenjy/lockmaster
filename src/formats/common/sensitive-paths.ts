@@ -146,6 +146,25 @@ const PYTHON_STARTUP_HOOKS: readonly RegExp[] = [
   /^\/usr\/lib(?:64)?\/python3[^/]*\/(?!(?:site|dist)-packages(?:\/|$))/,
 ];
 
+/**
+ * Dossiers partagés que tout compte doit pouvoir lire et traverser : sans cela, plus rien ne marche hors de
+ * root. rpm applique le mode livré pour `/` (aucun conflit déclaré avec `filesystem`), apk celui des autres ;
+ * dpkg garde le mode d'un dossier existant. Liste décidée par le porteur (2027-01-01).
+ */
+const SHARED_DIRECTORIES: ReadonlySet<string> = new Set([
+  '/',
+  '/bin',
+  '/etc',
+  '/lib',
+  '/usr',
+  '/usr/bin',
+  '/usr/lib',
+  '/usr/lib64',
+  '/usr/sbin',
+  '/usr/share',
+  '/var',
+]);
+
 /** Dossiers de données, où un propriétaire autre que root est l'usage (hors chemins sensibles). */
 const DATA_PREFIXES: readonly string[] = ['/home', '/srv', '/tmp', '/var'];
 /**
@@ -169,6 +188,10 @@ export function isSensitivePath(path: string): boolean {
 export function containsSensitivePaths(directory: string): boolean {
   if (directory === '/' || HOOK_DIRECTORIES.some((pattern) => pattern.test(directory))) return true;
   return SENSITIVE_PREFIXES.some((prefix) => prefix.startsWith(`${directory}/`));
+}
+
+export function isSharedDirectory(path: string): boolean {
+  return SHARED_DIRECTORIES.has(path);
 }
 
 export function isDataPath(path: string): boolean {

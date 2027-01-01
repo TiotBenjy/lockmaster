@@ -246,6 +246,57 @@ describe('job feeds.refresh', () => {
     expect(countKev(db)).toBe(0);
   });
 
+  describe('suite de la chaîne (re-matching, docs/04 §5)', () => {
+    function follower(): { databasesUpdated: () => void; count: () => number } {
+      let followed = 0;
+      return {
+        databasesUpdated: () => {
+          followed++;
+        },
+        count: () => followed,
+      };
+    }
+
+    it('sans mise à jour en ligne de la base Grype, prévenue à la fin d un rafraîchissement réussi', async () => {
+      const spy = follower();
+      await run({ ...deps, offline: false, databasesUpdated: spy.databasesUpdated });
+      expect(spy.count()).toBe(1);
+    });
+
+    it('hors ligne, prévenue aussi : les bases importées servent au re-matching', async () => {
+      const spy = follower();
+      await run({ ...deps, offline: true, databasesUpdated: spy.databasesUpdated });
+      expect(spy.count()).toBe(1);
+    });
+
+    it('avec la base Grype en ligne, c est grype.db_update qui la prévient', async () => {
+      const spy = follower();
+      await run({ ...deps, offline: false, vulnDatabase: scheduleSpy(true), databasesUpdated: spy.databasesUpdated });
+      expect(spy.count()).toBe(0);
+    });
+
+    it('un flux en échec la prévient quand même : le re-matching ne dépend pas de KEV ni d EPSS', async () => {
+      http.serve(site({ [EPSS_PATH]: body(epssOf(5)) }));
+      const spy = follower();
+      expect(await codeOf(run({ ...deps, offline: false, databasesUpdated: spy.databasesUpdated }))).toBe(
+        'FEEDS_REFRESH_FAILED',
+      );
+      expect(spy.count()).toBe(1);
+    });
+
+    it('base Grype en ligne mais sa mise en file échoue : prévenue par ce job', async () => {
+      const spy = follower();
+      const vulnDatabase = {
+        enqueue: () => {
+          throw new LockmasterError('DB_BUSY', 'base occupée');
+        },
+        isInstalled: () => true,
+      };
+      await codeOf(run({ ...deps, offline: false, vulnDatabase, databasesUpdated: spy.databasesUpdated }));
+      expect(spy.count()).toBe(1);
+    });
+  });
+
   it('un seul rafraîchissement attend à la fois', () => {
     const now = NOW.getTime();
     expect(tx(db, (t) => enqueueFeedsRefresh(t, { id: 'a', now, createdBy: null }))).toBe(true);

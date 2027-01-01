@@ -1,6 +1,12 @@
 import type { ApiPrincipal } from '#auth/api-tokens.types.js';
 import type { IngestInput, IngestResult } from '#pipeline/ingest.types.js';
 import type {
+  RematchEscalationView,
+  RematchFailureView,
+  RematchReport,
+  RematchReportQuery,
+} from '#pipeline/rematch-report.types.js';
+import type {
   DecisionWaiverRequest,
   ReviewDecisionResult,
   ReviewItem,
@@ -37,6 +43,9 @@ export interface ApiServices extends ClientSetupServices {
   /** Dépôt d'une exception (null : globale), undefined si elle est inconnue. */
   waiverRepository(id: string): string | null | undefined;
   revokeWaiver(principal: ApiPrincipal, ip: string | null, id: string): void;
+  /** Aggravations du re-matching dans les dépôts lisibles par l'appelant (repo:read), `repo` pour filtrer. */
+  rematchEscalations(principal: ApiPrincipal, page: RematchPage): RematchReport<RematchEscalationView>;
+  rematchFailures(principal: ApiPrincipal, page: RematchPage): RematchReport<RematchFailureView>;
 }
 
 export interface DecisionRequest {
@@ -45,3 +54,6 @@ export interface DecisionRequest {
   reason: string;
   waiver?: DecisionWaiverRequest;
 }
+
+/** Page demandée d'un rapport du re-matching : dépôt facultatif, nombre de lignes borné par la route. */
+export type RematchPage = Pick<RematchReportQuery, 'repo' | 'limit'>;

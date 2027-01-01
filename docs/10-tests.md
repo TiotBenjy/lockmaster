@@ -39,7 +39,9 @@ Les conteneurs sont pilotés par `test/e2e/support/containers.ts` (ADR-0016) : `
 comparateurs de versions à dpkg, rpm et apk (vecteurs amont, paires aléatoires, validité) ;
 `test/e2e/formats/packages.test.ts` passe à nos parseurs de vrais paquets (officiels et construits par
 `dpkg-deb` et `rpmbuild` avec chaque compression) et compare le résultat à `dpkg-deb`, `rpm`,
-`rpm2cpio`, `createrepo_c` et `apk index`.
+`rpm2cpio`, `createrepo_c` et `apk index` ; `rpm-corpus.test.ts` garde un échantillon de paquets Rocky à
+risque (docs/03 §3.1) et `rpm-repodata.test.ts` compare primary, filelists et other à `createrepo_c`, puis
+les fait lire par `dnf`.
 
 ### Grype réel
 
@@ -59,6 +61,10 @@ Les e2e qui démarrent `serve` (`test/e2e/publish/lockmaster-apt.test.ts`, `secu
 faux analyseur en e2e. `serve` refuse une base plus vieille que `scanners.grype.max_db_age`, borné à 90 jours :
 au-delà, ces tests échouent d'emblée en demandant de relancer `sh packaging/grype-dev.sh --db`. Les sorties réelles
 réduites utilisées par les tests unitaires sont décrites dans `test/fixtures/scan/README.md`.
+
+Les projets integration et e2e exigent 10 Gio libres dans le dossier temporaire (`test/helpers/temp-space.ts`) :
+en dessous, `serve` refuse les uploads en 503 (`limits.min_free_disk_bytes`) et les échecs ressemblent à une
+régression. Les corpus volumineux vont dans `out/`, ou `TMPDIR` désigne un disque plus grand.
 
 ## Fixtures
 

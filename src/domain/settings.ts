@@ -9,3 +9,9 @@ export function isReservedSetting(key: string): boolean {
   const normalized = key.toLowerCase();
   return RESERVED_PREFIXES.some((prefix) => normalized.startsWith(prefix));
 }
+
+/**
+ * Instance mono-utilisateur (valeur `1`, audité) : lève les 4 yeux des décisions et des waivers (docs/04 §3, §4).
+ * Aussi lu par le trigger `decision_four_eyes`.
+ */
+export const SELF_APPROVAL_SETTING = 'review.allow_self_approval';

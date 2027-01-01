@@ -131,10 +131,10 @@ describe('parseRpm : métadonnées', () => {
     ['POSTIN en I18NSTRING', { tags: [{ tag: 1024, type: TYPE.I18N, value: ['echo a'] }] }],
     ['REQUIRENAME en I18NSTRING', { tags: [{ tag: 1049, type: TYPE.I18N, value: ['a', 'b', 'c'] }] }],
     [
-      'table de traductions à deux locales',
+      "table de traductions dont la première locale n'est pas C",
       {
         tags: [
-          { tag: 100, type: TYPE.STRING_ARRAY, value: ['C', 'fr'] },
+          { tag: 100, type: TYPE.STRING_ARRAY, value: ['fr', 'C'] },
           { tag: 1004, type: TYPE.I18N, value: ['un', 'deux'] },
         ],
       },

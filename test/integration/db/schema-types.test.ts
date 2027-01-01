@@ -218,6 +218,10 @@ const DECLARED = {
   setting: ['key', 'value', 'updated_at', 'updated_by'],
   notification_channel: ['id', 'kind', 'name', 'config_enc', 'events', 'enabled'],
   download_stat: ['day', 'repo_id', 'package_name', 'arch', 'count', 'bytes'],
+  policy_match: ['scan_run_id', 'rule_id', 'vuln_id', 'verdict', 'certain'],
+  rematch_escalation: ['package_id', 'verdict', 'unaccepted', 'escalated_at'],
+  rematch_failure: ['package_id', 'code', 'failed_at'],
+  rematch_retirement: ['package_id', 'retired_at'],
 } as const satisfies DeclaredColumns;
 
 /** Colonnes des types absentes de la liste : doit rester vide (vérifié par `pnpm check`). */
