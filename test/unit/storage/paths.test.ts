@@ -2,6 +2,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { LockmasterError } from '#domain/errors.js';
 import {
+  assertPoolPackagePath,
   assertPublishedPath,
   assertSha256,
   blobRelativePath,
@@ -91,6 +92,26 @@ describe('assertPublishedPath', () => {
         expect(accepted).not.toContain('\0');
       }),
     );
+  });
+});
+
+describe('assertPoolPackagePath (fichier de paquet du pool APT d un dépôt)', () => {
+  it('accepte un .deb sous apt/<dépôt>/pool/', () => {
+    const path = 'apt/interne/pool/main/a/acme/acme_1.0-1_amd64.deb';
+    expect(assertPoolPackagePath('interne', path)).toBe(path);
+  });
+
+  it.each([
+    ['un autre dépôt', 'apt/autre/pool/main/a/acme/acme_1.0-1_amd64.deb'],
+    ['un dépôt dont le nom prolonge celui attendu', 'apt/interne2/pool/main/a/acme/acme_1.0-1_amd64.deb'],
+    ['la racine du dépôt', 'apt/interne'],
+    ['le pool lui-même', 'apt/interne/pool'],
+    ['un dossier du pool', 'apt/interne/pool/main/a/acme'],
+    ['une génération', 'apt/interne/_gen/stable/000001/Release'],
+    ['un format sans pool (M5)', 'rpm/interne/stable/x86_64/Packages/a/acme-1.0-1.x86_64.rpm'],
+    ['une traversée', 'apt/interne/pool/../../autre/pool/a.deb'],
+  ])('refuse %s', (_case, path) => {
+    expect(codeOf(() => assertPoolPackagePath('interne', path))).toBe('PUBLISHED_PATH_INVALID');
   });
 });
 
