@@ -1,12 +1,14 @@
 import { signApk } from '#crypto/apk-rsa.js';
-import { clearsign, detachSign } from '#crypto/openpgp.js';
+import { clearsign, detachSign, detachSignBinary } from '#crypto/openpgp.js';
 import { canonicalJson } from '#domain/canonical-json.js';
 import { LockmasterError } from '#domain/errors.js';
 import type { SignRequest } from '#domain/signer-protocol.js';
 import { nameAllowed } from '#domain/signing-key.js';
-import { type ApkClaims, readApkIndexArchive } from '#formats/apk/signing-input.js';
+import { readApkIndexArchive } from '#formats/apk/signing-input.js';
 import { DEFAULT_LIMITS } from '#formats/common/limits.js';
 import { type ParsedRelease, parseRelease } from '#formats/deb/release.js';
+import { readRepomd } from '#formats/rpm/repomd.js';
+import { readRpmHeaderClaims } from '#formats/rpm/signing-input.js';
 import type { KeyRecord } from './keystore.js';
 
 // Contrôles par type de demande, avant toute signature (ADR-0009, tableau « Ce que le signataire vérifie
@@ -47,6 +49,26 @@ function requireKey(key: KeyRecord, purpose: 'repo' | 'audit', kind: KeyRecord['
   if (!matches) throw refuse('SIGNER_KEY_PURPOSE', 'clé non prévue pour ce type de demande');
 }
 
+function requireRepo(context: { repo: string }, key: KeyRecord): void {
+  if (context.repo !== key.identity?.repoName) throw refuse('SIGNER_CHECK_IDENTITY', 'dépôt étranger à la clé');
+}
+
+/** Date déclarée par le contenu à au plus max_clock_skew de l'horloge du signataire : ni antidaté, ni d'avance. */
+function requireFresh(field: string, atMs: number, now: Date, limits: CheckLimits): void {
+  if (Math.abs(atMs - now.getTime()) > limits.maxClockSkewMs) {
+    throw refuse('SIGNER_CHECK_DATE', `${field} : date trop éloignée de l'horloge du signataire`);
+  }
+}
+
+/** Analyse stricte d'un contenu (src/formats/) : toute erreur devient un refus de format, sans son détail. */
+async function readStrictly<T>(what: string, read: () => T | Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch {
+    throw refuse('SIGNER_CHECK_FORMAT', `${what} mal formé ou de structure inattendue`);
+  }
+}
+
 // Forme canonique : lignes sans blanc final ni retour chariot, aucune ligne vide, un seul saut de ligne
 // final. Le texte journalisé, celui de Release.gpg et celui d'InRelease (aux fins de ligne près) coïncident.
 const CANONICAL_RELEASE = /^(?:[^\s][^\r\n]*[^\s\r\n]\n|[^\s]\n| [^\r\n]*[^\s\r\n]\n)+$/;
@@ -77,9 +99,7 @@ function aptRelease(
   if (release.origin !== origin || !labelOk || !signedByOk || !contextOk) {
     throw refuse('SIGNER_CHECK_IDENTITY', 'Origin, Label, Signed-By ou contexte étranger à la clé');
   }
-  if (Math.abs(release.date.getTime() - now.getTime()) > limits.maxClockSkewMs) {
-    throw refuse('SIGNER_CHECK_DATE', "Date trop éloignée de l'horloge du signataire");
-  }
+  requireFresh('Date', release.date.getTime(), now, limits);
   const validity = release.validUntil.getTime() - release.date.getTime();
   if (validity <= 0 || validity > limits.maxValidUntilDays * DAY_MS) {
     throw refuse('SIGNER_CHECK_VALIDITY', "Valid-Until hors de l'intervalle ]Date, Date + max_valid_until_days]");
@@ -104,9 +124,7 @@ type Checkpoint = Extract<SignRequest, { kind: 'audit-checkpoint' }>['checkpoint
  * même hachage acceptés (relance), at jamais antérieur à celui du dernier point signé.
  */
 function requireMonotonic(checkpoint: Checkpoint, last: Checkpoint | null, now: Date, limits: CheckLimits): void {
-  if (Math.abs(checkpoint.at - now.getTime()) > limits.maxClockSkewMs) {
-    throw refuse('SIGNER_CHECK_DATE', "at trop éloigné de l'horloge du signataire");
-  }
+  requireFresh('at', checkpoint.at, now, limits);
   if (last === null) return;
   if (checkpoint.seq < last.seq || (checkpoint.seq === last.seq && checkpoint.hash !== last.hash)) {
     throw refuse('SIGNER_CHECK_SEQUENCE', 'point de contrôle en recul ou en conflit avec le dernier signé');
@@ -158,16 +176,59 @@ async function apkIndex(
   signal: AbortSignal | undefined,
 ): Promise<PreparedSignature> {
   requireKey(key, 'repo', 'apk-rsa', 'apk');
-  if (request.context.repo !== key.identity?.repoName) throw refuse('SIGNER_CHECK_IDENTITY', 'dépôt étranger à la clé');
+  requireRepo(request.context, key);
   const content = Buffer.from(request.content, 'base64');
-  let claims: ApkClaims;
-  try {
-    claims = await readApkIndexArchive(content, { limits: DEFAULT_LIMITS, signal });
-  } catch {
-    throw refuse('SIGNER_CHECK_FORMAT', 'contenu APK mal formé ou de structure inattendue');
-  }
+  const claims = await readStrictly('contenu APK', () =>
+    readApkIndexArchive(content, { limits: DEFAULT_LIMITS, signal }),
+  );
   for (const name of claims.names) requireAllowedName(name, key);
   return { content, request: { ...request.context, packages: claims.packages.length }, sign: rsaSignature(content) };
+}
+
+/** rpm-repomd : repomd.xml canonique (src/formats/rpm/repomd.ts), révision proche de l'horloge. */
+async function rpmRepomd(
+  request: Extract<SignRequest, { kind: 'rpm-repomd' }>,
+  key: KeyRecord,
+  now: Date,
+  limits: CheckLimits,
+): Promise<PreparedSignature> {
+  requireKey(key, 'repo', 'openpgp', 'rpm');
+  requireRepo(request.context, key);
+  const { revision } = await readStrictly('repomd.xml', () => readRepomd(request.content));
+  requireFresh('revision', revision * 1000, now, limits);
+  const content = new TextEncoder().encode(request.content);
+  return {
+    content,
+    request: { ...request.context },
+    sign: async (privateKey, at) => ({ signature: await detachSign(privateKey, content, at) }),
+  };
+}
+
+/**
+ * rpm-header : un en-tête de paquet binaire et rien d'autre (src/formats/rpm/signing-input.ts), dont le nom et
+ * les Obsoletes sont conformes aux motifs liés à la clé. `dnf upgrade` installe de lui-même un paquet qui en
+ * remplace un autre, même écarté par `includepkgs` : un Obsoletes revendique donc un nom. Les Provides hors
+ * motifs, courants et souvent générés par rpmbuild, sont admis (risque résiduel, ADR-0009).
+ */
+async function rpmHeader(
+  request: Extract<SignRequest, { kind: 'rpm-header' }>,
+  key: KeyRecord,
+  signal: AbortSignal | undefined,
+): Promise<PreparedSignature> {
+  requireKey(key, 'repo', 'openpgp', 'rpm');
+  requireRepo(request.context, key);
+  const content = Buffer.from(request.content, 'base64');
+  const { name, version, arch, obsoletes } = await readStrictly('en-tête RPM', () =>
+    readRpmHeaderClaims(content, { limits: DEFAULT_LIMITS, signal }),
+  );
+  for (const claimed of [name, ...obsoletes]) requireAllowedName(claimed, key);
+  return {
+    content,
+    request: { ...request.context, name, version, arch },
+    sign: async (privateKey, at) => ({
+      signature: Buffer.from(await detachSignBinary(privateKey, content, at)).toString('base64'),
+    }),
+  };
 }
 
 export async function prepareSignature(
@@ -185,5 +246,9 @@ export async function prepareSignature(
       return auditCheckpoint(request, key, now, limits, state);
     case 'apk-index':
       return apkIndex(request, key, signal);
+    case 'rpm-repomd':
+      return rpmRepomd(request, key, now, limits);
+    case 'rpm-header':
+      return rpmHeader(request, key, signal);
   }
 }
