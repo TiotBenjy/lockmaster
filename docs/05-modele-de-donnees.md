@@ -607,6 +607,22 @@ DROP TABLE repository;
 ALTER TABLE repository_new RENAME TO repository;
 ```
 
+### 0006_generation_files_sha256
+
+`generation` garde l'empreinte de ses fichiers signés, comparée à chaque relecture du staging. Le texte haché
+est le JSON des paires `[chemin, sha256]`, triées par chemin, sans espace (`stagedFilesDigest`).
+
+```sql
+-- Empreinte des fichiers signés d'une génération, telle que construite (ADR-0003) : SHA-256 de la liste triée
+-- des chemins et de leurs empreintes. Une ancienne génération du même canal, copiée à la place de la
+-- dernière en staging, a des signatures valides : seule cette empreinte la distingue. NULL = génération
+-- antérieure à cette migration, reconstruite au lieu d'être renvoyée.
+ALTER TABLE generation ADD COLUMN files_sha256 TEXT CHECK (
+  files_sha256 IS NULL
+  OR (typeof(files_sha256) = 'text' AND length(files_sha256) = 64 AND files_sha256 NOT GLOB '*[^0-9a-f]*')
+);
+```
+
 ## Export et vérification de l'audit
 
 `lockmaster audit export` et `GET /audit/export?format=jsonl` (`src/modules/audit/export.ts`) écrivent une ligne
