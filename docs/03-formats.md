@@ -46,6 +46,7 @@ interface ParsedPackage {
   provides: Relation[]; conflicts: Relation[]; // conflicts = Conflicts + Breaks en Debian
   replaces: Relation[];  // Replaces (deb), Obsoletes (rpm), replaces (apk) : signal SEC-02
   files?: string[];      // RPM : liste des fichiers (filelists) ; deb/apk : non requis
+  index?: PackageIndex;  // RPM : données propres à l'index du dépôt (§3.3), src/domain/package-index.types.ts
   sourceName?: string; sourceVersion?: string; // pour le matching CVE (paquet source)
   maintainerScripts: string[]; // noms des scripts présents (preinst, %post, .pre-install...)
 }
@@ -83,7 +84,9 @@ apk-tools `test/version.data`) : copier les fichiers de données de test avec le
    option) : fichiers setuid/setgid, périphériques, fichiers world-writable, capacités et autres
    attributs étendus (hors `user.*` : ACL, label SELinux), propriétaire ou groupe modifiable autre que
    root (hors `/home`, `/srv`, `/tmp`, `/var`), chemins sensibles (ou dossiers qui en contiennent)
-   modifiables par le groupe ou par tous, bit collant ou non, et chemins qui s'exécutent ou se lisent en
+   modifiables par le groupe ou par tous, bit collant ou non, dossiers partagés (`/`, `/bin`, `/etc`,
+   `/lib`, `/usr`, `/usr/bin`, `/usr/lib`, `/usr/lib64`, `/usr/sbin`, `/usr/share`, `/var`) livrés sans
+   lecture ni traversée pour tous (un des bits 0555 manque), et chemins qui s'exécutent ou se lisent en
    root sans script mainteneur. La liste de ces chemins est dans `src/formats/common/sensitive-paths.ts`
    : tâches planifiées et exécution à la connexion (`/etc/cron*`, `/etc/periodic/`, `/etc/profile*`,
    `/etc/update-motd.d/`, `/etc/logrotate*`), comptes et élévation (`/etc/passwd`, `/etc/shadow`,
@@ -93,6 +96,12 @@ apk-tools `test/version.data`) : copier les fichiers de données de test avec le
    paquets (`/etc/apt/`, `/var/lib/dpkg/`, `/usr/lib/rpm/`, `/lib/apk/`, `/usr/sbin/policy-rc.d`),
    confiance TLS (`/etc/ssl/`, `/etc/pki/`) et `/usr/local/`. Ce sont des faits de la règle intégrée
    `sensitive-content` (SEC-02, `docs/04`).
+   Effet du mode d'un dossier partagé, constaté le 2027-01-01 : rpm et dnf appliquent celui de `/` (un paquet
+   sans script rend l'hôte illisible hors de root, `test/e2e/formats/rpm-root-mode.test.ts`) et refusent les
+   autres, en conflit avec `filesystem` ; apk applique les autres (`test/e2e/formats/apk-directory-modes.test.ts`)
+   et garde celui de `/` ; dpkg
+   garde le mode d'un dossier existant. Aucun paquet officiel n'est signalé : 42 603 RPM (corpus de §3.1 et
+   paquets de débogage), 4 500 APK et 4 000 deb tirés au hasard.
    Même inventaire pour les fichiers d'un RPM et le membre données d'un APK. Réalisation : M4
    (décision de la revue de sécurité du parseur deb, 2026-10-26). Le flux interne qui décrit les
    fichiers installés porte l'inventaire (`InnerStream.inventory`), disponible seulement une fois le
@@ -277,13 +286,48 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
    l'en-tête, entrées croissantes sans chevauchement, types, alignements, nombres, chaînes terminées
    avant le trailer, tags connus au type **exact** (rpm tolère un autre type chaîne, mais lit alors une
    traduction choisie selon la locale du client : nom, version ou scriptlet différents d'un hôte à
-   l'autre), table `HEADERI18NTABLE` à une seule locale et chaînes traduites à un seul élément,
-   doublons refusés ; texte republié sans C0, DEL, C1, U+FFFE ni U+FFFF (XML 1.0) ; dossiers
-   absolus et canoniques, noms de fichiers sans `/`, `.` ni `..` ; numéros de tags dans
+   l'autre), doublons refusés ; `HEADERI18NTABLE` à plusieurs locales admise si la première est `C`, et seuls
+   `SUMMARY`, `DESCRIPTION` et `GROUP` ont alors plusieurs textes, au plus un par locale : seul le premier
+   est lu, comme par createrepo_c sous la locale `C`, mais tous obéissent aux mêmes bornes et caractères
+   interdits (`rpm -qi` affiche celui de la locale du client) ; locales uniques, de forme
+   `[A-Za-z0-9_.@-]+` ; U+FEFF en tête de valeur gardé, donc refusé dans
+   l'identité ; texte republié sans C0, DEL, C1, U+FFFE ni U+FFFF (XML 1.0) ; dossiers absolus et
+   canoniques, noms de fichiers sans `/`, `.` ni `..`, non vides sauf pour `/` lui-même (dossier `/`, nom
+   vide), admis une seule fois et de type dossier ; numéros de tags dans
    `src/formats/rpm/tags.ts` avec leur source. Scriptlets signalés (SEC-02) par leur corps ou leur
    seul interpréteur (`%post -p`) : `%pretrans`, `%pre`, `%post`, `%preun`, `%postun`, `%posttrans`,
    `%preuntrans`, `%postuntrans`, `%verifyscript`, déclencheurs (`%triggers`, `%filetriggers`,
    `%transfiletriggers`).
+7. Corpus réel, relevé le 2027-01-01 : en-têtes (lead, signature et en-tête principal, lus par plage
+   d'octets grâce au `header-range` de `primary.xml`) de **tous** les paquets x86_64, i686 et noarch de
+   BaseOS, AppStream, CRB et extras, plus 4000 paquets tirés au hasard dans EPEL pour chaque version. Le
+   payload n'a pas été téléchargé : son empreinte et sa décompression ne sont pas couvertes par ce relevé.
+   Refus **avant** l'admission du dossier `/` et des textes traduits ; rejoué depuis avec les limites de
+   §3.3, il ne reste que le paquet trop grand :
+
+   | Dépôt | Paquets | UTF-8 invalide | Table de traductions | Nom de fichier | Trop grand |
+   |---|---|---|---|---|---|
+   | Rocky 9 | 12 542 | 0 | 42 | 1 | 1 |
+   | Rocky 10 | 8 924 | 0 | 34 | 1 | 0 |
+   | EPEL 9 (échantillon) | 4 000 | 0 | 6 | 0 | 0 |
+   | EPEL 10 (échantillon) | 4 000 | 0 | 6 | 0 | 0 |
+
+   L'UTF-8 strict ne refuse aucun paquet, tous tags chaîne confondus (changelogs compris) : il reste tel
+   quel. Les autres refus :
+   - **table de traductions** (`HEADERI18NTABLE` à plusieurs locales) : refus à tort, corrigé depuis
+     (point 6). `ant*`, `autofs`, `ibus-table-chinese*`, `php-pecl-zip`, `usb_modeswitch*`, `libEMF*`...
+     portent une traduction de `SUMMARY` (1004) ou de `DESCRIPTION` (1005) ; `GROUP` (1016) n'en a jamais.
+     La première locale est `C` dans les 88 cas. L'identité, les relations et les scriptlets restent au type
+     exact, donc identiques quelle que soit la locale du client ;
+   - **nom de fichier vide** : refus à tort de `filesystem`, qui possède `/`, corrigé depuis (point 6). `/`
+     entre dans l'inventaire de sécurité comme tout dossier : modifiable par d'autres que root ou d'un
+     autre propriétaire, il envoie le paquet en revue. Il est écrit dans `filelists.xml` (`type="dir"`) et
+     pas dans `primary.xml`, comme par createrepo_c ;
+   - **paquet de plus de 2 Gio** (`FORMAT_LIMIT_EXCEEDED`) : `dotnet-sdk-6.0-source-built-artifacts`,
+     refus voulu (`maxPackageBytes`, réglable par `http.max_upload_bytes`).
+
+   `test/e2e/formats/rpm-corpus.test.ts` garde un échantillon stable d'une trentaine de paquets à risque
+   par version, tous acceptés.
 
 ### 3.2 Arborescence publiée
 
@@ -308,9 +352,59 @@ débuts de chemin, et `/apt/a` enverrait les identifiants à `/apt/ab`. dnf : `u
   `time file= build=`, `size package= installed= archive=`, `location href=`, `format` avec
   `rpm:license`, `rpm:vendor`, `rpm:group`, `rpm:buildhost`, `rpm:sourcerpm`, `rpm:header-range`,
   `rpm:provides/requires/conflicts/obsoletes` (entrées `name flags epoch ver rel pre`), et les
-  fichiers « primaires » (`/etc/*`, `*bin/*`, `/usr/lib/sendmail`) comme createrepo.
-- `filelists.xml` : tous les fichiers (`<file type="dir|ghost">`).
-- `other.xml` : changelogs (limiter aux N derniers, défaut 10).
+  fichiers « primaires ». Ceux-ci suivent `cr_is_primary` (createrepo_c, `src/misc.h`) : chemin qui
+  commence par `/etc/`, égal à `/usr/lib/sendmail`, ou qui contient `bin/` n'importe où (donc aussi
+  `/opt/x/bin/y` et `/usr/share/cabin/y`).
+- `filelists.xml` : tous les fichiers, dans l'ordre de l'en-tête (`<file type="dir|ghost">` ; un dossier
+  `%ghost` est un `dir`).
+- `other.xml` : les 10 changelogs les plus récents, du plus ancien au plus récent ; des entrées de même
+  date sont avancées d'une seconde, de proche en proche, comme createrepo_c.
+- Générateurs : `src/formats/rpm/repodata.ts`, purs, qui rendent le texte par morceaux de 64 Kio environ (ni
+  le document ni un paquet n'est une seule chaîne), paquets triés par (nom, version, architecture, sha256). Les données viennent de
+  `ParsedPackage.index`, lu à l'analyse et gardé dans `package_version.metadata` (`{ control, index }`,
+  relu par `src/infra/db/repos/package-metadata.ts`) ; dossiers et fantômes y sont des positions dans la
+  colonne `files`, qui garde seule les chemins. Un paquet enregistré sans `index` doit être réanalysé.
+- Un changelog est informatif : trop long, il est coupé à `maxFieldBytes` ; un caractère interdit en XML,
+  U+007F ou un contrôle C1 en est retiré. Le paquet n'est pas refusé pour autant.
+- Bornes (`src/formats/common/limits.ts`), vérifiées à l'analyse (`FORMAT_LIMIT_EXCEEDED`) et à la relecture
+  en base pour celles d'une valeur : une seule valeur démesurée rend tout `primary.xml` illisible pour
+  libxml2, donc tout le canal indisponible. Un paquet accepté doit toujours pouvoir être décrit
+  (`test/integration/db/rpm-at-limits.test.ts`) et lu par dnf (`test/e2e/formats/rpm-limits.test.ts`).
+
+  | Borne | Valeur | Maximum du corpus (§3.1) |
+  |---|---|---|
+  | Nom du fichier publié, `SOURCERPM` (`rpmMaxFileNameBytes`) | 255 octets | 92 et 77 |
+  | Version d'une relation (`rpmMaxRelationVersionBytes`) | 1024 octets | 144 |
+  | Nom d'une relation (`maxFieldBytes`) | 64 Kio | 618 |
+  | Relations, les huit listes ensemble (`rpmMaxRelations`) | 100 000 | 13 788 |
+  | Noms et versions de relations, écrits dans le XML (`rpmMaxRelationsXmlBytes`) | 8 Mio | 518 080 octets |
+  | Chemin installé (`rpmMaxPathBytes`) | 4096 octets | 279 |
+  | Chemins d'un paquet, écrits dans le XML (`rpmMaxPathsXmlBytes`) | 24 Mio | 12 027 690 octets |
+  | Fichiers (`maxInstalledFiles`) | 500 000 | 89 038 |
+  | Résumé, description, licence, groupe, URL, vendeur, mainteneur, hôte (`maxFieldBytes`) | 64 Kio | 3097 |
+  | Auteur et texte d'un changelog, coupés (`maxFieldBytes`) | 64 Kio | 46 656 |
+
+  Les deux totaux comptent les octets **après** échappement (`&` en prend cinq) : un paquet de 234 Ko, au
+  long dossier en `&` partagé par 16 000 fichiers, donnait sinon 326 Mo de `primary.xml`. Au pire, un paquet
+  accepté ajoute environ 51 Mo à `primary.xml` et 35 Mo à `filelists.xml`. Le corpus de ce tableau ajoute à
+  §3.1 les 13 137 paquets `debuginfo` et `debugsource` de Rocky 9 et 10, tous acceptés.
+- Ces bornes valent pour un paquet. Plusieurs paquets extrêmes dans un même canal s'additionnent : un total
+  par canal est à vérifier à la publication (`src/modules/publish/rpm/`, pas encore écrit).
+- Filtres de `requires` repris de createrepo_c (`src/parsehdr.c`) : `rpmlib(...)`, fichier primaire
+  du paquet lui-même, dépendance que le paquet fournit à l'identique, répétition.
+- Écarts voulus avec createrepo_c :
+  - `time file` vaut la date de construction : la date de modification du fichier n'a pas de sens pour un
+    blob et rendrait la sortie non déterministe ;
+  - toutes les entrées `libc.so.6(...)` sont gardées. createrepo_c ne garde que le symbole de version le plus
+    haut et perd ceux qui n'ont pas de numéro, comme `libc.so.6(GLIBC_ABI_DT_RELR)(64bit)` ;
+  - `pre="1"` suit createrepo_c 1.1 (Rocky 10), `%pretrans` et `%posttrans` compris ; la version 0.20
+    (Rocky 9) les ignore ;
+  - l'ordre des paquets et la mise en page.
+- Comparaison : `test/e2e/formats/rpm-repodata.test.ts` (paquets officiels et construits par rpmbuild,
+  contenu XML relu, puis `dnf repoquery` et `dnf install` sur nos fichiers). Le 2027-01-01, comparaison aussi
+  aux métadonnées officielles de BaseOS et AppStream, Rocky 9 et 10 (17 347 paquets, tous ceux que le
+  parseur accepte) : `filelists.xml` et `other.xml` identiques, `primary.xml` identique aux écarts
+  ci-dessus près. L'empreinte y était reprise de l'index officiel, le payload n'ayant pas été téléchargé.
 - `repomd.xml` : `<revision>` (timestamp), une `<data type="primary|filelists|other">` par fichier
   avec `checksum` (compressé), `open-checksum`, `location`, `timestamp`, `size`, `open-size`.
   Une seule forme est écrite et signée (`src/formats/rpm/repomd.ts`), celle de createrepo_c : `primary`,

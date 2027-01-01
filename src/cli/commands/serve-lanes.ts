@@ -1,5 +1,6 @@
 import { LockmasterError } from '#domain/errors.js';
 import { JobRunner } from '#jobs/runner.js';
+import { REMATCH_JOB_KIND } from '#pipeline/rematch.js';
 import { PIPELINE_JOB_KIND } from '#pipeline/run.js';
 import type { JobLanes, JobLanesOptions } from './serve-lanes.types.js';
 
@@ -8,6 +9,19 @@ import type { JobLanes, JobLanesOptions } from './serve-lanes.types.js';
 // cible ou un rafraîchissement de flux n'attende pas derrière elle. Chaque exécuteur ne reprend au démarrage
 // que les jobs de ses propres types (requeueRunningJobs). Tant que l'antivirus n'est pas prêt (sonde des limites,
 // canari SEC-14), l'exécuteur de pipeline.run ne prend aucun paquet : ils attendent en file, rien n'est conclu.
+
+/**
+ * Re-matching CVE (docs/04 §5) : un passage réanalyse tout le catalogue publié. Son exécuteur ne traite que lui :
+ * il ne retarde ni publication ni analyse d'envoi, et l'analyseur Grype partagé les alterne.
+ */
+function rematchLane(options: JobLanesOptions): JobRunner {
+  if (REMATCH_JOB_KIND in options.main) {
+    throw new LockmasterError('JOB_LANE_INVALID', `${REMATCH_JOB_KIND} a son propre exécuteur`);
+  }
+  const { db, clock, logger, rematch } = options;
+  if (rematch === undefined) return new JobRunner({ db, clock, logger, handlers: {} });
+  return new JobRunner({ db, clock, logger, handlers: { [REMATCH_JOB_KIND]: rematch } });
+}
 
 export function createJobLanes(options: JobLanesOptions): JobLanes {
   const { db, clock, logger, main, pipeline, pipelineReady } = options;
@@ -24,5 +38,6 @@ export function createJobLanes(options: JobLanesOptions): JobLanes {
       handlers: { [PIPELINE_JOB_KIND]: pipeline },
       canClaim: pipelineReady,
     }),
+    rematchJobs: rematchLane(options),
   };
 }

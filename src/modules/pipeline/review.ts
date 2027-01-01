@@ -11,6 +11,7 @@ import { LockmasterError } from '#domain/errors.js';
 import type { PolicyDocument, Severity } from '#domain/policy.types.js';
 import { policyForRepository } from '#domain/policy-repository.js';
 import { SEVERITIES } from '#domain/policy-values.js';
+import { SELF_APPROVAL_SETTING } from '#domain/settings.js';
 import type { Logger } from '#log';
 import { admitToEntryChannel, entryChannel } from './admission.js';
 import { currentPolicy } from './policy-store.js';
@@ -33,7 +34,6 @@ import { createWaiver, isValidReason, MIN_REASON_LENGTH } from './waivers.js';
 // l'exception éventuelle et l'entrée dans le canal d'entrée d'un paquet approuvé.
 
 const HOUR_MS = 3600 * 1000;
-const SELF_APPROVAL_SETTING = 'review.allow_self_approval';
 
 const formatSummarySchema = z.object({ maintainerScripts: z.array(z.string().max(64)).max(32) });
 

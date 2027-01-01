@@ -1,10 +1,12 @@
 // Description d'un paquet lu dans son contenu (docs/03 §1), commune aux trois formats. L'identité
 // d'un paquet est (dépôt, nom, version, architecture) lue ici, jamais le nom du fichier envoyé (S10).
 
+import type { PackageIndex, RpmVersionOperator } from './package-index.types.js';
+
 export type PackageFormatName = 'deb' | 'rpm' | 'apk';
 
 /** Opérateurs de version normalisés : `<<`/`LT`/`<` -> lt, etc. ; `fuzzy` = « ~ » d'APK (même préfixe de version). */
-export type VersionOperator = 'lt' | 'le' | 'eq' | 'ge' | 'gt' | 'fuzzy';
+export type VersionOperator = RpmVersionOperator | 'fuzzy';
 
 export interface Relation {
   readonly name: string;
@@ -49,6 +51,8 @@ export interface ParsedPackage {
   readonly signatures?: readonly { readonly algorithm: string; readonly keyName: string }[];
   /** RPM : octets de l'en-tête principal dans le fichier (`rpm:header-range` de primary.xml). */
   readonly headerRange?: { readonly start: number; readonly end: number };
+  /** Données propres au format pour régénérer l'index du dépôt (RPM) ; JSON, transmissible entre threads. */
+  readonly index?: PackageIndex;
   readonly sourceName?: string;
   readonly sourceVersion?: string;
   /** Scripts exécutés à l'installation présents dans le paquet (signal SEC-02). */
