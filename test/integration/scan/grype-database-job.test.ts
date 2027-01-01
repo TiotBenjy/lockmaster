@@ -87,14 +87,38 @@ describe('gestionnaire de grype.db_update', () => {
     expect(updater.updates).toBe(1);
   });
 
+  it('une mise à jour réussie prévient la suite de la chaîne (re-matching)', async () => {
+    let followed = 0;
+    const deps = {
+      updater: new FakeVulnDatabaseUpdater(),
+      logger: testDeps().logger,
+      databasesUpdated: () => followed++,
+    };
+    await grypeDbUpdateJobHandler(deps)(JOB, new AbortController().signal);
+    expect(followed).toBe(1);
+  });
+
+  it('un échec de la suite est journalisé sans faire rejouer la mise à jour', async () => {
+    const updater = new FakeVulnDatabaseUpdater();
+    const { logger, logs } = testDeps();
+    const databasesUpdated = () => {
+      throw new Error('base verrouillée');
+    };
+    await grypeDbUpdateJobHandler({ updater, logger, databasesUpdated })(JOB, new AbortController().signal);
+    expect(updater.updates).toBe(1);
+    expect(logs.lines).toContainEqual(expect.objectContaining({ event: 'feeds.followup_failed' }));
+  });
+
   it('un échec est journalisé, signalé à l observateur, et fait rejouer le job avec son code', async () => {
     const updater = new FakeVulnDatabaseUpdater();
     updater.failure = new LockmasterError('GRYPE_DB_ROLLBACK', 'base plus ancienne');
     const failures: string[] = [];
     const observer: FeedFailureObserver = { feedFailed: (feed, code) => failures.push(`${feed} ${code}`) };
     const { logger, logs } = testDeps();
-    const handler = grypeDbUpdateJobHandler({ updater, logger, observer });
+    let followed = 0;
+    const handler = grypeDbUpdateJobHandler({ updater, logger, observer, databasesUpdated: () => followed++ });
     await expect(handler(JOB, new AbortController().signal)).rejects.toMatchObject({ code: 'GRYPE_DB_ROLLBACK' });
+    expect(followed).toBe(0);
     expect(failures).toEqual(['grype GRYPE_DB_ROLLBACK']);
     expect(logs.lines).toContainEqual(
       expect.objectContaining({ event: 'feeds.failed', feed: 'grype', code: 'GRYPE_DB_ROLLBACK' }),

@@ -6,7 +6,8 @@ import { refreshEpss, refreshKev } from './refresh.js';
 import type { FeedName, FeedRefreshDeps, FeedsJobDeps } from './types.js';
 
 // Job `feeds.refresh` (docs/04 §6) : KEV, puis EPSS, puis la mise en file du job grype.db_update si la mise à
-// jour automatique de la base Grype est active (grype-job.ts, exécuteur à part). Chaque étape est indépendante : l'échec de l'une n'empêche pas les suivantes. S'il y a eu un
+// jour automatique de la base Grype est active (grype-job.ts, exécuteur à part), sinon celle du re-matching
+// (`databasesUpdated`, docs/04 §5). Chaque étape est indépendante : l'échec de l'une n'empêche pas les suivantes. S'il y a eu un
 // échec, le job échoue à la fin et la file le rejoue avec un délai croissant ; les flux déjà à jour sont
 // alors reconnus à leur sha256 et ne sont pas réécrits.
 
@@ -43,10 +44,17 @@ function steps(deps: FeedsJobDeps): Step[] {
   return list;
 }
 
+/** Sans mise à jour en ligne de la base Grype, la suite de la chaîne (re-matching) part d'ici. */
+function followUp(deps: FeedsJobDeps): void {
+  if (deps.vulnDatabase !== undefined) return;
+  deps.databasesUpdated?.();
+}
+
 export function feedsRefreshJobHandler(deps: FeedsJobDeps): JobHandler {
   return async (_job, signal) => {
     if (deps.offline) {
       deps.logger.info({ event: 'feeds.offline' });
+      followUp(deps);
       return;
     }
     const failed: string[] = [];
@@ -63,5 +71,6 @@ export function feedsRefreshJobHandler(deps: FeedsJobDeps): JobHandler {
     if (failed.length > 0) {
       throw new LockmasterError('FEEDS_REFRESH_FAILED', `flux en échec : ${failed.join(', ')}`);
     }
+    followUp(deps);
   };
 }

@@ -100,6 +100,8 @@ export interface GrypeDbUpdateJobDeps {
   readonly updater: VulnDatabaseUpdater;
   readonly logger: Logger;
   readonly observer?: FeedFailureObserver;
+  /** Prévenu après une mise à jour réussie : met le re-matching CVE en file (docs/04 §5). */
+  readonly databasesUpdated?: () => void;
 }
 
 /**
@@ -116,6 +118,11 @@ export interface FeedsJobDeps extends FeedRefreshDeps {
   /** Présent si `scanners.grype.auto_update` est vrai, hors mode hors ligne. */
   readonly vulnDatabase?: VulnDatabaseSchedule;
   readonly observer?: FeedFailureObserver;
+  /**
+   * Prévenu à la fin d'un rafraîchissement réussi (ou hors ligne) quand la base Grype n'est pas mise à jour en
+   * ligne ; sinon c'est grype.db_update qui le prévient. Met le re-matching CVE en file (docs/04 §5).
+   */
+  readonly databasesUpdated?: () => void;
 }
 
 export interface FeedsRefreshOptions {

@@ -4,6 +4,7 @@ import { type Db, openDatabase } from '#db/connection.js';
 import { migrateDatabase } from '#db/migrations.js';
 import { enqueueJob, listJobs } from '#db/repos/jobs.js';
 import { tx } from '#db/tx.js';
+import { REMATCH_JOB_KIND } from '#pipeline/rematch.js';
 import { PIPELINE_JOB_KIND } from '#pipeline/run.js';
 import { PUBLISH_JOB_KIND } from '#publish/job.js';
 import { testDeps } from '#test/helpers/deps.js';
@@ -38,6 +39,7 @@ describe('exécuteurs de serve', () => {
       logger,
       main: { [PUBLISH_JOB_KIND]: async (job) => void published.push(job.id) },
       pipeline: () => blocked,
+      rematch: async () => {},
     });
     enqueue('analyse', PIPELINE_JOB_KIND);
     lanes.pipelineJobs.start();
@@ -51,9 +53,34 @@ describe('exécuteurs de serve', () => {
     await Promise.all([lanes.jobs.stop(), lanes.pipelineJobs.stop()]);
   });
 
-  it('l exécuteur principal ne prend jamais pipeline.run', () => {
-    expect(() =>
-      createJobLanes({ db, clock, logger, main: { [PIPELINE_JOB_KIND]: async () => {} }, pipeline: async () => {} }),
-    ).toThrow(/pipeline\.run/);
+  it('le re-matching a son propre exécuteur : une analyse de paquet bloquée ne le retarde pas', async () => {
+    let release: () => void = () => {};
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const rematched: string[] = [];
+    const lanes = createJobLanes({
+      db,
+      clock,
+      logger,
+      main: {},
+      pipeline: () => blocked,
+      rematch: async (job) => void rematched.push(job.id),
+    });
+    enqueue('analyse', PIPELINE_JOB_KIND);
+    lanes.pipelineJobs.start();
+    await vi.waitFor(() => expect(listJobs(db, PIPELINE_JOB_KIND)[0]?.state).toBe('running'));
+    enqueue('rematch', REMATCH_JOB_KIND);
+    lanes.rematchJobs.start();
+    await vi.waitFor(() => expect(rematched).toEqual(['rematch']), { timeout: 5000 });
+    release();
+    await Promise.all([lanes.jobs.stop(), lanes.pipelineJobs.stop(), lanes.rematchJobs.stop()]);
+  });
+
+  it.each([PIPELINE_JOB_KIND, REMATCH_JOB_KIND])('l exécuteur principal ne prend jamais %s', (kind) => {
+    const noop = async () => {};
+    expect(() => createJobLanes({ db, clock, logger, main: { [kind]: noop }, pipeline: noop, rematch: noop })).toThrow(
+      kind,
+    );
   });
 });

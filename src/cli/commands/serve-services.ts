@@ -12,6 +12,7 @@ import { JobRunner } from '#jobs/runner.js';
 import { createOutboundHttp } from '#net/client.js';
 import type { IngestDeps } from '#pipeline/ingest.types.js';
 import { BlobClaims, UploadQuota } from '#pipeline/limits.js';
+import { createRematchSchedule, rematchJobHandler } from '#pipeline/rematch.js';
 import { reportOverdueReviews } from '#pipeline/review.js';
 import { pipelineJobHandler } from '#pipeline/run.js';
 import { WorkerPool } from '#pipeline/sandbox/pool.js';
@@ -80,7 +81,13 @@ interface GrypeDatabaseLane {
  * propre exécuteur, pour qu'un long téléchargement ne retarde pas la publication. Absente si
  * `scanners.grype.auto_update` est faux ou en mode hors ligne, la base venant alors d'un import.
  */
-function grypeDatabaseLane(deps: Deps, db: Db, recorder: SqliteAuditLog, newId: () => string) {
+function grypeDatabaseLane(
+  deps: Deps,
+  db: Db,
+  recorder: SqliteAuditLog,
+  newId: () => string,
+  databasesUpdated: () => void,
+) {
   const { config, clock, logger } = deps;
   const { grype } = config.scanners;
   if (!grype.auto_update || config.feeds.offline) return undefined;
@@ -101,7 +108,7 @@ function grypeDatabaseLane(deps: Deps, db: Db, recorder: SqliteAuditLog, newId: 
   const updater = createGrypeDatabaseUpdater(
     hasCaCertificate ? { ...updaterOptions, dbCaCert: grype.db_ca_cert } : updaterOptions,
   );
-  const handlers = { [GRYPE_DB_UPDATE_JOB_KIND]: grypeDbUpdateJobHandler({ updater, logger }) };
+  const handlers = { [GRYPE_DB_UPDATE_JOB_KIND]: grypeDbUpdateJobHandler({ updater, logger, databasesUpdated }) };
   const runner = new JobRunner({ db, clock, logger, handlers });
   const schedule = createVulnDatabaseSchedule({
     db,
@@ -155,6 +162,9 @@ export function createServeServices(
     probe: createHttpProbe(PROBE),
     actor: 'system',
   };
+  // Re-matching CVE (docs/04 §5) : mis en file au bout de la mise à jour des bases, par grype.db_update ou, sans
+  // mise à jour en ligne de la base Grype, par feeds.refresh.
+  const databasesUpdated = () => rematchSchedule.enqueue();
   const feedsJobDeps: FeedsJobDeps = {
     db,
     http: createOutboundHttp(),
@@ -162,6 +172,7 @@ export function createServeServices(
     clock,
     logger,
     offline: config.feeds.offline,
+    databasesUpdated,
     sources: {
       kevUrl: config.feeds.kev_url,
       epssUrl: config.feeds.epss_url,
@@ -169,7 +180,7 @@ export function createServeServices(
       timeoutMs: config.feeds.timeout,
     },
   };
-  const grypeLane = grypeDatabaseLane(deps, db, recorder, newId);
+  const grypeLane = grypeDatabaseLane(deps, db, recorder, newId, databasesUpdated);
   const feeds = createFeedsRefresh({
     jobDeps: grypeLane === undefined ? feedsJobDeps : { ...feedsJobDeps, vulnDatabase: grypeLane.schedule },
     newId,
@@ -203,7 +214,18 @@ export function createServeServices(
     [RESYNC_JOB_KIND]: resyncJobHandler(publishDeps, newId),
     [VERIFY_JOB_KIND]: verifyJobHandler({ publish: publishDeps, verify: verifyDeps, endpoints, newId }),
   };
-  const { jobs, pipelineJobs } = createJobLanes({ db, clock, logger, main, pipeline });
+  // Même analyseur que le pipeline (SerialVulnScanner) : une seule analyse Grype à la fois.
+  const rematch = rematchJobHandler({
+    db,
+    recorder,
+    clock,
+    newId,
+    logger,
+    vulns: scanners.vulns,
+    notifyJobs: () => jobs.notify(),
+  });
+  const { jobs, pipelineJobs, rematchJobs } = createJobLanes({ db, clock, logger, main, pipeline, rematch });
+  const rematchSchedule = createRematchSchedule({ db, clock, newId, notify: () => rematchJobs.notify() });
   /** Un envoi met en file son analyse ; une décision, sa publication : les deux exécuteurs sont réveillés. */
   const notifyAllJobs = () => {
     jobs.notify();
@@ -262,6 +284,7 @@ export function createServeServices(
     jobs,
     pipelineJobs,
     grypeJobs: grypeLane?.runner,
+    rematchJobs,
     startTargetChecks() {
       checkTimer = setInterval(enqueueTargetChecks, config.publish.verify_interval);
       checkTimer.unref();

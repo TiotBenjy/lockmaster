@@ -36,7 +36,11 @@ function codeOf(error: unknown): string {
   return 'FEED_FAILED';
 }
 
-/** Un échec est signalé comme celui d'un flux, puis relancé : la file rejoue le job avec un délai croissant. */
+/**
+ * Un échec est signalé comme celui d'un flux, puis relancé : la file rejoue le job avec un délai croissant.
+ * Une réussite prévient la suite de la chaîne (re-matching) ; l'échec de cette suite est journalisé sans faire
+ * rejouer une mise à jour déjà faite.
+ */
 export function grypeDbUpdateJobHandler(deps: GrypeDbUpdateJobDeps): JobHandler {
   return async (_job, signal) => {
     try {
@@ -47,5 +51,14 @@ export function grypeDbUpdateJobHandler(deps: GrypeDbUpdateJobDeps): JobHandler 
       deps.observer?.feedFailed('grype', code);
       throw error;
     }
+    followUp(deps);
   };
+}
+
+function followUp(deps: GrypeDbUpdateJobDeps): void {
+  try {
+    deps.databasesUpdated?.();
+  } catch (error) {
+    deps.logger.error({ event: 'feeds.followup_failed', code: codeOf(error) });
+  }
 }
