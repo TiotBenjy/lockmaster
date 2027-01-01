@@ -7,6 +7,7 @@ import type { WebAccess } from '#auth/web-access.types.js';
 import { registerAuthorization } from './authorize.js';
 import { BodyDeadlines } from './body-deadline.js';
 import { ConnectionLimiter } from './connection-limit.js';
+import { registerCsrfProtection } from './csrf.js';
 import { registerErrorHandlers, sendError } from './errors.js';
 import { assertRepositoryScope, assertRouteDeclared, type RouteDeclaration } from './route-guard.js';
 import { applyBaselineHeaders, applyCommonHeaders, CSP_DIRECTIVES } from './security-headers.js';
@@ -113,6 +114,7 @@ export async function buildServer(deps: Deps, options: ServerOptions = {}): Prom
     crossOriginResourcePolicy: { policy: 'same-origin' },
     hsts: hsts ? { maxAge: 31_536_000, includeSubDomains: true } : false,
   });
+  registerCsrfProtection(app, new URL(deps.config.server.public_url).origin);
   registerAuthorization(app, { api: options.access, web: options.webAccess });
   registerBodyDeadlines(app, deps);
   app.addHook('onSend', async (request, reply) => applyCommonHeaders(request, reply));
