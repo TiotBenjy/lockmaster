@@ -43,6 +43,16 @@ export function describePublishTargetContract(make: () => Promise<PublishTarget>
       expect(await target.putPackage(packageFile(POOL, 'paquet v1'))).toBe('present');
     });
 
+    it('ne crée aucune zone absente si elles doivent exister (TARGET_ZONE_MISSING)', async () => {
+      const target = await make();
+      const prepareExisting = () => target.prepare({ zonesMustExist: true });
+      expect(await codeOf(prepareExisting)).toBe('TARGET_ZONE_MISSING');
+      // Un second refus : le premier n'a rien créé.
+      expect(await codeOf(prepareExisting)).toBe('TARGET_ZONE_MISSING');
+      await target.prepare();
+      expect(await codeOf(prepareExisting)).toBe('aucune erreur');
+    });
+
     it("n'écrase jamais un fichier de paquet existant au contenu différent (TARGET_FILE_CONFLICT)", async () => {
       const target = await make();
       await target.prepare();

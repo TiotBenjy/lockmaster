@@ -209,6 +209,17 @@ export function targetGenerations(db: Db, target: string, channelId: string): Ta
   return all(db, query).map(toTargetGeneration);
 }
 
+/** Vrai si la cible a déjà servi une génération, d'un canal quelconque, même ramassée depuis. */
+export function hasServedGeneration(db: Db, target: string): boolean {
+  const query = qb
+    .selectFrom('target_generation')
+    .select('number')
+    .where('target', '=', target)
+    .where('activated_at', 'is not', null)
+    .limit(1);
+  return first(db, query) !== undefined;
+}
+
 /** Tous les états connus, toutes cibles (API et CLI des cibles). */
 export function allTargetGenerations(db: Db): TargetGenerationRecord[] {
   const query = qb

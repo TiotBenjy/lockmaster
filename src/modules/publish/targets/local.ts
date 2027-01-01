@@ -17,7 +17,7 @@ import {
 import { dirname, join, sep } from 'node:path';
 import { LockmasterError } from '#domain/errors.js';
 import { assertPublishedPath, resolvePublishedLink } from '#storage/paths.js';
-import type { InventoryEntry, PackageFile, PublishTarget, PutPackageOutcome } from './types.js';
+import type { InventoryEntry, PackageFile, PrepareOptions, PublishTarget, PutPackageOutcome } from './types.js';
 
 // Cible `local` (ADR-0003) : dossier du même hôte (ou volume partagé) que nginx sert en lecture seule.
 // Écritures : fichier temporaire caché (O_EXCL, O_NOFOLLOW), fsync, puis lien dur (fichiers de paquets :
@@ -33,7 +33,7 @@ const STATE_FILE = '.lockmaster-target.json';
 
 const drift = (reason: string) => new LockmasterError('TARGET_DRIFT', `cible locale : ${reason}`);
 const zoneMissing = (zone: string) =>
-  new LockmasterError('TARGET_ZONE_MISSING', `cible locale : ${zone} absent (volume non monté, ou prepare non fait)`);
+  new LockmasterError('TARGET_ZONE_MISSING', `cible locale : ${zone} absent (volume non monté ?)`);
 const errno = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const tmpName = () => `.tmp-${randomBytes(12).toString('hex')}`;
 
@@ -138,8 +138,13 @@ export class LocalTarget implements PublishTarget {
     }
   }
 
-  async prepare(): Promise<void> {
+  async prepare(options: PrepareOptions = {}): Promise<void> {
     if (!(await lstat(this.#root)).isDirectory()) throw drift("la racine n'est pas un dossier");
+    if (options.zonesMustExist === true) {
+      await this.#zone(this.#public);
+      await this.#zone(this.#private);
+      return;
+    }
     for (const dir of [this.#public, this.#private]) {
       try {
         if (!(await lstat(dir)).isDirectory()) throw drift(`${dir} n'est pas un dossier`);
